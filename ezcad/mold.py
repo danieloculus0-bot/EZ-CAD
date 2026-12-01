@@ -67,3 +67,42 @@ def native(shape,f):
     if not math.isclose(removed,source.Volume(),rel_tol=1e-6,abs_tol=1e-6):
         raise ValueError('Mold does not account for the complete source volume')
     return cq.Compound.makeCompound(halves) if piece=='both' else halves[0 if piece=='lower' else 1]
+
+
+def mesh_negative(master,f):
+    """Use the source mesh directly rather than converting organic faces to STEP."""
+    import numpy as np
+    import trimesh
+    if 'manifold' not in trimesh.boolean.engines_available:
+        raise ValueError('Organic mold generation requires Manifold3D')
+    if not master.is_volume or len(master.split(only_watertight=False,repair=False))!=1:
+        raise ValueError('Mold requires one closed positive-volume mesh')
+    axis,piece,wall,fraction,gap,clearance,allowance=parameters(f)
+    if clearance:
+        raise ValueError('Uniform surface clearance requires a native B-rep; mesh molds support scale allowance')
+    if piece=='both' and gap<=0:
+        raise ValueError('Use a positive separation for two mesh mold halves')
+    source=master.copy()
+    if allowance:
+        center=source.bounds.mean(axis=0)
+        source.apply_translation(-center);source.apply_scale(1+allowance/100);source.apply_translation(center)
+    ranges,_=boxes(*source.bounds,axis,wall,fraction)
+    halves=[];removed=0.
+    for index,(lo,hi) in enumerate(ranges):
+        lo=np.asarray(lo);hi=np.asarray(hi)
+        stock=trimesh.creation.box(extents=hi-lo)
+        stock.apply_translation((hi+lo)/2)
+        cut=trimesh.boolean.difference([stock,source],engine='manifold',check_volume=True)
+        if not isinstance(cut,trimesh.Trimesh) or not cut.is_volume or len(cut.split(only_watertight=False,repair=False))!=1:
+            raise ValueError('Mesh cavity failed closed-shell validation; adjust split plane')
+        actual=stock.volume-cut.volume
+        if actual<=1e-8:raise ValueError('Mold half does not intersect the source')
+        removed+=actual
+        if piece=='both':
+            shift=np.zeros(3);shift[axis]=gap/2*(2*index-1);cut.apply_translation(shift)
+        halves.append(cut)
+    if not math.isclose(removed,float(source.volume),rel_tol=1e-5,abs_tol=1e-5):
+        raise ValueError('Mesh negative failed cavity volume conservation')
+    result=trimesh.util.concatenate(halves) if piece=='both' else halves[0 if piece=='lower' else 1]
+    if not result.is_volume:raise ValueError('Mesh mold is not a closed positive volume')
+    return result
