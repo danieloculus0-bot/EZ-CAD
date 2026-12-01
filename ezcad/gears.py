@@ -1,4 +1,4 @@
-"""Parametric external spur gear. Sampled involute flanks; radial root transitions."""
+"""Parametric external spur gear. Spline-interpolated involute flanks; radial root transitions."""
 import math
 import cadquery as cq
 from .modeling import val, pos
@@ -24,25 +24,23 @@ def gear_solid(f):
     start=max(rb,rf); a=math.radians(d['pressure_angle']); step=2*math.pi/z
     def angle(r):
         q=math.acos(min(1,rb/r)); return d['half']+math.tan(a)-a-math.tan(q)+q
-    def xy(r,t): return (r*math.cos(t),r*math.sin(t))
-    points=[]
-    def put(r,t):
-        p=xy(r,t)
-        if not points or math.dist(points[-1],p)>1e-9: points.append(p)
+    def xy(r,t): return cq.Vector(r*math.cos(t),r*math.sin(t),0)
+    edges=[]
+    def line(a,b):
+        if (a-b).Length>1e-9: edges.append(cq.Edge.makeLine(a,b))
+    def arc(r,a,b):
+        edges.append(cq.Edge.makeThreePointArc(xy(r,a),xy(r,(a+b)/2),xy(r,b)))
     for i in range(z):
         c=i*step; root=angle(start); tip=angle(ra)
-        put(rf,c-root)
-        for j in range(13):
-            r=start+(ra-start)*j/12; put(r,c-angle(r))
-        for j in range(1,5): put(ra,c-tip+2*tip*j/4)
-        for j in range(12,-1,-1):
-            r=start+(ra-start)*j/12; put(r,c+angle(r))
-        put(rf,c+root)
-        for j in range(1,5): put(rf,c+root+(step-2*root)*j/4)
-    if math.dist(points[0],points[-1])<1e-9: points.pop()
-    wp=cq.Workplane('XY').polyline(points).close().extrude(d['width'])
-    if d['bore']: wp=wp.faces('>Z').workplane().hole(d['bore'])
-    s=wp.val()
+        radii=[start+(ra-start)*j/24 for j in range(25)]
+        left=[xy(r,c-angle(r)) for r in radii]
+        right=[xy(r,c+angle(r)) for r in reversed(radii)]
+        line(xy(rf,c-root),left[0]); edges.append(cq.Edge.makeSpline(left))
+        arc(ra,c-tip,c+tip); edges.append(cq.Edge.makeSpline(right))
+        line(right[-1],xy(rf,c+root)); arc(rf,c+root,c+step-root)
+    wire=cq.Wire.assembleEdges(edges)
+    inner=[cq.Wire.makeCircle(d['bore']/2,(0,0,0),(0,0,1))] if d['bore'] else []
+    s=cq.Solid.extrudeLinear(wire,inner,(0,0,d['width']))
     if not s.isValid(): raise ValueError('Gear profile did not yield a valid solid')
     return s
 
