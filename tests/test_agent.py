@@ -22,3 +22,12 @@ class Agent(unittest.TestCase):
             with self.assertRaises(ValueError):execute(r)
     def test_cli(self):
         r=subprocess.run([sys.executable,'-m','ezcad.agent'],input=json.dumps(req('verify',expect={'volume_mm3':{'value':900}})),text=True,capture_output=True);self.assertEqual(r.returncode,2);self.assertFalse(json.loads(r.stdout)['passed'])
+
+    def test_sheet_inspect(self):
+        import math
+        m={'version':1,'features':[{'id':'a','type':'sheet_face','length':50,'width':40,'thickness':2,'k_factor':.4},{'id':'b','type':'sheet_flange','length':20,'angle':90,'radius':3}]}
+        length=70+math.pi/2*3.8
+        r=execute(req('sheet_inspect',model=m,expect={'developed_length':{'value':length,'tolerance':1e-6},'bounds':{'value':[length,40]}}))
+        self.assertTrue(r['passed']);self.assertAlmostEqual(r['sheet']['area'],length*40)
+        self.assertFalse(execute(req('sheet_inspect',model=m,expect={'developed_length':{'value':70}}))['passed'])
+        with self.assertRaises(ValueError):execute(req('sheet_inspect'))
