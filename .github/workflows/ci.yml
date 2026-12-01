@@ -26,3 +26,5 @@ jobs:
       - run: python tests/gear_smoke.py
 
       - run: python tests/ribbon_smoke.py
+
+      - run: python tests/generation_smoke.py
