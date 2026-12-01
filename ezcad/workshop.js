@@ -687,3 +687,167 @@ function spaceMouseStep(raw,dt,settings=spaceSettings,sketch=mode==='sketch'){
         button.disabled=true;button.title='Available in desktop EZ-CAD only';
     }
 })();
+
+
+// Viewport preferences affect display only, never native geometry or export.
+var viewportPrefs={style:'edges',quality:'light',navigation:'inventor',grid:true,axes:true,cursorZoom:true,reverseZoom:false};
+const viewStyles=[['edges','Shaded with Edges'],['shaded','Shaded'],['wire','Wireframe'],['hlr','Hidden Lines Removed'],['hlv','Hidden Lines Visible'],['hiddenedges','Shaded with Hidden Edges'],['technical','Technical Illustration'],['meshwire','Mesh Wireframe']];
+let edgeCache=new WeakMap();
+function displayEdges(data,style){
+    if(style!=='meshwire'&&data.edges?.length)return data.edges;
+    if(style==='shaded')return [];
+    let cache=edgeCache.get(data);
+    if(!cache){cache={};edgeCache.set(data,cache)}
+    const key=style==='meshwire'?'all':'crease';
+    if(cache[key])return cache[key];
+    const pairs=new Map(),vertices=data.vertices;
+    for(const t of data.triangles){
+        const normal=spaceUnit(cross(sub(vertices[t[1]],vertices[t[0]]),sub(vertices[t[2]],vertices[t[0]])));
+        for(let i=0;i<3;i++){
+            const a=Math.min(t[i],t[(i+1)%3]),b=Math.max(t[i],t[(i+1)%3]),id=a+':'+b;
+            const prev=pairs.get(id);
+            if(prev){prev.count++;if(normal&&prev.normal&&dot(normal,prev.normal)<.819152)prev.crease=true}
+            else pairs.set(id,{a,b,normal,count:1,crease:false})
+        }
+    }
+    const lines=[];
+    for(const p of pairs.values())if(key==='all'||p.crease||p.count!==2)lines.push([vertices[p.a],vertices[p.b]]);
+    cache[key]=lines;return lines;
+}
+function cadDragMode(e){
+    if(viewportPrefs.navigation==='solidworks')return e.shiftKey?'zoom':e.ctrlKey?'pan':'orbit';
+    return e.shiftKey?'orbit':'pan';
+}
+function cadWheel(e){
+    const [x,y]=loc(e),old=view.zoom;
+    view.zoom=Math.max(.02,Math.min(500,old*Math.exp(-e.deltaY*.001*(viewportPrefs.reverseZoom?-1:1))));
+    if(viewportPrefs.cursorZoom){
+        const ratio=view.zoom/old;
+        view.px=x-W()/2-(x-W()/2-view.px)*ratio;
+        view.py=y-H()/2-(y-H()/2-view.py)*ratio;
+    }
+    draw();
+}
+
+// Offscreen WebGL renderer. Projection matches the CAD viewport's picking
+// convention. No external scripts, network calls, or geometry modification.
+class CADGraphics {
+    constructor(){
+        this.canvas=document.createElement('canvas');
+        this.gl=this.canvas.getContext('webgl2',{alpha:true,antialias:false,premultipliedAlpha:false,preserveDrawingBuffer:true});
+        const gl=this.gl;if(!gl)throw Error('WebGL 2 unavailable');
+        const shader=(type,src)=>{
+            const sh=gl.createShader(type);gl.shaderSource(sh,src);gl.compileShader(sh);
+            if(!gl.getShaderParameter(sh,gl.COMPILE_STATUS))throw Error(gl.getShaderInfoLog(sh));
+            return sh
+        };
+        const vs=shader(gl.VERTEX_SHADER,'#version 300 es\nprecision highp float;in vec3 p;in vec3 col;in vec3 normal;uniform vec3 right,up,depth,center;uniform vec2 screen,pan;uniform float zoom,range,bias,ground;uniform bool shadow;out vec3 color;out vec3 n;void main(){vec3 q=p;if(shadow){float h=max(0.0,q.z-ground);q.xy+=h*vec2(.48,.65);q.z=ground;}q-=center;vec2 xy=vec2(dot(q,right),dot(q,up))*zoom+vec2(pan.x,-pan.y);gl_Position=vec4(2.0*xy/screen,-dot(q,depth)/range+bias,1.0);color=col;n=normal;}');
+        const fs=shader(gl.FRAGMENT_SHADER,'#version 300 es\nprecision highp float;in vec3 color;in vec3 n;uniform int pass;uniform bool highQuality;uniform bool technical;out vec4 pixel;void main(){if(pass==1){pixel=vec4(.19,.25,.28,1.);return;}if(pass==2){pixel=vec4(.05,.06,.07,.30);return;}vec3 base=technical?vec3(.84,.86,.87):color;vec3 normal=normalize(n);vec3 light=normalize(vec3(-.35,-.6,.72));float tone=.55+.43*max(0.,dot(normal,light));if(highQuality){float spec=pow(max(0.,dot(normal,normalize(light+vec3(.0,-.5,.8)))),24.);pixel=vec4(clamp(base*tone+vec3(.17*spec),0.,1.),1.);}else pixel=vec4(base*tone,1.);}');
+        const program=gl.createProgram();gl.attachShader(program,vs);gl.attachShader(program,fs);gl.linkProgram(program);
+        if(!gl.getProgramParameter(program,gl.LINK_STATUS))throw Error(gl.getProgramInfoLog(program));
+        gl.deleteShader(vs);gl.deleteShader(fs);this.program=program;
+        this.uniform={};for(const k of ['right','up','depth','center','screen','pan','zoom','range','bias','ground','shadow','pass','highQuality','technical'])this.uniform[k]=gl.getUniformLocation(program,k);
+        this.attributes=['p','col','normal'].map(k=>gl.getAttribLocation(program,k));
+        this.surface=gl.createBuffer();this.lines=gl.createBuffer();this.data=null;this.lineStyle=null;
+    }
+    upload(data,style){
+        const gl=this.gl;
+        if(this.data!==data){
+            const buffer=new Float32Array(data.triangles.length*27);let k=0;
+            for(let i=0;i<data.triangles.length;i++){
+                const t=data.triangles[i],v=t.map(j=>data.vertices[j]),n=spaceUnit(cross(sub(v[1],v[0]),sub(v[2],v[0])))||[0,0,1],col=(data.face_colors?.[i]||[154,179,188]).map(x=>x/255);
+                for(const p of v){buffer.set(p,k);buffer.set(col,k+3);buffer.set(n,k+6);k+=9}
+            }
+            gl.bindBuffer(gl.ARRAY_BUFFER,this.surface);gl.bufferData(gl.ARRAY_BUFFER,buffer,gl.STATIC_DRAW);this.surfaceCount=buffer.length/9;
+            this.data=data;this.lineStyle=null;
+        }
+        if(this.lineStyle!==style){
+            const paths=style==='shaded'?[]:displayEdges(data,style);let count=0;
+            for(const p of paths)count+=Math.max(0,p.length-1)*2;
+            const buffer=new Float32Array(count*9);let k=0;
+            for(const path of paths)for(let i=1;i<path.length;i++)for(const p of [path[i-1],path[i]]){
+                buffer.set(p,k);buffer[k+8]=1;k+=9
+            }
+            gl.bindBuffer(gl.ARRAY_BUFFER,this.lines);gl.bufferData(gl.ARRAY_BUFFER,buffer,gl.STATIC_DRAW);this.lineCount=count;this.lineStyle=style;
+        }
+    }
+    bind(buffer){
+        const gl=this.gl;gl.bindBuffer(gl.ARRAY_BUFFER,buffer);
+        this.attributes.forEach((a,i)=>{gl.enableVertexAttribArray(a);gl.vertexAttribPointer(a,3,gl.FLOAT,false,36,i*12)});
+    }
+    frame(data,camera,w,h,opts={}){
+        const gl=this.gl;if(gl.isContextLost())throw Error('Graphics context lost');
+        w=Math.max(1,Math.floor(w));h=Math.max(1,Math.floor(h));
+        if(this.canvas.width!==w||this.canvas.height!==h){this.canvas.width=w;this.canvas.height=h}
+        const style=opts.style||'shaded';this.upload(data,style);
+        const u=this.uniform,b=camera.basis,center=camera.center;
+        const radius=Math.max(1,...(data.properties?.bounds||[100]))*4;
+        gl.viewport(0,0,w,h);gl.useProgram(this.program);
+        gl.clearColor(0,0,0,0);gl.clearDepth(1);gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT);
+        gl.disable(gl.BLEND);gl.disable(gl.CULL_FACE);gl.enable(gl.DEPTH_TEST);gl.depthFunc(gl.LEQUAL);gl.depthMask(true);
+        gl.uniform3fv(u.right,b[0]);gl.uniform3fv(u.up,b[1]);gl.uniform3fv(u.depth,b[2]);gl.uniform3fv(u.center,center);
+        gl.uniform2f(u.screen,w,h);gl.uniform2f(u.pan,camera.px,camera.py);
+        gl.uniform1f(u.zoom,camera.zoom);gl.uniform1f(u.range,radius);
+        gl.uniform1i(u.technical,style==='technical'?1:0);gl.uniform1i(u.highQuality,opts.high?1:0);
+        this.bind(this.surface);gl.uniform1f(u.bias,0);
+        if(opts.shadows){
+            let ground=Infinity;for(const p of data.vertices)ground=Math.min(ground,p[2]);
+            gl.uniform1f(u.ground,ground);gl.uniform1i(u.shadow,1);gl.uniform1i(u.pass,2);
+            gl.disable(gl.DEPTH_TEST);gl.depthMask(false);gl.drawArrays(gl.TRIANGLES,0,this.surfaceCount);
+            gl.enable(gl.DEPTH_TEST);gl.depthMask(true);
+        }
+        gl.uniform1i(u.shadow,0);gl.uniform1i(u.pass,0);gl.drawArrays(gl.TRIANGLES,0,this.surfaceCount);
+        if(this.lineCount){
+            this.bind(this.lines);gl.uniform1i(u.pass,1);
+            gl.uniform1f(u.bias,-Math.max(.00001,1.2/camera.zoom/radius));
+            gl.drawArrays(gl.LINES,0,this.lineCount)
+        }
+        return this.canvas;
+    }
+}
+let viewportGPU=null,viewportGPUFailed=false;
+const cpuRaster=rasterSolid;
+rasterSolid=function(vs,triangles,b){
+    const style=viewportPrefs.style;
+    if(style==='wire'||style==='meshwire'){
+        for(const path of displayEdges(mesh,style)){
+            const points=path.map(p=>project(p,b));
+            for(let i=1;i<points.length;i++)line(points[i-1],points[i],'#bed3da');
+        }return
+    }
+    if(viewportPrefs.quality!=='light'&&['edges','shaded','technical'].includes(style)&&!viewportGPUFailed){
+        try{
+            viewportGPU=viewportGPU||new CADGraphics();
+            const img=viewportGPU.frame(mesh,{basis:b,center:view.center,px:view.px,py:view.py,zoom:view.zoom},W(),H(),{style,high:viewportPrefs.quality==='high'});
+            ctx.drawImage(img,0,0,W(),H());return;
+        }catch(e){viewportGPUFailed=true;status('GPU unavailable; using lightweight renderer')}
+    }
+    cpuRaster(vs,triangles,b);
+};
+(()=>{
+    const host=document.querySelector('.viewcontrols'),wrap=document.createElement('div');
+    wrap.style.cssText='grid-column:span 2;display:flex;flex-direction:column;gap:4px;margin-top:4px';
+    wrap.innerHTML='<button id="viewport_display">Display ▾</button><button id="viewport_fit">Zoom All</button><button id="viewport_home">Home</button>';
+    host.append(wrap);
+    $('viewport_fit').onclick=fit;$('viewport_home').onclick=()=>{setView('iso');fit()};
+    const panel=document.createElement('div');
+    panel.id='viewport_settings';panel.hidden=true;
+    panel.style.cssText='position:absolute;right:124px;top:15px;z-index:30;width:245px;background:#20292e;border:1px solid #54636b;padding:12px;box-shadow:0 8px 24px #0008';
+    panel.innerHTML='<h3>Display & Navigation</h3>'+
+        select('Visual style','view_style',viewStyles,viewportPrefs.style)+
+        select('Graphics quality','view_quality',[['light','Lightweight (CPU)'],['gpu','GPU accelerated'],['high','GPU enhanced lighting']],'light')+
+        select('Navigation profile','view_navigation',[['inventor','Inventor'],['solidworks','SolidWorks']],'inventor')+
+        '<label><input type="checkbox" id="view_grid" checked> Model grid</label><br><label><input type="checkbox" id="view_axes" checked> Origin axes</label><br><label><input type="checkbox" id="view_cursor" checked> Zoom toward cursor</label><br><label><input type="checkbox" id="view_reverse"> Reverse wheel zoom</label><p id="view_backend"></p><button id="view_close">Close</button>';
+    document.querySelector('.viewport').append(panel);
+    $('viewport_display').onclick=()=>{panel.hidden=!panel.hidden};
+    $('view_close').onclick=()=>{panel.hidden=true;c.focus()};
+    panel.addEventListener('change',()=>{
+        viewportPrefs.style=$('view_style').value;viewportPrefs.quality=$('view_quality').value;viewportPrefs.navigation=$('view_navigation').value;
+        viewportPrefs.grid=$('view_grid').checked;viewportPrefs.axes=$('view_axes').checked;
+        viewportPrefs.cursorZoom=$('view_cursor').checked;viewportPrefs.reverseZoom=$('view_reverse').checked;
+        viewportGPUFailed=false;draw();
+        $('view_backend').textContent=viewportPrefs.quality==='light'?'Lightweight display':viewportGPUFailed?'GPU unavailable; CPU fallback':['hlr','hlv','hiddenedges','wire','meshwire'].includes(viewportPrefs.style)?'CPU line display':'WebGL accelerated';
+        $('hint').textContent=viewportPrefs.navigation==='inventor'?'Wheel: zoom · MMB: pan · Shift + MMB: orbit · Double MMB: fit':'Wheel: zoom · MMB: orbit · Ctrl + MMB: pan · Shift + MMB: zoom';
+    });
+})();
+draw();
