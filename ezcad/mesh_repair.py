@@ -40,6 +40,31 @@ def load(raw):
     return m
 
 
+def close_near_seam(part):
+    """Close a numerical slit without inventing faces or moving retained vertices."""
+    from scipy.spatial import cKDTree
+    counts=np.bincount(part.edges_unique_inverse,minlength=len(part.edges_unique))
+    boundary=np.unique(part.edges_unique[counts==1])
+    if len(boundary)<2 or np.any(counts>2):return part,0,0.0
+    extent=float(max(part.extents))
+    if extent<=0:return part,0,0.0
+    dist,near=cKDTree(part.vertices[boundary]).query(part.vertices[boundary],k=2)
+    remap=np.arange(len(part.vertices));pairs=[]
+    for i,j in enumerate(near[:,1]):
+        if i<j and near[j,1]==i and 0<dist[i,1]<=extent*1e-7:
+            remap[boundary[j]]=boundary[i];pairs.append(float(dist[i,1]))
+    if not pairs:return part,0,0.0
+    candidate=part.copy();candidate.faces=remap[part.faces]
+    # A numerical weld must not create or delete triangles. Leave anything
+    # more complex to a separate repair operation.
+    if not candidate.nondegenerate_faces().all() or not candidate.unique_faces().all():return part,0,0.0
+    candidate.remove_unreferenced_vertices()
+    trimesh.repair.fix_normals(candidate,multibody=True)
+    if (not candidate.is_volume or not np.array_equal(candidate.bounds,part.bounds) or
+        len(candidate.split(only_watertight=False,repair=False))!=1 or
+        abs(float(candidate.volume-part.volume))>extent**3*1e-8):return part,0,0.0
+    return candidate,len(pairs),max(pairs)/extent
+
 def repair(raw):
     original=load(raw); m=original.copy()
     # Measure the physical topology rather than UV/normal vertex seams.
@@ -53,11 +78,14 @@ def repair(raw):
     # large surfaces, smoothing, component deletion or vertex relocation.
     # Work component-wise to avoid mixing independent boundaries.
     pieces=m.split(only_watertight=False,repair=False)
-    repaired=[]
+    repaired=[];seam_pairs=0;seam_relative_max=0.0
     for part in pieces:
         if not part.is_watertight:
             trimesh.repair.fill_holes(part)
         trimesh.repair.fix_normals(part,multibody=True)
+        if not part.is_watertight:
+            part,n,relative=close_near_seam(part)
+            seam_pairs+=n;seam_relative_max=max(seam_relative_max,relative)
         repaired.append(part)
     out=trimesh.util.concatenate(repaired)
     after=metrics(out)
@@ -74,6 +102,7 @@ def repair(raw):
     return data,{'schema':'ezcad.mesh-repair.v1','source_sha256':digest(raw),'output_sha256':digest(data),
                  'before':before,'after':final,'passed':passed,'method':'weld_cleanup_small_holes_normals',
                  'removed_degenerate_or_duplicate_triangles':before['triangles']-len(m.faces),
-                 'added_faces':len(out.faces)-len(m.faces),'components_deliberately_removed':0,
+                 'added_faces':len(out.faces)-len(m.faces),'components_deliberately_removed':0,'near_seam_weld_pairs':seam_pairs,
+                 'max_relative_seam_weld_distance':seam_relative_max,
                  'vertex_color_conflicts_may_be_merged':True,'native_import':len(data)<=8_000_000 and final['triangles']<=250_000,
                  'self_intersection_independently_checked':False,'geometry_fidelity_independently_checked':False}
