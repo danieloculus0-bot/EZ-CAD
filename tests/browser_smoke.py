@@ -50,6 +50,23 @@ try:
         assert abs(volume()-math.pi*4*50)<0.02
         with page.expect_download() as d:page.locator('#save').click()
         assert d.value.suggested_filename=='part.ezcad'
+        page.locator('#new').click();ready()
+        page.locator('[data-tool="circle"]').click()
+        page.locator('#f_r').fill('10');page.locator('#apply').click();ready()
+        page.locator('[data-tool="circle"]').click()
+        page.locator('#f_r').fill('5');page.locator('#f_offset').fill('30');page.locator('#apply').click();ready()
+        page.locator('[data-feature="loft"]').click();page.locator('#apply').click();ready()
+        assert abs(volume()-math.pi*10*(100+50+25))<.02
+        page.locator('#new').click();ready()
+        page.locator('[data-tool="circle"]').click()
+        page.locator('#f_r').fill('2');page.locator('#apply').click();ready()
+        page.locator('[data-feature="path"]').click()
+        page.locator('#f_path').fill('[[0,0,0],[0,0,20],[15,0,40],[30,0,45]]')
+        page.locator('#f_curve').select_option('spline');page.locator('#apply').click();ready()
+        page.locator('[data-feature="sweep"]').click()
+        page.locator('#f_path_id').select_option(label='Path 1')
+        page.locator('#apply').click();ready()
+        assert 770 < volume() < 774
         assert not errors,errors
         browser.close()
         print('PASS: sketch edits, sample, sweep creation/edit/undo, native save, STEP export, no JS errors')

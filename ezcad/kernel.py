@@ -2,6 +2,7 @@
 import math
 import cadquery as cq
 from cadquery import exporters
+from .advanced import path_points, path_wire, loft_solid
 
 PLANES = {'XY': 'XY', 'XZ': 'XZ', 'YZ': 'YZ'}
 SELECTORS = {'all': None, 'vertical': '|Z', 'top': '>Z', 'bottom': '<Z', 'x': '|X', 'y': '|Y'}
@@ -25,6 +26,15 @@ def profile(s):
         return wp.center(number(s['x']), number(s['y'])).rect(positive(s['w']), positive(s['h']))
     if kind == 'circle':
         return wp.center(number(s['x']), number(s['y'])).circle(positive(s['r']))
+    if kind in ('ellipse', 'slot'):
+        wp = wp.center(number(s['x']), number(s['y']))
+        a, b = positive(s['w']), positive(s['h'])
+        angle = number(s.get('rotation', 0))
+        if kind == 'ellipse':
+            return wp.ellipse(a/2, b/2, angle)
+        if a <= b:
+            raise ValueError('Slot length must exceed width')
+        return wp.slot2D(a, b, angle)
     if kind == 'polygon':
         points = [(number(p[0]), number(p[1])) for p in s['points']]
         if not 3 <= len(points) <= 500:
@@ -34,24 +44,10 @@ def profile(s):
 
 def sweep_profile(wp, f):
     """Sweep along points in the sketch's local XYZ frame."""
-    pts = f['path']
-    if not isinstance(pts, list) or not 2 <= len(pts) <= 200:
-        raise ValueError('Sweep path requires 2–200 points')
-    if any(not isinstance(p, list) or len(p) != 3 for p in pts):
-        raise ValueError('Sweep path requires XYZ triples')
-    pts = [tuple(number(v) for v in p) for p in pts]
-    if pts[0] != (0, 0, 0):
-        raise ValueError('Sweep path must start at [0,0,0]')
-    if pts[1][0] != 0 or pts[1][1] != 0 or pts[1][2] == 0:
-        raise ValueError('Initial sweep segment must follow sketch normal')
-    if any(a == b for a, b in zip(pts, pts[1:])):
-        raise ValueError('Sweep path contains repeated consecutive points')
-    if pts[0] == pts[-1]:
-        raise ValueError('Closed sweep paths are not supported yet')
     transition = f.get('transition', 'right')
     if transition not in ('right', 'round'):
         raise ValueError('Unsupported sweep corner transition')
-    wire = cq.Wire.makePolygon([wp.plane.toWorldCoords(p) for p in pts], close=False)
+    wire = path_wire(wp.plane, f)
     return wp.sweep(wire, makeSolid=True, combine=False, transition=transition).val()
 
 def rebuild(model):
@@ -61,6 +57,7 @@ def rebuild(model):
     if len(features) > 200:
         raise ValueError('Maximum 200 features in this prototype')
     sketches = {}
+    paths = {}
     shape = None
     used = set()
     for i, f in enumerate(features):
@@ -76,21 +73,28 @@ def rebuild(model):
                 profile(f)
                 sketches[fid] = f
                 continue
-            if t in ('extrude', 'revolve', 'sweep'):
-                wp = profile(sketches[f['sketch']])
-                if t == 'extrude':
+            if t == 'path':
+                path_points(f)
+                paths[fid] = f
+                continue
+            if t in ('extrude', 'revolve', 'sweep', 'loft'):
+                if t != 'loft':
+                    wp = profile(sketches[f['sketch']])
+                if t == 'loft':
+                    solid = loft_solid([sketches[k] for k in f['sections']], profile, f.get('ruled', False))
+                elif t == 'extrude':
                     d = number(f['distance'])
                     if d == 0:
                         raise ValueError('Extrusion distance cannot be zero')
                     solid = wp.extrude(d, combine=False).val()
                 elif t == 'sweep':
-                    solid = sweep_profile(wp, f)
+                    solid = sweep_profile(wp, {**f, **({k: paths[f['path_id']][k] for k in ('path', 'curve') if k in paths[f['path_id']]} if f.get('path_id') else {})})
                 else:
                     angle = positive(f['angle'])
                     if angle > 360:
                         raise ValueError('Revolution angle cannot exceed 360°')
                     s = sketches[f['sketch']]
-                    if s['kind'] in ('rectangle', 'circle'):
+                    if s['kind'] in ('rectangle', 'circle', 'ellipse', 'slot'):
                         wp = wp.center(-number(s['x']), -number(s['y']))
                     solid = wp.revolve(angle, (0, 0), (0, 1), combine=False).val()
                 op = f.get('operation', 'join')
