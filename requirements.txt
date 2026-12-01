@@ -9,3 +9,5 @@ shapely>=2,<3
 trimesh>=4.11,<5
 manifold3d>=3,<4
 networkx>=3.2,<4
+
+hidapi==0.15.0; platform_system == 'Windows'
