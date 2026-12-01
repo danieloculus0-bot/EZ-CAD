@@ -626,11 +626,11 @@ function spaceMouseStep(raw,dt,settings=spaceSettings,sketch=mode==='sketch'){
     document.body.append(panel);
     button.onclick=()=>{panel.hidden=!panel.hidden};
     $('space_close').onclick=()=>{panel.hidden=true;c.focus()};
-    let latest=null,lastTime=0,previous=null,inFlight=false,epoch=0;
+    let latest=null,lastTime=0,previous=null,inFlight=false,epoch=0,timer=null;
     const stateText=t=>{$('space_status').textContent=t;button.title=t};
     const reset=()=>{latest=null;lastTime=0;previous=null;epoch++};
     $('space_enable').onchange=()=>{
-        spaceSettings.enabled=$('space_enable').checked;reset();
+        spaceSettings.enabled=$('space_enable').checked;clearTimeout(timer);reset();
         stateText(spaceSettings.enabled?'Looking for SpaceMouse…':'Disabled');
         if(spaceSettings.enabled)tick();
     };
@@ -647,7 +647,7 @@ function spaceMouseStep(raw,dt,settings=spaceSettings,sketch=mode==='sketch'){
     $('space_calibrate').onclick=()=>{
         if(!latest||latest.status!=='connected'){stateText('Connect device before calibration');return}
         if(latest.axes.some(x=>Math.abs(x)>spaceSettings.range*.2)){stateText('Release the cap before zeroing');return}
-        spaceSettings.neutral=latest.axes.slice();stateText('Center calibrated');c.focus()
+        spaceSettings.neutral=latest.axes.map((x,i)=>latest.fresh?.[i]?x:0);stateText('Center calibrated');c.focus()
     };
     function active(){
         return spaceSettings.enabled&&document.visibilityState==='visible'&&document.hasFocus()&&
@@ -678,9 +678,9 @@ function spaceMouseStep(raw,dt,settings=spaceSettings,sketch=mode==='sketch'){
                 }
             }
             previous=sample;
-            if(spaceMouseStep(sample.axes,dt))draw();
+            if(spaceMouseStep(sample.axes.map((x,i)=>sample.fresh?.[i]?x:spaceSettings.neutral[i]),dt))draw();
         }catch(e){if(token===epoch){stateText(e.message);previous=null;lastTime=0}}
-        finally{inFlight=false;if(spaceSettings.enabled)setTimeout(tick,33)}
+        finally{inFlight=false;if(spaceSettings.enabled){clearTimeout(timer);timer=setTimeout(tick,33)}}
     }
     // Hosted browser demo has no native endpoint and must never start HID polling.
     if(!['localhost','127.0.0.1','[::1]'].includes(location.hostname)&&location.protocol!=='file:'){
