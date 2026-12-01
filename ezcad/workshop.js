@@ -79,7 +79,7 @@ renderForm();draw();
 
 // Task-oriented ribbon. Move existing buttons, preserving their original handlers and IDs.
 (()=>{
-const genGroup=document.createElement('div');genGroup.className='group';genGroup.innerHTML='<button class="tool" id="cad_import">Import CAD</button><button class="tool" id="mesh_to_step">Convert Mesh to Solid</button><button class="tool" id="mesh_import">Import Mesh</button><button class="tool" id="mesh_base">Add Base</button><button class="tool" id="mesh_combine">Combine Mesh</button><button class="tool" id="insert_image">Insert Image</button><button class="tool" id="auto_sketch">Auto Sketch</button><button class="tool" id="pdf_to_cad">PDF to CAD</button><button class="tool" id="image_to_mesh">Image to Mesh</button><button class="tool" id="multi_view">Multi-View Reconstruction</button>';document.querySelector('.ribbon').append(genGroup);$('cad_import').onclick=importCADPanel;$('mesh_to_step').onclick=convertMeshSolidPanel;$('mesh_import').onclick=importMeshPanel;$('mesh_base').onclick=addMeshBase;$('mesh_combine').onclick=combineMeshPanel;$('insert_image').onclick=insertSketchImage;$('auto_sketch').onclick=()=>generationPanel('trace');$('pdf_to_cad').onclick=()=>generationPanel('pdf');$('image_to_mesh').onclick=()=>generationPanel('photo');$('multi_view').onclick=multiViewPanel;
+const genGroup=document.createElement('div');genGroup.className='group';genGroup.innerHTML='<button class="tool" id="create_mold">Create Mold</button><button class="tool" id="cad_import">Import CAD</button><button class="tool" id="mesh_to_step">Convert Mesh to Solid</button><button class="tool" id="mesh_import">Import Mesh</button><button class="tool" id="mesh_base">Add Base</button><button class="tool" id="mesh_combine">Combine Mesh</button><button class="tool" id="insert_image">Insert Image</button><button class="tool" id="auto_sketch">Auto Sketch</button><button class="tool" id="pdf_to_cad">PDF to CAD</button><button class="tool" id="image_to_mesh">Image to Mesh</button><button class="tool" id="multi_view">Multi-View Reconstruction</button>';document.querySelector('.ribbon').append(genGroup);$('create_mold').onclick=createMold;$('cad_import').onclick=importCADPanel;$('mesh_to_step').onclick=convertMeshSolidPanel;$('mesh_import').onclick=importMeshPanel;$('mesh_base').onclick=addMeshBase;$('mesh_combine').onclick=combineMeshPanel;$('insert_image').onclick=insertSketchImage;$('auto_sketch').onclick=()=>generationPanel('trace');$('pdf_to_cad').onclick=()=>generationPanel('pdf');$('image_to_mesh').onclick=()=>generationPanel('photo');$('multi_view').onclick=multiViewPanel;
 const smGroup=document.createElement('div');smGroup.className='group';smGroup.innerHTML='<button class="tool" id="sm_face">Face</button><button class="tool" id="sm_flange">Flange</button><button class="tool" id="sm_tab">Tab</button><button class="tool" id="sm_slot">Slot</button><button class="tool" id="sm_hole">Hole</button><button class="tool" id="sm_cut">Cut</button><button class="tool" id="sm_unfold">Unfold</button><button class="tool" id="sm_refold">Refold</button><button class="tool" id="sm_flat">Flat Pattern</button>';document.querySelector('.ribbon').append(smGroup);for(const key of ['face','flange','tab','slot','hole','cut'])$('sm_'+key).onclick=()=>startSheetFeature(key);$('sm_unfold').onclick=()=>sheetView(true);$('sm_refold').onclick=()=>sheetView(false);$('sm_flat').onclick=sheetPatternPanel;
 const specs=[
 ['#sm_face','Face','Sheet metal base','fabricate','Create','Create a base panel with stock thickness, width and K factor.','sheetface'],
@@ -91,6 +91,7 @@ const specs=[
 ['#sm_unfold','Unfold','Developed blank','fabricate','Flat Pattern','Display the neutral-axis flat blank with tabs and cutouts.','sheetunfold'],
 ['#sm_refold','Refold','Folded geometry','fabricate','Flat Pattern','Restore the formed solid without changing the feature tree.','bend'],
 ['#sm_flat','Flat Pattern','Bend allowance and DXF','fabricate','Flat Pattern','Inspect developed dimensions and bend table; export cut-only DXF or optional bend lines.','flat'],
+['#create_mold','Create Mold','Negative cavity','generation','Mesh','Create an associative two-piece negative mold from a solid or closed mesh.','shell'],
 ['#cad_import','Import CAD','STEP / IGES / mesh','generation','Mesh','Import native solid or convert mesh to a validated solid.','meshbody'],
 ['#mesh_to_step','Convert Mesh to Solid','Faceted STEP','generation','Mesh','Convert a bounded closed mesh into editable faceted B-rep.','meshcombine'],
 ['#mesh_import','Import Mesh','GLB or STL','generation','Mesh','Import a mesh body into a parametric part.','meshbody'],
@@ -534,6 +535,37 @@ renderForm=function(){
         $('cancel').onclick=cancel;return
     }
     interchangeRender();
+};
+
+renderForm();draw();
+
+
+function createMold(){
+    if(draft){status('Finish or cancel the current command first',true);return}
+    const existing=model.features.find(f=>f.type==='mold');
+    if(existing){edit(existing);return}
+    if(!mesh.properties||model.features.some(f=>!f.suppressed&&(f.type==='component'||f.type==='sheet_metal'||f.type.startsWith('sheet_')))){
+        status('Create a solid or closed mesh part before generating a mold',true);return
+    }
+    apply({id:uid(),type:'mold',name:'Casting Mold',axis:'Z',piece:'both',wall:10,split_fraction:.5,gap:10,clearance:0,allowance_percent:0});
+}
+const moldRender=renderForm;
+renderForm=function(){
+    if(draft?.type==='mold'){
+        const f=draft,organic=Boolean(activeMeshBody());
+        $('form').innerHTML='<h3>Casting Mold</h3><p>Associative negative of the preceding part geometry. Edit the original features and both mold halves regenerate.</p>'+
+            select('Parting axis','mold_axis',axisOptions,f.axis)+
+            field('Stock wall (mm)','mold_wall',f.wall)+
+            field('Split position (% of source extent)','mold_split',100*f.split_fraction)+
+            select('Output','mold_piece',[['both','Both halves'],['lower','Lower half'],['upper','Upper half']],f.piece)+
+            field('Half separation (mm)','mold_gap',f.gap)+
+            (organic?'<p>Organic mesh: use scale allowance; uniform surface offset requires B-rep.</p>':field('Cavity clearance (mm)','mold_clearance',f.clearance))+
+            field('Linear scale allowance (%)','mold_allowance',f.allowance_percent)+
+            '<p>Automatic cavity and stock only. Parting suitability, undercuts, sprues, vents and registration are not automatically resolved.</p><div class="actions"><button class="primary" id="apply">Apply</button><button id="cancel">Cancel</button></div>';
+        $('apply').onclick=()=>{f.axis=$('mold_axis').value;f.piece=$('mold_piece').value;f.wall=Number($('mold_wall').value);f.split_fraction=Number($('mold_split').value)/100;f.gap=Number($('mold_gap').value);f.clearance=organic?0:Number($('mold_clearance').value);f.allowance_percent=Number($('mold_allowance').value);apply(copy(f))};
+        $('cancel').onclick=cancel;return;
+    }
+    moldRender();
 };
 
 renderForm();draw();
