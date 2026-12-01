@@ -19,10 +19,13 @@ def main():
     run('git','-C',src,'checkout','--detach',SOURCE)
     if not env.exists():venv.EnvBuilder(with_pip=True).create(env)
     py=env/('Scripts/python.exe' if os.name=='nt' else 'bin/python')
-    run(py,'-m','pip','install','--upgrade','pip','setuptools','wheel','cmake','ninja')
+    run(py,'-m','pip','install','--upgrade','pip','setuptools','wheel','cmake>=3.24','ninja','scikit-build-core>=1.0','pybind11>=2.10')
     run(py,'-m','pip','install','torch==2.6.0','--index-url',a.torch_index)
     run(py,'-m','pip','install','numpy==1.26.4','omegaconf==2.3.0','Pillow==10.4.0','einops==0.7.0','transformers==4.35.2','trimesh==4.11.1','rembg[cpu]==2.0.61','opencv-python-headless==4.11.0.86','huggingface-hub>=0.20,<1','imageio[ffmpeg]','xatlas==0.0.9','moderngl==5.10.0')
+    # The pinned upstream pyproject uses scikit-build-core and pybind11.
+    # Build isolation is intentionally disabled to use the selected PyTorch ABI.
     run(py,'-m','pip','install','--no-build-isolation','git+https://github.com/tatsy/torchmcubes.git@'+CUBES)
+    run(py,'-c','import torch, torchmcubes; print(torch.__version__)')
     weights.mkdir(exist_ok=True)
     run(py,'-c',"from huggingface_hub import hf_hub_download; import sys; [hf_hub_download('stabilityai/TripoSR', filename=f, revision=sys.argv[1], local_dir=sys.argv[2]) for f in ('config.yaml','model.ckpt')]; hf_hub_download('facebook/dino-vitb16', filename='config.json')",WEIGHTS,weights)
     if digest(weights/'model.ckpt')!=WEIGHT_SHA:raise SystemExit('Official checkpoint SHA256 mismatch')
