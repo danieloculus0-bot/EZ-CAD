@@ -151,6 +151,18 @@ def photo_mesh(raw,allow_estimate=False):
 def execute(req):
     op=req['operation']
     if op=='status':return {'photo_engine_configured':engine_config() is not None,'photo_engine':'TripoSR','exact_photo_mode':'reference plane only'}
+    if op=='sketch_relations':
+        from .drafting import constrained_polygon
+        from shapely.geometry import Polygon
+        points=req['points'];constraints=req['constraints'];holes=req.get('holes',[])
+        if not isinstance(points,list) or not 3<=len(points)<=100 or not isinstance(constraints,list) or len(constraints)>200 or not isinstance(holes,list) or len(holes)>30:
+            raise ValueError('Relations require a closed polygon of 3–100 vertices')
+        if any(not isinstance(p,list) or len(p)!=2 or any(not math.isfinite(float(x)) or abs(float(x))>1e6 for x in p) for p in points):
+            raise ValueError('Invalid relation coordinates')
+        solved=constrained_polygon(points,constraints)
+        p=Polygon(solved,holes)
+        if not p.is_valid or p.area<=0:raise ValueError('Relations produce an invalid outline or cutout')
+        return {'points':solved,'constraints':constraints}
     raw=decode_source(req['source'])
     if op=='image_info':return image_info(raw)
     if op=='auto_sketch':
