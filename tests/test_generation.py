@@ -1,0 +1,41 @@
+import base64,io,json,math,struct,unittest
+from PIL import Image,ImageDraw
+from ezcad.generation import execute,photo_reference,sha
+from ezcad.auto_sketch import trace
+from ezcad.kernel import rebuild
+
+def raster():
+    im=Image.new('RGB',(200,120),'white');d=ImageDraw.Draw(im)
+    d.rectangle((20,20,180,100),fill='black');d.rectangle((80,40,120,80),fill='white')
+    b=io.BytesIO();im.save(b,format='PNG');return b.getvalue()
+
+def drawing():
+    stream=b'30 30 100 60 re S\n90 60 m 90 65.522847 85.522847 70 80 70 c 74.477153 70 70 65.522847 70 60 c 70 54.477153 74.477153 50 80 50 c 85.522847 50 90 54.477153 90 60 c h S\n'
+    objs=[b'<< /Type /Catalog /Pages 2 0 R >>',b'<< /Type /Pages /Kids [3 0 R] /Count 1 >>',b'<< /Type /Page /Parent 2 0 R /MediaBox [0 0 160 120] /Resources << >> /Contents 4 0 R >>',b'<< /Length '+str(len(stream)).encode()+b' >>\nstream\n'+stream+b'endstream']
+    buf=b'%PDF-1.4\n';offs=[0]
+    for i,obj in enumerate(objs,1):offs.append(len(buf));buf+=str(i).encode()+b' 0 obj\n'+obj+b'\nendobj\n'
+    xref=len(buf);buf+=b'xref\n0 5\n0000000000 65535 f \n'+b''.join(f'{o:010d} 00000 n \n'.encode() for o in offs[1:])+b'trailer\n<< /Size 5 /Root 1 0 R >>\nstartxref\n'+str(xref).encode()+b'\n%%EOF\n';return buf
+
+class Generation(unittest.TestCase):
+    def test_trace_native_extrude(self):
+        raw=raster();r=trace(raw,100,'XZ',5);p=r['profiles'][0]
+        self.assertEqual(len(p['holes']),1);self.assertEqual(len(p['points']),4)
+        self.assertEqual(base64.b64decode(r['reference']['source']),raw)
+        s={'id':'s','type':'sketch','kind':'polygon','plane':r['plane'],'offset':r['offset'],'points':p['points'],'holes':p['holes']}
+        shape=rebuild({'version':1,'features':[s,{'id':'e','type':'extrude','sketch':'s','distance':5}]})
+        self.assertTrue(shape.isValid());self.assertAlmostEqual(shape.Volume(),13897.5,places=5)
+    def test_invalid_hole(self):
+        s={'id':'s','type':'sketch','kind':'polygon','points':[[0,0],[10,0],[10,10],[0,10]],'holes':[[[8,8],[12,8],[12,12],[8,12]]]}
+        with self.assertRaises(ValueError):rebuild({'version':1,'features':[s]})
+    def test_pdf(self):
+        raw=base64.b64encode(drawing()).decode();r=execute({'operation':'pdf_inspect','source':raw});p={p['kind']:p['id'] for p in r['profiles']}
+        self.assertIn('rectangle',p);self.assertIn('circle',p)
+        result=execute({'operation':'pdf_model','source':raw,'outer_id':p['rectangle'],'holes':[p['circle']],'reference_width_mm':100,'thickness_mm':5})
+        self.assertTrue(result['review_required']);self.assertAlmostEqual(result['volume_mm3'],(6000-math.pi*100)*5,places=5)
+    def test_original_bytes(self):
+        raw=raster();glb=photo_reference(raw,100);length=struct.unpack_from('<I',glb,12)[0];g=json.loads(glb[20:20+length]);v=g['bufferViews'][g['images'][0]['bufferView']];start=20+length+8+v['byteOffset']
+        self.assertEqual(glb[start:start+v['byteLength']],raw);self.assertEqual(g['asset']['extras']['source_sha256'],sha(raw))
+    def test_no_implicit_estimate(self):
+        with self.assertRaises(ValueError):execute({'operation':'photo_mesh','source':base64.b64encode(raster()).decode()})
+    def test_empty_trace(self):
+        with self.assertRaises(ValueError):trace(raster(),100,threshold=0)
