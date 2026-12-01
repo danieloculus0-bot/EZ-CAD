@@ -27,6 +27,11 @@ try:
         else:page.goto(url)
         assert page.locator('[data-cad-tab=solid]').get_attribute('aria-selected')=='true'
         assert page.locator('#new_sketch').is_visible()
+        assert page.locator('#new_sketch .cad-title').inner_text()=='Start 2D Sketch'
+        assert page.locator('[data-feature=extrude] .cad-title').inner_text()=='Extrude'
+        assert page.locator('[data-feature=fillet] .cad-title').inner_text()=='Fillet'
+        assert page.locator('[data-feature=chamfer] .cad-title').inner_text()=='Chamfer'
+        assert page.locator('.cad-ribbon .cad-sub').count()==0
         assert page.locator('[data-feature=extrude]').get_attribute('aria-disabled')=='true'
         page.locator('#new_sketch').click();page.locator('[data-plane=XY]').click()
         assert page.locator('[data-cad-tab=sketch]').get_attribute('aria-selected')=='true'
