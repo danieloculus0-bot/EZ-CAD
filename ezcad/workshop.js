@@ -851,3 +851,111 @@ rasterSolid=function(vs,triangles,b){
     });
 })();
 draw();
+
+
+// Separate presentation workspace, using a snapshot of the visible geometry.
+(()=>{
+    const button=document.createElement('button');button.id='render_workspace';button.textContent='Render';document.querySelector('header').append(button);
+    const dialog=document.createElement('dialog');dialog.id='render_dialog';
+    dialog.style.cssText='width:min(1100px,95vw);max-height:94vh;background:#171e23;color:#e1e8eb;border:1px solid #56656c;padding:16px';
+    dialog.innerHTML='<div style="display:flex;align-items:center;gap:10px"><h2 style="margin:0">Render workspace</h2><span class="spacer"></span><button id="render_close">Close</button></div>'+
+        '<div style="display:grid;grid-template-columns:235px minmax(0,1fr);gap:16px;margin-top:12px"><div>'+
+        '<label><input type="checkbox" id="render_shadows"> Ground shadows</label><p><label><input type="checkbox" id="render_background" checked> Background</label></p>'+
+        select('Background type','render_bg_type',[['studio','Studio gradient'],['image','Custom image'],['panorama','360° equirectangular']],'studio')+
+        '<div class="field"><label>Custom background · PNG / JPEG / WebP</label><input id="render_bg_file" type="file" accept="image/png,image/jpeg,image/webp"></div>'+
+        field('Panorama rotation (degrees)','render_yaw',0)+
+        '<p>Quick: 960 × 640, one sample. Full: 1280 × 854, 16 progressive antialiasing samples.</p>'+
+        '<div class="actions"><button class="primary" id="render_quick">Quick Render</button><button id="render_full">Full Progressive Render</button></div>'+
+        '<div class="actions"><button id="render_stop" disabled>Stop</button><button id="render_save" disabled>Save PNG</button></div><p id="render_status" role="status">Ready</p></div>'+
+        '<div style="min-width:0;background:repeating-conic-gradient(#263039 0% 25%,#1d252a 0% 50%) 50% / 24px 24px"><canvas id="render_canvas" width="960" height="640" style="width:100%;height:auto"></canvas></div></div>'+
+        '<p style="color:#91a1aa;margin-bottom:0">Local raster rendering with optional projected ground shadows. Panorama is a visual environment, not HDR lighting or a VR headset mode.</p>';
+    document.body.append(dialog);
+    const canvas=$('render_canvas'),out=canvas.getContext('2d');
+    let snapshot=null,image=null,renderer=null,serial=0,busy=false,loadSerial=0;
+    const message=s=>{$('render_status').textContent=s};
+    const setBusy=v=>{busy=v;$('render_quick').disabled=v;$('render_full').disabled=v;$('render_stop').disabled=!v};
+    function cancelRender(){serial++;setBusy(false)}
+    button.onclick=()=>{
+        if(mode==='sketch'||!mesh.triangles.length){status('Finish sketch and create a model before rendering',true);return}
+        snapshot={data:mesh,basis:basis().map(v=>v.slice()),center:(mesh.properties?.center||view.center).slice()};
+        canvas.width=960;canvas.height=640;$('render_save').disabled=true;message('Ready');dialog.showModal();
+    };
+    $('render_close').onclick=()=>{cancelRender();dialog.close()};
+    dialog.addEventListener('cancel',cancelRender);
+    $('render_stop').onclick=()=>{cancelRender();message('Stopped; current completed preview retained')};
+    $('render_bg_file').onchange=async()=>{
+        const id=++loadSerial;image=null;
+        try{
+            const file=$('render_bg_file').files[0];
+            if(!file)return;
+            if(file.size>20000000||!['image/png','image/jpeg','image/webp'].includes(file.type))throw Error('Choose a PNG, JPEG or WebP under 20 MB');
+            const img=await createImageBitmap(file);
+            try{
+                if(id!==loadSerial)return;
+                if(img.width*img.height>40000000)throw Error('Background exceeds 40 megapixels');
+                const scale=Math.min(1,4096/img.width,4096/img.height),c=document.createElement('canvas');
+                c.width=Math.max(1,Math.round(img.width*scale));c.height=Math.max(1,Math.round(img.height*scale));
+                c.getContext('2d').drawImage(img,0,0,c.width,c.height);image=c;
+                if($('render_bg_type').value==='studio')$('render_bg_type').value='image';
+                message('Background loaded locally');
+            }finally{img.close()}
+        }catch(e){if(id===loadSerial)message(e.message)}
+    };
+    function background(w,h,opts,b){
+        const bg=document.createElement('canvas');bg.width=w;bg.height=h;const ctx=bg.getContext('2d');
+        if(!opts.background)return bg;
+        if(opts.kind==='studio'){
+            const g=ctx.createLinearGradient(0,0,0,h);g.addColorStop(0,'#e4ebee');g.addColorStop(.65,'#8497a4');g.addColorStop(1,'#566875');ctx.fillStyle=g;ctx.fillRect(0,0,w,h);return bg;
+        }
+        if(!opts.image)throw Error('Load a custom background first');
+        const img=opts.image;
+        if(opts.kind==='image'){
+            const s=Math.max(w/img.width,h/img.height);ctx.drawImage(img,(w-img.width*s)/2,(h-img.height*s)/2,img.width*s,img.height*s);return bg;
+        }
+        if(Math.abs(img.width/img.height-2)>.05)throw Error('360° background requires a 2:1 equirectangular panorama');
+        const src=img.getContext('2d').getImageData(0,0,img.width,img.height).data,frame=ctx.createImageData(w,h),dst=frame.data;
+        const yaw=opts.yaw*Math.PI/180,aspect=w/h;
+        for(let y=0;y<h;y++)for(let x=0;x<w;x++){
+            const dx=(2*(x+.5)/w-1)*aspect*.58,dy=(1-2*(y+.5)/h)*.58;
+            const v=[0,1,2].map(i=>-b[2][i]+dx*b[0][i]+dy*b[1][i]),n=Math.hypot(...v);
+            const u=((Math.atan2(v[1],v[0])+yaw)/(2*Math.PI)+.5)%1;
+            const sx=Math.floor((u+1)%1*img.width),sy=Math.max(0,Math.min(img.height-1,Math.floor((.5-Math.asin(v[2]/n)/Math.PI)*img.height)));
+            const i=4*(y*w+x),j=4*(sy*img.width+sx);
+            dst[i]=src[j];dst[i+1]=src[j+1];dst[i+2]=src[j+2];dst[i+3]=src[j+3];
+        }
+        ctx.putImageData(frame,0,0);return bg;
+    }
+    const yieldFrame=()=>new Promise(resolve=>requestAnimationFrame(resolve));
+    async function run(full){
+        if(busy||!snapshot)return;
+        const id=++serial,shot=snapshot,w=full?1280:960,h=full?854:640,n=full?16:1;
+        const opts={shadows:$('render_shadows').checked,background:$('render_background').checked,kind:$('render_bg_type').value,image,yaw:Number($('render_yaw').value)||0};
+        setBusy(true);$('render_save').disabled=true;message('Preparing render…');
+        try{
+            if(!renderer)renderer=new CADGraphics();
+            const bg=background(w,h,opts,shot.basis);
+            const frame=document.createElement('canvas');frame.width=w;frame.height=h;const fc=frame.getContext('2d',{willReadFrequently:true});
+            canvas.width=w;canvas.height=h;
+            const accum=new Float32Array(w*h*4);
+            const scale=Math.min(w,h)*.68/Math.max(1,...(shot.data.properties?.bounds||[100]));
+            for(let i=0;i<n;i++){
+                await yieldFrame();if(id!==serial||!dialog.open)return;
+                const jitter=full?[(i%4+.5)/4-.5,(Math.floor(i/4)+.5)/4-.5]:[0,0];
+                const rendered=renderer.frame(shot.data,{basis:shot.basis,center:shot.center,px:jitter[0],py:jitter[1],zoom:scale},w,h,{style:'shaded',high:true,shadows:opts.shadows});
+                fc.clearRect(0,0,w,h);fc.drawImage(bg,0,0);fc.drawImage(rendered,0,0);
+                const pixels=fc.getImageData(0,0,w,h),p=pixels.data;
+                for(let j=0;j<p.length;j+=4){
+                    const a=p[j+3]/255;accum[j]+=p[j]*a;accum[j+1]+=p[j+1]*a;accum[j+2]+=p[j+2]*a;accum[j+3]+=a;
+                    const sum=accum[j+3];
+                    p[j]=sum?accum[j]/sum:0;p[j+1]=sum?accum[j+1]/sum:0;p[j+2]=sum?accum[j+2]/sum:0;p[j+3]=255*sum/(i+1);
+                }
+                out.putImageData(pixels,0,0);$('render_save').disabled=false;
+                message('Rendered '+(i+1)+' / '+n+' samples');
+            }
+            message('Complete · '+w+' × '+h+' · '+n+' sample'+(n===1?'':'s'));
+        }catch(e){if(id===serial){renderer=null;message('Render unavailable: '+e.message)}}
+        finally{if(id===serial)setBusy(false)}
+    }
+    $('render_quick').onclick=()=>run(false);$('render_full').onclick=()=>run(true);
+    $('render_save').onclick=()=>canvas.toBlob(blob=>{if(blob)download(blob,'EZ-CAD-render.png')},'image/png');
+})();
