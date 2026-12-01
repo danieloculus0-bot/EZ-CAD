@@ -21,6 +21,9 @@ on:
       - 'requirements.txt'
       - 'ezcad/generation.py'
       - 'ezcad/photo_prepare.py'
+      - 'ezcad/mesh_refine.py'
+      - 'tools/accept_mesh_refine.py'
+      - 'tests/test_mesh_refine.py'
       - 'tests/test_photo_prepare.py'
       - 'ezcad/hybrid.py'
   push:
@@ -64,6 +67,10 @@ jobs:
         run: python -m tools.accept_mesh_repair --directory inference-results
       - name: Verify real generated mesh in native CAD
         run: python -m tools.accept_cad_import --directory inference-results
+      - name: Test controlled mesh refinement
+        run: python -m unittest discover -s tests -p test_mesh_refine.py
+      - name: Refine repaired baseline artifact
+        run: python -m tools.accept_mesh_refine --directory inference-results
       - name: Test source-preserving image preparation
         run: python -m unittest discover -s tests -p test_photo_prepare.py
       - name: Provision optional local segmentation model
