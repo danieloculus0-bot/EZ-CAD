@@ -1,0 +1,163 @@
+"""Local PDF profile reconstruction and source-preserving image workflows."""
+import base64
+import hashlib
+import io
+import json
+import math
+import os
+from pathlib import Path
+import struct
+import subprocess
+import tempfile
+
+MAX_SOURCE = 10_000_000
+def decode_source(value):
+    if not isinstance(value,str) or len(value)>14_000_000:raise ValueError('Source exceeds 10 MB')
+    data=base64.b64decode(value,validate=True)
+    if not data or len(data)>MAX_SOURCE:raise ValueError('Invalid source size')
+    return data
+def sha(data):return hashlib.sha256(data).hexdigest()
+def positive(value):
+    x=float(value)
+    if not math.isfinite(x) or not 0<x<=1e6:raise ValueError('Enter a positive dimension in mm')
+    return x
+
+def pdf_profiles(raw,page_index=0):
+    import pdfplumber
+    if not raw.startswith(b'%PDF-'):raise ValueError('Expected a PDF document')
+    with pdfplumber.open(io.BytesIO(raw)) as doc:
+        if type(page_index) is not int or not 0<=page_index<len(doc.pages):raise ValueError('Page not found')
+        p=doc.pages[page_index]
+        if max(p.width,p.height)>3000:raise ValueError('Page too large for bounded preview')
+        candidates=[]
+        def add(kind,bounds,points=None):
+            if len(candidates)>=150:raise ValueError('Too many outlines; simplify the PDF view')
+            if min(bounds[2]-bounds[0],bounds[3]-bounds[1])<.1:return
+            if any(q['kind']==kind and all(abs(a-b)<.01 for a,b in zip(q['bounds_pt'],bounds)) for q in candidates):return
+            candidates.append({'id':len(candidates),'kind':kind,'bounds_pt':list(bounds),'points_pt':points or []})
+        for o in p.rects:add('rectangle',(o['x0'],o['top'],o['x1'],o['bottom']))
+        for o in p.curves:
+            path=o.get('path',[]);ops=[x[0] for x in path];b=(o['x0'],o['top'],o['x1'],o['bottom'])
+            if not path or ops[0]!='m':continue
+            if set(ops)<= {'m','l','h'} and ops.count('m')==1:
+                pts=[list(x[1]) for x in path if x[0] in ('m','l')]
+                if len(pts)>3 and math.dist(pts[0],pts[-1])<.01:pts.pop();closed=True
+                else:closed=ops[-1]=='h'
+                if closed and 3<=len(pts)<=500:add('polygon',b,pts)
+            elif ops in (['m']+['c']*4,['m']+['c']*4+['h']):
+                cx=(b[0]+b[2])/2;cy=(b[1]+b[3])/2;r=(b[2]-b[0])/2
+                if r<=.05 or abs((b[3]-b[1])/2-r)>.005*r:continue
+                start=path[0][1];last=start;ok=True
+                for seg in path[1:5]:
+                    a,c,d=seg[1:]
+                    for i in range(17):
+                        t=i/16;u=1-t;x=u**3*last[0]+3*u*u*t*a[0]+3*u*t*t*c[0]+t**3*d[0];y=u**3*last[1]+3*u*u*t*a[1]+3*u*t*t*c[1]+t**3*d[1]
+                        if abs(math.hypot(x-cx,y-cy)-r)>.003*r:ok=False;break
+                    last=d
+                if ok and math.dist(start,last)<.01:add('circle',b)
+        graph={}
+        for o in p.lines:
+            pts=o.get('pts',[])
+            if len(pts)!=2:continue
+            a,b=[tuple(round(v,3) for v in point) for point in pts]
+            if a==b:continue
+            graph.setdefault(a,set()).add(b);graph.setdefault(b,set()).add(a)
+        seen=set()
+        for first in graph:
+            if first in seen:continue
+            stack=[first];component=set()
+            while stack:
+                v=stack.pop()
+                if v in component:continue
+                component.add(v);stack.extend(graph[v]-component)
+            seen.update(component)
+            if not 3<=len(component)<=500 or any(len(graph[v])!=2 for v in component):continue
+            pts=[first];prev=None;cur=first
+            while True:
+                nxt=sorted(graph[cur]-({prev} if prev is not None else set()))[0]
+                if nxt==first:break
+                if nxt in pts:break
+                pts.append(nxt);prev,cur=cur,nxt
+            if len(pts)!=len(component):continue
+            xs,ys=zip(*pts);add('polygon',(min(xs),min(ys),max(xs),max(ys)),[list(v) for v in pts])
+        img=p.to_image(resolution=100).original;buf=io.BytesIO();img.save(buf,format='PNG')
+        return {'source_sha256':sha(raw),'page':page_index,'page_count':len(doc.pages),'page_size_pt':[p.width,p.height],'profiles':candidates,'text':(p.extract_text() or '')[:6000],'preview_png':base64.b64encode(buf.getvalue()).decode(),'raster_only':not candidates}
+
+def blueprint(raw,page_index,outer_id,holes,reference_width_mm,thickness_mm):
+    from .kernel import rebuild
+    info=pdf_profiles(raw,page_index);profiles={p['id']:p for p in info['profiles']}
+    if type(outer_id) is not int or outer_id not in profiles:raise ValueError('Select the outer profile')
+    if not isinstance(holes,list) or len(holes)>30 or any(type(h) is not int or h not in profiles or h==outer_id for h in holes) or len(set(holes))!=len(holes):raise ValueError('Invalid cutout selection')
+    outer=profiles[outer_id];x0,y0,x1,y1=outer['bounds_pt'];scale=positive(reference_width_mm)/(x1-x0);depth=positive(thickness_mm);cx=(x0+x1)/2;cy=(y0+y1)/2
+    def sketch(p,i):
+        a,b,c,d=p['bounds_pt'];s={'id':'pdf-s'+str(i),'name':'PDF profile '+str(p['id']+1),'type':'sketch','kind':p['kind'],'plane':'XY','offset':0,'x':((a+c)/2-cx)*scale,'y':(cy-(b+d)/2)*scale}
+        if p['kind']=='rectangle':s.update(w=(c-a)*scale,h=(d-b)*scale)
+        elif p['kind']=='circle':s['r']=(c-a)*scale/2
+        else:s['points']=[[(x-cx)*scale,(cy-y)*scale] for x,y in p['points_pt']]
+        return s
+    features=[];previous=None
+    for i,k in enumerate([outer_id]+holes):
+        s=sketch(profiles[k],i);e={'type':'extrude','id':'pdf-e'+str(i),'name':'Extrusion' if not i else 'Through cut '+str(i),'sketch':s['id'],'distance':depth,'operation':'join' if not i else 'cut'}
+        if i:
+            tool=rebuild({'version':1,'features':[s,{**e,'operation':'join'}]})
+            overlap=previous.intersect(tool).Volume()
+            if abs(overlap-tool.Volume())>max(1e-6,tool.Volume()*1e-7):raise ValueError('Cutout overlaps the outside or another cutout')
+        features.extend([s,e]);previous=rebuild({'version':1,'features':features})
+    return {'model':{'version':1,'features':features,'generation':{'source_sha256':info['source_sha256'],'page':page_index,'outer_id':outer_id,'cutout_ids':holes,'mm_per_pdf_point':scale,'thickness_mm':depth,'review_required':True,'method':'selected_vector_profiles'}},'volume_mm3':previous.Volume(),'review_required':True}
+
+def image_info(raw):
+    from PIL import Image
+    with Image.open(io.BytesIO(raw)) as im:
+        if im.format not in ('PNG','JPEG'):raise ValueError('Choose a PNG or JPEG image')
+        if im.width*im.height>24_000_000:raise ValueError('Image exceeds 24 megapixels')
+        if getattr(im,'n_frames',1)!=1:raise ValueError('Animated images are unsupported')
+        info={'width':im.width,'height':im.height,'mime':'image/png' if im.format=='PNG' else 'image/jpeg','source_sha256':sha(raw)};im.verify();return info
+
+def photo_reference(raw,width_mm):
+    """GLB plane with original image bytes, not an inferred human likeness."""
+    info=image_info(raw);w=positive(width_mm)/1000;h=w*info['height']/info['width']
+    positions=[-w/2,-h/2,0,w/2,-h/2,0,w/2,h/2,0,-w/2,h/2,0]
+    data=struct.pack('<12f8f6H',*positions,0,1,1,1,1,0,0,0,0,1,2,0,2,3);start=len(data);data+=raw
+    spec={'asset':{'version':'2.0','generator':'EZ-CAD photo reference','extras':{'source_sha256':info['source_sha256'],'kind':'photo_reference_plane'}},'extensionsUsed':['KHR_materials_unlit'],'scene':0,'scenes':[{'nodes':[0]}],'nodes':[{'mesh':0}],'meshes':[{'primitives':[{'attributes':{'POSITION':0,'TEXCOORD_0':1},'indices':2,'material':0}]}],'materials':[{'doubleSided':True,'pbrMetallicRoughness':{'baseColorTexture':{'index':0},'metallicFactor':0,'roughnessFactor':1},'extensions':{'KHR_materials_unlit':{}}}],'textures':[{'source':0}],'images':[{'bufferView':3,'mimeType':info['mime']}],'buffers':[{'byteLength':len(data)}],'bufferViews':[{'buffer':0,'byteOffset':0,'byteLength':48,'target':34962},{'buffer':0,'byteOffset':48,'byteLength':32,'target':34962},{'buffer':0,'byteOffset':80,'byteLength':12,'target':34963},{'buffer':0,'byteOffset':start,'byteLength':len(raw)}],'accessors':[{'bufferView':0,'componentType':5126,'count':4,'type':'VEC3','min':[-w/2,-h/2,0],'max':[w/2,h/2,0]},{'bufferView':1,'componentType':5126,'count':4,'type':'VEC2'},{'bufferView':2,'componentType':5123,'count':6,'type':'SCALAR'}]}
+    j=json.dumps(spec,separators=(',',':')).encode();j+=b' '*(-len(j)%4);data+=b'\0'*(-len(data)%4)
+    return struct.pack('<4sII',b'glTF',2,12+8+len(j)+8+len(data))+struct.pack('<I4s',len(j),b'JSON')+j+struct.pack('<I4s',len(data),b'BIN\0')+data
+
+def engine_config():
+    root=os.environ.get('EZCAD_TRIPOSR_ROOT');py=os.environ.get('EZCAD_TRIPOSR_PYTHON');weights=os.environ.get('EZCAD_TRIPOSR_WEIGHTS')
+    if not all((root,py,weights)):return None
+    root,py,weights=map(lambda p:Path(p).resolve(),(root,py,weights))
+    if not ((root/'run.py').is_file() and py.is_file() and (weights/'config.yaml').is_file() and (weights/'model.ckpt').is_file()):return None
+    return root,py,weights
+
+def photo_mesh(raw,allow_estimate=False):
+    info=image_info(raw)
+    if allow_estimate is not True:raise ValueError('Estimated geometry requires explicit opt-in. Exact likeness cannot be guaranteed from one image.')
+    cfg=engine_config()
+    if cfg is None:raise ValueError('Local TripoSR runtime and weights are not configured')
+    root,py,weights=cfg
+    with tempfile.TemporaryDirectory(prefix='ezcad-photo-') as tmp:
+        t=Path(tmp);p=t/('source.png' if info['mime']=='image/png' else 'source.jpg');p.write_bytes(raw);out=t/'output';(out/'0').mkdir(parents=True)
+        env={**os.environ,'HF_HUB_OFFLINE':'1','TRANSFORMERS_OFFLINE':'1'}
+        cmd=[str(py),str(root/'run.py'),str(p),'--output-dir',str(out),'--pretrained-model-name-or-path',str(weights),'--model-save-format','glb','--no-remove-bg']
+        with open(t/'engine.log','wb') as log:
+            proc=subprocess.run(cmd,cwd=root,env=env,stdin=subprocess.DEVNULL,stdout=log,stderr=subprocess.STDOUT,timeout=600,check=False)
+        if proc.returncode:raise ValueError('Local reconstruction engine failed; inspect its runtime configuration')
+        mesh=out/'0'/'mesh.glb'
+        if not mesh.is_file() or not 12<mesh.stat().st_size<=32_000_000:raise ValueError('Engine returned no supported GLB or mesh exceeds 32 MB')
+        data=mesh.read_bytes()
+        if data[:4]!=b'glTF' or struct.unpack_from('<II',data,4)!=(2,len(data)):raise ValueError('Invalid GLB output')
+        return data
+
+def execute(req):
+    op=req['operation']
+    if op=='status':return {'photo_engine_configured':engine_config() is not None,'photo_engine':'TripoSR','exact_photo_mode':'reference plane only'}
+    raw=decode_source(req['source'])
+    if op=='auto_sketch':
+        from .auto_sketch import trace
+        return trace(raw,**req['parameters'])
+    if op=='pdf_inspect':return pdf_profiles(raw,req.get('page',0))
+    if op=='pdf_model':return blueprint(raw,req.get('page',0),req['outer_id'],req.get('holes',[]),req['reference_width_mm'],req['thickness_mm'])
+    if op=='photo_reference':data=photo_reference(raw,req['width_mm'])
+    elif op=='photo_mesh':data=photo_mesh(raw,req.get('allow_estimate',False))
+    else:raise ValueError('Unsupported generation operation')
+    return {'glb':base64.b64encode(data).decode(),'source_sha256':sha(raw),'artifact_sha256':sha(data),'estimated':op=='photo_mesh','kind':op}
