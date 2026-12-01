@@ -71,6 +71,9 @@ def sweep_profile(wp, f):
 
 def rebuild(model):
     from .sheetmetal import active as sheet_active, build as sheet_build
+    if any(f.get('type')=='mold' and not f.get('suppressed') for f in model.get('features',[])):
+        if sheet_active(model) or any(f.get('type')=='component' and not f.get('suppressed') for f in model.get('features',[])):
+            raise ValueError('Mold requires a part solid, not a sheet-metal or assembly document')
     if model.get('version')==1 and sheet_active(model):return sheet_build(model)
     if model.get('version') != 1:
         raise ValueError('Unsupported document version')
