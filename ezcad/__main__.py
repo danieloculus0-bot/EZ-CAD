@@ -46,7 +46,7 @@ class Handler(BaseHTTPRequestHandler):
                     self.send(200,json.dumps(result).encode(),'application/json')
                 elif self.path == '/api/motion':
                     from .agent import execute
-                    if data.get('operation') != 'motion_scan': raise ValueError('Expected motion scan')
+                    if data.get('operation') not in ('motion_scan','fourbar','inverse_kinematics','motion_sequence','swept_envelope'): raise ValueError('Unsupported motion operation')
                     self.send(200, json.dumps(execute(data)).encode(), 'application/json')
                 elif self.path == '/api/export':
                     fmt = data['format']
