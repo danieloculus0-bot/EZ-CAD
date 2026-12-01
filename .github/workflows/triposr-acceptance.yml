@@ -20,6 +20,8 @@ on:
       - 'pyproject.toml'
       - 'requirements.txt'
       - 'ezcad/generation.py'
+      - 'ezcad/photo_prepare.py'
+      - 'tests/test_photo_prepare.py'
       - 'ezcad/hybrid.py'
   push:
     branches: [main]
@@ -62,13 +64,27 @@ jobs:
         run: python -m tools.accept_mesh_repair --directory inference-results
       - name: Verify real generated mesh in native CAD
         run: python -m tools.accept_cad_import --directory inference-results
+      - name: Test source-preserving image preparation
+        run: python -m unittest discover -s tests -p test_photo_prepare.py
+      - name: Provision optional local segmentation model
+        run: |
+          export U2NET_HOME="$HOME/.ezcad/triposr/weights/segmentation"
+          unset MODEL_CHECKSUM_DISABLED
+          "$HOME/.ezcad/triposr/venv/bin/python" -c 'from rembg.sessions.u2netp import U2netpSession; print(U2netpSession.download_models())'
+      - name: Compare prepared input at fixed resolution
+        run: |
+          output="inference-results/prepared-128"
+          mkdir -p "$output"
+          "$HOME/.ezcad/triposr/venv/bin/python" -m tools.accept_triposr --engine "$HOME/.ezcad/triposr/engine.json" --image "$HOME/.ezcad/triposr/source/examples/chair.png" --output "$output" --device cpu --resolution 128 --prepare auto
+          python -m tools.accept_mesh_repair --directory "$output"
+          python -m tools.accept_cad_import --directory "$output"
       - name: Compare higher extraction resolutions
-        if: ${{ inputs.compare_resolutions }}
+        if: ${{ github.event_name == 'pull_request' || inputs.compare_resolutions }}
         run: |
           for resolution in 192 256; do
             output="inference-results/resolution-$resolution"
             mkdir -p "$output"
-            "$HOME/.ezcad/triposr/venv/bin/python" -m tools.accept_triposr --engine "$HOME/.ezcad/triposr/engine.json" --image "$HOME/.ezcad/triposr/source/examples/chair.png" --output "$output" --device cpu --resolution "$resolution"
+            "$HOME/.ezcad/triposr/venv/bin/python" -m tools.accept_triposr --engine "$HOME/.ezcad/triposr/engine.json" --image "$HOME/.ezcad/triposr/source/examples/chair.png" --output "$output" --device cpu --resolution "$resolution" --prepare auto
             python -m tools.accept_mesh_repair --directory "$output"
             python -m tools.accept_cad_import --directory "$output"
           done
