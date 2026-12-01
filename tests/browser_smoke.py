@@ -17,6 +17,7 @@ try:
         page=browser.new_page(viewport={'width':1440,'height':900},accept_downloads=True,locale='en-US')
         errors=[];page.on('pageerror',lambda e:errors.append(str(e)))
         page.goto(url)
+        page.locator('[data-cad-tab=all]').click()
         def ready():
             page.wait_for_function("document.querySelector('#status').textContent==='Geometry regenerated'")
         page.locator('#sample').click();ready()
