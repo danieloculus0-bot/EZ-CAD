@@ -25,6 +25,7 @@ try:
             html=(ROOT/'ezcad'/'index.html').read_text(encoding='utf-8').replace('<script>',bridge+'<script>',1).replace('<script src="/workshop.js"></script>','<script>'+(ROOT/'ezcad'/'workshop.js').read_text(encoding='utf-8')+'</script>')
             page.set_content(html)
         else:page.goto(url)
+        page.locator('[data-cad-tab=all]').click()
         def ready():page.wait_for_function("document.querySelector('#status').textContent==='Geometry regenerated'",timeout=15000)
         def apply():page.locator('#apply').click();ready()
         def volume():return float(page.locator('#vol').inner_text().split()[0].replace(',',''))
