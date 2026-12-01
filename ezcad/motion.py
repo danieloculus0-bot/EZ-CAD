@@ -1,0 +1,94 @@
+"""Rigid-body tree kinematics, in mm and degrees. No dynamics or hardware control."""
+import itertools
+import math
+import cadquery as cq
+from .modeling import axis, val
+
+
+def vector(x):
+    if not isinstance(x, (list, tuple)) or len(x) != 3:
+        raise ValueError('Expected XYZ triple')
+    return tuple(val(v) for v in x)
+
+
+def move(s, steps):
+    for kind, a, b, c in steps:
+        if kind == 'rotate':
+            if c: s = s.rotate(a, b, c)
+        elif any(a): s = s.translate(a)
+    return s
+
+
+class Assembly:
+    """Child zero pose and joint pivot/axis are expressed in parent coordinates.
+    Parents must precede children. Root components are fixed in world coordinates.
+    """
+    def __init__(self, model, rebuild):
+        if model.get('version') != 1: raise ValueError('Unsupported document version')
+        features = model.get('features', [])
+        if len(features) > 200: raise ValueError('Maximum 200 features')
+        if len({f['id'] for f in features}) != len(features): raise ValueError('Duplicate feature ID')
+        self.parts = {}
+        for f in features:
+            if f.get('suppressed'): continue
+            if f['type'] != 'component': raise ValueError('Assembly supports components only')
+            parent = f.get('parent') or None
+            if parent is not None and parent not in self.parts: raise ValueError('Parent must be an earlier active component')
+            joint = f.get('joint') or {'kind':'fixed'}
+            kind = joint.get('kind','fixed')
+            if kind not in ('fixed','revolute','slider'): raise ValueError('Unsupported joint type')
+            if kind != 'fixed' and parent is None: raise ValueError('Moving joint requires a parent')
+            p = vector(joint.get('pivot',[0,0,0])); d = vector(joint.get('axis',[0,0,1])); length=math.hypot(*d)
+            if length < 1e-9: raise ValueError('Joint axis cannot be zero')
+            d = tuple(x/length for x in d)
+            q=val(joint.get('value',0)); lo=val(joint.get('min',-180)); hi=val(joint.get('max',180))
+            if lo>hi or not lo<=q<=hi: raise ValueError('Joint value outside limits')
+            if kind=='fixed' and q!=0: raise ValueError('Fixed joint must have zero value')
+            doc=f['document']
+            if any(x.get('type')=='component' for x in doc.get('features',[])): raise ValueError('Nested assembly documents not supported')
+            s=rebuild(doc)
+            if s is None: raise ValueError('Empty component')
+            base=[('rotate',(0,0,0),axis(a),val(f.get(k,0))) for a,k in [('X','rx'),('Y','ry'),('Z','rz')]]
+            base.append(('translate',tuple(val(f.get(k,0)) for k in ('tx','ty','tz')),None,None))
+            self.parts[f['id']]=(s,parent,kind,p,d,q,lo,hi,base)
+        if not self.parts: raise ValueError('Empty assembly')
+
+    def pose(self, overrides=None):
+        overrides=overrides or {}; frames={}; shapes={}
+        if set(overrides)-self.parts.keys(): raise ValueError('Unknown driven component')
+        for fid,(s,parent,kind,p,d,q,lo,hi,base) in self.parts.items():
+            q=val(overrides.get(fid,q))
+            if not lo<=q<=hi or (kind=='fixed' and q!=0): raise ValueError('Joint value outside limits')
+            local=list(base)
+            if kind=='revolute': local.append(('rotate',p,tuple(a+b for a,b in zip(p,d)),q))
+            elif kind=='slider': local.append(('translate',tuple(x*q for x in d),None,None))
+            frames[fid]=local+frames.get(parent,[])
+            shapes[fid]=move(s,frames[fid])
+        return shapes
+
+    def compound(self, overrides=None):
+        return cq.Compound.makeCompound(list(self.pose(overrides).values()))
+
+
+def collisions(shapes,tolerance=1e-6):
+    tol=val(tolerance)
+    if tol<0: raise ValueError('Negative interference tolerance')
+    hits=[]
+    for (a,s),(b,t) in itertools.combinations(shapes.items(),2):
+        x,y=s.BoundingBox(),t.BoundingBox()
+        if any(getattr(x,k+'max')<=getattr(y,k+'min') or getattr(y,k+'max')<=getattr(x,k+'min') for k in ('x','y','z')): continue
+        volume=s.intersect(t).Volume()
+        if volume>tol: hits.append({'a':a,'b':b,'volume_mm3':volume})
+    return hits
+
+
+def scan(assembly,driver,start,end,samples,tolerance=1e-6):
+    if driver not in assembly.parts or assembly.parts[driver][2]=='fixed': raise ValueError('Select a movable joint')
+    if type(samples) is not int or not 2<=samples<=101: raise ValueError('Choose 2–101 samples')
+    if len(assembly.parts)>30 or samples*len(assembly.parts)*(len(assembly.parts)-1)//2>10000: raise ValueError('Motion scan exceeds pair budget')
+    start,end=val(start),val(end); frames=[]
+    for i in range(samples):
+        q=start+(end-start)*i/(samples-1)
+        shapes=assembly.pose({driver:q}); hits=collisions(shapes,tolerance)
+        frames.append({'value':q,'interferences':hits,'centers_mm':{k:list(s.Center().toTuple()) for k,s in shapes.items()}})
+    return {'driver':driver,'frames':frames,'passed':not any(f['interferences'] for f in frames),'sampled_only':True}
