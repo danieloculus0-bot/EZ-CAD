@@ -13,7 +13,7 @@ try:
         except OSError:time.sleep(.1)
     else:raise RuntimeError('server did not start')
     with sync_playwright() as p:
-        browser=p.chromium.launch()
+        browser=p.chromium.launch(args=['--enable-unsafe-swiftshader','--use-angle=swiftshader'])
         page=browser.new_page(viewport={'width':1440,'height':900},accept_downloads=True,locale='en-US')
         errors=[];page.on('pageerror',lambda e:errors.append(str(e)))
         page.goto(url)
@@ -111,6 +111,45 @@ try:
             return {moved,turned,rolled,orthogonal,handed,sketchLocked,neutral,reset:!view.ndofBasis,unchanged:JSON.stringify(model)===before};
         }""")
         assert all(result.values()),result
+        # Display controls are presentation only; the same part is preserved.
+        page.locator('#viewport_display').click()
+        assert page.locator('#view_style').input_value()=='edges'
+        assert page.locator('#view_quality').input_value()=='light'
+        before=page.evaluate('JSON.stringify(model)')
+        for style in ('shaded','wire','hlr','hlv','hiddenedges','technical','meshwire','edges'):
+            page.locator('#view_style').select_option(style)
+            assert page.evaluate('viewportPrefs.style')==style
+        page.locator('#view_navigation').select_option('solidworks')
+        assert page.evaluate("cadDragMode({shiftKey:false,ctrlKey:false})")=='orbit'
+        page.locator('#view_navigation').select_option('inventor')
+        assert page.evaluate("cadDragMode({shiftKey:true,ctrlKey:false})")=='orbit'
+        page.locator('#view_quality').select_option('gpu')
+        assert not page.evaluate('viewportGPUFailed'), 'WebGL renderer failed with explicit software GL'
+        assert page.evaluate('Boolean(viewportGPU && viewportGPU.surfaceCount>0)')
+        page.locator('#view_quality').select_option('light')
+        page.locator('#view_close').click()
+        page.locator('#viewport_home').click()
+        page.locator('#render_workspace').click()
+        page.locator('#render_background').uncheck()
+        page.locator('#render_quick').click()
+        page.wait_for_function("document.querySelector('#render_status').textContent.startsWith('Complete')",timeout=60000)
+        pixels=page.evaluate("""()=>{
+            const c=document.querySelector('#render_canvas'),p=c.getContext('2d').getImageData(0,0,c.width,c.height).data;
+            let opaque=0,transparent=0;for(let i=3;i<p.length;i+=4){if(p[i]===255)opaque++;if(p[i]===0)transparent++}
+            return {opaque,transparent,width:c.width,height:c.height};
+        }""")
+        assert pixels['opaque']>100 and pixels['transparent']>100,pixels
+        assert pixels['width']==960 and pixels['height']==640
+        with page.expect_download() as d:page.locator('#render_save').click()
+        assert d.value.suggested_filename=='EZ-CAD-render.png'
+        assert d.value.path().read_bytes()[:8]==b'\x89PNG\r\n\x1a\n'
+        page.locator('#render_shadows').check()
+        page.locator('#render_background').check()
+        page.locator('#render_full').click()
+        page.wait_for_function("document.querySelector('#render_status').textContent.startsWith('Complete') && document.querySelector('#render_status').textContent.includes('16 samples')",timeout=120000)
+        assert page.evaluate("document.querySelector('#render_canvas').width")==1280
+        page.locator('#render_close').click()
+        assert page.evaluate('JSON.stringify(model)')==before
         assert not errors,errors
         browser.close()
         print('PASS: sketch edits, sample, sweep creation/edit/undo, native save, STEP export, no JS errors')
