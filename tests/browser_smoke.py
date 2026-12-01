@@ -42,7 +42,7 @@ try:
         def volume():
             return float(page.locator('#vol').inner_text().split()[0].replace(',',''))
         assert abs(volume()-math.pi*4*50)<0.02
-        page.get_by_text('Sweep 1',exact=True).dblclick()
+        page.locator('#edit').click()
         page.locator('#f_path').fill('[[0,0,0],[0,0,30]]')
         page.locator('#apply').click();ready()
         assert abs(volume()-math.pi*4*30)<0.02
