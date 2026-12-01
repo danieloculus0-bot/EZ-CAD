@@ -1,7 +1,7 @@
 import io
 import unittest
 from PIL import Image
-from ezcad.photo_prepare import prepare, sha
+from ezcad.photo_prepare import prepare, auto_prepare, sha
 
 def png(im):
     b=io.BytesIO();im.save(b,format='PNG');return b.getvalue()
@@ -32,3 +32,22 @@ class PhotoPreparation(unittest.TestCase):
         with self.assertRaisesRegex(ValueError,'No transparent'):prepare(raw)
         self.assertEqual(prepare(raw,mode='framed')[1]['foreground_bounds_px'],[0,0,80,80])
         with self.assertRaisesRegex(ValueError,'No visible'):prepare(png(Image.new('RGBA',(80,80),(0,0,0,0))))
+
+    def test_auto_uses_embedded_alpha_without_engine(self):
+        image=Image.new('RGBA',(80,80),(0,0,0,0))
+        image.paste((220,110,10,255),(10,10,70,70))
+        raw=png(image)
+        data,receipt=auto_prepare(raw,None)
+        self.assertEqual(data,prepare(raw)[0])
+        self.assertEqual(receipt['mask_source'],'embedded_alpha')
+        self.assertEqual(receipt['requested_mode'],'auto')
+        with self.assertRaisesRegex(ValueError,'configured TripoSR'):
+            auto_prepare(png(Image.new('RGB',(80,80),'white')),None)
+
+    def test_preview_api_receipt(self):
+        import base64
+        from ezcad.generation import execute
+        raw=png(Image.new('RGB',(80,60),'blue'))
+        result=execute({'operation':'photo_prepare','source':base64.b64encode(raw).decode(),'preparation':'framed'})
+        self.assertEqual(result['preparation']['source_sha256'],sha(raw))
+        self.assertEqual(result['preparation']['prepared_sha256'],sha(base64.b64decode(result['png'])))
