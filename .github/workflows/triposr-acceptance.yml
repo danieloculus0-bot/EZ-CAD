@@ -1,6 +1,11 @@
 name: TripoSR real inference acceptance
 on:
   workflow_dispatch:
+    inputs:
+      compare_resolutions:
+        description: 'Run additional 192 and 256 surface extraction comparisons'
+        type: boolean
+        default: false
   pull_request:
     branches: [main]
     paths:
@@ -11,6 +16,9 @@ on:
       - 'tools/accept_mesh_repair.py'
       - 'ezcad/mesh_repair.py'
       - 'tests/test_mesh_repair.py'
+      - 'ezcad/mesh_components.py'
+      - 'pyproject.toml'
+      - 'requirements.txt'
       - 'ezcad/generation.py'
       - 'ezcad/hybrid.py'
   push:
@@ -54,6 +62,16 @@ jobs:
         run: python -m tools.accept_mesh_repair --directory inference-results
       - name: Verify real generated mesh in native CAD
         run: python -m tools.accept_cad_import --directory inference-results
+      - name: Compare higher extraction resolutions
+        if: ${{ inputs.compare_resolutions }}
+        run: |
+          for resolution in 192 256; do
+            output="inference-results/resolution-$resolution"
+            mkdir -p "$output"
+            "$HOME/.ezcad/triposr/venv/bin/python" -m tools.accept_triposr --engine "$HOME/.ezcad/triposr/engine.json" --image "$HOME/.ezcad/triposr/source/examples/chair.png" --output "$output" --device cpu --resolution "$resolution"
+            python -m tools.accept_mesh_repair --directory "$output"
+            python -m tools.accept_cad_import --directory "$output"
+          done
       - name: Publish generated mesh and acceptance receipt
         if: always()
         uses: actions/upload-artifact@v4
