@@ -12,3 +12,11 @@ BEAN can use this deterministic local capability to create a candidate native fe
 ## Contabo
 
 `/opt/bean-cad/current/.venv/bin/python -m ezcad.agent` is the intended installed invocation. The private deployment uses a pinned public EZ-CAD commit and isolated venv, verifies tests and example before changing the current symlink. It never restarts BEAN or exposes a public listener.
+
+## Motion-driven assemblies
+
+Each component may have a parent ID (an earlier active component) and a `joint` object with `kind` (`fixed`, `revolute`, `slider`), normalized `axis` XYZ, `pivot` XYZ, `min`, `max`, and `value`. Zero-pose placement and joint coordinates are in the parent's frame. Roots are grounded; old assemblies without joints remain fixed. Revolute values are degrees; slider values are mm. In the GUI, edit a component and select its parent and joint, then use Drive joint for transient slider/playback and sampled interference checks. Apply pose persists the joint value in the native file.
+
+For the headless contract use `operation: motion_scan`, `driver: component_id`, `start`, `end`, `samples` (2–101) and optional `volume_tolerance_mm3`. Returns the sampled positions, component centers, exact positive intersection volumes and explicit `passed`. This is rigid-body tree forward kinematics, not a closed-loop constraint solver, force/dynamics simulation or continuous collision detection. Other joints hold their saved positions during a scan.
+
+Verification: 41 local geometry/API tests passed, and the local motion browser smoke test passed using the test bridge to the real Python kernel. Exact GitHub checkout and Windows CI remain separate.
