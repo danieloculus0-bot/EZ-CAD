@@ -82,6 +82,35 @@ try:
         with page.expect_download() as d:page.locator('#save').click()
         assert d.value.suggested_filename=='test.EZasm'
         assert json.loads(d.value.path().read_text(encoding='utf-8'))==assembly
+        # Exercise all six physical axes against the real viewport, without
+        # touching the CAD document or requiring a connected USB device.
+        page.locator('#spacemouse').click()
+        assert page.locator('#spacemouse_settings').is_visible()
+        assert not page.locator('#space_enable').is_checked()
+        page.locator('#space_close').click()
+        result=page.evaluate("""()=>{
+            const before=JSON.stringify(model);
+            const cfg={...spaceSettings,neutral:[0,0,0,0,0,0]};
+            setView('front');
+            const initial=basis().map(x=>x.slice()), start=[view.px,view.py,view.zoom];
+            spaceMouseStep([200,-200,200,200,200,200],.04,cfg,false);
+            const moved=view.px!==start[0]&&view.py!==start[1]&&view.zoom!==start[2];
+            const turned=JSON.stringify(initial)!==JSON.stringify(basis());
+            setView('front');
+            const rollBefore=basis().map(x=>x.slice());
+            spaceMouseStep([0,0,0,0,300,0],.04,cfg,false);
+            const rolled=Math.abs(dot(rollBefore[0],basis()[0]))<.99999&&dot(rollBefore[2],basis()[2])>.99999;
+            for(let i=0;i<1000;i++)spaceMouseStep([0,0,0,130,-90,170],.03,cfg,false);
+            const b=basis(),orthogonal=b.every((v,i)=>Math.abs(dot(v,v)-1)<1e-10&&b.every((u,j)=>i===j||Math.abs(dot(u,v))<1e-10));
+            const handed=dot(cross(b[0],b[1]),b[2])>.999999;
+            const old=JSON.stringify(basis());
+            spaceMouseStep([0,0,0,300,300,300],.04,cfg,true);
+            const sketchLocked=old===JSON.stringify(basis());
+            const neutral=!spaceMouseStep([1,1,1,1,1,1],.04,cfg,false);
+            setView('top');
+            return {moved,turned,rolled,orthogonal,handed,sketchLocked,neutral,reset:!view.ndofBasis,unchanged:JSON.stringify(model)===before};
+        }""")
+        assert all(result.values()),result
         assert not errors,errors
         browser.close()
         print('PASS: sketch edits, sample, sweep creation/edit/undo, native save, STEP export, no JS errors')
