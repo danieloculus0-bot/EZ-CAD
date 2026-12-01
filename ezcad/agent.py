@@ -1,0 +1,72 @@
+"""Headless CAD contract for BEAN and other local clients. JSON in, JSON out."""
+import argparse
+import hashlib
+import itertools
+import json
+import math
+import sys
+from pathlib import Path
+from .kernel import rebuild, export_model
+from .modeling import component_solid
+
+VERSION = 1
+FORMATS = {'STEP':'step','STL':'stl','SHEET_SVG':'svg','FLAT_DXF':'dxf'}
+
+def canonical(value):
+    return json.dumps(value,sort_keys=True,separators=(',',':'),allow_nan=False).encode()
+
+def describe(shape):
+    b=shape.BoundingBox()
+    return {'valid':bool(shape.isValid()),'volume_mm3':shape.Volume(),'area_mm2':shape.Area(),
+            'bounds_mm':[b.xlen,b.ylen,b.zlen],'min_mm':[b.xmin,b.ymin,b.zmin],
+            'max_mm':[b.xmax,b.ymax,b.zmax],'center_mm':list(shape.Center().toTuple()),
+            'solid_count':len(shape.Solids()),'face_count':len(shape.Faces()),'edge_count':len(shape.Edges())}
+
+def execute(req, output_dir=None):
+    if req.get('version')!=VERSION: raise ValueError('Unsupported request version')
+    model=req['model']; op=req.get('operation','inspect'); shape=rebuild(model)
+    if shape is None: raise ValueError('Model has no solid')
+    props=describe(shape)
+    result={'version':VERSION,'operation':op,'document_sha256':hashlib.sha256(canonical(model)).hexdigest(),'properties':props}
+    if op=='inspect': return result
+    if op=='verify':
+        checks=[]
+        for key,spec in req.get('expect',{}).items():
+            if key not in ('volume_mm3','area_mm2','solid_count','bounds_mm'): raise ValueError('Unknown measurement '+key)
+            actual=props[key]; expected=spec['value']; tol=float(spec.get('tolerance',1e-6))
+            if not math.isfinite(tol) or tol<0: raise ValueError('Invalid tolerance')
+            a=actual if isinstance(actual,list) else [actual]; e=expected if isinstance(expected,list) else [expected]
+            if len(a)!=len(e) or any(not math.isfinite(float(v)) for v in e): raise ValueError('Invalid expected value')
+            passed=all(abs(float(x)-float(y))<=tol for x,y in zip(a,e))
+            checks.append({'property':key,'actual':actual,'expected':expected,'tolerance':tol,'passed':passed})
+        if not checks: raise ValueError('No verification checks requested')
+        result.update(checks=checks,passed=all(c['passed'] for c in checks));return result
+    if op=='interference':
+        parts=[f for f in model['features'] if f['type']=='component' and not f.get('suppressed')]
+        if len(parts)<2 or len(parts)>30: raise ValueError('Interference requires 2–30 components')
+        tol=float(req.get('volume_tolerance_mm3',1e-6))
+        if not math.isfinite(tol) or tol<0: raise ValueError('Invalid volume tolerance')
+        solids=[component_solid(f,rebuild) for f in parts]; pairs=[]
+        for i,j in itertools.combinations(range(len(parts)),2):
+            v=solids[i].intersect(solids[j]).Volume()
+            if v>tol: pairs.append({'a':parts[i]['id'],'b':parts[j]['id'],'volume_mm3':v})
+        result.update(interferences=pairs,checked_pairs=len(parts)*(len(parts)-1)//2,passed=not pairs);return result
+    if op=='export':
+        fmt=req['format']
+        if fmt not in FORMATS or output_dir is None: raise ValueError('Export requires an allowed format and explicit output directory')
+        root=Path(output_dir);root.mkdir(parents=True,exist_ok=True)
+        path=root/('model-'+result['document_sha256']+'.'+FORMATS[fmt]);export_model(model,path,fmt)
+        result['artifact']={'path':str(path),'sha256':hashlib.sha256(path.read_bytes()).hexdigest(),'bytes':path.stat().st_size};return result
+    raise ValueError('Unknown operation')
+
+def main():
+    p=argparse.ArgumentParser();p.add_argument('--output-dir');a=p.parse_args()
+    try:
+        raw=sys.stdin.buffer.read(4_000_001)
+        if len(raw)>4_000_000: raise ValueError('Request exceeds 4 MB')
+        result=execute(json.loads(raw),a.output_dir)
+        print(json.dumps({'ok':True,**result},allow_nan=False));return 0 if result.get('passed',True) else 2
+    except Exception as exc:
+        print(json.dumps({'ok':False,'error':str(exc)}));return 1
+
+if __name__=='__main__':sys.exit(main())
