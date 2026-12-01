@@ -41,7 +41,20 @@ def profile(s):
         points = [(number(p[0]), number(p[1])) for p in s['points']]
         if not 3 <= len(points) <= 500:
             raise ValueError('Closed profile requires 3–500 points')
-        return wp.polyline(constrained_polygon(points, s.get('constraints', []))).close()
+        points=constrained_polygon(points,s.get('constraints',[]))
+        wp=wp.polyline(points).close()
+        holes=s.get('holes',[])
+        if not isinstance(holes,list) or len(holes)>30:raise ValueError('Maximum 30 inner loops')
+        inner=[]
+        for loop in holes:
+            if not 3<=len(loop)<=500:raise ValueError('Inner loop requires 3–500 points')
+            inner.append([(number(x),number(y)) for x,y in loop])
+            wp=wp.polyline(inner[-1]).close()
+        if inner:
+            from shapely.geometry import Polygon
+            polygon=Polygon(points,inner)
+            if not polygon.is_valid or polygon.area<=0:raise ValueError('Invalid or intersecting sketch loops')
+        return wp
     raise ValueError('Unsupported profile type')
 
 def sweep_profile(wp, f):
