@@ -1,4 +1,25 @@
-# EZ-CAD 0.3.0
+<div align="center">
+<img src="assets/ezcad.svg" width="96" alt="EZ-CAD launcher">
+
+# EZ-CAD
+
+**Mechanical design. Without the overhead.**
+
+Open-source, local-first parametric CAD by BEAN Engineering.
+
+[Project website and browser preview](https://danieloculus0-bot.github.io/EZ-CAD/) · [Windows installer builds](https://github.com/danieloculus0-bot/EZ-CAD/actions/workflows/windows-installer.yml) · [Source](https://github.com/danieloculus0-bot/EZ-CAD)
+
+![License](https://img.shields.io/badge/license-MIT-bcf36b?style=flat-square) ![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20Linux-27343c?style=flat-square) ![Geometry](https://img.shields.io/badge/geometry-Open%20CASCADE-27343c?style=flat-square)
+
+</div>
+
+## Design in your browser. Build locally.
+
+The GitHub Pages preview uses the actual EZ-CAD interface with a reduced client-side mesh engine. Try the editable plate and circular bore, create a convex profile, extrude, edit features and export STL. The browser preview is not the exact desktop B-rep kernel; desktop-only commands are identified in the ribbon. Publication depends on successful Pages deployment.
+
+### Windows installer
+
+A native launcher and Inno Setup packaging workflow build a self-contained x64 Windows installer with Python, CAD dependencies, Start menu shortcut, optional desktop shortcut, and uninstaller. No separate Python installation is intended for the packaged app. Windows builds are available from the workflow artifacts after successful compilation and testing. The installer is not code-signed. Neural image reconstruction weights remain separate.
 
 Free, open-source, local-first parametric CAD. Original graphite/lime BEAN-style ribbon, Inventor-style mouse navigation and exact Open CASCADE boundary representation through CadQuery. MIT source; dependencies retain their own licenses. No Autodesk code, accounts, CAM, PDM, Vault or simulation.
 
@@ -40,9 +61,13 @@ Run `python -m unittest discover -s tests -v`. The locally exercised geometry/AP
 
 The Model Generation ribbon contains **Auto Sketch**, **PDF to CAD**, and **Image to Mesh**. Auto Sketch is also available from the Sketch tab.
 
-- Auto Sketch: load PNG/JPEG, select XY/XZ/YZ and offset, calibrate the full image width in mm, choose foreground polarity or transparency, and detect contours. Select one connected profile including its inner loops; review the source image beneath the editable line geometry. Drag outer or inner vertices, Finish Sketch, then Extrude. Disconnected profiles are selectable individually. Curves are approximated by line segments at the selected simplification tolerance, not inferred as exact CAD arcs. Embedded original image bytes are retained for images up to 1 MB; larger images are available during the current session only. Source images are never replaced by the trace mask.
+- Auto Sketch: load PNG/JPEG, select XY/XZ/YZ and offset, calibrate the full image width in mm, choose foreground polarity or transparency, and detect contours. Select one connected profile including its inner loops; review the source image beneath the editable line geometry. Drag outer or inner vertices, Finish Sketch, then Extrude. Disconnected profiles are selectable individually. Automatic curve fitting recognizes circles and ellipses, attempts arcs and B-splines, and preserves simplified straight segments and sharp corners. Native curve fits are checked against sampled source contours within the chosen pixel tolerance; unsuccessful fits retain polylines. Anchor edits invalidate the affected curve fit. The fit tolerance is not a dimensional accuracy certification. Embedded original image bytes are retained for images up to 1 MB; larger images are available during the current session only. Source images are never replaced by the trace mask.
 - PDF to CAD: read vector rectangular, circular and closed polyline outlines, show numbered candidates, select an outer contour and optional cutouts, specify outer width and extrusion thickness, generate native sketches and solids. This is a calibrated, single-profile extrusion workflow, not arbitrary multi-view GD&T interpretation. Raster-only pages are not automatically reconstructed in this release.
 - Image to Mesh: export a GLB textured reference plane containing the original PNG/JPEG bytes unchanged. This preserves the photograph, not full 3D anatomy. Neural reconstruction is explicitly optional and estimates hidden geometry; it cannot guarantee exact likeness. The local TripoSR adapter requires a separately installed compatible runtime, cached dependencies and weights: environment variables EZCAD_TRIPOSR_ROOT, EZCAD_TRIPOSR_PYTHON, and EZCAD_TRIPOSR_WEIGHTS. It makes no remote inference calls and does not request background removal. Neural reconstruction has not been exercised with real weights in this release. GLB export is separate from native parametric CAD.
 - The local Python generation API is `ezcad.generation.execute(request)`; operations include status, auto_sketch, pdf_inspect, pdf_model, photo_reference and photo_mesh. Inputs are bounded base64 source bytes; results include source hashes. Do not commit source photographs or proprietary drawings to the repository.
 
 Verification: 55 local unit tests passed, including native contour extrusion, PDF cutout volume, exact embedded photo bytes and rejection of implicit estimated reconstruction. The local browser Auto Sketch workflow passed through the actual Python kernel using the test bridge. Exact GitHub checkout and Windows CI are separate verification gates.
+
+## Auto Sketch curve fitting
+
+Automatic smoothing is enabled by default. Circle and ellipse tests produce native CAD edges; rounded and organic outlines can produce B-splines. Sharp corners and inner contours are retained. The fitter checks sampled contour deviation, and a fallback remains editable line geometry if fitting fails. See `ezcad/contour_fit.py`.
