@@ -95,7 +95,7 @@ def preview(model):
     # Separate bodies may overlap: never label summed volumes as a fused solid.
     props={'volume':float(visible.volume) if known else None,'area':float(visible.area),'solids':len(visible.split(only_watertight=False)) if known else None,'bounds':visible.extents.tolist(),'center':visible.bounds.mean(axis=0).tolist()}
     return {'vertices':visible.vertices.tolist(),'triangles':visible.faces.tolist(),'edges':[],'edge_refs':[],'face_meshes':[],'properties':props,
-            'hybrid':{'source_sha256':digest,'mesh_bounds':m.bounds.tolist(),'mesh_watertight':bool(m.is_watertight),'mesh_triangles':len(m.faces),'has_cad':c is not None,'combined':joined is not None,'mode':'mesh_boolean' if joined is not None else 'separate','mesh_boolean_available':'manifold' in trimesh.boolean.engines_available}}
+            'hybrid':{'source_sha256':digest,'mesh_bounds':m.bounds.tolist(),'mesh_watertight':bool(m.is_watertight),'mesh_triangles':len(m.faces),'has_cad':c is not None,'cad_bounds':c.bounds.tolist() if c is not None else None,'combined':joined is not None,'mode':'mesh_boolean' if joined is not None else 'separate','mesh_boolean_available':'manifold' in trimesh.boolean.engines_available}}
 
 def export(model,path,fmt):
     from pathlib import Path
