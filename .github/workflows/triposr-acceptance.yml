@@ -1,0 +1,43 @@
+name: TripoSR real inference acceptance
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/triposr-acceptance.yml'
+      - 'tools/setup_triposr.py'
+      - 'tools/accept_triposr.py'
+permissions:
+  contents: read
+concurrency:
+  group: triposr-acceptance
+  cancel-in-progress: false
+jobs:
+  real-cpu:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 60
+    env:
+      CMAKE_BUILD_PARALLEL_LEVEL: '2'
+      OMP_NUM_THREADS: '2'
+      MKL_NUM_THREADS: '2'
+      HF_HUB_DISABLE_TELEMETRY: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Install native build dependencies
+        run: sudo apt-get update && sudo apt-get install -y build-essential libgl1 libglib2.0-0 libomp-dev
+      - name: Install pinned local neural runtime and official checkpoint
+        run: python tools/setup_triposr.py --directory "$HOME/.ezcad/triposr"
+      - name: Reconstruct upstream chair image using real weights offline
+        run: |
+          mkdir -p inference-results
+          "$HOME/.ezcad/triposr/venv/bin/python" -m tools.accept_triposr --engine "$HOME/.ezcad/triposr/engine.json" --image "$HOME/.ezcad/triposr/source/examples/chair.png" --output inference-results --device cpu
+      - name: Publish generated mesh and acceptance receipt
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: TripoSR-real-CPU-result
+          path: inference-results/
+          if-no-files-found: warn
