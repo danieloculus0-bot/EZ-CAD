@@ -29,6 +29,7 @@ class Assembly:
         if len(features) > 200: raise ValueError('Maximum 200 features')
         if len({f['id'] for f in features}) != len(features): raise ValueError('Duplicate feature ID')
         self.parts = {}
+        self.couplings = {}
         for f in features:
             if f.get('suppressed'): continue
             if f['type'] != 'component': raise ValueError('Assembly supports components only')
@@ -44,6 +45,13 @@ class Assembly:
             q=val(joint.get('value',0)); lo=val(joint.get('min',-180)); hi=val(joint.get('max',180))
             if lo>hi or not lo<=q<=hi: raise ValueError('Joint value outside limits')
             if kind=='fixed' and q!=0: raise ValueError('Fixed joint must have zero value')
+            coupling=joint.get('coupling')
+            if coupling:
+                from .mechanisms import coupling_factor
+                source=coupling['source']
+                if source not in self.parts or self.parts[source][2]=='fixed' or kind=='fixed': raise ValueError('Coupling requires an earlier moving source and moving driven joint')
+                factor=coupling_factor(coupling,self.parts[source][2],kind)
+                self.couplings[f['id']]=(source,factor,val(coupling.get('offset',0)))
             doc=f['document']
             if any(x.get('type')=='component' for x in doc.get('features',[])): raise ValueError('Nested assembly documents not supported')
             s=rebuild(doc)
@@ -53,18 +61,25 @@ class Assembly:
             self.parts[f['id']]=(s,parent,kind,p,d,q,lo,hi,base)
         if not self.parts: raise ValueError('Empty assembly')
 
-    def pose(self, overrides=None):
-        overrides=overrides or {}; frames={}; shapes={}
+    def frames(self, overrides=None):
+        overrides=overrides or {}; frames={}; values={}
         if set(overrides)-self.parts.keys(): raise ValueError('Unknown driven component')
         for fid,(s,parent,kind,p,d,q,lo,hi,base) in self.parts.items():
-            q=val(overrides.get(fid,q))
+            if fid in self.couplings:
+                if fid in overrides: raise ValueError('Cannot independently drive a coupled joint')
+                source,factor,offset=self.couplings[fid]; q=val(values[source]*factor+offset)
+            else: q=val(overrides.get(fid,q))
+            values[fid]=q
             if not lo<=q<=hi or (kind=='fixed' and q!=0): raise ValueError('Joint value outside limits')
             local=list(base)
             if kind=='revolute': local.append(('rotate',p,tuple(a+b for a,b in zip(p,d)),q))
             elif kind=='slider': local.append(('translate',tuple(x*q for x in d),None,None))
             frames[fid]=local+frames.get(parent,[])
-            shapes[fid]=move(s,frames[fid])
-        return shapes
+        return frames,values
+
+    def pose(self, overrides=None):
+        frames,_=self.frames(overrides)
+        return {fid:move(part[0],frames[fid]) for fid,part in self.parts.items()}
 
     def compound(self, overrides=None):
         return cq.Compound.makeCompound(list(self.pose(overrides).values()))
