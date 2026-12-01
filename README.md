@@ -7,11 +7,19 @@
 
 Open-source, local-first parametric CAD by BEAN Engineering.
 
-[Project website and browser preview](https://danieloculus0-bot.github.io/EZ-CAD/) · [Windows installer builds](https://github.com/danieloculus0-bot/EZ-CAD/actions/workflows/windows-installer.yml) · [Source](https://github.com/danieloculus0-bot/EZ-CAD)
+[![DOWNLOAD EZ-CAD FOR WINDOWS](https://img.shields.io/badge/DOWNLOAD-EZ--CAD%20FOR%20WINDOWS%20x64-bcf36b?style=for-the-badge&logo=windows&logoColor=black)](https://github.com/danieloculus0-bot/EZ-CAD/releases)
+
+[Windows downloads and releases](https://github.com/danieloculus0-bot/EZ-CAD/releases) · [Build status](https://github.com/danieloculus0-bot/EZ-CAD/actions/workflows/windows-installer.yml) · [Browser preview](https://danieloculus0-bot.github.io/EZ-CAD/)
 
 ![License](https://img.shields.io/badge/license-MIT-bcf36b?style=flat-square) ![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20Linux-27343c?style=flat-square) ![Geometry](https://img.shields.io/badge/geometry-Open%20CASCADE-27343c?style=flat-square)
 
 </div>
+
+## Download EZ-CAD for Windows (64-bit)
+
+**[Get the Windows installer from GitHub Releases](https://github.com/danieloculus0-bot/EZ-CAD/releases)**
+
+Choose **EZ-CAD-Setup-x64.exe** under the latest published Windows preview's Assets. The executable bundles the CAD runtime, launcher, Start menu shortcut and uninstaller. No separate Python installation is needed. A SHA-256 checksum accompanies each published installer. Builds are published only after the bundled runtime tests, installation, installed geometry smoke test and uninstallation pass. Until a release completes, see [Windows installer build status](https://github.com/danieloculus0-bot/EZ-CAD/actions/workflows/windows-installer.yml). The installer is unsigned; optional neural model runtimes and weights are separate.
 
 ## Design in your browser. Build locally.
 
@@ -19,7 +27,7 @@ The GitHub Pages preview uses the actual EZ-CAD interface with a reduced client-
 
 ### Windows installer
 
-A native launcher and Inno Setup packaging workflow build a self-contained x64 Windows installer with Python, CAD dependencies, Start menu shortcut, optional desktop shortcut, and uninstaller. No separate Python installation is intended for the packaged app. Windows builds are available from the workflow artifacts after successful compilation and testing. The installer is not code-signed. Neural image reconstruction weights remain separate.
+A native launcher and Inno Setup packaging workflow build a self-contained x64 Windows installer with Python, CAD dependencies, Start menu shortcut, optional desktop shortcut, and uninstaller. No separate Python installation is intended for the packaged app. Successful main-branch builds publish the standalone executable and checksum in GitHub Releases. Development builds remain in Actions artifacts. The installer is not code-signed. Neural image reconstruction weights remain separate.
 
 Free, open-source, local-first parametric CAD. Original graphite/lime BEAN-style ribbon, Inventor-style mouse navigation and exact Open CASCADE boundary representation through CadQuery. MIT source; dependencies retain their own licenses. No Autodesk code, accounts, CAM, PDM, Vault or simulation.
 
