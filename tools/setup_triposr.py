@@ -13,6 +13,8 @@ def main():
     p=argparse.ArgumentParser();p.add_argument('--directory',type=Path,default=Path.home()/'.ezcad'/'triposr');p.add_argument('--torch-index',default='https://download.pytorch.org/whl/cpu',choices=['https://download.pytorch.org/whl/cpu','https://download.pytorch.org/whl/cu124']);a=p.parse_args()
     if sys.version_info[:2]!=(3,11):raise SystemExit('Use Python 3.11 for the separate inference environment')
     root=a.directory.resolve();root.mkdir(parents=True,exist_ok=True);src=root/'source';weights=root/'weights';env=root/'venv'
+    # Never advertise a partially reinstalled engine as ready.
+    (root/'engine.json').unlink(missing_ok=True)
     if not src.exists():run('git','clone','https://github.com/VAST-AI-Research/TripoSR.git',src)
     run('git','-C',src,'checkout','--detach',SOURCE)
     if not env.exists():venv.EnvBuilder(with_pip=True).create(env)
@@ -28,6 +30,6 @@ def main():
     run(py,src/'run.py','--help',cwd=src,env=e)
     import json
     config={'root':str(src),'python':str(py),'weights':str(weights),'source_revision':SOURCE,'checkpoint_sha256':WEIGHT_SHA}
-    (root/'engine.json').write_text(json.dumps(config,indent=2))
+    pending=root/'engine.json.tmp';pending.write_text(json.dumps(config,indent=2),encoding='utf-8');pending.replace(root/'engine.json')
     print('Engine installed; real inference acceptance remains required.')
 if __name__=='__main__':main()
