@@ -95,6 +95,7 @@ def rebuild(model):
             t = f['type']
             if components and t != 'component':
                 raise ValueError('Assembly supports component placement only')
+            if t == 'mesh_body':raise ValueError('Use hybrid preview/export for mesh documents')
             if t == 'sketch':
                 profile(f)
                 sketches[fid] = f
@@ -173,6 +174,8 @@ def rebuild(model):
     return shape
 
 def preview(model):
+    from .hybrid import active, preview as hybrid_preview
+    if active(model):return hybrid_preview(model)
     shape = rebuild(model)
     if shape is None:
         return {'vertices': [], 'triangles': [], 'edges': [], 'properties': None}
@@ -193,6 +196,8 @@ def preview(model):
                            'bounds': [bb.xlen, bb.ylen, bb.zlen], 'center': list(bb.center.toTuple())}}
 
 def export_model(model, path, fmt, sketch_id=None, view='iso'):
+    from .hybrid import active, export as hybrid_export
+    if active(model) and fmt!='DXF':return hybrid_export(model,path,fmt)
     if fmt == 'FLAT_DXF':
         f = next((f for f in model['features'] if f['type']=='sheet_metal' and not f.get('suppressed')),None)
         if f is None or len([x for x in model['features'] if not x.get('suppressed')]) != 1:
