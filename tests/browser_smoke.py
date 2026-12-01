@@ -73,6 +73,15 @@ try:
         page.locator('#f_path_id').select_option(label='Path 1')
         page.locator('#apply').click();ready()
         assert 770 < volume() < 774
+        # Re-open a native assembly with an embedded part and verify its save type.
+        assembly={'version':1,'format':'EZ-CAD/assembly','units':'mm','features':[
+            {'id':'component_1','type':'component','name':'Imported part','document':saved,
+             'tx':0,'ty':0,'tz':0,'rx':0,'ry':0,'rz':0}]}
+        page.locator('#file').set_input_files({'name':'test.EZasm','mimeType':'application/json','buffer':json.dumps(assembly).encode()})
+        page.wait_for_function("model.features.length===1 && model.features[0].type==='component'")
+        with page.expect_download() as d:page.locator('#save').click()
+        assert d.value.suggested_filename=='test.EZasm'
+        assert json.loads(d.value.path().read_text(encoding='utf-8'))==assembly
         assert not errors,errors
         browser.close()
         print('PASS: sketch edits, sample, sweep creation/edit/undo, native save, STEP export, no JS errors')
