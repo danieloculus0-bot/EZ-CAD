@@ -33,7 +33,7 @@ class Handler(BaseHTTPRequestHandler):
             if self.headers.get('Content-Type','').split(';')[0] != 'application/json':
                 raise ValueError('Expected JSON')
             n = int(self.headers.get('Content-Length','0'))
-            if not 0 < n < (14_000_000 if self.path=='/api/generation' else 4_000_000):
+            if not 0 < n < (14_000_000 if self.path=='/api/generation' else 16_000_000 if self.path in ('/api/rebuild','/api/export') else 4_000_000):
                 raise ValueError('Invalid request size')
             data = json.loads(self.rfile.read(n))
             if self.path=='/api/generation':
@@ -53,7 +53,7 @@ class Handler(BaseHTTPRequestHandler):
                     self.send(200, json.dumps(execute(data)).encode(), 'application/json')
                 elif self.path == '/api/export':
                     fmt = data['format']
-                    if fmt not in ('STEP','STL','SVG','DXF','FLAT_DXF','SHEET_SVG'):
+                    if fmt not in ('STEP','STL','SVG','DXF','FLAT_DXF','SHEET_SVG','OBJ','GLB'):
                         raise ValueError('Unsupported format')
                     name = {'FLAT_DXF':'flat-pattern.dxf','SHEET_SVG':'drawing-a3.svg'}.get(fmt,'part.'+fmt.lower())
                     with tempfile.TemporaryDirectory() as tmp:
