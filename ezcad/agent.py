@@ -27,6 +27,14 @@ def describe(shape):
 def execute(req, output_dir=None):
     if req.get('version')!=VERSION: raise ValueError('Unsupported request version')
     op=req.get('operation','inspect')
+    if op in ('spatial_status','spatial_inspect'):
+        from .spatial_agent import status,read_capture
+        allowed={'version','operation'}|({'parameters'} if op=='spatial_inspect' else set())
+        if set(req)-allowed:raise ValueError('Unsupported spatial arguments')
+        args=req.get('parameters',{})
+        if op=='spatial_inspect' and (not isinstance(args,dict) or set(args)!={'capture_id'}):raise ValueError('Only an owner-staged capture ID is accepted')
+        return {'version':VERSION,'operation':op,**(status() if op=='spatial_status' else read_capture(args['capture_id']))}
+
     if op=='fourbar': return {'version':VERSION,'operation':op,**fourbar(**req['parameters'])}
     if op=='gear_dimensions': return {'version':VERSION,'operation':op,**gear_dimensions(req['gear'])}
     if op=='gear_pair': return {'version':VERSION,'operation':op,**gear_pair(req['gear'],req['mate'])}
