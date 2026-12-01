@@ -8,6 +8,9 @@ on:
       - 'tools/setup_triposr.py'
       - 'tools/accept_triposr.py'
       - 'tools/accept_cad_import.py'
+      - 'tools/accept_mesh_repair.py'
+      - 'ezcad/mesh_repair.py'
+      - 'tests/test_mesh_repair.py'
       - 'ezcad/generation.py'
       - 'ezcad/hybrid.py'
   push:
@@ -45,6 +48,10 @@ jobs:
           "$HOME/.ezcad/triposr/venv/bin/python" -m tools.accept_triposr --engine "$HOME/.ezcad/triposr/engine.json" --image "$HOME/.ezcad/triposr/source/examples/chair.png" --output inference-results --device cpu
       - name: Install CAD runtime in separate environment
         run: python -m pip install -e .
+      - name: Test conservative mesh repair
+        run: python -m unittest discover -s tests -p test_mesh_repair.py
+      - name: Repair actual neural output and verify topology
+        run: python -m tools.accept_mesh_repair --directory inference-results
       - name: Verify real generated mesh in native CAD
         run: python -m tools.accept_cad_import --directory inference-results
       - name: Publish generated mesh and acceptance receipt
