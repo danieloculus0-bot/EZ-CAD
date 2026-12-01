@@ -129,7 +129,9 @@ def engine_config():
     if not ((root/'run.py').is_file() and py.is_file() and (weights/'config.yaml').is_file() and (weights/'model.ckpt').is_file()):return None
     return root,py,weights
 
-def photo_mesh(raw,allow_estimate=False):
+def photo_mesh(raw,allow_estimate=False,resolution=128,device='auto'):
+    if type(resolution) is not int or resolution not in (128,192,256):raise ValueError('Choose mesh resolution 128, 192 or 256')
+    if device not in ('auto','cpu','cuda:0'):raise ValueError('Choose auto, CPU or CUDA')
     info=image_info(raw)
     if allow_estimate is not True:raise ValueError('Estimated geometry requires explicit opt-in. Exact likeness cannot be guaranteed from one image.')
     cfg=engine_config()
@@ -138,7 +140,7 @@ def photo_mesh(raw,allow_estimate=False):
     with tempfile.TemporaryDirectory(prefix='ezcad-photo-') as tmp:
         t=Path(tmp);p=t/('source.png' if info['mime']=='image/png' else 'source.jpg');p.write_bytes(raw);out=t/'output';(out/'0').mkdir(parents=True)
         env={**os.environ,'HF_HUB_OFFLINE':'1','TRANSFORMERS_OFFLINE':'1'}
-        cmd=[str(py),str(root/'run.py'),str(p),'--output-dir',str(out),'--pretrained-model-name-or-path',str(weights),'--model-save-format','glb','--no-remove-bg']
+        cmd=[str(py),str(root/'run.py'),str(p),'--output-dir',str(out),'--pretrained-model-name-or-path',str(weights),'--model-save-format','glb','--no-remove-bg','--mc-resolution',str(resolution),'--device','cuda:0' if device=='auto' else device]
         with open(t/'engine.log','wb') as log:
             proc=subprocess.run(cmd,cwd=root,env=env,stdin=subprocess.DEVNULL,stdout=log,stderr=subprocess.STDOUT,timeout=600,check=False)
         if proc.returncode:raise ValueError('Local reconstruction engine failed; inspect its runtime configuration')
@@ -171,6 +173,6 @@ def execute(req):
     if op=='pdf_inspect':return pdf_profiles(raw,req.get('page',0))
     if op=='pdf_model':return blueprint(raw,req.get('page',0),req['outer_id'],req.get('holes',[]),req['reference_width_mm'],req['thickness_mm'])
     if op=='photo_reference':data=photo_reference(raw,req['width_mm'])
-    elif op=='photo_mesh':data=photo_mesh(raw,req.get('allow_estimate',False))
+    elif op=='photo_mesh':data=photo_mesh(raw,req.get('allow_estimate',False),req.get('resolution',128),req.get('device','auto'))
     else:raise ValueError('Unsupported generation operation')
     return {'glb':base64.b64encode(data).decode(),'source_sha256':sha(raw),'artifact_sha256':sha(data),'estimated':op=='photo_mesh','kind':op}
