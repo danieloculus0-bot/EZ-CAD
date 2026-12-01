@@ -20,3 +20,5 @@ jobs:
       - run: python tests/workshop_smoke.py
 
       - run: python tests/sketch_smoke.py
+
+      - run: python tests/motion_smoke.py
