@@ -1,0 +1,42 @@
+import base64,io,tempfile,unittest
+from pathlib import Path
+from unittest.mock import patch
+import cv2
+import numpy as np
+from PIL import Image
+from ezcad.multiview import execute,frame_extract,sha,registered
+
+class MultiView(unittest.TestCase):
+    def test_video_frames(self):
+        with tempfile.TemporaryDirectory() as d:
+            root=Path(d);video=root/'fixture.avi';out=root/'frames';out.mkdir()
+            writer=cv2.VideoWriter(str(video),cv2.VideoWriter_fourcc(*'MJPG'),12,(128,96))
+            self.assertTrue(writer.isOpened())
+            try:
+                for i in range(24):
+                    f=np.zeros((96,128,3),dtype=np.uint8);cv2.circle(f,(12+i*4,45),10,(60,220,170),-1);writer.write(f)
+            finally:writer.release()
+            before=sha(video.read_bytes());rows=frame_extract(video,out,12)
+            self.assertEqual(len(rows),12);self.assertEqual(rows[0]['frame'],0);self.assertEqual(rows[-1]['frame'],23)
+            self.assertTrue(all(sha((out/r['name']).read_bytes())==r['sha256'] for r in rows));self.assertEqual(sha(video.read_bytes()),before)
+            with self.assertRaises(ValueError):frame_extract(video,out,3)
+            result=execute({'operation':'inspect','source_kind':'video','extension':'avi','video':base64.b64encode(video.read_bytes()).decode(),'frame_count':12})
+            self.assertEqual(result['count'],12);self.assertEqual(result['source_hashes'],[before])
+    def test_photos(self):
+        data=[];hashes=[]
+        for i in range(8):
+            im=Image.new('RGB',(32,32),(i*20,30,40));b=io.BytesIO();im.save(b,format='PNG');raw=b.getvalue()
+            data.append(base64.b64encode(raw).decode());hashes.append(sha(raw))
+        r=execute({'operation':'inspect','source_kind':'photos','images':data})
+        self.assertEqual(r['count'],8);self.assertEqual(r['source_hashes'],hashes);self.assertEqual([x['sha256'] for x in r['views']],hashes)
+        with self.assertRaisesRegex(ValueError,'distinct'):execute({'operation':'inspect','source_kind':'photos','images':[data[0]]*8})
+    def test_no_fake_reconstruction(self):
+        with self.assertRaisesRegex(ValueError,'Confirm'):execute({'operation':'reconstruct'})
+        with patch('ezcad.multiview.engine',return_value=None):
+            with self.assertRaisesRegex(ValueError,'COLMAP'):execute({'operation':'reconstruct','allow_estimate':True})
+    def test_registered_count(self):
+        import struct
+        with tempfile.TemporaryDirectory() as d:
+            p=Path(d);self.assertEqual(registered(p),0)
+            (p/'images.bin').write_bytes(struct.pack('<Q',17))
+            self.assertEqual(registered(p),17)
