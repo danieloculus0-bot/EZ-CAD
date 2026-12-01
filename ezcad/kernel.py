@@ -134,6 +134,9 @@ def rebuild(model):
                 op = f.get('operation', 'join')
                 shape = combine(shape, solid, op)
                 tools[fid] = (solid, op)
+            elif t == 'mold':
+                from .mold import native as negative_mold
+                shape=negative_mold(shape,f)
             elif t == 'gear':
                 from .gears import gear_solid
                 solid = gear_solid(f)
