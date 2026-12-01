@@ -7,7 +7,7 @@ import math
 import sys
 from pathlib import Path
 from .kernel import rebuild, export_model
-from .modeling import component_solid
+from .motion import Assembly, collisions, scan
 
 VERSION = 1
 FORMATS = {'STEP':'step','STL':'stl','SHEET_SVG':'svg','FLAT_DXF':'dxf'}
@@ -46,11 +46,11 @@ def execute(req, output_dir=None):
         if len(parts)<2 or len(parts)>30: raise ValueError('Interference requires 2–30 components')
         tol=float(req.get('volume_tolerance_mm3',1e-6))
         if not math.isfinite(tol) or tol<0: raise ValueError('Invalid volume tolerance')
-        solids=[component_solid(f,rebuild) for f in parts]; pairs=[]
-        for i,j in itertools.combinations(range(len(parts)),2):
-            v=solids[i].intersect(solids[j]).Volume()
-            if v>tol: pairs.append({'a':parts[i]['id'],'b':parts[j]['id'],'volume_mm3':v})
+        pairs=collisions(Assembly(model,rebuild).pose(),tol)
         result.update(interferences=pairs,checked_pairs=len(parts)*(len(parts)-1)//2,passed=not pairs);return result
+    if op=='motion_scan':
+        result.update(scan(Assembly(model,rebuild),req['driver'],req['start'],req['end'],req['samples'],req.get('volume_tolerance_mm3',1e-6)))
+        return result
     if op=='export':
         fmt=req['format']
         if fmt not in FORMATS or output_dir is None: raise ValueError('Export requires an allowed format and explicit output directory')
