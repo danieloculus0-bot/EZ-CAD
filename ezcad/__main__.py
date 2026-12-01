@@ -22,7 +22,10 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
     def do_GET(self):
-        if self.path == '/workshop.js':
+        if self.path == '/api/spacemouse' and self.headers.get('X-EZCAD-Navigation')=='1':
+            from .spacemouse import reader
+            self.send(200,json.dumps(reader.sample()).encode(),'application/json')
+        elif self.path == '/workshop.js':
             self.send(200, HTML.with_name('workshop.js').read_bytes(), 'application/javascript; charset=utf-8')
         elif self.path == '/':
             self.send(200, HTML.read_bytes(), 'text/html; charset=utf-8')
@@ -87,5 +90,7 @@ def main():
         pass
     finally:
         server.server_close()
+        from .spacemouse import reader
+        reader.close()
 
 if __name__=='__main__': main()
