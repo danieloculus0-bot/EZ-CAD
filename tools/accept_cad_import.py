@@ -19,11 +19,15 @@ def accept(directory):
     raw = (directory/'reconstructed.glb').read_bytes()
     if receipt.get('actual_neural_inference') is not True or receipt.get('output_sha256') != sha(raw):
         raise ValueError('Missing or mismatched inference receipt')
+    repair_receipt = json.loads((directory/'repair-receipt.json').read_text())
+    repaired = (directory/'repaired.glb').read_bytes()
+    if repair_receipt.get('passed') is not True or repair_receipt.get('source_sha256') != sha(raw) or repair_receipt.get('output_sha256') != sha(repaired):
+        raise ValueError('Missing or mismatched repair provenance')
     body = {'id':'generated','type':'mesh_body','format':'glb',
-            'source':base64.b64encode(raw).decode(),'source_sha256':sha(raw),
+            'source':base64.b64encode(repaired).decode(),'source_sha256':sha(repaired),
             'size_mm':100,'mesh_operation':'separate'}
     mesh, digest = load_body(body)
-    if digest != sha(raw) or not mesh.is_volume:
+    if digest != sha(repaired) or not mesh.is_volume:
         raise ValueError('Native import failed integrity or closed-volume gate')
     if not math.isclose(float(max(mesh.extents)),100,abs_tol=1e-6):
         raise ValueError('Native physical scaling failed')
@@ -41,7 +45,7 @@ def accept(directory):
         raise ValueError('Export changed volume')
     if (directory/'reconstructed.glb').read_bytes()!=raw:
         raise ValueError('CAD import modified the generated source')
-    result={'passed':True,'source_glb_sha256':digest,'stl_sha256':sha(target.read_bytes()),
+    result={'passed':True,'source_glb_sha256':digest,'original_inference_sha256':sha(raw),'stl_sha256':sha(target.read_bytes()),
             'triangles':len(reopened.faces),'bounds_mm':reopened.extents.tolist(),
             'volume_mm3':float(reopened.volume),'watertight':True,
             'scale_mm':100,'scale_is_user_selected_not_recovered':True,
