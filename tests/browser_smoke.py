@@ -1,5 +1,5 @@
 """Browser smoke test against the real local server."""
-import subprocess, sys, time, urllib.request, math
+import subprocess, sys, time, urllib.request, math, json
 from pathlib import Path
 from playwright.sync_api import sync_playwright
 
@@ -50,7 +50,12 @@ try:
         page.locator('#undo').click();ready()
         assert abs(volume()-math.pi*4*50)<0.02
         with page.expect_download() as d:page.locator('#save').click()
-        assert d.value.suggested_filename=='part.ezcad'
+        assert d.value.suggested_filename.lower().endswith('.ezpt')
+        saved=json.loads(d.value.path().read_text(encoding='utf-8'))
+        assert saved['format']=='EZ-CAD/part' and saved['units']=='mm'
+        assert saved['version']==1 and len(saved['features'])==2
+        page.locator('#file').set_input_files(str(d.value.path()));ready()
+        assert abs(volume()-math.pi*4*50)<0.02
         page.locator('#new').click();ready()
         page.locator('[data-tool="circle"]').click()
         page.locator('#f_r').fill('10');page.locator('#apply').click();ready()
