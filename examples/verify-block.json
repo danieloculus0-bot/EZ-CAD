@@ -1,0 +1,38 @@
+{
+  "version": 1,
+  "operation": "verify",
+  "model": {
+    "version": 1,
+    "features": [
+      {
+        "id": "s",
+        "type": "sketch",
+        "kind": "rectangle",
+        "x": 0,
+        "y": 0,
+        "w": 20,
+        "h": 10
+      },
+      {
+        "id": "e",
+        "type": "extrude",
+        "sketch": "s",
+        "distance": 5
+      }
+    ]
+  },
+  "expect": {
+    "volume_mm3": {
+      "value": 1000,
+      "tolerance": 0.000001
+    },
+    "bounds_mm": {
+      "value": [
+        20,
+        10,
+        5
+      ],
+      "tolerance": 0.000001
+    }
+  }
+}
