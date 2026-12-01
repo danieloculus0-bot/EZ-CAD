@@ -80,7 +80,17 @@ renderForm();draw();
 // Task-oriented ribbon. Move existing buttons, preserving their original handlers and IDs.
 (()=>{
 const genGroup=document.createElement('div');genGroup.className='group';genGroup.innerHTML='<button class="tool" id="mesh_import">Import Mesh</button><button class="tool" id="mesh_base">Add Base</button><button class="tool" id="mesh_combine">Combine Mesh</button><button class="tool" id="insert_image">Insert Image</button><button class="tool" id="auto_sketch">Auto Sketch</button><button class="tool" id="pdf_to_cad">PDF to CAD</button><button class="tool" id="image_to_mesh">Image to Mesh</button>';document.querySelector('.ribbon').append(genGroup);$('mesh_import').onclick=importMeshPanel;$('mesh_base').onclick=addMeshBase;$('mesh_combine').onclick=combineMeshPanel;$('insert_image').onclick=insertSketchImage;$('auto_sketch').onclick=()=>generationPanel('trace');$('pdf_to_cad').onclick=()=>generationPanel('pdf');$('image_to_mesh').onclick=()=>generationPanel('photo');
+const smGroup=document.createElement('div');smGroup.className='group';smGroup.innerHTML='<button class="tool" id="sm_face">Face</button><button class="tool" id="sm_flange">Flange</button><button class="tool" id="sm_tab">Tab</button><button class="tool" id="sm_slot">Slot</button><button class="tool" id="sm_hole">Hole</button><button class="tool" id="sm_cut">Cut</button><button class="tool" id="sm_unfold">Unfold</button><button class="tool" id="sm_refold">Refold</button><button class="tool" id="sm_flat">Flat Pattern</button>';document.querySelector('.ribbon').append(smGroup);for(const key of ['face','flange','tab','slot','hole','cut'])$('sm_'+key).onclick=()=>startSheetFeature(key);$('sm_unfold').onclick=()=>sheetView(true);$('sm_refold').onclick=()=>sheetView(false);$('sm_flat').onclick=sheetPatternPanel;
 const specs=[
+['#sm_face','Face','Sheet metal base','fabricate','Create','Create a base panel with stock thickness, width and K factor.','sheetface'],
+['#sm_flange','Flange','Straight bend','fabricate','Create','Append a straight flange to the end of the sheet with angle and inside radius.','bend'],
+['#sm_tab','Tab','Panel edge tab','fabricate','Modify','Add a rectangular tab on a free panel edge.','sheettab'],
+['#sm_slot','Slot','Rounded slot','fabricate','Modify','Cut a rounded slot through a selected planar panel.','slot'],
+['#sm_hole','Hole','Sheet metal hole','fabricate','Modify','Cut a circular hole through a selected planar panel.','hole'],
+['#sm_cut','Cut','Rectangular cutout','fabricate','Modify','Cut a rectangular opening in a selected planar panel.','sheetcut'],
+['#sm_unfold','Unfold','Developed blank','fabricate','Flat Pattern','Display the neutral-axis flat blank with tabs and cutouts.','sheetunfold'],
+['#sm_refold','Refold','Folded geometry','fabricate','Flat Pattern','Restore the formed solid without changing the feature tree.','bend'],
+['#sm_flat','Flat Pattern','Bend allowance and DXF','fabricate','Flat Pattern','Inspect developed dimensions and bend table; export cut-only DXF or optional bend lines.','flat'],
 ['#mesh_import','Import Mesh','GLB or STL','generation','Mesh','Import a mesh body into a parametric part.','meshbody'],
 ['#mesh_base','Add Base','Parametric solid','generation','Mesh','Create an editable circular or rectangular base below the mesh.','meshbase'],
 ['#mesh_combine','Combine Mesh','Mesh Boolean','generation','Mesh','Join or subtract the CAD solid and imported mesh.','meshcombine'],
@@ -109,8 +119,8 @@ const specs=[
 ['[data-work="linear_pattern"]','Rectangular Pattern','Linear pattern','modify','Modify','Pattern a previous additive or cutting feature along one axis.','linear'],
 ['[data-work="circular_pattern"]','Circular Pattern','Circular pattern','modify','Modify','Copy a feature around an axis at angular intervals.','radial'],
 ['[data-work="mirror"]','Mirror','Reflect across plane','modify','Modify','Create a reflected copy of an additive or cutting feature.','mirror'],
-['[data-work="sheet_metal"]','Flange','Sheet metal','fabricate','Fabricate','Create a single 90-degree flange using thickness and bend radius.','bend'],
-['#flat_export','Export Flat Pattern','Flat DXF','fabricate','Fabricate','Export the developed blank of one unmodified sheet-metal bend.','flat'],
+['[data-work="sheet_metal"]','Contour Flange (Legacy)','Sheet metal','fabricate','Legacy','Create the original single 90-degree flange model. Use Face and Flange for new sheet metal documents.','bend'],
+['#flat_export','Export Flat Pattern','Flat DXF','fabricate','Fabricate','Export the developed sheet metal blank with tabs and cutouts.','flat'],
 ['#add_component','Place Component','Build an assembly','assembly','Assemble','Insert a saved native part into an empty or existing assembly.','assembly'],
 ['#drive_joint','Drive Joint','Drive motion','assembly','Assemble','Move an independent joint through its travel and check sampled interference.','motion'],
 ['#mechanism_tools','Mechanisms','Mechanisms','assembly','Assemble','Calculate linkages, inverse kinematics, sequences and sampled swept envelopes.','mechanism'],
@@ -122,7 +132,7 @@ const specs=[
 ['#fit','Zoom All','Show entire part','view','View & history','Fit the entire model or current sketch into the viewport.','fit']
 ];
 const icons={sketch:'M3 4h13v15H3z M8 15l9-9 3 3-9 9-4 1z',check:'M4 12l5 5L20 6',cross:'M6 6l12 12M18 6L6 18',rect:'M3 5h18v14H3z',circle:'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18z M11 12h2',poly:'M3 18V8l8-5 10 7-4 9H3z M3 6v4M1 8h4',ellipse:'M12 5a10 7 0 1 0 0 14 10 7 0 0 0 0-14z',slot:'M7 6h10a6 6 0 0 1 0 12H7A6 6 0 0 1 7 6z',path:'M3 19C5 3 13 22 21 5M3 17v4M1 19h4',extrude:'M3 8l12-5 6 5-12 5z M3 8v10l6 3 12-5V8 M9 13v8',revolve:'M12 3v18 M12 7c-12 0-12 10 0 10s12-10 0-10 M17 5l3 3-4 1',sweep:'M3 18C3 7 12 5 20 5 M3 18l5 2 2-5-5-2z M17 2l4 3-4 3',loft:'M3 18l5-8 8 0 5 8z M8 10l2-7h4l2 7 M3 18l7-15M21 18L14 3',gear:'M10 2h4l1 3 3 1 3-1 2 4-2 2v2l2 2-2 4-3-1-3 1-1 3h-4l-1-3-3-1-3 1-2-4 2-2v-2L1 9l2-4 3 1 3-1z M12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6z',hole:'M3 7l12-4 6 4-12 5z M3 7v11l6 3 12-4V7 M9 12v9 M12 6a3 1.5 0 1 0 0 3 3 1.5 0 0 0 0-3z',fillet:'M3 3h10a8 8 0 0 1 8 8v10H3z M13 3v8h8',chamfer:'M3 3h11l7 7v11H3z M14 3v7h7',shell:'M3 7l9-4 9 4v12l-9 3-9-3z M3 7l9 4 9-4 M7 8l5-2 5 2-5 2z M12 11v11',linear:'M2 7h5v10H2z M10 7h5v10h-5z M18 7h5v10h-5z',radial:'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18z M12 3v4M21 12h-4M12 21v-4M3 12h4',mirror:'M12 2v20 M3 5l6 7-6 7z M21 5l-6 7 6 7z',bend:'M3 5v12q0 4 4 4h14v-4H8q-1 0-1-1V5z',flat:'M3 5h18v14H3z M12 5v3m0 2v3m0 2v4',assembly:'M2 4h9v9H2z M13 11h9v9h-9z M11 8h6v3',motion:'M5 18l7-6 7-7 M5 15a3 3 0 1 0 0 6 3 3 0 0 0 0-6z M12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6z M19 2a3 3 0 1 0 0 6 3 3 0 0 0 0-6z',mechanism:'M3 19L7 4l12 2 2 13z M7 4h1M19 6h1 M3 19h18',drawing:'M5 2h14v20H5z M8 6h8v6H8z M8 15h8M8 18h8',sheet:'M2 3h20v18H2z M5 6h6v5H5z M13 6h6v5h-6z M5 13h6v5H5z M13 14h6m-6 3h6',export:'M4 13v8h16v-8 M12 3v13 M7 11l5 5 5-5',undo:'M9 4L3 10l6 6 M3 10h10a7 7 0 0 1 7 7v3',redo:'M15 4l6 6-6 6 M21 10H11a7 7 0 0 0-7 7v3',fit:'M3 9V3h6M15 3h6v6M21 15v6h-6M9 21H3v-6 M8 8h8v8H8z'};
-const engineeringIcons={meshbody:'<path d="M5 12 20 4 35 12 35 28 20 36 5 28Z" fill="#526977"/><path d="M5 12 20 20 35 12M20 4V20L20 36M5 28 20 20 35 28M5 12 20 36M20 4 35 28" stroke="#bcf36b" fill="none"/>',meshbase:'<path d="M3 29 22 21 37 28 18 36Z" fill="#bcf36b"/><path d="M3 29v4l15 6 19-7v-4" fill="#749d49"/><path d="M12 11 22 4 29 11 29 23 19 28 12 23Z" fill="#8196a8"/><path d="M12 11 19 16 29 11M19 16V28" fill="none"/>',meshcombine:'<path d="M4 9 16 3 28 9 16 15 4 9V24L16 31 28 24V9" fill="#8196a8"/><path d="M16 21 27 15 38 21 27 27 16 21V32L27 38 38 32V21" fill="#bcf36b"/><path d="M27 27V38M16 21 27 27 38 21" fill="none"/>',image:'<rect x="4" y="5" width="32" height="26" rx="2" fill="#435964"/><circle cx="13" cy="13" r="4" fill="#bcf36b"/><path d="M6 28 17 17 24 24 30 15 34 28Z" fill="#8196a8"/><path d="M4 35H36M8 33V37M32 33V37" stroke="#bcf36b" fill="none"/>',
+const engineeringIcons={sheetface:'<path d="M3 16 23 5 37 14 17 25Z" fill="#a4b9c2"/><path d="M3 16v4l14 9 20-11v-4L17 25Z" fill="#516874"/><path d="M4 16 17 24 36 14" stroke="#bcf36b" stroke-width="2"/>',sheettab:'<path d="M5 11h30v18H24v6h-8v-6H5Z" fill="#8196a8"/><path d="M16 29h8v6h-8Z" fill="#bcf36b"/><path d="M16 29h8" stroke="#26343e" stroke-dasharray="2 2"/>',sheetcut:'<path fill-rule="evenodd" d="M4 5h32v30H4Z M13 13h14v14H13Z" fill="#8196a8"/><path d="M13 13h14v14H13Z" fill="none" stroke="#bcf36b" stroke-width="2"/>',sheetunfold:'<path d="M3 11h34v18H3Z" fill="#8196a8"/><path d="M15 11v18M25 11v18" stroke="#bcf36b" stroke-dasharray="3 2"/><path d="M14 5 4 8l4-4M26 5l10 3-4-4" stroke="#bcf36b" fill="none"/>',meshbody:'<path d="M5 12 20 4 35 12 35 28 20 36 5 28Z" fill="#526977"/><path d="M5 12 20 20 35 12M20 4V20L20 36M5 28 20 20 35 28M5 12 20 36M20 4 35 28" stroke="#bcf36b" fill="none"/>',meshbase:'<path d="M3 29 22 21 37 28 18 36Z" fill="#bcf36b"/><path d="M3 29v4l15 6 19-7v-4" fill="#749d49"/><path d="M12 11 22 4 29 11 29 23 19 28 12 23Z" fill="#8196a8"/><path d="M12 11 19 16 29 11M19 16V28" fill="none"/>',meshcombine:'<path d="M4 9 16 3 28 9 16 15 4 9V24L16 31 28 24V9" fill="#8196a8"/><path d="M16 21 27 15 38 21 27 27 16 21V32L27 38 38 32V21" fill="#bcf36b"/><path d="M27 27V38M16 21 27 27 38 21" fill="none"/>',image:'<rect x="4" y="5" width="32" height="26" rx="2" fill="#435964"/><circle cx="13" cy="13" r="4" fill="#bcf36b"/><path d="M6 28 17 17 24 24 30 15 34 28Z" fill="#8196a8"/><path d="M4 35H36M8 33V37M32 33V37" stroke="#bcf36b" fill="none"/>',
 extrude:'<path d="M5 27 22 19 35 25 18 34Z" fill="#526977"/><path d="M5 12 18 19 18 34 5 27Z" fill="#718797"/><path d="M18 19 35 11 35 25 18 34Z" fill="#435964"/><path d="M5 12 22 4 35 11 18 19Z" fill="#bcf36b"/><path d="M5 27 18 34 35 25" stroke="#e0e9eb"/>',
 revolve:'<path d="M10 12C10 5 32 5 32 12V28C32 35 10 35 10 28Z" fill="#718797"/><ellipse cx="21" cy="12" rx="11" ry="5" fill="#b6c8d0"/><path d="M21 3V37" stroke="#bcf36b" stroke-dasharray="3 3"/><path d="M5 22C0 14 13 9 33 17M29 12l5 5-7 2" stroke="#bcf36b" fill="none"/>',
 sweep:'<path d="M8 29V17Q8 7 18 7H32V17H20Q18 17 18 20V29Z" fill="#839aa7"/><path d="M18 29 24 24V20L38 13V7L32 7V17H20Q18 17 18 20Z" fill="#435964"/><ellipse cx="13" cy="29" rx="5" ry="3" fill="#bcf36b"/><path d="M13 29V19Q13 12 22 12H33" stroke="#bcf36b" stroke-dasharray="3 2" fill="none"/>',
@@ -148,7 +158,7 @@ const no=document.createElement('div');no.className='cad-noresults';no.textConte
 let category='solid', lastMode='', focusCommand=null;const search=$('cad_search');
 function choose(cat){category=cat;search.value='';refresh()}
 function getState(){const fs=model.features.filter(f=>!f.suppressed);return {fs,solid:!!mesh?.properties,sketches:fs.filter(f=>f.type==='sketch'),assembly:fs.some(f=>f.type==='component'),moving:fs.some(f=>f.type==='component'&&['revolute','slider'].includes(f.joint?.kind)&&!f.joint?.coupling)}}
-function prerequisite(c,s){if(c.sel==='#finish_sketch')return draft?.type==='sketch'&&draft.kind?'':'Start a sketch and draw a profile first.';if(c.sel==='#cancel_sketch')return ['sketch','sketch_setup'].includes(draft?.type)?'':'No sketch is being edited.';if(c.sel==='#new_sketch'&&draft)return 'Finish or cancel the current command first.';if(c.sel==='[data-feature="loft"]'&&s.sketches.length<2)return 'Create two or more closed sketches on separate planes first.';if(['[data-feature="extrude"]','[data-feature="revolve"]','[data-feature="sweep"]'].includes(c.sel)&&!s.sketches.length)return 'Create and finish a closed sketch first.';if(['[data-work="hole"]','[data-feature="fillet"]','[data-feature="chamfer"]','[data-feature="shell"]','#sheet_export'].includes(c.sel)&&!s.solid)return 'Create a solid part first.';if(c.sel==='#drive_joint'&&!s.moving)return 'Insert parts and define an independent moving joint first.';if(c.sel==='#add_component'&&s.fs.length&&!s.assembly)return 'Start a new empty assembly document first.';if(c.sel==='#flat_export'&&(s.fs.length!==1||s.fs[0].type!=='sheet_metal'))return 'Create a single unmodified sheet-metal bend first.';if(['[data-work="linear_pattern"]','[data-work="circular_pattern"]','[data-work="mirror"]'].includes(c.sel)&&!s.fs.some(f=>['extrude','revolve','sweep','loft','hole','sheet_metal'].includes(f.type)))return 'Create a repeatable solid or cut feature first.';return ''}
+function prerequisite(c,s){if(c.sel==='#finish_sketch')return draft?.type==='sketch'&&draft.kind?'':'Start a sketch and draw a profile first.';if(c.sel==='#cancel_sketch')return ['sketch','sketch_setup'].includes(draft?.type)?'':'No sketch is being edited.';if(c.sel==='#new_sketch'&&draft)return 'Finish or cancel the current command first.';if(c.sel==='[data-feature="loft"]'&&s.sketches.length<2)return 'Create two or more closed sketches on separate planes first.';if(['[data-feature="extrude"]','[data-feature="revolve"]','[data-feature="sweep"]'].includes(c.sel)&&!s.sketches.length)return 'Create and finish a closed sketch first.';if(['[data-work="hole"]','[data-feature="fillet"]','[data-feature="chamfer"]','[data-feature="shell"]','#sheet_export'].includes(c.sel)&&!s.solid)return 'Create a solid part first.';if(c.sel==='#drive_joint'&&!s.moving)return 'Insert parts and define an independent moving joint first.';if(c.sel==='#add_component'&&s.fs.length&&!s.assembly)return 'Start a new empty assembly document first.';if(c.sel==='#flat_export'&&!s.fs.some(f=>['sheet_face','sheet_metal'].includes(f.type)))return 'Create a sheet metal part first.';if(c.sel==='#sm_face'&&s.fs.length)return 'Start an empty document for a sheet metal Face.';if(['#sm_flange','#sm_tab','#sm_slot','#sm_hole','#sm_cut'].includes(c.sel)&&!s.fs.some(f=>f.type==='sheet_face'))return 'Create a native sheet metal Face first.';if(['#sm_unfold','#sm_refold','#sm_flat'].includes(c.sel)&&!s.fs.some(f=>['sheet_face','sheet_metal'].includes(f.type)))return 'Create a sheet metal part first.';if(['[data-work="linear_pattern"]','[data-work="circular_pattern"]','[data-work="mirror"]'].includes(c.sel)&&!s.fs.some(f=>['extrude','revolve','sweep','loft','hole','sheet_metal'].includes(f.type)))return 'Create a repeatable solid or cut feature first.';return ''}
 function context(s){if(draft?.type==='sketch_setup')return ['1 · Choose a plane','Pick the top, front or right plane in Properties.','Choose plane',()=>document.querySelector('[data-plane]')?.focus()];if(draft?.type==='sketch'&&!draft.kind)return ['2 · Draw a shape','Choose a sketch tool, Insert Image, or Auto Sketch.','Show sketch tools',()=>choose('sketch')];if(draft?.type==='sketch')return ['3 · Finish your sketch','Set exact dimensions or drag the profile; a closed sketch need not be fully constrained.','Finish Sketch',()=>$('finish_sketch').click()];if(draft)return ['Editing a feature','Set the dimensions in Properties, then apply or cancel the command.','Show properties',()=>$('form').scrollIntoView({block:'nearest'})];if(s.assembly)return ['Assembly','Insert another part, edit a component to add a joint, or drive an existing joint.','Assembly tools',()=>choose('assembly')];if(s.sketches.length&&!s.solid)return ['4 · Make it 3D','Choose Extrude, Revolve, Sweep or Loft.','Extrude',()=>{choose('solid');document.querySelector('[data-feature="extrude"]').click()}];if(s.solid)return ['Refine your part','Add holes, round or bevel edges, repeat features, or export your design.','Modify tools',()=>choose('modify')];return ['1 · Start your first part','Create a 2D sketch, draw a closed profile, then use Extrude.','Start 2D Sketch',()=>{choose('sketch');$('new_sketch').click()}]}
 function refresh(){const state=getState();const q=search.value.trim().toLowerCase().split(/\s+/).filter(Boolean);let count=0;for(const c of commands){const allowed=category==='all'||category===c.cat||c.cat==='view'||(category==='solid'&&c.sel==='#new_sketch')||(category==='sketch'&&c.sel==='#auto_sketch')||(category==='generation'&&c.sel==='#insert_image');const hay=[c.title,c.sub,c.description,c.cat].join(' ').toLowerCase();const visible=q.length?q.every(v=>hay.includes(v)):allowed;c.b.hidden=!visible;if(visible)count++;const reason=prerequisite(c,state);if(reason)c.b.setAttribute('aria-disabled','true');else c.b.removeAttribute('aria-disabled');c.b.title=c.title+' · '+c.description+(reason?' '+reason:'')}
 for(const g of Object.values(groups))g.hidden=!commands.some(c=>c.g===g&&!c.b.hidden);no.hidden=count!==0;nav.querySelectorAll('[data-cad-tab]').forEach(b=>b.setAttribute('aria-selected',String(!q.length&&b.dataset.cadTab===category)));const [step,tip,label,action]=context(state);$('cad_step').textContent=focusCommand?focusCommand.title:step;$('cad_tip').textContent=focusCommand?(prerequisite(focusCommand,state)||focusCommand.description):tip;$('cad_next').textContent=label;$('cad_next').onclick=action;}
@@ -356,4 +366,72 @@ renderForm=function(){
     const type=$('rel_type');function toggle(){ $('rel_j').closest('.field').hidden=!['parallel','perpendicular','equal'].includes(type.value);$('rel_length').closest('.field').hidden=type.value!=='length'}type.onchange=toggle;toggle();
     $('rel_add').onclick=()=>{const t=type.value,i=Number($('rel_i').value),r={type:t,i};if(['parallel','perpendicular','equal'].includes(t)){r.j=Number($('rel_j').value);if(i===r.j){status('Select two different edges',true);return}}if(t==='length')r.value=Number($('rel_length').value);if(t==='fixed'){r.x=f.points[i][0];r.y=f.points[i][1]}solveDraftRelations(f,[...(f.constraints||[]),r])};
 };
+renderForm();draw();
+
+/* Sheet metal feature history and reversible developed view. */
+const smTypes=new Set(['sheet_face','sheet_flange','sheet_tab','sheet_slot','sheet_hole','sheet_cut']);
+function smPanels(){return model.features.filter(f=>['sheet_face','sheet_flange'].includes(f.type)&&!f.suppressed)}
+function smRoot(){return smPanels()[0]}
+function startSheetFeature(kind){
+    if(draft){status('Finish or cancel the current feature first',true);return}
+    const panels=smPanels(),root=panels[0],last=panels.at(-1),active=model.features.filter(f=>!f.suppressed);
+    if(kind==='face'&&active.length){status('Start a new sheet metal document first',true);return}
+    if(kind!=='face'&&!root){status('Create a Face before adding sheet features',true);return}
+    const type='sheet_'+kind;
+    const panel=panels.find(f=>f.id===selected)||last;
+    draft={id:uid(),type,name:kind[0].toUpperCase()+kind.slice(1)+' '+(active.filter(f=>f.type===type).length+1),length:kind==='face'?60:kind==='flange'?25:10,width:kind==='face'?40:kind==='hole'?6:4,thickness:2,radius:3,k_factor:root?.k_factor??.4,angle:90,panel:panel?.id,edge:'end',position:0,span:8,depth:5,x:panel?(panel.length/2):0,y:0};
+    if(kind==='hole')draft.length=6;
+    mode='model';renderForm();draw()
+}
+const smRender=renderForm;
+renderForm=function(){
+    if(!draft||!smTypes.has(draft.type)){smRender();return}
+    const f=draft,typ=f.type,p=$('form'),panels=smPanels();
+    let h='<h3>'+escape(f.name)+'</h3>';
+    if(typ==='sheet_face')h+='<p>Base rectangular sheet · all dimensions in mm.</p>'+numberFields(f,[['length','Panel tangent length'],['width','Sheet width'],['thickness','Stock thickness'],['k_factor','Default K factor']]);
+    else if(typ==='sheet_flange')h+='<p>Full-width flange at the end of the preceding panel. Signed bend angle sets bend direction. Length is tangent-to-edge, not an outside dimension.</p>'+numberFields(f,[['length','Flange tangent length'],['angle','Signed bend angle (°)'],['radius','Inside bend radius'],['k_factor','K factor']]);
+    else {
+        h+=select('Panel','sm_panel',panels.map(p=>[p.id,p.name]),f.panel);
+        if(typ==='sheet_tab')h+=select('Free edge','sm_edge',[['start','Start edge'],['end','End edge'],['left','Left side'],['right','Right side']],f.edge)+numberFields(f,[['position','Edge center position (mm)'],['span','Tab width'],['depth','Tab projection']])+'<p>Start/end positions are measured across the width from center. Side positions are measured along the panel from its starting tangent.</p>';
+        else h+=numberFields(f,[['x','Center along panel'],['y','Center across width'],['length',typ==='sheet_hole'?'Diameter':'Cut length'],...(typ==='sheet_hole'?[]:[['width','Cut width']])])+'<p>Through cut on the selected planar panel; geometry must stay clear of bends and edges.</p>'
+    }
+    p.innerHTML=h+'<div class="actions"><button class="primary" id="apply">Apply</button><button id="cancel">Cancel</button></div>';
+    $('apply').onclick=()=>{for(const k of ['length','width','thickness','k_factor','angle','radius','position','span','depth','x','y'])if($('f_'+k))f[k]=Number($('f_'+k).value);if($('sm_panel'))f.panel=$('sm_panel').value;if($('sm_edge'))f.edge=$('sm_edge').value;apply(copy(f))};
+    $('cancel').onclick=cancel;
+};
+let sheetViewSerial=0;
+async function sheetView(flat){
+    if(draft){status('Finish or cancel the current feature first',true);return}
+    const source=model,serial=++sheetViewSerial;
+    try{
+        status(flat?'Developing flat pattern…':'Restoring folded model…');
+        const result=await build({...source,sheet_flat_view:flat});
+        if(model!==source||serial!==sheetViewSerial||draft)return;
+        showMesh(result,true);setView(flat?'top':'iso');status(flat?'Flat Pattern · developed neutral-axis blank':'Folded model restored');
+    }catch(e){status(e.message,true)}
+}
+async function sheetDXF(bends=false){
+    try{
+        const fmt=bends?'FLAT_DXF_BENDS':'FLAT_DXF';
+        const r=await fetch('/api/export',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({model,format:fmt})});
+        if(!r.ok)throw Error((await r.json()).error);
+        download(await r.blob(),bends?'flat-pattern-bends.dxf':'flat-pattern.dxf');status('Developed flat pattern exported')
+    }catch(e){status(e.message,true)}
+}
+async function sheetPatternPanel(){
+    if(draft){status('Finish or cancel the current feature first',true);return}
+    await sheetView(true);
+    if(!mesh.sheet_flat_view)return;
+    const q=mesh.sheet,p=$('form');
+    let h='<h3>Flat Pattern</h3><p>Developed geometry, not a projected view of the folded part.</p>';
+    if(q){h+='<p>Blank size: '+q.bounds.map(fmt).join(' × ')+' mm<br>Stock thickness: '+fmt(q.thickness)+' mm<br>Blank area: '+fmt(q.area)+' mm²</p><h3>Bend table</h3>';
+        q.bends.forEach((b,i)=>{h+='<p>Bend '+(i+1)+' · '+fmt(b.angle*180/Math.PI)+'° · R '+fmt(b.radius)+'<br>K '+fmt(b.k_factor)+' · BA '+fmt(b.allowance)+' mm<br>Center from start: '+fmt((b.flat_start+b.flat_end)/2)+' mm</p>'});
+        if(!q.bends.length)h+='<p>No bends.</p>';
+    }
+    p.innerHTML=h+'<div class="actions"><button id="sm_cut_dxf" class="primary">Export Cut DXF</button>'+(q?'<button id="sm_bend_dxf">DXF + Bend Lines</button>':'')+'<button id="sm_back_fold">Refold</button></div>';
+    $('sm_cut_dxf').onclick=()=>sheetDXF(false);if($('sm_bend_dxf'))$('sm_bend_dxf').onclick=()=>sheetDXF(true);$('sm_back_fold').onclick=async()=>{await sheetView(false);renderForm()}
+}
+$('flat_export').onclick=()=>sheetDXF(false);
+const smShow=showMesh;
+showMesh=function(data,doFit=false){smShow(data,doFit);const tag=document.querySelector('.stats .tag');if(data.sheet_flat_view&&tag)tag.textContent='SHEET METAL / DEVELOPED BLANK';else if(data.sheet&&tag)tag.textContent='SHEET METAL / FOLDED MODEL'};
 renderForm();draw();
