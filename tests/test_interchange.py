@@ -55,6 +55,19 @@ class Interchange(unittest.TestCase):
         f=execute({'format':'brep','source':enc(stream.getvalue())})['feature']
         self.assertAlmostEqual(imported_shape(f).Volume(),60)
 
+    def test_iges_closed_surface_transfer(self):
+        from OCP.IGESControl import IGESControl_Writer
+        solid=cq.Workplane('XY').box(20,30,40).val()
+        with tempfile.TemporaryDirectory() as tmp:
+            p=Path(tmp)/'block.iges'
+            w=IGESControl_Writer('MM',0)
+            self.assertTrue(w.AddShape(solid.wrapped))
+            self.assertTrue(w.Write(str(p)))
+            raw=p.read_bytes()
+        f=execute({'format':'igs','source':enc(raw)})['feature']
+        self.assertFalse(f['faceted'])
+        self.assertAlmostEqual(imported_shape(f).Volume(),24000,places=5)
+
     def test_mesh_formats_and_units(self):
         from ezcad.hybrid import load_body
         m=trimesh.creation.box(extents=[2,1,.5])
