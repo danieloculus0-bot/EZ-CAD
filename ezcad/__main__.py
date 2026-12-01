@@ -40,6 +40,10 @@ class Handler(BaseHTTPRequestHandler):
                 if self.path == '/api/rebuild':
                     result = preview(data['model'])
                     self.send(200, json.dumps(result).encode(), 'application/json')
+                elif self.path == '/api/gear':
+                    from .gears import dimensions, pair
+                    result = pair(data['gear'],data['mate']) if 'mate' in data else dimensions(data['gear'])
+                    self.send(200,json.dumps(result).encode(),'application/json')
                 elif self.path == '/api/motion':
                     from .agent import execute
                     if data.get('operation') != 'motion_scan': raise ValueError('Expected motion scan')
