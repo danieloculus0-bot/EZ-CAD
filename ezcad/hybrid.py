@@ -137,5 +137,8 @@ def export(model,path,fmt):
         out=joined if joined is not None else m
         if fmt=='GLB':
             out=out.copy();out.apply_scale(.001);out.apply_transform(trimesh.transformations.rotation_matrix(-math.pi/2,[1,0,0]))
-        data=out.export(file_type=fmt.lower())
+        if fmt=='STL':
+            from .stl_roundtrip import checked_stl
+            data=checked_stl(out)
+        else:data=out.export(file_type=fmt.lower())
     Path(path).write_bytes(data.encode() if isinstance(data,str) else data)
