@@ -39,3 +39,8 @@ class Generation(unittest.TestCase):
         with self.assertRaises(ValueError):execute({'operation':'photo_mesh','source':base64.b64encode(raster()).decode()})
     def test_empty_trace(self):
         with self.assertRaises(ValueError):trace(raster(),100,threshold=0)
+
+    def test_sketch_relations(self):
+        p=[[0,0],[10,1],[11,10],[0,10]]
+        r=execute({'operation':'sketch_relations','points':p,'constraints':[{'type':'horizontal','i':0},{'type':'vertical','i':1},{'type':'length','i':0,'value':10}]})
+        a,b,c,d=r['points'];self.assertAlmostEqual(a[1],b[1],places=5);self.assertAlmostEqual(b[0],c[0],places=5);self.assertAlmostEqual(math.dist(a,b),10,places=5)
