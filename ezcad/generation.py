@@ -123,11 +123,33 @@ def photo_reference(raw,width_mm):
     return struct.pack('<4sII',b'glTF',2,12+8+len(j)+8+len(data))+struct.pack('<I4s',len(j),b'JSON')+j+struct.pack('<I4s',len(data),b'BIN\0')+data
 
 def engine_config():
-    root=os.environ.get('EZCAD_TRIPOSR_ROOT');py=os.environ.get('EZCAD_TRIPOSR_PYTHON');weights=os.environ.get('EZCAD_TRIPOSR_WEIGHTS')
-    if not all((root,py,weights)):return None
-    root,py,weights=map(lambda p:Path(p).resolve(),(root,py,weights))
+    keys=('ROOT','PYTHON','WEIGHTS')
+    supplied=[os.environ.get('EZCAD_TRIPOSR_'+k) for k in keys]
+    if any(supplied):
+        if not all(supplied):return None
+    else:
+        config=Path.home()/'.ezcad'/'triposr'/'engine.json'
+        try:
+            cfg=json.loads(config.read_text(encoding='utf-8'))
+            supplied=[cfg[k.lower()] for k in keys]
+        except (OSError,ValueError,KeyError,TypeError):return None
+    try:root,py,weights=map(lambda p:Path(p).resolve(),supplied)
+    except (TypeError,OSError,ValueError):return None
     if not ((root/'run.py').is_file() and py.is_file() and (weights/'config.yaml').is_file() and (weights/'model.ckpt').is_file()):return None
     return root,py,weights
+
+def engine_env():
+    return {**os.environ,'HF_HUB_OFFLINE':'1','TRANSFORMERS_OFFLINE':'1','TORCH_FORCE_WEIGHTS_ONLY_LOAD':'1','PYTHONNOUSERSITE':'1'}
+
+def probe_device(cfg,requested):
+    root,py,weights=cfg
+    try:
+        p=subprocess.run([str(py),'-c','import torch; print("CUDA" if torch.cuda.is_available() else "CPU")'],cwd=root,env=engine_env(),stdin=subprocess.DEVNULL,capture_output=True,text=True,timeout=60,check=True)
+    except (OSError,subprocess.SubprocessError) as e:
+        raise ValueError('TripoSR PyTorch runtime failed its startup probe') from e
+    gpu=p.stdout.strip().splitlines()[-1:] == ['CUDA']
+    if requested=='cuda:0' and not gpu:raise ValueError('CUDA requested but unavailable; select CPU or Automatic')
+    return 'cuda:0' if gpu and requested!='cpu' else 'cpu'
 
 def photo_mesh(raw,allow_estimate=False,resolution=128,device='auto'):
     if type(resolution) is not int or resolution not in (128,192,256):raise ValueError('Choose mesh resolution 128, 192 or 256')
@@ -136,18 +158,26 @@ def photo_mesh(raw,allow_estimate=False,resolution=128,device='auto'):
     if allow_estimate is not True:raise ValueError('Estimated geometry requires explicit opt-in. Exact likeness cannot be guaranteed from one image.')
     cfg=engine_config()
     if cfg is None:raise ValueError('Local TripoSR runtime and weights are not configured')
-    root,py,weights=cfg
+    root,py,weights=cfg;actual=probe_device(cfg,device)
     with tempfile.TemporaryDirectory(prefix='ezcad-photo-') as tmp:
         t=Path(tmp);p=t/('source.png' if info['mime']=='image/png' else 'source.jpg');p.write_bytes(raw);out=t/'output';(out/'0').mkdir(parents=True)
-        env={**os.environ,'HF_HUB_OFFLINE':'1','TRANSFORMERS_OFFLINE':'1'}
-        cmd=[str(py),str(root/'run.py'),str(p),'--output-dir',str(out),'--pretrained-model-name-or-path',str(weights),'--model-save-format','glb','--no-remove-bg','--mc-resolution',str(resolution),'--device','cuda:0' if device=='auto' else device]
+        cmd=[str(py),str(root/'run.py'),str(p),'--output-dir',str(out),'--pretrained-model-name-or-path',str(weights),'--model-save-format','glb','--no-remove-bg','--mc-resolution',str(resolution),'--device',actual,'--chunk-size','4096']
         with open(t/'engine.log','wb') as log:
-            proc=subprocess.run(cmd,cwd=root,env=env,stdin=subprocess.DEVNULL,stdout=log,stderr=subprocess.STDOUT,timeout=600,check=False)
-        if proc.returncode:raise ValueError('Local reconstruction engine failed; inspect its runtime configuration')
+            try:
+                proc=subprocess.run(cmd,cwd=root,env=engine_env(),stdin=subprocess.DEVNULL,stdout=log,stderr=subprocess.STDOUT,timeout=1800,check=False)
+            except subprocess.TimeoutExpired as e:raise ValueError('TripoSR exceeded its 30-minute inference limit') from e
+        if proc.returncode:
+            # Avoid returning arbitrary local filenames or input data to the UI.
+            with (t/'engine.log').open('rb') as log:
+                log.seek(max(0,(t/'engine.log').stat().st_size-65536));tail=log.read().decode('utf-8','replace').lower()
+            hints=[('out of memory','Insufficient inference memory; lower resolution or select CPU'),('modulenotfounderror','A local inference dependency is missing'),('localentrynotfounderror','An offline model dependency is missing'),('no surface','No surface reconstructed; try an isolated object photo')]
+            reason=next((v for k,v in hints if k in tail),'Local neural runtime failed; check its installation')
+            raise ValueError(reason+' (exit '+str(proc.returncode)+')')
         mesh=out/'0'/'mesh.glb'
         if not mesh.is_file() or not 12<mesh.stat().st_size<=32_000_000:raise ValueError('Engine returned no supported GLB or mesh exceeds 32 MB')
         data=mesh.read_bytes()
         if data[:4]!=b'glTF' or struct.unpack_from('<II',data,4)!=(2,len(data)):raise ValueError('Invalid GLB output')
+        if p.read_bytes()!=raw:raise ValueError('Inference modified the original source bytes')
         return data
 
 def execute(req):
