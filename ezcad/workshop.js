@@ -569,3 +569,121 @@ renderForm=function(){
 };
 
 renderForm();draw();
+
+
+// SpaceMouse: native HID snapshots; viewport-only movement, no model mutations.
+const spaceSettings={enabled:false,pan:1,zoom:1,rotation:1,deadzone:.06,range:350,horizon:false,sign:[1,1,1,1,1,1],neutral:[0,0,0,0,0,0],buttons:['none','none']};
+const spaceUnit=a=>{const n=Math.hypot(...a);return n>1e-12?a.map(x=>x/n):null};
+function rotateSpaceView(local,horizon){
+    const b=basis(),angle=Math.hypot(...local);
+    if(angle<1e-10)return;
+    const axis=spaceUnit(b[0].map((_,i)=>b[0][i]*local[0]+b[1][i]*local[1]+b[2][i]*local[2]));
+    if(!axis)return;
+    const ca=Math.cos(angle),sa=Math.sin(angle);
+    const rotate=v=>{const k=cross(axis,v),d=dot(axis,v);return v.map((x,i)=>x*ca+k[i]*sa+axis[i]*d*(1-ca))};
+    const depth=spaceUnit(rotate(b[2]));
+    let right=spaceUnit(cross(rotate(b[1]),depth));
+    if(horizon){
+        // Keep world Z upright unless looking directly down the pole.
+        const horizontal=spaceUnit(cross([0,0,1],depth));
+        if(horizontal&&Math.hypot(depth[0],depth[1])>.015)right=horizontal;
+    }
+    if(!depth||!right)return;
+    view.ndofBasis=[right,spaceUnit(cross(depth,right)),depth];
+}
+function spaceMouseStep(raw,dt,settings=spaceSettings,sketch=mode==='sketch'){
+    if(!Array.isArray(raw)||raw.length!==6||raw.some(x=>!Number.isFinite(x)))return false;
+    if(!Number.isFinite(dt)||dt<=0)return false;
+    dt=Math.min(dt,.05);
+    const a=raw.map((x,i)=>{
+        const v=Math.max(-1,Math.min(1,(x-settings.neutral[i])/settings.range))*settings.sign[i];
+        return Math.sign(v)*Math.max(0,(Math.abs(v)-settings.deadzone)/(1-settings.deadzone));
+    });
+    const [tx,ty,tz,rx,ry,rz]=a;
+    if(!a.some(Boolean))return false;
+    const size=Math.min(W(),H());
+    view.px+=tx*size*settings.pan*.75*dt;
+    view.py-=tz*size*settings.pan*.75*dt;
+    view.zoom=Math.max(.02,Math.min(500,view.zoom*Math.exp(-ty*settings.zoom*1.8*dt)));
+    if(!sketch)rotateSpaceView([rx*settings.rotation*1.7*dt,rz*settings.rotation*1.7*dt,settings.horizon?0:-ry*settings.rotation*1.7*dt],settings.horizon);
+    return true;
+}
+(()=>{
+    const header=document.querySelector('header'),button=document.createElement('button');
+    button.id='spacemouse';button.textContent='SpaceMouse';button.title='Six-axis navigation settings';
+    header.append(button);
+    const panel=document.createElement('div');
+    panel.id='spacemouse_settings';panel.hidden=true;
+    panel.style.cssText='position:fixed;right:16px;top:56px;z-index:1000;background:#20292e;color:#dbe5e7;border:1px solid #54636b;padding:14px;width:310px;max-width:calc(100vw - 32px);max-height:80vh;overflow:auto;box-shadow:0 8px 24px #0008;';
+    panel.innerHTML='<h3>SpaceMouse navigation</h3><p id="space_status">Disabled</p><label><input type="checkbox" id="space_enable"> Enable native SpaceMouse</label>'+
+        field('Pan speed','space_pan',1)+field('Zoom speed','space_zoom',1)+field('Rotation speed','space_rotation',1)+
+        field('Dead zone (0–40%)','space_deadzone',6)+field('Raw full-scale range','space_range',350)+
+        '<label><input type="checkbox" id="space_horizon"> Horizon lock</label><p>Invert physical axes:</p>'+
+        ['X','Y','Z','Rx','Ry','Rz'].map((k,i)=>'<label style="display:inline-block;margin-right:9px"><input type="checkbox" id="space_inv_'+i+'">'+k+'</label>').join('')+
+        select('Button 1','space_button_0',[['none','None'],['fit','Zoom All'],['iso','Isometric'],['front','Front'],['top','Top']],'none')+
+        select('Button 2','space_button_1',[['none','None'],['fit','Zoom All'],['iso','Isometric'],['front','Front'],['top','Top']],'none')+
+        '<p>Sketch mode permits pan and zoom only. Leave buttons unmapped if the vendor driver handles them.</p><div class="actions"><button id="space_calibrate">Zero center</button><button id="space_close">Close</button></div>';
+    document.body.append(panel);
+    button.onclick=()=>{panel.hidden=!panel.hidden};
+    $('space_close').onclick=()=>{panel.hidden=true;c.focus()};
+    let latest=null,lastTime=0,previous=null,inFlight=false,epoch=0;
+    const stateText=t=>{$('space_status').textContent=t;button.title=t};
+    const reset=()=>{latest=null;lastTime=0;previous=null;epoch++};
+    $('space_enable').onchange=()=>{
+        spaceSettings.enabled=$('space_enable').checked;reset();
+        stateText(spaceSettings.enabled?'Looking for SpaceMouse…':'Disabled');
+        if(spaceSettings.enabled)tick();
+    };
+    const bounded=(id,lo,hi,old)=>{const value=Number($(id).value);return Number.isFinite(value)?Math.max(lo,Math.min(hi,value)):old};
+    function settings(){
+        for(const key of ['pan','zoom','rotation'])spaceSettings[key]=bounded('space_'+key,.1,5,spaceSettings[key]);
+        spaceSettings.range=bounded('space_range',100,2048,spaceSettings.range);
+        spaceSettings.deadzone=bounded('space_deadzone',0,40,spaceSettings.deadzone*100)/100;
+        spaceSettings.horizon=$('space_horizon').checked;
+        for(let i=0;i<6;i++)spaceSettings.sign[i]=$('space_inv_'+i).checked?-1:1;
+        for(let i=0;i<2;i++)spaceSettings.buttons[i]=$('space_button_'+i).value;
+    }
+    panel.addEventListener('change',settings);
+    $('space_calibrate').onclick=()=>{
+        if(!latest||latest.status!=='connected'){stateText('Connect device before calibration');return}
+        if(latest.axes.some(x=>Math.abs(x)>spaceSettings.range*.2)){stateText('Release the cap before zeroing');return}
+        spaceSettings.neutral=latest.axes.slice();stateText('Center calibrated');c.focus()
+    };
+    function active(){
+        return spaceSettings.enabled&&document.visibilityState==='visible'&&document.hasFocus()&&
+            !['INPUT','SELECT','TEXTAREA'].includes(document.activeElement?.tagName)&&!drag;
+    }
+    window.addEventListener('blur',reset);document.addEventListener('visibilitychange',reset);
+    async function tick(){
+        if(inFlight||!spaceSettings.enabled)return;
+        inFlight=true;
+        const token=epoch;
+        try{
+            if(!active()){previous=null;lastTime=0;return}
+            const response=await fetch('/api/spacemouse',{headers:{'X-EZCAD-Navigation':'1'},cache:'no-store'});
+            if(!response.ok)throw Error('Native SpaceMouse endpoint unavailable');
+            const sample=await response.json();
+            if(token!==epoch||!active())return;
+            latest=sample;
+            if(sample.status!=='connected'){
+                const names={hidapi_unavailable:'Native HID runtime unavailable',not_found:'No supported SpaceMouse detected',unavailable:'Device unavailable; retrying',idle:'Looking for SpaceMouse…'};
+                stateText(names[sample.status]||'Looking for SpaceMouse…');previous=null;lastTime=0;return
+            }
+            stateText('Connected: '+sample.device);
+            const now=performance.now(),dt=lastTime?(now-lastTime)/1000:0;lastTime=now;
+            if(previous&&previous.generation===sample.generation&&mode!=='sketch'){
+                for(let i=0;i<2;i++)if(sample.presses[i]>previous.presses[i]){
+                    const command=spaceSettings.buttons[i];
+                    if(command==='fit')fit();else if(['iso','front','top'].includes(command))setView(command)
+                }
+            }
+            previous=sample;
+            if(spaceMouseStep(sample.axes,dt))draw();
+        }catch(e){if(token===epoch){stateText(e.message);previous=null;lastTime=0}}
+        finally{inFlight=false;if(spaceSettings.enabled)setTimeout(tick,33)}
+    }
+    // Hosted browser demo has no native endpoint and must never start HID polling.
+    if(!['localhost','127.0.0.1','[::1]'].includes(location.hostname)&&location.protocol!=='file:'){
+        button.disabled=true;button.title='Available in desktop EZ-CAD only';
+    }
+})();
