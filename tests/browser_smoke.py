@@ -148,6 +148,18 @@ try:
         page.locator('#render_full').click()
         page.wait_for_function("document.querySelector('#render_status').textContent.startsWith('Complete') && document.querySelector('#render_status').textContent.includes('16 samples')",timeout=120000)
         assert page.evaluate("document.querySelector('#render_canvas').width")==1280
+        # Local 2:1 equirectangular fixture; use opaque pixels outside the model.
+        import io
+        from PIL import Image
+        panorama=Image.new('RGB',(128,64),(20,160,200))
+        stream=io.BytesIO();panorama.save(stream,format='PNG')
+        page.locator('#render_bg_type').select_option('panorama')
+        page.locator('#render_bg_file').set_input_files({'name':'environment.png','mimeType':'image/png','buffer':stream.getvalue()})
+        page.wait_for_function("document.querySelector('#render_status').textContent==='Background loaded locally'")
+        page.locator('#render_shadows').uncheck()
+        page.locator('#render_quick').click()
+        page.wait_for_function("document.querySelector('#render_status').textContent.startsWith('Complete')",timeout=60000)
+        assert page.evaluate("Array.from(document.querySelector('#render_canvas').getContext('2d').getImageData(0,0,1,1).data)")==[20,160,200,255]
         page.locator('#render_close').click()
         assert page.evaluate('JSON.stringify(model)')==before
         assert not errors,errors
