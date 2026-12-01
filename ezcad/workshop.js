@@ -3,8 +3,8 @@ const workshopTypes=['hole','linear_pattern','circular_pattern','mirror','sheet_
 const labels={hole:'Hole',linear_pattern:'Linear pattern',circular_pattern:'Circular pattern',mirror:'Mirror',sheet_metal:'Sheet metal',component:'Component'};
 const axisOptions=[['X','X'],['Y','Y'],['Z','Z']];
 const oldStartFeature=startFeature,oldRenderForm=renderForm,oldFormValues=formValues,oldDrawSketch=drawSketch,oldDraw=draw;
-const bar=document.createElement('div');bar.className='ribbon';bar.style.minHeight='76px';bar.innerHTML='<div class="group"><button class="tool" data-work="hole"><span class="glyph">◎</span>Hole</button><button class="tool" data-work="linear_pattern"><span class="glyph">▦</span>Linear pattern</button><button class="tool" data-work="circular_pattern"><span class="glyph">◉</span>Circular pattern</button><button class="tool" data-work="mirror"><span class="glyph">◧</span>Mirror</button><small>Feature tools</small></div><div class="group"><button class="tool" data-work="sheet_metal"><span class="glyph">∟</span>Sheet metal</button><button class="tool" id="add_component"><span class="glyph">⬡</span>Insert part</button><small>Fabrication / assembly</small></div><div class="group"><button class="tool" id="sheet_export"><span class="glyph">▤</span>A3 drawing</button><button class="tool" id="flat_export"><span class="glyph">▱</span>Flat DXF</button><small>Documentation</small></div><input id="component_file" type="file" accept=".ezcad,.json" hidden>';
-document.querySelector('.main').before(bar);bar.querySelectorAll('[data-work]').forEach(b=>b.onclick=()=>startFeature(b.dataset.work));$('sheet_export').onclick=()=>output('SHEET_SVG');$('flat_export').onclick=()=>output('FLAT_DXF');$('add_component').onclick=()=>{if(model.features.some(f=>f.type!=='component'&&!f.suppressed)){status('Start a new document for assembly components',true);return}$('component_file').click()};$('component_file').onchange=async()=>{try{const file=$('component_file').files[0];if(!file)return;const doc=JSON.parse(await file.text());draft={id:uid(),name:file.name,type:'component',document:doc,tx:0,ty:0,tz:0,rx:0,ry:0,rz:0};mode='model';renderForm();draw()}catch(e){status(e.message,true)}finally{$('component_file').value=''}};
+const bar=document.createElement('div');bar.className='ribbon';bar.style.minHeight='76px';bar.innerHTML='<div class="group"><button class="tool" data-work="hole"><span class="glyph">◎</span>Hole</button><button class="tool" data-work="linear_pattern"><span class="glyph">▦</span>Linear pattern</button><button class="tool" data-work="circular_pattern"><span class="glyph">◉</span>Circular pattern</button><button class="tool" data-work="mirror"><span class="glyph">◧</span>Mirror</button><small>Feature tools</small></div><div class="group"><button class="tool" data-work="sheet_metal"><span class="glyph">∟</span>Sheet metal</button><button class="tool" id="add_component"><span class="glyph">⬡</span>Insert part</button><small>Fabrication / assembly</small></div><div class="group"><button class="tool" id="sheet_export"><span class="glyph">▤</span>A3 drawing</button><button class="tool" id="flat_export"><span class="glyph">▱</span>Flat DXF</button><small>Documentation</small></div><input id="component_file" type="file" accept=".EZpt,.ezcad,.json" hidden>';
+document.querySelector('.main').before(bar);bar.querySelectorAll('[data-work]').forEach(b=>b.onclick=()=>startFeature(b.dataset.work));$('sheet_export').onclick=()=>output('SHEET_SVG');$('flat_export').onclick=()=>output('FLAT_DXF');$('add_component').onclick=()=>{if(model.features.some(f=>f.type!=='component'&&!f.suppressed)){status('Start a new document for assembly components',true);return}$('component_file').click()};$('component_file').onchange=async()=>{try{const file=$('component_file').files[0];if(!file)return;const doc=nativeDocument(JSON.parse(await file.text()));if(nativeKind(doc)!=='part')throw Error('Place a native part, not an assembly');draft={id:uid(),name:file.name,type:'component',document:doc,tx:0,ty:0,tz:0,rx:0,ry:0,rz:0};mode='model';renderForm();draw()}catch(e){status(e.message,true)}finally{$('component_file').value=''}};
 startFeature=function(type){if(!workshopTypes.includes(type))return oldStartFeature(type);const source=model.features.filter(f=>['extrude','revolve','sweep','loft','hole','sheet_metal'].includes(f.type)&&!f.suppressed);if(['linear_pattern','circular_pattern','mirror'].includes(type)&&!source.length){status('Create a feature to pattern or mirror first',true);return}if(type==='hole'&&!mesh.properties){status('Create a solid before drilling',true);return}draft={id:uid(),type,name:labels[type]+' '+(model.features.filter(f=>f.type===type).length+1),source:source.find(f=>f.id===selected)?.id||source.at(-1)?.id,axis:type==='circular_pattern'?'Z':'X',count:3,spacing:15,angle:360,offset:0,x:0,y:0,plane:'XY',diameter:6,depth:10,hole_kind:'plain',head_diameter:10,head_depth:3,included_angle:90,pitch:1,major_diameter:8,thickness:2,radius:3,width:40,base:50,flange:20,k_factor:.4};if(type==='hole')draft.offset=mesh.hybrid?.cad_bounds?.[1][2]??mesh.vertices.reduce((z,p)=>Math.max(z,p[2]),-Infinity);mode='model';renderForm();draw()};
 formValues=function(){oldFormValues();if(!draft)return;for(const k of ['diameter','depth','head_diameter','head_depth','included_angle','pitch','major_diameter','count','spacing','thickness','radius','width','base','flange','k_factor','tx','ty','tz','rx','ry','rz'])if($('f_'+k))draft[k]=Number($('f_'+k).value);for(const k of ['source','axis','hole_kind'])if($('f_'+k))draft[k]=$('f_'+k).value;if($('f_constraints'))try{draft.constraints=JSON.parse($('f_constraints').value)}catch{draft.constraints=null}};
 function numberFields(f,fields){return fields.map(([key,label])=>field(label,'f_'+key,f[key])).join('')}
@@ -79,7 +79,7 @@ renderForm();draw();
 
 // Task-oriented ribbon. Move existing buttons, preserving their original handlers and IDs.
 (()=>{
-const genGroup=document.createElement('div');genGroup.className='group';genGroup.innerHTML='<button class="tool" id="mesh_import">Import Mesh</button><button class="tool" id="mesh_base">Add Base</button><button class="tool" id="mesh_combine">Combine Mesh</button><button class="tool" id="insert_image">Insert Image</button><button class="tool" id="auto_sketch">Auto Sketch</button><button class="tool" id="pdf_to_cad">PDF to CAD</button><button class="tool" id="image_to_mesh">Image to Mesh</button><button class="tool" id="multi_view">Multi-View Reconstruction</button>';document.querySelector('.ribbon').append(genGroup);$('mesh_import').onclick=importMeshPanel;$('mesh_base').onclick=addMeshBase;$('mesh_combine').onclick=combineMeshPanel;$('insert_image').onclick=insertSketchImage;$('auto_sketch').onclick=()=>generationPanel('trace');$('pdf_to_cad').onclick=()=>generationPanel('pdf');$('image_to_mesh').onclick=()=>generationPanel('photo');$('multi_view').onclick=multiViewPanel;
+const genGroup=document.createElement('div');genGroup.className='group';genGroup.innerHTML='<button class="tool" id="cad_import">Import CAD</button><button class="tool" id="mesh_to_step">Convert Mesh to Solid</button><button class="tool" id="mesh_import">Import Mesh</button><button class="tool" id="mesh_base">Add Base</button><button class="tool" id="mesh_combine">Combine Mesh</button><button class="tool" id="insert_image">Insert Image</button><button class="tool" id="auto_sketch">Auto Sketch</button><button class="tool" id="pdf_to_cad">PDF to CAD</button><button class="tool" id="image_to_mesh">Image to Mesh</button><button class="tool" id="multi_view">Multi-View Reconstruction</button>';document.querySelector('.ribbon').append(genGroup);$('cad_import').onclick=importCADPanel;$('mesh_to_step').onclick=convertMeshSolidPanel;$('mesh_import').onclick=importMeshPanel;$('mesh_base').onclick=addMeshBase;$('mesh_combine').onclick=combineMeshPanel;$('insert_image').onclick=insertSketchImage;$('auto_sketch').onclick=()=>generationPanel('trace');$('pdf_to_cad').onclick=()=>generationPanel('pdf');$('image_to_mesh').onclick=()=>generationPanel('photo');$('multi_view').onclick=multiViewPanel;
 const smGroup=document.createElement('div');smGroup.className='group';smGroup.innerHTML='<button class="tool" id="sm_face">Face</button><button class="tool" id="sm_flange">Flange</button><button class="tool" id="sm_tab">Tab</button><button class="tool" id="sm_slot">Slot</button><button class="tool" id="sm_hole">Hole</button><button class="tool" id="sm_cut">Cut</button><button class="tool" id="sm_unfold">Unfold</button><button class="tool" id="sm_refold">Refold</button><button class="tool" id="sm_flat">Flat Pattern</button>';document.querySelector('.ribbon').append(smGroup);for(const key of ['face','flange','tab','slot','hole','cut'])$('sm_'+key).onclick=()=>startSheetFeature(key);$('sm_unfold').onclick=()=>sheetView(true);$('sm_refold').onclick=()=>sheetView(false);$('sm_flat').onclick=sheetPatternPanel;
 const specs=[
 ['#sm_face','Face','Sheet metal base','fabricate','Create','Create a base panel with stock thickness, width and K factor.','sheetface'],
@@ -91,6 +91,8 @@ const specs=[
 ['#sm_unfold','Unfold','Developed blank','fabricate','Flat Pattern','Display the neutral-axis flat blank with tabs and cutouts.','sheetunfold'],
 ['#sm_refold','Refold','Folded geometry','fabricate','Flat Pattern','Restore the formed solid without changing the feature tree.','bend'],
 ['#sm_flat','Flat Pattern','Bend allowance and DXF','fabricate','Flat Pattern','Inspect developed dimensions and bend table; export cut-only DXF or optional bend lines.','flat'],
+['#cad_import','Import CAD','STEP / IGES / mesh','generation','Mesh','Import native solid or convert mesh to a validated solid.','meshbody'],
+['#mesh_to_step','Convert Mesh to Solid','Faceted STEP','generation','Mesh','Convert a bounded closed mesh into editable faceted B-rep.','meshcombine'],
 ['#mesh_import','Import Mesh','GLB or STL','generation','Mesh','Import a mesh body into a parametric part.','meshbody'],
 ['#mesh_base','Add Base','Parametric solid','generation','Mesh','Create an editable circular or rectangular base below the mesh.','meshbase'],
 ['#mesh_combine','Combine Mesh','Mesh Boolean','generation','Mesh','Join or subtract the CAD solid and imported mesh.','meshcombine'],
@@ -479,4 +481,59 @@ function multiViewPanel(){
     $('mv_report').onclick=()=>{if(result&&active()){const {glb,...receipt}=result;download(new Blob([JSON.stringify(receipt,null,2)],{type:'application/json'}),'multi-view-receipt.json')}};
     $('mv_insert').onclick=async()=>{if(!result?.native_import||!active())return;const d=result;await insertMeshData(d.glb,'glb','Multi-View Mesh',d.artifact_sha256,d.source_sha256);if(draft?.type==='mesh_body'&&draft.source_sha256===d.artifact_sha256){const {glb,...receipt}=d;draft.reconstruction=receipt}};
 }
+renderForm();draw();
+
+
+async function interchangeCall(body){
+    const response=await fetch('/api/interchange',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+    const result=await response.json();if(!response.ok)throw Error(result.error);return result;
+}
+function importCADPanel(){
+    if(draft){status('Finish or cancel the current command first',true);return}
+    if(model.features.length){status('Import into a new part document to preserve the current feature history',true);return}
+    $('form').innerHTML='<h3>Import CAD / Mesh</h3><p>STEP, IGES and BREP retain native solid geometry. STL, OBJ, PLY, OFF and GLB can remain mesh bodies or convert to faceted STEP solids (maximum 2,000 triangles).</p><div class="field"><label>Source file</label><input id="cad_file" type="file" accept=".step,.stp,.iges,.igs,.brep,.stl,.obj,.ply,.off,.glb"></div>'+
+        select('Mesh input units','cad_unit',[['mm','Millimeters'],['in','Inches'],['cm','Centimeters'],['m','Meters']],'mm')+
+        select('Mesh import mode','cad_mode',[['mesh','Organic mesh body'],['solid','Convert to native faceted STEP solid']],'mesh')+
+        '<p>Mesh units must match the source. GLB convention is meters. Native solid files use their declared units. Faceted conversion does not recover analytic curves or original feature history.</p><div class="actions"><button class="primary" id="cad_load">Import</button><button id="cad_cancel">Cancel</button></div><p id="cad_result"></p>';
+    const base=model,marker=$('cad_load');
+    $('cad_cancel').onclick=renderForm;
+    $('cad_file').onchange=()=>{if($('cad_file').files[0]?.name.toLowerCase().endsWith('.glb'))$('cad_unit').value='m'};
+    marker.onclick=async()=>{
+        try{
+            const file=$('cad_file').files[0];if(!file||file.size>8000000)throw Error('Choose a supported file under 8 MB');
+            marker.disabled=true;$('cad_result').textContent='Importing and validating source…';
+            const result=await interchangeCall({operation:'import',source:await sourceBase64(file),format:file.name.split('.').at(-1),mode:$('cad_mode').value,unit:$('cad_unit').value});
+            if(model!==base||$('cad_load')!==marker)return;
+            const feature={...result.feature,id:uid(),name:file.name,import_receipt:result.receipt};
+            if(await commit({version:1,features:[feature]},feature.id)){documentName=file.name.replace(/\.[^.]+$/,'');$('docname').textContent=documentName;status('Import verified and ready for modeling')}
+        }catch(e){if($('cad_load')===marker){$('cad_result').textContent=e.message;status(e.message,true)}}
+        finally{marker.disabled=false}
+    };
+}
+function convertMeshSolidPanel(){
+    if(draft){status('Finish or cancel the current command first',true);return}
+    const f=activeMeshBody();
+    if(!f||model.features.length!==1){status('Conversion requires a standalone mesh part. Preserve hybrid documents separately.',true);return}
+    const base=model;
+    $('form').innerHTML='<h3>Convert Mesh to STEP</h3><p>Convert a closed mesh of at most 2,000 triangles into a validated faceted B-rep. Coplanar faces are merged. Original mesh bytes remain embedded. No analytic surface fitting is claimed.</p><div class="actions"><button class="primary" id="convert_mesh">Convert</button><button id="convert_cancel">Cancel</button></div><p id="convert_result"></p>';
+    const marker=$('convert_mesh');$('convert_cancel').onclick=renderForm;
+    marker.onclick=async()=>{try{marker.disabled=true;$('convert_result').textContent='Sewing and validating solid…';
+        const result=await interchangeCall({operation:'convert_mesh_body',body:f});
+        if(model!==base||$('convert_mesh')!==marker)return;
+        const feature={...result.feature,id:f.id,name:f.name+' (converted solid)',import_receipt:result.receipt};
+        if(await commit({...model,features:[feature]},feature.id))status('Native STEP solid created; source preserved')
+    }catch(e){if($('convert_mesh')===marker){$('convert_result').textContent=e.message;status(e.message,true)}}finally{marker.disabled=false}};
+}
+const interchangeRender=renderForm;
+renderForm=function(){
+    if(draft?.type==='imported_solid'){
+        const f=draft;
+        $('form').innerHTML='<h3>'+escape(f.name)+'</h3><p>Imported '+(f.faceted?'faceted':'native')+' solid. Add new CAD features to modify the body. Original upstream parametric history is not reconstructed.</p><div class="actions"><button id="import_step">Export Imported STEP</button><button id="import_original">Export Original Source</button><button id="cancel">Close</button></div>';
+        $('import_step').onclick=()=>download(new Blob([Uint8Array.from(atob(f.source),c=>c.charCodeAt(0))]),'imported.step');
+        $('import_original').onclick=()=>download(new Blob([Uint8Array.from(atob(f.original_source||f.source),c=>c.charCodeAt(0))]),'original.'+(f.original_format||'step'));
+        $('cancel').onclick=cancel;return
+    }
+    interchangeRender();
+};
+
 renderForm();draw();
