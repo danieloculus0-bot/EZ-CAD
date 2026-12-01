@@ -47,6 +47,7 @@ class Reports:
 
     def snapshot(self,now):
         return {'axes':(self.t if now-self.tt<=STALE else [0]*3)+(self.r if now-self.rt<=STALE else [0]*3),
+                'fresh':[now-self.tt<=STALE]*3+[now-self.rt<=STALE]*3,
                 'buttons':self.buttons,'presses':self.presses.copy()}
 
 class SpaceMouse:
@@ -63,7 +64,7 @@ class SpaceMouse:
             if not self.thread or not self.thread.is_alive():
                 self.thread=threading.Thread(target=self._run,daemon=True,name='ezcad-spacemouse')
                 self.thread.start()
-            data=self.report.snapshot(now) if self.report else {'axes':[0]*6,'buttons':0,'presses':[0,0]}
+            data=self.report.snapshot(now) if self.report else {'axes':[0]*6,'fresh':[False]*6,'buttons':0,'presses':[0,0]}
             return {**data,'status':self.status,'device':self.name,'generation':self.generation}
 
     def _active(self):
