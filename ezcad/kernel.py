@@ -58,6 +58,9 @@ def rebuild(model):
     features = model.get('features', [])
     if len(features) > 200:
         raise ValueError('Maximum 200 features in this prototype')
+    if any(f.get("type")=="component" and not f.get("suppressed") for f in features):
+        from .motion import Assembly
+        return Assembly(model, rebuild).compound()
     sketches = {}
     paths = {}
     shape = None
