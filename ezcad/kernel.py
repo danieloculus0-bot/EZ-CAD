@@ -98,6 +98,11 @@ def rebuild(model):
             if components and t != 'component':
                 raise ValueError('Assembly supports component placement only')
             if t == 'mesh_body':raise ValueError('Use hybrid preview/export for mesh documents')
+            if t == 'imported_solid':
+                from .interchange import imported_shape
+                if shape is not None:raise ValueError('Imported solid must be the initial solid feature')
+                shape=imported_shape(f)
+                continue
             if t == 'sketch':
                 profile(f)
                 sketches[fid] = f
