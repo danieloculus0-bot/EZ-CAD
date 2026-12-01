@@ -3,25 +3,97 @@ on:
   workflow_dispatch:
   push:
     branches: [main]
-    paths: ['installer/**','assets/ezcad.svg','.github/workflows/windows-installer.yml','ezcad/**','requirements.txt']
+    paths: ['installer/**','assets/ezcad.svg','.github/workflows/windows-installer.yml','ezcad/**','requirements.txt','pyproject.toml']
   pull_request:
-    paths: ['installer/**','assets/ezcad.svg','.github/workflows/windows-installer.yml']
+    paths: ['installer/**','assets/ezcad.svg','.github/workflows/windows-installer.yml','ezcad/**','requirements.txt','pyproject.toml']
 permissions:
   contents: read
+concurrency:
+  group: windows-installer-${{ github.ref }}
+  cancel-in-progress: false
 jobs:
   build:
     runs-on: windows-latest
-    timeout-minutes: 45
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
+          architecture: x64
       - run: choco install innosetup --no-progress -y
       - shell: pwsh
         run: ./installer/build-windows.ps1
+      - name: Install and exercise packaged CAD runtime
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          $dest=Join-Path $env:RUNNER_TEMP 'EZ-CAD-installed-smoke'
+          $setup=Resolve-Path 'dist/EZ-CAD-Setup-x64.exe'
+          $p=Start-Process -FilePath $setup -ArgumentList @('/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART',"/DIR=""$dest""") -Wait -PassThru
+          if($p.ExitCode -ne 0){throw "Installation failed: $($p.ExitCode)"}
+          foreach($name in @('EZ-CAD.exe','runtime\python.exe','runtime\pythonw.exe','unins000.exe','ezcad.ico')){
+            if(!(Test-Path (Join-Path $dest $name))){throw "Missing installed file: $name"}
+          }
+          $port=18765
+          $worker=Start-Process -FilePath (Join-Path $dest 'runtime\python.exe') -ArgumentList @('-m','ezcad','--no-browser','--port',$port) -WorkingDirectory $dest -PassThru -WindowStyle Hidden
+          try {
+            $ready=$false
+            for($i=0;$i -lt 120;$i++){
+              if($worker.HasExited){throw 'Installed engine exited'}
+              try{
+                $html=Invoke-WebRequest -Uri "http://127.0.0.1:$port/" -TimeoutSec 2
+                if($html.StatusCode -eq 200 -and $html.Content.Contains('EZ-CAD')){$ready=$true;break}
+              }catch{Start-Sleep -Milliseconds 500}
+            }
+            if(!$ready){throw 'Installed local application did not become ready'}
+            $doc='{"model":{"version":1,"features":[{"id":"s","type":"sketch","kind":"rectangle","x":0,"y":0,"w":20,"h":30},{"id":"e","type":"extrude","sketch":"s","distance":10}]}}'
+            $result=Invoke-RestMethod -Uri "http://127.0.0.1:$port/api/rebuild" -Method Post -ContentType 'application/json' -Body $doc
+            if([Math]::Abs($result.properties.volume-6000) -gt .0001 -or $result.properties.solids -ne 1){throw 'Installed geometry verification failed'}
+          }finally{
+            if(!$worker.HasExited){Stop-Process -Id $worker.Id -Force; $worker.WaitForExit()}
+          }
+          $u=Start-Process -FilePath (Join-Path $dest 'unins000.exe') -ArgumentList @('/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART') -Wait -PassThru
+          if($u.ExitCode -ne 0){throw "Uninstall failed: $($u.ExitCode)"}
+          if(Test-Path (Join-Path $dest 'EZ-CAD.exe')){throw 'Uninstall left launcher behind'}
+          Write-Host 'Installed runtime, exact geometry and uninstall verified'
+      - name: Generate SHA-256 receipt
+        shell: pwsh
+        run: |
+          $hash=(Get-FileHash 'dist/EZ-CAD-Setup-x64.exe' -Algorithm SHA256).Hash.ToLowerInvariant()
+          "$hash  EZ-CAD-Setup-x64.exe" | Set-Content -Encoding ascii 'dist/EZ-CAD-Setup-x64.exe.sha256'
       - uses: actions/upload-artifact@v4
         with:
           name: EZ-CAD-Windows-x64
-          path: dist/EZ-CAD-Setup-x64.exe
+          path: |
+            dist/EZ-CAD-Setup-x64.exe
+            dist/EZ-CAD-Setup-x64.exe.sha256
           if-no-files-found: error
+  publish:
+    needs: build
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: EZ-CAD-Windows-x64
+          path: dist
+      - name: Publish verified Windows preview installer
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          cd dist
+          sed -i 's/\r$//' EZ-CAD-Setup-x64.exe.sha256
+          sha256sum --check EZ-CAD-Setup-x64.exe.sha256
+          short_sha=$(printf '%.12s' "$GITHUB_SHA")
+          tag="windows-preview-$short_sha"
+          if gh release view "$tag" >/dev/null 2>&1; then
+            echo "Release already exists; do not overwrite verified assets."
+            exit 0
+          fi
+          gh release create "$tag" EZ-CAD-Setup-x64.exe EZ-CAD-Setup-x64.exe.sha256 \
+            --target "$GITHUB_SHA" --title "EZ-CAD Windows x64 preview ($short_sha)" --latest \
+            --notes "Development preview from exact commit $GITHUB_SHA. Bundled runtime geometry tests, silent install, installed local API geometry smoke, and silent uninstall passed. Unsigned installer. Optional AI model runtimes and weights are installed separately."
