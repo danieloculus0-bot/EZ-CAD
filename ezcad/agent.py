@@ -34,6 +34,22 @@ def execute(req, output_dir=None):
     if shape is None: raise ValueError('Model has no solid')
     props=describe(shape)
     result={'version':VERSION,'operation':op,'document_sha256':hashlib.sha256(canonical(model)).hexdigest(),'properties':props}
+    if op=='sheet_inspect':
+        from .sheetmetal import active, info
+        if not active(model):raise ValueError('Native sheet metal Face required')
+        sheet=info(model)
+        result['sheet']={**sheet,'length_unit':'mm','area_unit':'mm2','bend_angle_unit':'radian'}
+        checks=[]
+        for key,spec in req.get('expect',{}).items():
+            if key not in ('developed_length','bounds','area','thickness','width'):
+                raise ValueError('Unknown sheet measurement '+key)
+            actual=sheet[key];expected=spec['value'];tol=float(spec.get('tolerance',1e-6))
+            if not math.isfinite(tol) or tol<0:raise ValueError('Invalid tolerance')
+            a=actual if isinstance(actual,list) else [actual];e=expected if isinstance(expected,list) else [expected]
+            if len(a)!=len(e) or any(not math.isfinite(float(v)) for v in e):raise ValueError('Invalid expected value')
+            checks.append({'property':key,'actual':actual,'expected':expected,'tolerance':tol,'passed':all(abs(float(x)-float(y))<=tol for x,y in zip(a,e))})
+        result.update(checks=checks,passed=all(c['passed'] for c in checks))
+        return result
     if op=='inspect': return result
     if op=='verify':
         checks=[]
