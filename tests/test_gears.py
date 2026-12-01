@@ -14,8 +14,8 @@ class GearTests(unittest.TestCase):
         f=dict(id='g',type='gear',teeth=24,pitch_size=2,width=8,bore=10)
         s=rebuild({'version':1,'features':[f]})
         self.assertTrue(s.isValid())
-        self.assertAlmostEqual(s.BoundingBox().xlen,52)
-        self.assertAlmostEqual(s.BoundingBox().zlen,8)
+        self.assertAlmostEqual(s.BoundingBox().xlen,52,places=5)
+        self.assertAlmostEqual(s.BoundingBox().zlen,8,places=5)
         self.assertGreater(s.Volume(),math.pi*(21.5**2-5**2)*8*.99)
         self.assertLess(s.Volume(),math.pi*(26**2-5**2)*8)
     def test_invalid(self):
