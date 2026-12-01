@@ -1,0 +1,72 @@
+"""Local-only application server."""
+import argparse
+import json
+import tempfile
+import webbrowser
+from pathlib import Path
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from .kernel import preview, export_model
+import threading
+
+LOCK = threading.Lock()
+HTML = Path(__file__).with_name('index.html')
+
+class Handler(BaseHTTPRequestHandler):
+    def send(self, status, body, mime, filename=None):
+        self.send_response(status)
+        self.send_header('Content-Type', mime)
+        self.send_header('Content-Length', str(len(body)))
+        self.send_header('Cache-Control', 'no-store')
+        if filename:
+            self.send_header('Content-Disposition', f'attachment; filename="{filename}"')
+        self.end_headers()
+        self.wfile.write(body)
+    def do_GET(self):
+        if self.path == '/':
+            self.send(200, HTML.read_bytes(), 'text/html; charset=utf-8')
+        else:
+            self.send(404, b'Not found', 'text/plain')
+    def do_POST(self):
+        try:
+            if self.headers.get('Content-Type','').split(';')[0] != 'application/json':
+                raise ValueError('Expected JSON')
+            n = int(self.headers.get('Content-Length','0'))
+            if not 0 < n < 4_000_000:
+                raise ValueError('Invalid request size')
+            data = json.loads(self.rfile.read(n))
+            with LOCK:
+                if self.path == '/api/rebuild':
+                    result = preview(data['model'])
+                    self.send(200, json.dumps(result).encode(), 'application/json')
+                elif self.path == '/api/export':
+                    fmt = data['format']
+                    if fmt not in ('STEP','STL','SVG','DXF'):
+                        raise ValueError('Unsupported format')
+                    name = 'part.' + fmt.lower()
+                    with tempfile.TemporaryDirectory() as tmp:
+                        p = Path(tmp)/name
+                        export_model(data['model'], p, fmt, data.get('sketch'), data.get('view','iso'))
+                        self.send(200, p.read_bytes(), 'application/octet-stream', name)
+                else:
+                    self.send(404, b'Not found', 'text/plain')
+        except Exception as exc:
+            self.send(400, json.dumps({'error': str(exc)}).encode(), 'application/json')
+
+def main():
+    p=argparse.ArgumentParser()
+    p.add_argument('--port', type=int, default=8765)
+    p.add_argument('--no-browser', action='store_true')
+    a=p.parse_args()
+    server=ThreadingHTTPServer(('127.0.0.1',a.port),Handler)
+    url=f'http://127.0.0.1:{server.server_port}/'
+    print(f'EZ-CAD: {url} (Ctrl+C to stop)',flush=True)
+    if not a.no_browser:
+        webbrowser.open(url)
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        server.server_close()
+
+if __name__=='__main__': main()

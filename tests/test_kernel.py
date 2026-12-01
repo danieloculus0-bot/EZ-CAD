@@ -1,0 +1,58 @@
+import math, tempfile, unittest
+from pathlib import Path
+import cadquery as cq
+from ezcad.kernel import rebuild, preview, export_model
+
+def model(*features): return dict(version=1,features=list(features))
+def rect(id='s',**kw): return dict(type='sketch',id=id,kind='rectangle',x=0,y=0,w=40,h=20)|kw
+def ext(id='e',sketch='s',**kw): return dict(type='extrude',id=id,sketch=sketch,distance=10)|kw
+class Geometry(unittest.TestCase):
+    def test_extrude(self): self.assertAlmostEqual(rebuild(model(rect(),ext())).Volume(),8000)
+    def test_edit_rebuild(self): self.assertAlmostEqual(rebuild(model(rect(w=50),ext())).Volume(),10000)
+    def test_cut(self):
+        s=dict(type='sketch',id='c',kind='circle',x=0,y=0,r=4)
+        self.assertAlmostEqual(rebuild(model(rect(),ext(),s,ext('cut','c',operation='cut'))).Volume(),8000-math.pi*16*10)
+    def test_revolve(self):
+        a=rect(x=20,w=10,h=20)
+        b=dict(type='revolve',id='r',sketch='s',angle=360)
+        self.assertAlmostEqual(rebuild(model(a,b)).Volume(),math.pi*(25**2-15**2)*20)
+    def test_sweep_straight(self):
+        a=dict(type='sketch',id='s',kind='circle',x=12,y=3,r=2,plane='XZ',offset=5)
+        f=dict(type='sweep',id='sw',sketch='s',path=[[0,0,0],[0,0,30]])
+        self.assertAlmostEqual(rebuild(model(a,f)).Volume(),math.pi*4*30)
+    def test_sweep_corner(self):
+        a=dict(type='sketch',id='s',kind='circle',x=0,y=0,r=2)
+        f=dict(type='sweep',id='sw',sketch='s',path=[[0,0,0],[0,0,20],[30,0,20]])
+        b=rebuild(model(a,f)); self.assertTrue(b.isValid()); self.assertAlmostEqual(b.Volume(),math.pi*4*50)
+        self.assertTrue(rebuild(model(a,{**f,'transition':'round'})).isValid())
+    def test_sweep_cut(self):
+        a=dict(type='sketch',id='c',kind='circle',x=0,y=0,r=2)
+        f=dict(type='sweep',id='sw',sketch='c',operation='cut',path=[[0,0,0],[0,0,10]])
+        self.assertAlmostEqual(rebuild(model(rect(),ext(),a,f)).Volume(),8000-math.pi*4*10)
+    def test_invalid_sweep(self):
+        for path in [None,[[1,0,0],[1,0,10]],[[0,0,0],[10,0,0]],[[0,0,0],[0,0,0]],[[0,0,0],[0,0,10],[0,0,0]]]:
+            with self.subTest(path=path),self.assertRaises(ValueError):
+                rebuild(model(rect(),dict(type='sweep',id='sw',sketch='s',path=path)))
+    def test_round_and_bevel(self):
+        for t in ['fillet','chamfer']:
+            with self.subTest(t=t):
+                a=rebuild(model(rect(),ext(),dict(type=t,id='f',size=2,edges='vertical')))
+                self.assertTrue(a.isValid()); self.assertLess(a.Volume(),8000)
+    def test_shell(self):
+        a=rebuild(model(rect(),ext(),dict(type='shell',id='f',size=1,side='top')))
+        self.assertAlmostEqual(a.Volume(),8000-38*18*9)
+    def test_polygon(self):
+        a=dict(type='sketch',id='s',kind='polygon',points=[[0,0],[10,0],[0,10]])
+        self.assertAlmostEqual(rebuild(model(a,ext())).Volume(),500)
+    def test_bad(self):
+        for m in [model(rect(w=-1),ext()),model(rect(),ext(distance=0)),model(ext()),model(rect(),ext(),dict(id='f',type='fillet',size=500,edges='vertical'))]:
+            with self.subTest(m=m),self.assertRaises(ValueError):rebuild(m)
+    def test_empty(self):self.assertIsNone(preview(model())['properties'])
+    def test_export(self):
+        m=model(rect(),ext())
+        with tempfile.TemporaryDirectory() as d:
+            for f in ['STEP','STL','SVG','DXF']:
+                p=Path(d)/('part.'+f.lower());export_model(m,p,f,'s');self.assertGreater(p.stat().st_size,100)
+                if f=='STEP':self.assertAlmostEqual(cq.importers.importStep(str(p)).val().Volume(),8000)
+    def test_suppression(self):self.assertIsNone(rebuild(model(rect(),ext(suppressed=True))))
+if __name__=='__main__':unittest.main()
