@@ -1,0 +1,54 @@
+"""Exercise workshop tools through the real local server and browser."""
+import base64, json, math, os, subprocess, sys, time, urllib.request, urllib.error
+from pathlib import Path
+from playwright.sync_api import sync_playwright
+ROOT=Path(__file__).resolve().parents[1]
+server=subprocess.Popen([sys.executable,'-m','ezcad','--port','18765','--no-browser'],cwd=ROOT,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+try:
+    url='http://127.0.0.1:18765/'
+    for _ in range(200):
+        try: urllib.request.urlopen(url,timeout=.3).close();break
+        except OSError:time.sleep(.1)
+    else:raise RuntimeError('Server not ready')
+    with sync_playwright() as p:
+        browser=p.chromium.launch(executable_path='/usr/bin/chromium' if Path('/usr/bin/chromium').exists() else None,args=['--no-sandbox'])
+        page=browser.new_page(viewport={'width':1440,'height':900},locale='en-US',accept_downloads=True)
+        errors=[];page.on('pageerror',lambda e:errors.append(str(e)))
+        if os.environ.get('EZCAD_TEST_BRIDGE')=='1':
+            def backend(path,body):
+                req=urllib.request.Request(url.rstrip('/')+path,data=body.encode(),headers={'Content-Type':'application/json'})
+                try:r=urllib.request.urlopen(req)
+                except urllib.error.HTTPError as e:r=e
+                with r:return {'status':r.status,'body':base64.b64encode(r.read()).decode()}
+            page.expose_function('testBackend',backend)
+            bridge="<script>window.fetch=async(path,options)=>{const r=await window.testBackend(path,options.body);return new Response(Uint8Array.from(atob(r.body),c=>c.charCodeAt(0)),{status:r.status})};</script>"
+            html=(ROOT/'ezcad'/'index.html').read_text(encoding='utf-8').replace('<script>',bridge+'<script>',1).replace('<script src="/workshop.js"></script>','<script>'+(ROOT/'ezcad'/'workshop.js').read_text(encoding='utf-8')+'</script>')
+            page.set_content(html)
+        else:page.goto(url)
+        def ready():page.wait_for_function("document.querySelector('#status').textContent==='Geometry regenerated'",timeout=15000)
+        def apply():page.locator('#apply').click();ready()
+        def volume():return float(page.locator('#vol').inner_text().split()[0].replace(',',''))
+        def tool(name):page.locator('[data-work="'+name+'"]').click()
+        page.locator('[data-tool="rectangle"]').click();page.locator('#f_w').fill('100');page.locator('#f_h').fill('80');apply()
+        page.locator('[data-feature="extrude"]').click();apply();assert abs(volume()-80000)<.01
+        tool('hole');page.locator('#f_x').fill('10');page.locator('#f_hole_kind').select_option('counterbore');apply();assert abs(volume()-(80000-138*math.pi))<.02
+        tool('linear_pattern');apply();assert abs(volume()-(80000-3*138*math.pi))<.02
+        tool('mirror');apply();assert abs(volume()-(80000-4*138*math.pi))<.02
+        page.locator('#fit').click()
+        if os.environ.get('EZCAD_SCREENSHOT'):page.screenshot(path=os.environ['EZCAD_SCREENSHOT'])
+        with page.expect_download() as d:page.locator('#sheet_export').click()
+        assert d.value.suggested_filename=='drawing-a3.svg'
+        page.on('dialog',lambda d:d.accept());page.locator('#new').click();ready()
+        tool('sheet_metal');apply();assert abs(volume()-40*(140+4*math.pi))<.02
+        with page.expect_download() as d:page.locator('#flat_export').click()
+        assert d.value.suggested_filename=='flat-pattern.dxf'
+        if os.environ.get('EZCAD_SHEET_SCREENSHOT'):page.screenshot(path=os.environ['EZCAD_SHEET_SCREENSHOT'])
+        page.locator('#new').click();ready()
+        part={'version':1,'features':[{'id':'s','name':'Sketch','type':'sketch','kind':'rectangle','x':0,'y':0,'w':10,'h':20},{'id':'e','name':'Extrude','type':'extrude','sketch':'s','distance':5}]}
+        page.locator('#component_file').set_input_files({'name':'part.ezcad','mimeType':'application/json','buffer':json.dumps(part).encode()});apply();assert abs(volume()-1000)<.02
+        page.locator('#component_file').set_input_files({'name':'part2.ezcad','mimeType':'application/json','buffer':json.dumps(part).encode()});page.locator('#f_tx').fill('20');apply();assert abs(volume()-2000)<.02
+        assert page.locator('#solids').inner_text()=='2'
+        assert not errors, errors
+        browser.close();print('PASS: hole, pattern, mirror, drawing, sheet-metal, flat DXF, assembly placement')
+finally:
+    server.terminate();server.wait(timeout=10)
