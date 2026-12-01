@@ -22,3 +22,5 @@ jobs:
       - run: python tests/sketch_smoke.py
 
       - run: python tests/motion_smoke.py
+
+      - run: python tests/gear_smoke.py
