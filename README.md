@@ -1,4 +1,4 @@
-# EZ-CAD 0.2.0
+# EZ-CAD 0.3.0
 
 Free, open-source, local-first parametric CAD. Original graphite/lime BEAN-style ribbon, Inventor-style mouse navigation and exact Open CASCADE boundary representation through CadQuery. MIT source; dependencies retain their own licenses. No Autodesk code, accounts, CAM, PDM, Vault or simulation.
 
@@ -18,10 +18,17 @@ Clone the repository, install 64-bit Python 3.12, and double-click START-WINDOWS
 - Use **3D Path** to create a named polyline or interpolating spline in local XYZ coordinates. In Sweep, select that named path; edits regenerate dependent sweeps. First segment must follow the profile normal. The path coordinates are relative to the profile, not absolute world coordinates.
 - Create at least two sketches on different offsets; use **Loft** to choose ordered sections, smooth or ruled surfaces, and join or cut.
 
-## Current scope
+## Extended tools
 
-Initial functional prototype, not Inventor parity. Numeric sketch dimensions, not full geometric constraints. Sweep accepts inline paths or a reusable 3D Path feature, with polyline or smooth spline interpolation. Paths are numerical, not drawn graphically. Loft accepts two or three ordered sketch references in the interface (up to 12 in the kernel). No full assemblies, sheet metal, patterns, STEP import, face-based sketches or associative dimensioned drawing sheets. The viewport renders tessellated geometry; the kernel and STEP exports retain exact solids.
+- Hole: drilled, counterbore, countersink, tapped nominal drill (thread dimensions retained, no helical geometry).
+- Linear and circular feature patterns and mirror repeat the source's join or cut tool.
+- Visible edge selection for fillet/chamfer and face selection for shell. Geometry references reject ambiguous or changed selections rather than silently choosing a different edge.
+- Closed polyline sketch constraint solver: fixed vertex, horizontal, vertical, length, parallel, perpendicular, equal. Edit JSON constraints in sketch properties; vertex indices start at 0. The current sketch preview displays original points, not solver results.
+- 3D Path: numerical XYZ or graphical XZ-plane drawing, selectable as a sweep source.
+- Sheet metal: single exact 90° flange, tangent-length dimensions, inside radius, thickness and K factor. Flat DXF for one unmodified flange.
+- Insert native part documents in a new empty document and place by XYZ translation/rotation. No assembly mates or interference solver yet.
+- A3 drawing SVG with top/front/right/isometric projections and overall dimensions. Reference drawing, not a full associative drafting system. No manual dimension placement or PDF yet.
 
-## Verification
+## Verification and remaining scope
 
-Run python -m unittest discover -s tests -v. Linux and Windows CI is configured; check Actions for results. Local geometry tests (21/21) passed, including analytic extrusion, cut, revolve, shell, sweep volume and invalid paths, and STEP round-trip. Exact remote checkout and Windows behavior require separate CI verification.
+Run `python -m unittest discover -s tests -v`. The locally exercised geometry tests total 28, including exact hole/pattern volumes, selected topology, constraint solving, flange volume and development, component placement, and drawing export. Remote CI must verify the exact checkout and Windows. Still incomplete: general sketch constraint UI, stable topological naming after geometry changes, physical threads, face-based sketch planes, arbitrary sheet metal bends/unfolding, assembly mates and interference, associative engineering drawings, STEP import and PDF export.

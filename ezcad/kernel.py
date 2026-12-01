@@ -3,6 +3,8 @@ import math
 import cadquery as cq
 from cadquery import exporters
 from .advanced import path_points, path_wire, loft_solid
+from .drafting import constrained_polygon, drawing_sheet
+from .modeling import hole_tool, copies, combine, reference, resolve, sheet_solid, sheet_flat, component_solid
 
 PLANES = {'XY': 'XY', 'XZ': 'XZ', 'YZ': 'YZ'}
 SELECTORS = {'all': None, 'vertical': '|Z', 'top': '>Z', 'bottom': '<Z', 'x': '|X', 'y': '|Y'}
@@ -39,7 +41,7 @@ def profile(s):
         points = [(number(p[0]), number(p[1])) for p in s['points']]
         if not 3 <= len(points) <= 500:
             raise ValueError('Closed profile requires 3–500 points')
-        return wp.polyline(points).close()
+        return wp.polyline(constrained_polygon(points, s.get('constraints', []))).close()
     raise ValueError('Unsupported profile type')
 
 def sweep_profile(wp, f):
@@ -60,6 +62,8 @@ def rebuild(model):
     paths = {}
     shape = None
     used = set()
+    tools = {}
+    components = []
     for i, f in enumerate(features):
         try:
             fid = f['id']
@@ -69,6 +73,8 @@ def rebuild(model):
             if f.get('suppressed'):
                 continue
             t = f['type']
+            if components and t != 'component':
+                raise ValueError('Assembly supports component placement only')
             if t == 'sketch':
                 profile(f)
                 sketches[fid] = f
@@ -98,17 +104,25 @@ def rebuild(model):
                         wp = wp.center(-number(s['x']), -number(s['y']))
                     solid = wp.revolve(angle, (0, 0), (0, 1), combine=False).val()
                 op = f.get('operation', 'join')
-                if op == 'cut':
-                    if shape is None:
-                        raise ValueError('Cut requires an existing solid')
-                    result = shape.cut(solid).clean()
-                    if abs(result.Volume() - shape.Volume()) < 1e-9:
-                        raise ValueError('Cut does not intersect the existing solid')
-                    shape = result
-                elif op == 'join':
-                    shape = solid if shape is None else shape.fuse(solid).clean()
-                else:
-                    raise ValueError('Unsupported boolean operation')
+                shape = combine(shape, solid, op)
+                tools[fid] = (solid, op)
+            elif t == 'hole':
+                solid = hole_tool(f)
+                shape = combine(shape, solid, 'cut')
+                tools[fid] = (solid, 'cut')
+            elif t in ('linear_pattern','circular_pattern','mirror'):
+                tool, op = tools[f['source']]
+                for solid in copies(f, tool):
+                    shape = combine(shape, solid, op)
+            elif t == 'sheet_metal':
+                solid = sheet_solid(f)
+                shape = combine(shape, solid, 'join')
+                tools[fid] = (solid, 'join')
+            elif t == 'component':
+                if shape is not None and not components:
+                    raise ValueError('Components belong in an assembly document')
+                components.append(component_solid(f, rebuild))
+                shape = cq.Compound.makeCompound(components)
             elif t in ('fillet', 'chamfer', 'shell'):
                 if shape is None:
                     raise ValueError('Feature requires a solid')
@@ -117,10 +131,11 @@ def rebuild(model):
                     side = f.get('side', 'top')
                     if side not in ('top', 'bottom'):
                         raise ValueError('Shell opening must be top or bottom')
-                    shape = wp.faces(SELECTORS[side]).shell(-positive(f['size'])).val()
+                    faces = wp.newObject([resolve(shape.Faces(), f['face_ref'])]) if f.get('face_ref') else wp.faces(SELECTORS[side])
+                    shape = faces.shell(-positive(f['size'])).val()
                 else:
                     sel = SELECTORS[f.get('edges', 'all')]
-                    edges = wp.edges(sel) if sel else wp.edges()
+                    edges = wp.newObject([resolve(shape.Edges(), r) for r in f['edge_refs']]) if f.get('edge_refs') else (wp.edges(sel) if sel else wp.edges())
                     if not edges.size():
                         raise ValueError('No edges match selector')
                     shape = getattr(edges, t)(positive(f['size'])).val()
@@ -139,14 +154,26 @@ def preview(model):
     bb = shape.BoundingBox()
     verts, faces = shape.tessellate(0.12, 0.15)
     edges = []
+    edge_refs = []
+    face_meshes = []
+    for face in shape.Faces():
+        v,t = face.tessellate(0.12, 0.15)
+        face_meshes.append({'vertices':[list(p.toTuple()) for p in v], 'triangles':[list(i) for i in t], 'ref':reference(face)})
     for e in shape.Edges():
+        edge_refs.append(reference(e))
         pts, _ = e.sample(2 if e.geomType() == 'LINE' else 36)
         edges.append([list(p.toTuple()) for p in pts])
-    return {'vertices': [list(v.toTuple()) for v in verts], 'triangles': [list(t) for t in faces], 'edges': edges,
+    return {'vertices': [list(v.toTuple()) for v in verts], 'triangles': [list(t) for t in faces], 'edges': edges, 'edge_refs': edge_refs, 'face_meshes': face_meshes,
             'properties': {'volume': shape.Volume(), 'area': shape.Area(), 'solids': len(shape.Solids()),
                            'bounds': [bb.xlen, bb.ylen, bb.zlen], 'center': list(bb.center.toTuple())}}
 
 def export_model(model, path, fmt, sketch_id=None, view='iso'):
+    if fmt == 'FLAT_DXF':
+        f = next((f for f in model['features'] if f['type']=='sheet_metal' and not f.get('suppressed')),None)
+        if f is None or len([x for x in model['features'] if not x.get('suppressed')]) != 1:
+            raise ValueError('Flat export supports a single unmodified sheet metal feature')
+        exporters.export(sheet_flat(f),str(path),exportType='DXF')
+        return
     if fmt == 'DXF':
         s = next((f for f in model['features'] if f['id'] == sketch_id and f['type'] == 'sketch' and not f.get('suppressed')), None)
         if s is None:
@@ -157,7 +184,10 @@ def export_model(model, path, fmt, sketch_id=None, view='iso'):
     shape = rebuild(model)
     if shape is None:
         raise ValueError('No solid to export')
-    if fmt == 'SVG':
+    if fmt == 'SHEET_SVG':
+        from pathlib import Path
+        Path(path).write_text(drawing_sheet(shape), encoding='utf-8')
+    elif fmt == 'SVG':
         directions = {'iso': (1,-1,1), 'front': (0,-1,0), 'top': (0,0,1), 'right': (1,0,0)}
         exporters.export(shape, str(path), exportType='SVG', opt={'projectionDir': directions[view], 'showHidden': False, 'showAxes': False})
     elif fmt in ('STEP', 'STL'):

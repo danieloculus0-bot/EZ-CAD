@@ -22,7 +22,9 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
     def do_GET(self):
-        if self.path == '/':
+        if self.path == '/workshop.js':
+            self.send(200, HTML.with_name('workshop.js').read_bytes(), 'application/javascript; charset=utf-8')
+        elif self.path == '/':
             self.send(200, HTML.read_bytes(), 'text/html; charset=utf-8')
         else:
             self.send(404, b'Not found', 'text/plain')
@@ -40,9 +42,9 @@ class Handler(BaseHTTPRequestHandler):
                     self.send(200, json.dumps(result).encode(), 'application/json')
                 elif self.path == '/api/export':
                     fmt = data['format']
-                    if fmt not in ('STEP','STL','SVG','DXF'):
+                    if fmt not in ('STEP','STL','SVG','DXF','FLAT_DXF','SHEET_SVG'):
                         raise ValueError('Unsupported format')
-                    name = 'part.' + fmt.lower()
+                    name = {'FLAT_DXF':'flat-pattern.dxf','SHEET_SVG':'drawing-a3.svg'}.get(fmt,'part.'+fmt.lower())
                     with tempfile.TemporaryDirectory() as tmp:
                         p = Path(tmp)/name
                         export_model(data['model'], p, fmt, data.get('sketch'), data.get('view','iso'))
