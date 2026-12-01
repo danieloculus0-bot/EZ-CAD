@@ -70,6 +70,8 @@ def sweep_profile(wp, f):
     return wp.sweep(wire, makeSolid=True, combine=False, transition=transition).val()
 
 def rebuild(model):
+    from .sheetmetal import active as sheet_active, build as sheet_build
+    if model.get('version')==1 and sheet_active(model):return sheet_build(model)
     if model.get('version') != 1:
         raise ValueError('Unsupported document version')
     features = model.get('features', [])
@@ -176,7 +178,14 @@ def rebuild(model):
 def preview(model):
     from .hybrid import active, preview as hybrid_preview
     if active(model):return hybrid_preview(model)
+    from .sheetmetal import active as sheet_active, build as sheet_build, info as sheet_info
+    sheet=sheet_active(model)
     shape = rebuild(model)
+    if model.get('sheet_flat_view'):
+        if sheet:shape=sheet_build(model,True)
+        elif len([f for f in model['features'] if not f.get('suppressed')])==1 and any(f['type']=='sheet_metal' and not f.get('suppressed') for f in model['features']):
+            f=next(f for f in model['features'] if f['type']=='sheet_metal' and not f.get('suppressed'));shape=sheet_flat(f).extrude(float(f['thickness'])).val()
+        else:raise ValueError('Flat pattern requires a native sheet metal document')
     if shape is None:
         return {'vertices': [], 'triangles': [], 'edges': [], 'properties': None}
     bb = shape.BoundingBox()
@@ -191,14 +200,19 @@ def preview(model):
         edge_refs.append(reference(e))
         pts, _ = e.sample(2 if e.geomType() == 'LINE' else 36)
         edges.append([list(p.toTuple()) for p in pts])
-    return {'vertices': [list(v.toTuple()) for v in verts], 'triangles': [list(t) for t in faces], 'edges': edges, 'edge_refs': edge_refs, 'face_meshes': face_meshes,
+    return {'sheet':sheet_info(model) if sheet else None,'sheet_flat_view':bool(model.get('sheet_flat_view')), 'vertices': [list(v.toTuple()) for v in verts], 'triangles': [list(t) for t in faces], 'edges': edges, 'edge_refs': edge_refs, 'face_meshes': face_meshes,
             'properties': {'volume': shape.Volume(), 'area': shape.Area(), 'solids': len(shape.Solids()),
                            'bounds': [bb.xlen, bb.ylen, bb.zlen], 'center': list(bb.center.toTuple())}}
 
 def export_model(model, path, fmt, sketch_id=None, view='iso'):
     from .hybrid import active, export as hybrid_export
     if active(model) and fmt!='DXF':return hybrid_export(model,path,fmt)
-    if fmt == 'FLAT_DXF':
+    if fmt in ('FLAT_DXF','FLAT_DXF_BENDS'):
+        from .sheetmetal import active as sheet_active, export_flat
+        if sheet_active(model):
+            rebuild(model)
+            return export_flat(model,path,fmt=='FLAT_DXF_BENDS')
+        if fmt=='FLAT_DXF_BENDS':raise ValueError('Bend lines require a native sheet metal Face')
         f = next((f for f in model['features'] if f['type']=='sheet_metal' and not f.get('suppressed')),None)
         if f is None or len([x for x in model['features'] if not x.get('suppressed')]) != 1:
             raise ValueError('Flat export supports a single unmodified sheet metal feature')
