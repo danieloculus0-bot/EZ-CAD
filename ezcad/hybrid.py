@@ -1,0 +1,116 @@
+"""Non-destructive mesh body + parametric solid workflow. Units are millimetres."""
+import base64
+import hashlib
+import io
+import math
+import struct
+import json
+import numpy as np
+import trimesh
+
+MAX_MESH_BYTES=8_000_000
+MAX_FACES=250_000
+
+def active(model):
+    return any(f.get('type')=='mesh_body' and not f.get('suppressed') for f in model.get('features',[]))
+
+def native(model):
+    return {**model,'features':[f for f in model['features'] if f.get('type')!='mesh_body']}
+
+def number(x):
+    x=float(x)
+    if not math.isfinite(x) or abs(x)>1e6:raise ValueError('Invalid mesh dimension')
+    return x
+
+def load_body(f):
+    source=f['source']
+    if not isinstance(source,str) or len(source)>((MAX_MESH_BYTES+2)//3)*4:raise ValueError('Mesh source exceeds 8 MB')
+    raw=base64.b64decode(source,validate=True)
+    if not raw or len(raw)>MAX_MESH_BYTES:raise ValueError('Invalid mesh source size')
+    digest=hashlib.sha256(raw).hexdigest()
+    if f.get('source_sha256') and f['source_sha256']!=digest:raise ValueError('Mesh source hash mismatch')
+    fmt=f['format']
+    if fmt not in ('glb','stl'):raise ValueError('Mesh Body accepts self-contained GLB or STL')
+    if fmt=='glb':
+        if len(raw)<20 or raw[:4]!=b'glTF' or struct.unpack_from('<II',raw,4)!=(2,len(raw)):raise ValueError('Invalid GLB')
+        length,kind=struct.unpack_from('<I4s',raw,12)
+        if kind!=b'JSON' or length>len(raw)-20:raise ValueError('Invalid GLB JSON')
+        spec=json.loads(raw[20:20+length])
+        if any('uri' in x for x in spec.get('buffers',[])+spec.get('images',[])):raise ValueError('Use a fully embedded GLB without external assets')
+    scene=trimesh.load_scene(io.BytesIO(raw),file_type=fmt,allow_remote=False,process=False)
+    parts=scene.dump()
+    if not parts or any(not isinstance(p,trimesh.Trimesh) for p in parts):raise ValueError('Expected triangle mesh geometry')
+    if sum(len(p.faces) for p in parts)>MAX_FACES:raise ValueError('Mesh exceeds 250,000 triangles')
+    m=trimesh.util.concatenate(parts)
+    m=trimesh.Trimesh(vertices=m.vertices,faces=m.faces,process=True)
+    if not len(m.faces) or not np.isfinite(m.vertices).all():raise ValueError('Empty or invalid mesh')
+    if fmt=='glb':
+        # glTF Y-up to CAD Z-up, preserving handedness.
+        m.apply_transform(trimesh.transformations.rotation_matrix(math.pi/2,[1,0,0]))
+    for key,axis in zip(('rx','ry','rz'),np.eye(3)):
+        m.apply_transform(trimesh.transformations.rotation_matrix(math.radians(number(f.get(key,0))),axis))
+    size=number(f.get('size_mm',100));extent=float(max(m.extents))
+    if size<=0 or extent<=1e-12:raise ValueError('Mesh size must be positive')
+    m.apply_scale(size/extent)
+    center=m.bounds.mean(axis=0);center[2]=m.bounds[0,2]
+    m.apply_translation(-center+np.array([number(f.get(k,0)) for k in ('tx','ty','tz')]))
+    return m,digest
+
+def cad_mesh(shape):
+    # STL export of OCCT solid welds the independently triangulated faces.
+    from cadquery import exporters
+    from pathlib import Path
+    import tempfile
+    with tempfile.TemporaryDirectory() as d:
+        path=Path(d)/'part.stl'
+        exporters.export(shape,str(path),exportType='STL',tolerance=.05,angularTolerance=.1)
+        m=trimesh.load_mesh(str(path),process=True)
+    if not isinstance(m,trimesh.Trimesh) or not m.is_volume:raise ValueError('CAD tessellation is not a closed positive volume')
+    return m
+
+def evaluate(model):
+    from .kernel import rebuild
+    bodies=[f for f in model['features'] if f.get('type')=='mesh_body' and not f.get('suppressed')]
+    if len(bodies)!=1:raise ValueError('Hybrid documents currently support one active mesh body')
+    if any(f.get('type')=='component' and not f.get('suppressed') for f in model['features']):raise ValueError('Mesh bodies cannot be used in a motion assembly yet')
+    f=bodies[0];m,digest=load_body(f)
+    part=rebuild(native(model));solid=cad_mesh(part) if part is not None else None
+    operation=f.get('mesh_operation','separate')
+    if operation not in ('separate','union','difference'):raise ValueError('Invalid mesh operation')
+    combined=None
+    if operation!='separate':
+        if solid is None:raise ValueError('Create a CAD solid before combining')
+        if not m.is_volume:raise ValueError('Mesh Boolean requires a watertight, consistently oriented positive-volume mesh')
+        if 'manifold' not in trimesh.boolean.engines_available:raise ValueError('Manifold3D mesh Boolean engine is not installed')
+        fn=trimesh.boolean.union if operation=='union' else trimesh.boolean.difference
+        combined=fn([m,solid],engine='manifold',check_volume=True)
+        if not isinstance(combined,trimesh.Trimesh) or not combined.is_volume:raise ValueError('Mesh Boolean did not produce a valid printable volume')
+        if operation=='union' and len(combined.split(only_watertight=False))!=1:raise ValueError('Union did not connect the mesh and CAD body; increase overlap or reposition')
+    return m,solid,combined,digest
+
+def preview(model):
+    m,c,joined,digest=evaluate(model)
+    visible=joined if joined is not None else trimesh.util.concatenate([m,c]) if c is not None else m
+    known=joined is not None or (c is None and m.is_volume)
+    # Separate bodies may overlap: never label summed volumes as a fused solid.
+    props={'volume':float(visible.volume) if known else None,'area':float(visible.area),'solids':len(visible.split(only_watertight=False)) if known else None,'bounds':visible.extents.tolist(),'center':visible.bounds.mean(axis=0).tolist()}
+    return {'vertices':visible.vertices.tolist(),'triangles':visible.faces.tolist(),'edges':[],'edge_refs':[],'face_meshes':[],'properties':props,
+            'hybrid':{'source_sha256':digest,'mesh_bounds':m.bounds.tolist(),'mesh_watertight':bool(m.is_watertight),'mesh_triangles':len(m.faces),'has_cad':c is not None,'combined':joined is not None,'mode':'mesh_boolean' if joined is not None else 'separate','mesh_boolean_available':'manifold' in trimesh.boolean.engines_available}}
+
+def export(model,path,fmt):
+    from pathlib import Path
+    m,c,joined,_=evaluate(model)
+    if fmt not in ('STL','OBJ','GLB'):raise ValueError('Hybrid models export STL, OBJ or GLB; native STEP cannot represent this mesh')
+    if c is not None and joined is None:
+        if fmt!='GLB':raise ValueError('Combine mesh and CAD solid before exporting STL/OBJ, or export separate bodies as GLB')
+        scene=trimesh.Scene({'mesh_body':m,'cad_body':c})
+        scene.apply_scale(.001)
+        # glTF uses metres and Y-up.
+        scene.apply_transform(trimesh.transformations.rotation_matrix(-math.pi/2,[1,0,0]))
+        data=scene.export(file_type='glb')
+    else:
+        out=joined if joined is not None else m
+        if fmt=='GLB':
+            out=out.copy();out.apply_scale(.001);out.apply_transform(trimesh.transformations.rotation_matrix(-math.pi/2,[1,0,0]))
+        data=out.export(file_type=fmt.lower())
+    Path(path).write_bytes(data.encode() if isinstance(data,str) else data)
