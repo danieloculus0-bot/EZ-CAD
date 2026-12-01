@@ -3,6 +3,7 @@ import argparse
 import json
 from pathlib import Path
 from ezcad.mesh_repair import repair,digest
+from ezcad.mesh_components import inspect
 
 def accept(directory):
     source=directory/'reconstructed.glb'
@@ -15,7 +16,10 @@ def accept(directory):
         raise ValueError('Original inference artifact changed')
     (directory/'repaired.glb').write_bytes(data)
     (directory/'repair-receipt.json').write_text(json.dumps(report,indent=2))
+    components=inspect(data)
+    (directory/'component-report.json').write_text(json.dumps(components,indent=2))
     print(json.dumps(report,indent=2))
+    print('Connected shells:',components['count'],'single closed shell:',components['single_closed_shell'])
     if not report['passed'] or not report['native_import']:
         raise ValueError('Conservative mesh repair did not meet native import topology requirements')
     return report
