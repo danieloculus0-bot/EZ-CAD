@@ -1,0 +1,50 @@
+"""Exercise workshop tools through the real local server and browser."""
+import base64, json, math, os, subprocess, sys, time, urllib.request, urllib.error
+from pathlib import Path
+from playwright.sync_api import sync_playwright
+ROOT=Path(__file__).resolve().parents[1]
+server=subprocess.Popen([sys.executable,'-m','ezcad','--port','18765','--no-browser'],cwd=ROOT,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+try:
+    url='http://127.0.0.1:18765/'
+    for _ in range(200):
+        try: urllib.request.urlopen(url,timeout=.3).close();break
+        except OSError:time.sleep(.1)
+    else:raise RuntimeError('Server not ready')
+    with sync_playwright() as p:
+        browser=p.chromium.launch(executable_path='/usr/bin/chromium' if Path('/usr/bin/chromium').exists() else None,args=['--no-sandbox'])
+        page=browser.new_page(viewport={'width':1440,'height':900},locale='en-US',accept_downloads=True)
+        errors=[];page.on('pageerror',lambda e:errors.append(str(e)))
+        if os.environ.get('EZCAD_TEST_BRIDGE')=='1':
+            def backend(path,body):
+                req=urllib.request.Request(url.rstrip('/')+path,data=body.encode(),headers={'Content-Type':'application/json'})
+                try:r=urllib.request.urlopen(req)
+                except urllib.error.HTTPError as e:r=e
+                with r:return {'status':r.status,'body':base64.b64encode(r.read()).decode()}
+            page.expose_function('testBackend',backend)
+            bridge="<script>window.fetch=async(path,options)=>{const r=await window.testBackend(path,options.body);return new Response(Uint8Array.from(atob(r.body),c=>c.charCodeAt(0)),{status:r.status})};</script>"
+            html=(ROOT/'ezcad'/'index.html').read_text(encoding='utf-8').replace('<script>',bridge+'<script>',1).replace('<script src="/workshop.js"></script>','<script>'+(ROOT/'ezcad'/'workshop.js').read_text(encoding='utf-8')+'</script>')
+            page.set_content(html)
+        else:page.goto(url)
+        assert page.locator('[data-cad-tab=solid]').get_attribute('aria-selected')=='true'
+        assert page.locator('#new_sketch').is_visible()
+        assert page.locator('[data-feature=extrude]').get_attribute('aria-disabled')=='true'
+        page.locator('#new_sketch').click();page.locator('[data-plane=XY]').click()
+        assert page.locator('[data-cad-tab=sketch]').get_attribute('aria-selected')=='true'
+        page.locator('[data-tool=rectangle]').click()
+        page.locator('#f_w').fill('80');page.locator('#f_h').fill('40');page.locator('#finish_sketch').click()
+        page.wait_for_function("document.querySelector('#status').textContent==='Geometry regenerated'")
+        assert page.locator('[data-cad-tab=solid]').get_attribute('aria-selected')=='true'
+        page.locator('[data-feature=extrude]').click();page.locator('#apply').click()
+        page.wait_for_function("document.querySelector('#status').textContent==='Geometry regenerated'")
+        assert '32,000' in page.locator('#vol').inner_text(),page.locator('#vol').inner_text()
+        page.locator('#cad_search').fill('round');assert page.locator('[data-feature=fillet]').is_visible()
+        page.locator('#cad_search').fill('nosuchtool');assert page.locator('.cad-noresults').is_visible()
+        page.locator('[data-cad-tab=modify]').click();assert page.locator('[data-work=hole]').is_visible()
+        page.locator('[data-work=hole]').click();page.locator('#f_x').fill('15');page.locator('#apply').click()
+        page.wait_for_function("document.querySelector('#status').textContent==='Geometry regenerated'")
+        page.locator('#canvas').click(position={'x':100,'y':100})
+        if os.environ.get('EZCAD_RIBBON_SCREENSHOT'):page.screenshot(path=os.environ['EZCAD_RIBBON_SCREENSHOT'])
+        assert not errors,errors
+        print('PASS: automatic tabs, beginner workflow, tool search, prerequisite feedback, real hole generation')
+finally:
+    server.terminate();server.wait(timeout=10)
