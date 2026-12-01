@@ -278,7 +278,7 @@ renderForm=function(){
         $('form').innerHTML='<h3>'+escape(f.name)+'</h3><p>Mesh Body · scale by longest dimension. Centered on XY and grounded on Z before translation. Source mesh stays unchanged.</p>'+
             field('Longest dimension (mm)','m_size_mm',f.size_mm)+['tx','ty','tz','rx','ry','rz'].map(k=>field((k[0]==='t'?'Translate ':'Rotate ')+k[1].toUpperCase()+(k[0]==='t'?' (mm)':' (°)'),'m_'+k,f[k]||0)).join('')+
             select('Mesh Boolean','m_operation',[['separate','Separate bodies'],['union','Union with CAD solid'],['difference','Subtract CAD solid from mesh']],f.mesh_operation||'separate')+
-            '<p>Boolean requires closed meshes and Manifold3D. CAD solids remain independently editable. Mesh preview and combined exports are untextured; download the original for preserved materials.</p>'+
+            '<p>Boolean requires closed meshes; Manifold3D is preferred, with a limited low-poly fallback. CAD solids remain independently editable. Vertex colors are shown when available. Separate GLB exports retain source materials; Boolean exports are geometry-only.</p>'+
             '<div class="actions"><button class="primary" id="apply">Apply</button><button id="cancel">Cancel</button></div><button id="mesh_source">Export Original Mesh</button>';
         $('apply').onclick=()=>{for(const k of ['size_mm','tx','ty','tz','rx','ry','rz'])f[k]=Number($('m_'+k).value);f.mesh_operation=$('m_operation').value;apply(copy(f))};$('cancel').onclick=cancel;
         $('mesh_source').onclick=()=>download(new Blob([Uint8Array.from(atob(f.source),v=>v.charCodeAt(0))]),'original.'+f.format);return
@@ -292,7 +292,7 @@ const meshExport=exportPanel;
 exportPanel=function(drawing=false){
     if(!activeMeshBody())return meshExport(drawing);
     if(drawing){status('Native drawing projections are not available for mesh bodies',true);return}
-    cancel();$('form').innerHTML='<h3>Export Hybrid Model</h3><p>STL and OBJ require a combined result if both bodies exist. GLB can retain separate geometry. Combined exports are untextured. Save the native document to preserve the original mesh and CAD history.</p><div class="actions"><button data-out="STL">STL</button><button data-out="OBJ">OBJ</button><button data-out="GLB">GLB</button><button id="back">Back</button></div>';$('form').querySelectorAll('[data-out]').forEach(b=>b.onclick=()=>output(b.dataset.out));$('back').onclick=renderForm
+    cancel();$('form').innerHTML='<h3>Export Hybrid Model</h3><p>STL and OBJ require a combined result if both bodies exist. GLB can retain separate geometry. Separate GLB preserves materials; fused exports are geometry-only. Save the native document to preserve the original mesh and CAD history.</p><div class="actions"><button data-out="STL">STL</button><button data-out="OBJ">OBJ</button><button data-out="GLB">GLB</button><button id="back">Back</button></div>';$('form').querySelectorAll('[data-out]').forEach(b=>b.onclick=()=>output(b.dataset.out));$('back').onclick=renderForm
 };
 $('export').onclick=()=>exportPanel();
 renderForm();draw();
