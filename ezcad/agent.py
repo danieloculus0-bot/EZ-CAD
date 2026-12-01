@@ -8,6 +8,8 @@ import sys
 from pathlib import Path
 from .kernel import rebuild, export_model
 from .motion import Assembly, collisions, scan
+from .mechanisms import fourbar, inverse_kinematics, sequence, swept_envelope
+from .gears import dimensions as gear_dimensions, pair as gear_pair
 
 VERSION = 1
 FORMATS = {'STEP':'step','STL':'stl','SHEET_SVG':'svg','FLAT_DXF':'dxf'}
@@ -24,7 +26,11 @@ def describe(shape):
 
 def execute(req, output_dir=None):
     if req.get('version')!=VERSION: raise ValueError('Unsupported request version')
-    model=req['model']; op=req.get('operation','inspect'); shape=rebuild(model)
+    op=req.get('operation','inspect')
+    if op=='fourbar': return {'version':VERSION,'operation':op,**fourbar(**req['parameters'])}
+    if op=='gear_dimensions': return {'version':VERSION,'operation':op,**gear_dimensions(req['gear'])}
+    if op=='gear_pair': return {'version':VERSION,'operation':op,**gear_pair(req['gear'],req['mate'])}
+    model=req['model']; shape=rebuild(model)
     if shape is None: raise ValueError('Model has no solid')
     props=describe(shape)
     result={'version':VERSION,'operation':op,'document_sha256':hashlib.sha256(canonical(model)).hexdigest(),'properties':props}
@@ -51,6 +57,10 @@ def execute(req, output_dir=None):
     if op=='motion_scan':
         result.update(scan(Assembly(model,rebuild),req['driver'],req['start'],req['end'],req['samples'],req.get('volume_tolerance_mm3',1e-6)))
         return result
+    if op in ('inverse_kinematics','motion_sequence','swept_envelope'):
+        a=Assembly(model,rebuild); args=req['parameters']
+        fn={'inverse_kinematics':inverse_kinematics,'motion_sequence':sequence,'swept_envelope':swept_envelope}[op]
+        result.update(fn(a,**args));return result
     if op=='export':
         fmt=req['format']
         if fmt not in FORMATS or output_dir is None: raise ValueError('Export requires an allowed format and explicit output directory')
