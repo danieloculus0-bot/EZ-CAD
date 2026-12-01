@@ -40,6 +40,10 @@ class Handler(BaseHTTPRequestHandler):
                 if self.path == '/api/rebuild':
                     result = preview(data['model'])
                     self.send(200, json.dumps(result).encode(), 'application/json')
+                elif self.path == '/api/motion':
+                    from .agent import execute
+                    if data.get('operation') != 'motion_scan': raise ValueError('Expected motion scan')
+                    self.send(200, json.dumps(execute(data)).encode(), 'application/json')
                 elif self.path == '/api/export':
                     fmt = data['format']
                     if fmt not in ('STEP','STL','SVG','DXF','FLAT_DXF','SHEET_SVG'):
