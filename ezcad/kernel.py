@@ -109,6 +109,11 @@ def rebuild(model):
                 op = f.get('operation', 'join')
                 shape = combine(shape, solid, op)
                 tools[fid] = (solid, op)
+            elif t == 'gear':
+                from .gears import gear_solid
+                solid = gear_solid(f)
+                shape = combine(shape, solid, 'join')
+                tools[fid] = (solid, 'join')
             elif t == 'hole':
                 solid = hole_tool(f)
                 shape = combine(shape, solid, 'cut')
