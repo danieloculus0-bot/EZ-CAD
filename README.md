@@ -71,3 +71,7 @@ Verification: 55 local unit tests passed, including native contour extrusion, PD
 ## Auto Sketch curve fitting
 
 Automatic smoothing is enabled by default. Circle and ellipse tests produce native CAD edges; rounded and organic outlines can produce B-splines. Sharp corners and inner contours are retained. The fitter checks sampled contour deviation, and a fallback remains editable line geometry if fitting fails. See `ezcad/contour_fit.py`.
+
+### Insert Image (manual tracing)
+
+On the Sketch or Model Generation ribbon choose **Insert Image**. Select a PNG or JPEG, plane, offset, width in mm and opacity. Insert it before starting geometry or into an active sketch. The image stays centered on the sketch origin and retains its aspect ratio; it does not become solid geometry. Draw with the normal sketch tools or select **Auto Sketch**, which reuses the inserted source and width without another file selection. Edit Image and Remove Image are available in sketch properties. The original bytes are embedded for images up to approximately 1 MB; larger references are session-only. The browser preview supports manual image placement in a secure context; neural generation and automatic contour detection still require the desktop kernel. Local browser-bridge regression passed for placement, manual sketch transition, original byte persistence and source reuse. Exact remote Windows/browser verification is pending.
