@@ -44,3 +44,15 @@ class Hybrid(unittest.TestCase):
         from ezcad.hybrid import native
         doc=sample();m,_=load_body(doc['features'][0]);u=occt_boolean(m,rebuild(native(doc)),'union')
         self.assertTrue(u.is_volume);self.assertEqual(len(u.split()),1)
+
+    def test_vertex_colors(self):
+        import numpy as np
+        m=trimesh.creation.icosphere(subdivisions=1)
+        m.visual.vertex_colors=np.tile([230,190,40,255],(len(m.vertices),1))
+        raw=m.export(file_type='glb')
+        doc={'version':1,'features':[{'id':'m','type':'mesh_body','format':'glb','source':base64.b64encode(raw).decode(),'size_mm':100}]}
+        p=preview(doc);self.assertEqual(p['face_colors'][0],[230,190,40])
+        with tempfile.TemporaryDirectory() as d:
+            path=Path(d)/'colored.glb';export_model(doc,path,'GLB')
+            scene=trimesh.load_scene(path)
+            self.assertTrue(np.all(next(iter(scene.geometry.values())).visual.vertex_colors[0]==[230,190,40,255]))
