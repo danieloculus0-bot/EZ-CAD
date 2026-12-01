@@ -54,6 +54,10 @@ def profile(s):
             from shapely.geometry import Polygon
             polygon=Polygon(points,inner)
             if not polygon.is_valid or polygon.area<=0:raise ValueError('Invalid or intersecting sketch loops')
+        if s.get('curve_loops') is not None:
+            from .contour_fit import fitted_profile
+            fitted=fitted_profile(cq.Workplane(PLANES[s.get('plane','XY')]).workplane(offset=number(s.get('offset',0))),s,points,inner)
+            if fitted is not None:return fitted
         return wp
     raise ValueError('Unsupported profile type')
 
