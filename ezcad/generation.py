@@ -152,6 +152,7 @@ def execute(req):
     op=req['operation']
     if op=='status':return {'photo_engine_configured':engine_config() is not None,'photo_engine':'TripoSR','exact_photo_mode':'reference plane only'}
     raw=decode_source(req['source'])
+    if op=='image_info':return image_info(raw)
     if op=='auto_sketch':
         from .auto_sketch import trace
         return trace(raw,**req['parameters'])
