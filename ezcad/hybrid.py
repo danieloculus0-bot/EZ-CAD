@@ -81,6 +81,12 @@ def cad_mesh(shape):
     if not isinstance(m,trimesh.Trimesh) or not m.is_volume:raise ValueError('CAD tessellation is not a closed positive volume')
     return m
 
+def require_single_boolean_operand(part):
+    """Reject ambiguous native operands until stable body targeting exists."""
+    if part is not None and len(part.Solids()) != 1:
+        raise ValueError("Experimental mesh Boolean requires exactly one native solid")
+
+
 def occt_boolean(mesh,part,operation):
     """Bounded faceted-solid fallback for low-poly watertight meshes."""
     from .hybrid_conversion import faceted_solid
@@ -100,6 +106,7 @@ def evaluate(model):
     if operation not in ('separate','union','difference','intersection'):raise ValueError('Invalid mesh operation')
     combined=None;engine=None
     if operation!='separate':
+        require_single_boolean_operand(part)
         if solid is None:raise ValueError('Create a CAD solid before combining')
         if not m.is_volume:raise ValueError('Mesh Boolean requires a watertight, consistently oriented positive-volume mesh')
         if 'manifold' in trimesh.boolean.engines_available:

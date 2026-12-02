@@ -15,7 +15,7 @@ def active_bodies(model):
 
 
 def evaluate_bodies(model):
-    from .hybrid import load_body, native, cad_mesh, occt_boolean
+    from .hybrid import load_body, native, cad_mesh, occt_boolean, require_single_boolean_operand
     from .kernel import rebuild
 
     features = active_bodies(model)
@@ -39,6 +39,7 @@ def evaluate_bodies(model):
         mesh, digest = load_body(f)
         out, engine = mesh, None
         if mode != "separate":
+            require_single_boolean_operand(part)
             if cad is None:
                 raise ValueError("Create a CAD solid before combining")
             if not mesh.is_volume:
