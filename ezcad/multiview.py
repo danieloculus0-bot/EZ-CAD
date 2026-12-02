@@ -76,6 +76,76 @@ def assess_views(folder,rows,thumbnails=False):
             if ok:row['thumbnail_jpeg']=base64.b64encode(encoded.tobytes()).decode('ascii')
     return rows
 
+def assess_overlap(folder, rows):
+    """Measure tentative feature links, not camera poses or surface coverage."""
+    import cv2
+    import numpy as np
+    orb = cv2.ORB_create(nfeatures=500)
+    features = []
+    for row in rows:
+        gray = cv2.imread(str(folder / row['name']), cv2.IMREAD_GRAYSCALE)
+        if gray is None:
+            raise ValueError('View could not be decoded')
+        scale = min(1, 640 / max(gray.shape))
+        if scale < 1:
+            gray = cv2.resize(gray, (max(1, round(gray.shape[1]*scale)), max(1, round(gray.shape[0]*scale))), interpolation=cv2.INTER_AREA)
+        kp, desc = orb.detectAndCompute(gray, None)
+        features.append((kp, desc, gray.shape))
+        row['feature_count'] = len(kp)
+        row['linked_views'] = 0
+    matcher = cv2.BFMatcher(cv2.NORM_HAMMING, crossCheck=True)
+    edges = []
+    parent = list(range(len(rows)))
+    def find(i):
+        while parent[i] != i:
+            i = parent[i]
+        return i
+    for i, (ka, da, sa) in enumerate(features):
+        if da is None or len(da) < 12:
+            continue
+        for j in range(i+1, len(rows)):
+            kb, db, sb = features[j]
+            if db is None or len(db) < 12:
+                continue
+            matches = [m for m in matcher.match(da, db) if m.distance <= 48]
+            if len(matches) < 12:
+                continue
+            a = np.float32([ka[m.queryIdx].pt for m in matches])
+            b = np.float32([kb[m.trainIdx].pt for m in matches])
+            candidates = []
+            for method in ('homography', 'fundamental'):
+                try:
+                    if method == 'homography':
+                        matrix, mask = cv2.findHomography(a, b, cv2.RANSAC, 3.0, maxIters=1000)
+                    else:
+                        matrix, mask = cv2.findFundamentalMat(a, b, cv2.FM_RANSAC, 2.0, .99, 1000)
+                except cv2.error:
+                    continue
+                if matrix is None or mask is None or not np.isfinite(matrix).all():
+                    continue
+                good = mask.ravel().astype(bool)
+                n = int(good.sum())
+                if n < 12 or n / len(matches) < .45:
+                    continue
+                def spread(points, shape):
+                    return float(cv2.contourArea(cv2.convexHull(points))) / (shape[0]*shape[1])
+                area = min(spread(a[good], sa), spread(b[good], sb))
+                if area >= .015:
+                    candidates.append((n, area, method))
+            if not candidates:
+                continue
+            n, area, method = max(candidates)
+            edges.append({'a': rows[i]['sha256'], 'b': rows[j]['sha256'], 'matches': len(matches), 'inliers': n, 'inlier_fraction': n/len(matches), 'image_hull_fraction_min': area, 'model': method})
+            rows[i]['linked_views'] += 1
+            rows[j]['linked_views'] += 1
+            parent[find(j)] = find(i)
+    groups = {}
+    for i, row in enumerate(rows):
+        groups.setdefault(find(i), []).append(row['sha256'])
+        if row['linked_views'] == 0:
+            row['quality_flags'].append('no_verified_feature_link')
+    return {'method': 'ORB mutual Hamming matches and RANSAC geometry', 'pairs_considered': len(rows)*(len(rows)-1)//2, 'links': edges, 'components': list(groups.values()), 'isolated_views': sum(r['linked_views']==0 for r in rows), 'coverage': 'unverified'}
+
 def select_views(folder,rows,selected):
     """Select exact assessed source hashes, rejecting stale or ambiguous requests."""
     if selected is None:return rows
@@ -182,7 +252,11 @@ def execute(req):
         with tempfile.TemporaryDirectory(prefix='ezcad-frames-') as tmp:
             folder,rows,hashes=prepare(req,Path(tmp))
             assess_views(folder,rows,thumbnails=req.get('thumbnails') is True)
-            return {'views':rows,'source_hashes':hashes,'count':len(rows),'flagged_views':sum(bool(r['quality_flags']) for r in rows),'coverage':'unverified','recommendation':'Review flagged views and retain overlapping views of a static subject; camera registration is required to establish coverage.'}
+            overlap=assess_overlap(folder,rows)
+            recommendation='Feature links are tentative; camera registration is required to establish coverage.'
+            if len(overlap['components'])>1:
+                recommendation='Capture intermediate views to connect isolated or disconnected groups. '+recommendation
+            return {'views':rows,'source_hashes':hashes,'count':len(rows),'flagged_views':sum(bool(r['quality_flags']) for r in rows),'coverage':'unverified','overlap':overlap,'recommendation':recommendation}
     if op=='reconstruct':
         if req.get('allow_estimate') is not True:raise ValueError('Confirm estimated reconstruction; exact likeness and unseen surfaces are not guaranteed')
         return reconstruct(req)
