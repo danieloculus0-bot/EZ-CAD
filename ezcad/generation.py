@@ -258,8 +258,81 @@ def text_hole_plan(prompt, model):
             'assumptions':['Global XY coordinates; drill along negative Z from bounding-box top','Full cylindrical removal verified; depth is fixed at review time'],
             'feature_id':fid,'method':'deterministic_text_hole','review_required':True}
 
+def text_prism_plan(prompt, model):
+    """Create an editable boss or through-cut on an ordinary native solid."""
+    import copy
+    import re
+    from fractions import Fraction
+    from .kernel import rebuild, profile
+    n = r'([+-]?(?:\d+\s+\d+/\d+|\d+/\d+|\d+(?:\.\d+)?|\.\d+))'
+    u = r'(inches|inch|in|mm|")?'
+    pattern = r'\s*add\s+(?:a\s+)?(boss|rectangular\s+cutout)\s+'+n+r'\s*[x×]\s*'+n+r'\s*'+u+r'\s+at\s+(?:the\s+)?(?:center|centre|'+n+r'\s*,\s*'+n+r'\s*'+u+r')\s*'
+    m = re.fullmatch(pattern,prompt,re.I) if isinstance(prompt,str) and len(prompt)<=512 else None
+    if not m:
+        raise ValueError('Use Add a boss DIAMETER x HEIGHT in at center, or Add a rectangular cutout WIDTH x HEIGHT mm at X, Y mm')
+    if not isinstance(model,dict) or model.get('version')!=1 or not isinstance(model.get('features'),list) or not 1<=len(model['features'])<=198:
+        raise ValueError('A native solid document with room for two features is required')
+    if any(f.get('type') in ('mesh_body','component','sheet_face','sheet_metal') for f in model['features']):
+        raise ValueError('This command requires an ordinary native solid')
+    def mm(s,unit):
+        try:
+            sign = -1 if s.startswith('-') else 1
+            value = sign*sum(float(Fraction(p)) for p in s.lstrip('+-').split())*(1 if unit and unit.lower()=='mm' else 25.4)
+        except (ValueError,ZeroDivisionError,OverflowError):
+            raise ValueError('Invalid dimension')
+        if not math.isfinite(value) or abs(value)>1e6:
+            raise ValueError('Dimension out of range')
+        return value
+    kind,a,b,unit,x,y,xyunit=m.groups()
+    boss=kind.lower()=='boss'
+    a,b=positive(mm(a,unit)),positive(mm(b,unit))
+    before=rebuild(model)
+    if before is None or not before.isValid() or len(before.Solids())!=1:
+        raise ValueError('A single valid native solid is required')
+    box=before.BoundingBox()
+    x=(box.xmin+box.xmax)/2 if x is None else mm(x,xyunit or unit)
+    y=(box.ymin+box.ymax)/2 if y is None else mm(y,xyunit or unit)
+    thickness=positive(box.zmax-box.zmin)
+    ids={f['id'] for f in model['features']}
+    i=1
+    while f'text-prism-s{i}' in ids or f'text-prism-e{i}' in ids:i+=1
+    sid,fid=f'text-prism-s{i}',f'text-prism-e{i}'
+    sketch={'id':sid,'type':'sketch','name':'Generated boss profile' if boss else 'Generated cutout profile',
+            'plane':'XY','offset':box.zmax,'x':x,'y':y}
+    if boss:
+        sketch.update(kind='circle',r=a/2)
+        distance=b
+        area=math.pi*(a/2)**2
+        # Check a thin inward witness prism so a tangential or floating boss
+        # cannot pass merely because its independent volume is correct.
+        witness_depth=min(thickness*.001, .01)
+        witness=profile(sketch).extrude(-witness_depth,combine=False).val()
+        contact=before.intersect(witness).Volume()
+        if abs(contact-area*witness_depth)>max(1e-9,area*witness_depth*1e-5):
+            raise ValueError('Boss footprint must lie on a fully supported top surface')
+    else:
+        sketch.update(kind='rectangle',w=a,h=b)
+        distance=-thickness
+        area=a*b
+    extrude={'id':fid,'type':'extrude','name':'Generated boss' if boss else 'Generated through-cutout',
+             'sketch':sid,'distance':distance,'operation':'join' if boss else 'cut'}
+    next_model=copy.deepcopy(model)
+    next_model['features'].extend([sketch,extrude])
+    after=rebuild(next_model)
+    expected=area*abs(distance)
+    delta=(after.Volume()-before.Volume())*(1 if boss else -1)
+    if not after.isValid() or len(after.Solids())!=1 or after.Volume()<=0 or not math.isfinite(delta) or abs(delta-expected)>max(1e-6,expected*1e-6):
+        raise ValueError('Feature must produce one valid solid and the full requested volume change')
+    return {'model':next_model,'volume_mm3':after.Volume(),'previous_volume_mm3':before.Volume(),
+            'dimensions_mm':[a,b],'feature_id':fid,'placement_mm':[x,y,box.zmax],
+            'assumptions':['Global XY coordinates; fixed top plane at review time','Full requested volume change and single solid verified'],
+            'method':'deterministic_text_boss' if boss else 'deterministic_text_cutout','review_required':True}
+
 def text_edit_plan(prompt, model, feature_id):
     if isinstance(prompt,str) and prompt.lstrip().lower().startswith('add '):
+        import re
+        if re.match(r'\s*add\s+(?:a\s+)?(?:boss|rectangular\s+cutout)\b',prompt,re.I):
+            return text_prism_plan(prompt,model)
         return text_hole_plan(prompt,model)
     """Review a literal dimension edit to an explicitly chosen native feature."""
     import copy
