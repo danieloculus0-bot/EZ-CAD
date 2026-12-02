@@ -17,6 +17,10 @@ try:
         page=browser.new_page(viewport={'width':1440,'height':900},accept_downloads=True,locale='en-US')
         errors=[];page.on('pageerror',lambda e:errors.append(str(e)))
         page.goto(url)
+        assert page.locator('#document_units').input_value()=='in'
+        assert abs(page.evaluate("parseLength('1 1/8 in')")-28.575)<1e-9
+        assert abs(page.evaluate("parseLength('25.4 mm')")-25.4)<1e-9
+        page.locator('#document_units').select_option('mm')
         page.locator('[data-cad-tab=all]').click()
         def ready():
             page.wait_for_function("document.querySelector('#status').textContent==='Geometry regenerated'")
@@ -32,7 +36,7 @@ try:
         with page.expect_download() as d:page.locator('[data-out="STEP"]').click()
         assert d.value.suggested_filename=='part.step'
         page.on('dialog',lambda dialog:dialog.accept())
-        page.locator('#new').click();ready()
+        page.locator('#new').click();ready();assert page.locator('#document_units').input_value()=='in';page.locator('#document_units').select_option('mm')
         page.locator('[data-tool="circle"]').click()
         page.locator('#f_r').fill('2');page.locator('#apply').click();ready()
         page.locator('[data-feature="sweep"]').click()
@@ -56,14 +60,14 @@ try:
         assert saved['version']==1 and len(saved['features'])==2
         page.locator('#file').set_input_files(str(d.value.path()));ready()
         assert abs(volume()-math.pi*4*50)<0.02
-        page.locator('#new').click();ready()
+        page.locator('#new').click();ready();assert page.locator('#document_units').input_value()=='in';page.locator('#document_units').select_option('mm')
         page.locator('[data-tool="circle"]').click()
         page.locator('#f_r').fill('10');page.locator('#apply').click();ready()
         page.locator('[data-tool="circle"]').click()
         page.locator('#f_r').fill('5');page.locator('#f_offset').fill('30');page.locator('#apply').click();ready()
         page.locator('[data-feature="loft"]').click();page.locator('#apply').click();ready()
         assert abs(volume()-math.pi*10*(100+50+25))<.02
-        page.locator('#new').click();ready()
+        page.locator('#new').click();ready();assert page.locator('#document_units').input_value()=='in';page.locator('#document_units').select_option('mm')
         page.locator('[data-tool="circle"]').click()
         page.locator('#f_r').fill('2');page.locator('#apply').click();ready()
         page.locator('[data-feature="path"]').click()
@@ -81,7 +85,7 @@ try:
         page.wait_for_function("model.features.length===1 && model.features[0].type==='component'")
         with page.expect_download() as d:page.locator('#save').click()
         assert d.value.suggested_filename=='test.EZasm'
-        assert json.loads(d.value.path().read_text(encoding='utf-8'))==assembly
+        assert json.loads(d.value.path().read_text(encoding='utf-8'))=={**assembly,'display_units':'mm'}
         # Exercise all six physical axes against the real viewport, without
         # touching the CAD document or requiring a connected USB device.
         page.locator('#spacemouse').click()
