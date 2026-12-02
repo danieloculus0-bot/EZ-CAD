@@ -81,7 +81,10 @@ renderForm();draw();
 (()=>{
 const genGroup=document.createElement('div');genGroup.className='group';genGroup.innerHTML='<button class="tool" id="create_mold">Create Mold</button><button class="tool" id="cad_import">Import CAD</button><button class="tool" id="mesh_to_step">Convert Mesh to Solid</button><button class="tool" id="mesh_import">Import Mesh</button><button class="tool" id="mesh_base">Add Base</button><button class="tool" id="mesh_combine">Combine Mesh</button><button class="tool" id="insert_image">Insert Image</button><button class="tool" id="auto_sketch">Auto Sketch</button><button class="tool" id="pdf_to_cad">PDF to CAD</button><button class="tool" id="image_to_mesh">Image to Mesh</button><button class="tool" id="multi_view">Multi-View Reconstruction</button>';document.querySelector('.ribbon').append(genGroup);$('create_mold').onclick=createMold;$('cad_import').onclick=importCADPanel;$('mesh_to_step').onclick=convertMeshSolidPanel;$('mesh_import').onclick=importMeshPanel;$('mesh_base').onclick=addMeshBase;$('mesh_combine').onclick=combineMeshPanel;$('insert_image').onclick=insertSketchImage;$('auto_sketch').onclick=()=>generationPanel('trace');$('pdf_to_cad').onclick=()=>generationPanel('pdf');$('image_to_mesh').onclick=()=>generationPanel('photo');$('multi_view').onclick=multiViewPanel;
 const smGroup=document.createElement('div');smGroup.className='group';smGroup.innerHTML='<button class="tool" id="sm_face">Face</button><button class="tool" id="sm_flange">Flange</button><button class="tool" id="sm_tab">Tab</button><button class="tool" id="sm_slot">Slot</button><button class="tool" id="sm_hole">Hole</button><button class="tool" id="sm_cut">Cut</button><button class="tool" id="sm_unfold">Unfold</button><button class="tool" id="sm_refold">Refold</button><button class="tool" id="sm_flat">Flat Pattern</button>';document.querySelector('.ribbon').append(smGroup);for(const key of ['face','flange','tab','slot','hole','cut'])$('sm_'+key).onclick=()=>startSheetFeature(key);$('sm_unfold').onclick=()=>sheetView(true);$('sm_refold').onclick=()=>sheetView(false);$('sm_flat').onclick=sheetPatternPanel;
+const manufacturingGroup=document.createElement('div');manufacturingGroup.className='group';manufacturingGroup.innerHTML='<button class="tool" id="fair_workspace">Inspection Report</button><button class="tool" id="cam_workspace">Facing Preview</button>';document.querySelector('.ribbon').append(manufacturingGroup);$('fair_workspace').onclick=openFairWorkspace;$('cam_workspace').onclick=openCamWorkspace;
 const specs=[
+['#fair_workspace','Inspection Report','EZ FAIR','fair','Inspection','Review inspection requirements and generate a controlled Excel first article form.','drawing'],
+['#cam_workspace','Facing Preview','EZ CAM','cam','Machining','Set stock, tool and datum; preview facing on the current solid.','path'],
 ['#sm_face','Face','Sheet metal base','fabricate','Create','Create a base panel with stock thickness, width and K factor.','sheetface'],
 ['#sm_flange','Flange','Straight bend','fabricate','Create','Append a straight flange to the end of the sheet with angle and inside radius.','bend'],
 ['#sm_tab','Tab','Panel edge tab','fabricate','Modify','Add a rectangular tab on a free panel edge.','sheettab'],
@@ -157,7 +160,7 @@ gear:'<path d="M17 3H23L24 8 28 10 33 8 37 14 33 17 33 23 37 26 33 32 28 30 24 3
 sketch:'<path d="M4 11 26 3 36 16 14 25Z" fill="#526977" stroke="#a9bbc4"/><path d="M8 12 21 7 29 17 16 22Z" stroke="#bcf36b" fill="none"/><path d="M15 29 31 13 35 17 19 33 13 35Z" fill="#bcf36b"/>',
 };
 const css=document.createElement('style');css.textContent=' .cad-nav{display:flex;align-items:center;gap:5px;padding:7px 12px;background:#141a1e;border-bottom:1px solid var(--border);flex-wrap:wrap}.cad-nav button{font-size:12px;background:transparent;border-color:transparent;padding:7px 11px}.cad-nav button[aria-selected=true]{background:#293729;color:var(--accent);border-color:#506746}.cad-nav input{margin-left:auto;width:215px;padding:7px 10px}.cad-ribbon{display:flex;flex-wrap:wrap;align-content:flex-start;gap:6px 10px;max-height:180px;min-height:102px;overflow:auto;padding:8px 12px;background:#1a2024;border-bottom:1px solid var(--border)}.cad-ribbon .group{gap:3px;flex-wrap:wrap;align-content:flex-start;padding-bottom:16px}.cad-ribbon .tool{min-width:76px;width:92px;height:72px;gap:4px;white-space:normal;font-size:11px;line-height:13px;padding:4px 3px}.cad-ribbon .tool .cad-title{font-weight:650;text-align:center}.cad-ribbon .tool .cad-sub{font-size:10px;color:#a0adb3;text-align:center;line-height:11px}.cad-ribbon .tool svg{width:40px;height:40px;stroke:#a6bac4;fill:none;stroke-width:1.3;stroke-linejoin:round;stroke-linecap:round;flex-shrink:0}.cad-ribbon .tool:disabled{opacity:.45}.cad-ribbon .tool[aria-disabled=true]:not(:disabled){opacity:.54}.cad-ribbon .tool:focus-visible,.cad-nav button:focus-visible{outline:2px solid var(--accent);outline-offset:2px}.cad-ribbon [hidden]{display:none!important}.cad-guidance{display:flex;align-items:center;gap:10px;padding:7px 14px;min-height:40px;background:#111719;border-bottom:1px solid var(--border);font-size:12px;line-height:1.35}.cad-guidance strong{color:var(--accent);white-space:nowrap}.cad-guidance span{color:#b4c0c6}.cad-guidance button{margin-left:auto;white-space:nowrap;padding:5px 9px;font-size:11px}.cad-ribbon #finish_sketch:not(:disabled) .cad-sub{color:#283823}.cad-ribbon #finish_sketch:not(:disabled) svg{stroke:#182113}.cad-noresults{color:var(--muted);padding:20px}.cad-noresults[hidden]{display:none}.cad-nav .cad-help{margin-left:0}.field[hidden]{display:none!important}';document.head.append(css);
-const original=[...document.querySelectorAll('.ribbon')];const nav=document.createElement('nav');nav.className='cad-nav';nav.setAttribute('aria-label','CAD tool categories');const tabs=[['solid','3D Model'],['sketch','Sketch'],['modify','Modify'],['fabricate','Sheet Metal'],['assembly','Assembly & Motion'],['output','Drawings & Export'],['generation','Model Generation'],['all','All Tools']];nav.innerHTML=tabs.map(([k,l])=>'<button data-cad-tab="'+k+'" aria-selected="false">'+l+'</button>').join('')+'<input id="cad_search" type="search" placeholder="Search commands" aria-label="Find a CAD tool"><button class="cad-help" id="cad_help">Help</button>';
+const original=[...document.querySelectorAll('.ribbon')];const nav=document.createElement('nav');nav.className='cad-nav';nav.setAttribute('aria-label','CAD tool categories');const tabs=[['solid','3D Model'],['sketch','Sketch'],['modify','Modify'],['fabricate','Sheet Metal'],['assembly','Assembly & Motion'],['output','Drawings & Export'],['fair','EZ FAIR'],['cam','EZ CAM'],['generation','Model Generation'],['all','All Tools']];nav.innerHTML=tabs.map(([k,l])=>'<button data-cad-tab="'+k+'" aria-selected="false">'+l+'</button>').join('')+'<input id="cad_search" type="search" placeholder="Search commands" aria-label="Find a CAD tool"><button class="cad-help" id="cad_help">Help</button>';
 const ribbon=document.createElement('div');ribbon.className='cad-ribbon';const guide=document.createElement('div');guide.className='cad-guidance';guide.innerHTML='<strong id="cad_step"></strong><span id="cad_tip" role="status"></span><button id="cad_next"></button>';document.querySelector('.main').before(nav,ribbon,guide);const groups={};const commands=[];
 for(const spec of specs){const [sel,title,sub,cat,group,description,icon]=spec,b=document.querySelector(sel);if(!b)continue;const g=groups[group]||(()=>{const g=document.createElement('div');g.className='group';const label=document.createElement('small');label.textContent=group;g.append(label);ribbon.append(g);groups[group]=g;return g})();b.innerHTML='<svg viewBox="0 0 40 40" aria-hidden="true">'+(engineeringIcons[icon]||'<g transform="translate(3 3) scale(1.4)"><path d="'+icons[icon]+'"/></g>')+'</svg><span class="cad-title">'+title+'</span>';b.title=title+' · '+description;b.setAttribute('aria-label',title);g.insertBefore(b,g.lastElementChild);commands.push({b,sel,title,sub,cat,description,g});}
 for(const el of original){for(const file of el.querySelectorAll('input[type=file]'))document.body.append(file);el.remove()}
@@ -1523,3 +1526,99 @@ parameterButton.onclick=()=>{
     parameterTable();parameterDialog.showModal()
 };
 parameterDialog.addEventListener('close',()=>{parameterDraft=null;parameterBase=null});
+
+
+// Integrated manufacturing workspaces. Same theme and local server as CAD.
+async function manufacturingCall(body){
+    if(window.ezcadBrowserPreview)throw Error('Manufacturing workspaces require desktop EZ-CAD');
+    const r=await fetch('/api/workspaces',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+    const d=await r.json();if(!r.ok)throw Error(d.error||'Workspace request failed');return d
+}
+function manufacturingDialog(title,html){
+    const d=document.createElement('dialog');d.className='manufacturing-workspace';
+    d.style.cssText='width:min(1100px,94vw);max-height:90vh;overflow:auto;background:#20292e;color:#e1e8eb;border:1px solid #56656c;padding:18px;';
+    d.innerHTML='<div style="display:flex;justify-content:space-between;align-items:center"><h2 style="margin:0;color:var(--accent)">'+title+'</h2><button data-close>Close</button></div><hr>'+html+'<p data-status role="status"></p>';
+    document.body.append(d);d.querySelector('[data-close]').onclick=()=>d.close();d.addEventListener('close',()=>d.remove());d.showModal();return d
+}
+function manufacturingDownload(data,key,name,type){
+    const raw=Uint8Array.from(atob(data[key]),x=>x.charCodeAt(0));download(new Blob([raw],{type}),name)
+}
+function openFairWorkspace(){
+    if(draft){status('Finish or cancel the active command first',true);return}
+    const d=manufacturingDialog('EZ FAIR · First Article Inspection',
+        '<p>Review inspection requirements, preserve your Excel master, and export a clean first article workbook. Actual measurements remain blank.</p>'+
+        '<div class="actions"><label>Drawing PDF <input id="fair_pdf" type="file" accept="application/pdf"></label><label>Optional Excel master <input id="fair_master" type="file" accept=".xlsx"></label><label><input id="fair_ocr" type="checkbox"> Include offline OCR</label><button id="fair_extract">Extract characteristics</button></div>'+
+        '<div style="max-height:48vh;overflow:auto"><table style="width:100%;border-collapse:collapse"><thead><tr>'+['#','Location','Requirement','Type','LSL','Nominal','USL','Tooling','Limits confirmed','Remove'].map(x=>'<th>'+x+'</th>').join('')+'</tr></thead><tbody id="fair_rows"></tbody></table></div>'+
+        '<div class="actions"><button id="fair_add">Add characteristic</button><button id="fair_export" class="primary">Generate report</button></div><label><input id="fair_review" type="checkbox"> I reviewed the selected characteristics and limits against the source drawing.</label>');
+    const msg=t=>{d.querySelector('[data-status]').textContent=t};
+    let rows=[],pdf=null,sha=null,busy=false;
+    const render=()=>{
+        const body=d.querySelector('#fair_rows');body.replaceChildren();d.querySelector('#fair_review').checked=false;
+        rows.forEach((r,i)=>{
+            const tr=document.createElement('tr'),cell=el=>{const td=document.createElement('td');td.append(el);tr.append(td)};
+            cell(document.createTextNode(i+1));
+            for(const key of ['reference_location','raw_text','type','lsl','nominal','usl','tooling']){
+                const x=document.createElement('input');x.value=r[key]??'';x.style.width=key==='raw_text'?'180px':key==='reference_location'?'85px':'80px';
+                x.oninput=()=>{r[key]=x.value;d.querySelector('#fair_review').checked=false;if(['lsl','nominal','usl'].includes(key)){r.limits_confirmed=false;check.checked=false}};cell(x)
+            }
+            const check=document.createElement('input');check.type='checkbox';check.checked=r.limits_confirmed===true;check.onchange=()=>{r.limits_confirmed=check.checked;d.querySelector('#fair_review').checked=false};cell(check);
+            const remove=document.createElement('button');remove.textContent='×';remove.onclick=()=>{rows.splice(i,1);render()};cell(remove);body.append(tr)
+        })
+    };
+    d.querySelector('#fair_pdf').onchange=()=>{pdf=null;sha=null;rows=[];render();msg('Drawing changed; extract again or enter characteristics manually')};
+    d.querySelector('#fair_add').onclick=()=>{if(sha){msg('Manual additions to PDF ballooning need an explicit source rectangle; clear the PDF to use manual report mode');return}rows.push({reference_location:'',raw_text:'',type:'LINEAR',lsl:null,nominal:null,usl:null,tooling:'',limits_confirmed:false});render()};
+    async function run(fn){if(busy)return;busy=true;for(const x of d.querySelectorAll('button:not([data-close]),input'))x.disabled=true;try{await fn()}catch(e){msg(e.message)}finally{busy=false;for(const x of d.querySelectorAll('button,input'))x.disabled=false}}
+    d.querySelector('#fair_extract').onclick=()=>run(async()=>{
+        const source=d.querySelector('#fair_pdf').files[0];if(!source)throw Error('Choose a drawing PDF');
+        const raw=await sourceBase64(source);msg('Extracting local drawing characteristics…');
+        const result=await manufacturingCall({operation:'fair_extract',pdf:raw,ocr:d.querySelector('#fair_ocr').checked});
+        if(!d.open)return;
+        pdf=raw;sha=result.source_sha256;rows=result.rows.map(r=>({...r,limits_confirmed:false}));render();
+        msg(rows.length+' candidates; review against original drawing. No inspection results assumed.')
+    });
+    d.querySelector('#fair_export').onclick=()=>run(async()=>{
+        if(!rows.length||!d.querySelector('#fair_review').checked)throw Error('Add or extract characteristics and confirm review');
+        const clean=rows.map(r=>({...r,nominal:r.nominal===''?null:r.nominal,lsl:r.lsl===''?null:r.lsl,usl:r.usl===''?null:r.usl}));
+        if(clean.some(r=>(r.lsl!=null||r.usl!=null)&&!r.limits_confirmed))throw Error('Confirm each populated tolerance limit');
+        const file=d.querySelector('#fair_master').files[0],template=file?await sourceBase64(file):null;
+        msg('Generating inspection report…');
+        const result=await manufacturingCall(sha?{operation:'fair_pdf_report',pdf,source_sha256:sha,rows:clean,reviewed:true,template}:{operation:'fair_report',rows:clean,reviewed:true,template,drawing_name:documentName});
+        if(!d.open)return;
+        if(sha)manufacturingDownload(result,'zip','EZ-FAIR-report.zip','application/zip');
+        else manufacturingDownload(result,'xlsx','EZ-FAIR-report.xlsx','application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+        msg('Exported '+result.count+' reviewed characteristics. Actuals are blank.')
+    });
+    manufacturingCall({operation:'status'}).then(x=>{if(d.open)msg(x.fair_pdf_configured?'PDF extraction environment configured.':'Workbook writer included. Full PDF/OCR extraction requires separately installed EZ FAIR environment; manual report is available.')}).catch(e=>msg(e.message));render()
+}
+function openCamWorkspace(){
+    if(draft||!mesh.properties?.solids){status('Finish a native solid before opening EZ CAM',true);return}
+    const shot=copy(model),original=model,b=mesh.properties.bounds,unit=displayUnit(),u=unit==='in'?25.4:1,show=n=>String(Number((n/u).toFixed(8)));
+    const d=manufacturingDialog('EZ CAM · Facing',
+        '<p>Current CAD solid · stock and datum · review-only path and sampled stock preview.</p><div style="display:grid;grid-template-columns:250px minmax(0,1fr);gap:16px"><div id="cam_fields"></div><div><canvas id="cam_canvas" width="780" height="470" style="width:100%;background:#131a1f"></canvas><label>Playback <input id="cam_play" type="range" min="0" max="100" value="100" style="width:70%"></label><p id="cam_stats"></p></div></div>'+
+        '<div class="actions"><button id="cam_build" class="primary">Build facing preview</button><button id="cam_save" disabled>Save preview JSON</button></div>');
+    const fields=d.querySelector('#cam_fields'),input=(id,label,value)=>'<div class="field"><label for="'+id+'">'+label+'</label><input type="text" id="'+id+'" value="'+value+'"></div>';
+    fields.innerHTML=input('cam_w','Stock X ('+unit+')',show(b[0]+6))+input('cam_h','Stock Y ('+unit+')',show(b[1]+6))+input('cam_allowance','Top allowance ('+unit+')',show(1))+select('G54 origin','cam_origin',[['front-left','Front left'],['center','Center']],'front-left')+input('cam_diameter','Cutter diameter ('+unit+')',show(10))+input('cam_stepover','Stepover (%)',60)+input('cam_stepdown','Stepdown ('+unit+')',show(.5))+input('cam_feed','Feed ('+unit+'/min)',show(450))+input('cam_plunge','Plunge ('+unit+'/min)',show(100))+input('cam_clearance','Clearance ('+unit+')',show(5));
+    const msg=t=>{d.querySelector('[data-status]').textContent=t},el=id=>d.querySelector('#'+id),num=id=>parseLength(el(id).value,unit);
+    let result=null,busy=false;
+    function preview(){
+        if(!result)return;const canvas=el('cam_canvas'),g=canvas.getContext('2d'),p=result.plan.plan,s=p.setup,stock=result.stock;
+        const scale=Math.min((canvas.width-80)/(s.width_mm+p.tool.diameter_mm*2),(canvas.height-80)/(s.height_mm+p.tool.diameter_mm*2)),x=(canvas.width-s.width_mm*scale)/2,y=(canvas.height+s.height_mm*scale)/2;
+        g.clearRect(0,0,canvas.width,canvas.height);g.fillStyle='#334951';g.fillRect(x,y-s.height_mm*scale,s.width_mm*scale,s.height_mm*scale);
+        for(let j=0;j<stock.rows;j++)for(let i=0;i<stock.columns;i++){const z=stock.heights_mm[j][i];if(z<=-s.facing_allowance_mm+1e-7)continue;g.fillStyle='#71828b';g.fillRect(x+i*stock.cell_mm*scale,y-Math.min((j+1)*stock.cell_mm,s.height_mm)*scale,Math.min(stock.cell_mm,s.width_mm-i*stock.cell_mm)*scale,Math.min(stock.cell_mm,s.height_mm-j*stock.cell_mm)*scale)}
+        const count=Math.max(1,Math.floor(p.moves.length*Number(el('cam_play').value)/100));
+        for(let i=1;i<count;i++){const a=p.moves[i-1],b=p.moves[i];g.strokeStyle=b.mode==='rapid'?'#71848d':'#b8ee71';g.setLineDash(b.mode==='rapid'?[4,4]:[]);g.beginPath();g.moveTo(x+a.x*scale,y-a.y*scale);g.lineTo(x+b.x*scale,y-b.y*scale);g.stroke()}
+        const last=p.moves[count-1];g.setLineDash([]);g.strokeStyle='#fff';g.beginPath();g.arc(x+last.x*scale,y-last.y*scale,p.tool.diameter_mm*scale/2,0,Math.PI*2);g.stroke()
+    }
+    fields.addEventListener('input',()=>{result=null;el('cam_save').disabled=true;el('cam_stats').textContent='Settings changed; rebuild preview';el('cam_canvas').getContext('2d').clearRect(0,0,780,470)});
+    el('cam_play').oninput=preview;
+    el('cam_build').onclick=async()=>{
+        if(busy)return;busy=true;el('cam_build').disabled=true;el('cam_save').disabled=true;result=null;
+        const inputs=[...fields.querySelectorAll('input,select')];inputs.forEach(x=>x.disabled=true);
+        try{if(model!==original)throw Error('CAD document changed; reopen EZ CAM');
+            msg('Planning and sampling stock…');
+            result=await manufacturingCall({operation:'cam_face',model:shot,setup:{width_mm:num('cam_w'),height_mm:num('cam_h'),facing_allowance_mm:num('cam_allowance'),origin:el('cam_origin').value},tool:{diameter_mm:num('cam_diameter'),stepover_ratio:Number(el('cam_stepover').value)/100,stepdown_mm:num('cam_stepdown'),feed_mm_min:num('cam_feed'),plunge_mm_min:num('cam_plunge'),clearance_mm:num('cam_clearance')}});
+            if(!d.open)return;el('cam_stats').textContent='Sampled coverage '+(100*result.stock.target_coverage).toFixed(1)+'% · '+result.plan.plan.moves.length+' moves';preview();el('cam_save').disabled=false;msg('Review-only facing preview. No machine-verified postprocessor.')
+        }catch(e){msg(e.message)}finally{busy=false;el('cam_build').disabled=false;inputs.forEach(x=>x.disabled=false)}
+    };
+    el('cam_save').onclick=()=>{if(result&&model===original)download(new Blob([JSON.stringify(result,null,2)],{type:'application/json'}),'EZ-CAM-facing-preview.json')};
+}
