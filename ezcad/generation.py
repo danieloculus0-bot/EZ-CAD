@@ -180,8 +180,40 @@ def photo_mesh(raw,allow_estimate=False,resolution=128,device='auto'):
         if p.read_bytes()!=raw:raise ValueError('Inference modified the original source bytes')
         return data
 
+def text_plan(prompt):
+    """Strict offline grammar: explicit dimensions, no generated code or prompt persistence."""
+    import re
+    if not isinstance(prompt,str) or len(prompt)>512:
+        raise ValueError('Enter a modeling request of at most 512 characters')
+    number=r'(\d+(?:\.\d+)?|\.\d+)'
+    pattern=r'\s*(?:make\s+|create\s+)?(?:a\s+)?(box|plate|cylinder)\s+'+number+r'\s*[x×]\s*'+number+r'(?:\s*[x×]\s*'+number+r')?\s*(inches|inch|in|mm|")?\s*'
+    m=re.fullmatch(pattern,prompt,re.IGNORECASE)
+    if not m:
+        raise ValueError('Use box or plate WIDTH x HEIGHT x THICKNESS, or cylinder DIAMETER x HEIGHT; optional in or mm')
+    kind,a,b,c,unit=m.groups()
+    kind=kind.lower()
+    if (kind=='cylinder') != (c is None):
+        raise ValueError('Cylinder needs diameter and height; box or plate needs three dimensions')
+    factor=1 if unit and unit.lower()=='mm' else 25.4
+    dims=[positive(float(v)*factor) for v in (a,b,c) if v is not None]
+    sketch={'id':'text-s1','type':'sketch','name':'Generated profile','plane':'XY','offset':0,'x':0,'y':0}
+    if kind=='cylinder':
+        sketch.update(kind='circle',r=dims[0]/2)
+        depth=dims[1]
+    else:
+        sketch.update(kind='rectangle',w=dims[0],h=dims[1])
+        depth=dims[2]
+    extrusion={'id':'text-e1','type':'extrude','name':'Generated extrusion','sketch':'text-s1','distance':depth,'operation':'join'}
+    model={'version':1,'features':[sketch,extrusion]}
+    from .kernel import rebuild
+    solid=rebuild(model)
+    if not solid.isValid() or solid.Volume()<=0:
+        raise ValueError('Generated solid is invalid')
+    return {'model':model,'volume_mm3':solid.Volume(),'dimensions_mm':dims,'assumptions':['Centered XY profile','Positive Z extrusion','Inches unless mm specified'],'method':'deterministic_text_grammar','review_required':True}
+
 def execute(req):
     op=req['operation']
+    if op=='text_plan':return text_plan(req.get('prompt'))
     if op=='status':return {'photo_engine_configured':engine_config() is not None,'photo_engine':'TripoSR','exact_photo_mode':'reference plane only'}
     if op=='sketch_relations':
         from .drafting import constrained_polygon
