@@ -55,7 +55,7 @@
         const converted=model.features.find(f=>f.id===selected && f.type==='faceted_brep');
         if(converted){
             const p=document.createElement('p');
-            p.textContent=converted.conversion_mode==='planar'?'Planar B-rep: coplanar triangles consolidated into native planar faces. Original mesh retained.':'Faceted B-rep: planar triangle faces, not fitted analytic surfaces. Original mesh retained.';
+            p.textContent=converted.conversion_mode==='cylinder'?'Analytic cylinder fit; original mesh retained.':converted.conversion_mode==='planar'?'Planar B-rep: coplanar triangles consolidated into native planar faces. Original mesh retained.':'Faceted B-rep: planar triangle faces, not fitted analytic surfaces. Original mesh retained.';
             $('form').append(p);
             const receipt=mesh.conversions?.find(x=>x.id===converted.id);
             if(receipt){const q=document.createElement('p');q.textContent='Native faces: '+receipt.native_faces+' / '+receipt.original_faces+'; maximum bounds deviation: '+receipt.max_bounds_deviation_mm.toExponential(3)+' mm';$('form').append(q);}
@@ -74,7 +74,7 @@
                 status('Conversion requires a separate closed mesh of at most 2000 triangles',true);return;
             }
             const next=copy(model),i=next.features.findIndex(f=>f.id===body.id);
-            next.features[i]={id:body.id,type:'faceted_brep',name:(body.name||'Mesh')+(mode==='planar'?' · Planar solid':' · Faceted solid'),conversion_mode:mode,
+            next.features[i]={id:body.id,type:'faceted_brep',name:(body.name||'Mesh')+(mode==='cylinder'?' · Analytic cylinder':mode==='planar'?' · Planar solid':' · Faceted solid'),conversion_mode:mode,
                 mesh_source:copy(body),source_topology:record.topology};
             await commit(next,body.id);
         };
@@ -84,6 +84,10 @@
         planar.textContent='Convert and consolidate planar faces';
         planar.onclick=()=>convertBody('planar');
         $('form').append(planar);
+        const cylinder=document.createElement('button');
+        cylinder.textContent='Fit Z-axis cylinder (0.1 mm tolerance)';
+        cylinder.onclick=()=>convertBody('cylinder');
+        $('form').append(cylinder);
     };
     function open(id){
         const record=mesh.hybrid?.bodies?.find(b=>b.id===id);

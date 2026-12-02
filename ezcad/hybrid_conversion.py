@@ -37,9 +37,22 @@ def build(feature):
     representation="faceted_brep"
     original_faces=len(solid.Faces())
     mode=feature.get("conversion_mode","faceted")
-    if mode not in ("faceted","planar"):
+    if mode not in ("faceted","planar","cylinder"):
         raise ValueError("Unknown conversion mode")
-    if mode=="planar":
+    if mode=="cylinder":
+        import cadquery as cq
+        from .hybrid_cylinder import fit_cylinder
+        fit=fit_cylinder(mesh,float(feature.get("fit_tolerance_mm",0.1)))
+        x,y=fit["center"]
+        candidate=cq.Solid.makeCylinder(fit["radius_mm"],fit["height_mm"],cq.Vector(x,y,fit["base_z_mm"]))
+        if not candidate.isValid() or len(candidate.Solids())!=1:
+            raise ValueError("Invalid analytic cylinder")
+        error=solid.cut(candidate).Volume()+candidate.cut(solid).Volume()
+        if not math.isfinite(error) or error>candidate.Volume()*min(.1,2*float(feature.get("fit_tolerance_mm",0.1))/fit["radius_mm"])+1e-7:
+            raise ValueError("Cylinder material deviation exceeds tolerance")
+        solid=candidate
+        representation="analytic_cylinder"
+    elif mode=="planar":
         # OCCT unifies adjacent same-domain faces without fitting or moving them.
         # Reject any change in volume or non-planar result.
         merged=solid.clean()
@@ -59,11 +72,12 @@ def build(feature):
     bb=solid.BoundingBox()
     bounds=np.array([[bb.xmin,bb.ymin,bb.zmin],[bb.xmax,bb.ymax,bb.zmax]])
     deviation=float(np.max(np.abs(bounds-mesh.bounds)))
-    if deviation>1e-5:
+    if deviation>(float(feature.get("fit_tolerance_mm",0.1)) if mode=="cylinder" else 1e-5):
         raise ValueError("Converted solid bounds differ from source")
     return solid, {"representation":representation,"source_triangles":len(mesh.faces),
                    "original_faces":original_faces,"native_faces":len(solid.Faces()),
                    "symmetric_difference_mm3":error,
                    "source_volume_mm3":float(mesh.volume),"solid_volume_mm3":solid.Volume(),
                    "max_bounds_deviation_mm":deviation,
-                   "source_surface":("coplanar same-domain faces unified; no curved fit" if mode=="planar" else "one planar face per source triangle; no analytic fit")}
+                   **(fit if mode=="cylinder" else {}),
+                   "source_surface":("analytic circular cylinder" if mode=="cylinder" else "coplanar same-domain faces unified; no curved fit" if mode=="planar" else "one planar face per source triangle; no analytic fit")}
