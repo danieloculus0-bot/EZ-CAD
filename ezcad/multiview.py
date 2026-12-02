@@ -29,7 +29,7 @@ def engine():
     configured=os.environ.get('EZCAD_COLMAP')
     return shutil.which(configured or 'colmap')
 
-def frame_extract(path,folder,count=32):
+def frame_extract(path,folder,count=32,start_seconds=0,end_seconds=None):
     """Uniformly sample candidate times; reject exact duplicate frames. No face or body editing."""
     import cv2
     if type(count) is not int or not 8<=count<=MAX_VIEWS:raise ValueError('Choose 8–48 frames')
@@ -38,7 +38,14 @@ def frame_extract(path,folder,count=32):
         if not cap.isOpened():raise ValueError('Video could not be decoded')
         fps=float(cap.get(cv2.CAP_PROP_FPS));total=int(cap.get(cv2.CAP_PROP_FRAME_COUNT))
         if not math.isfinite(fps) or fps<=0 or total<8 or total/fps>180:raise ValueError('Use a decodable video with 8+ frames, at most 3 minutes')
-        for i in sorted({round(j*(total-1)/(count-1)) for j in range(count)}):
+        duration=total/fps
+        if end_seconds is None:end_seconds=duration
+        if any(type(t) not in (int,float) or not math.isfinite(t) for t in (start_seconds,end_seconds)) or not 0<=start_seconds<end_seconds<=duration+1e-6:
+            raise ValueError('Choose a valid video time range within the clip')
+        first=max(0,math.ceil(start_seconds*fps-1e-8))
+        last=min(total-1,math.floor(end_seconds*fps+1e-8))
+        if last-first+1<8:raise ValueError('Video time range must contain at least eight frames')
+        for i in sorted({first+round(j*(last-first)/(count-1)) for j in range(count)}):
             cap.set(cv2.CAP_PROP_POS_FRAMES,i);ok,frame=cap.read()
             if not ok:continue
             if frame.shape[0]*frame.shape[1]>24_000_000:raise ValueError('Frame exceeds 24 megapixels')
@@ -166,7 +173,7 @@ def prepare(req,root):
         ext=req.get('extension','mp4').lower()
         if ext not in ('mp4','mov','avi','mkv','webm'):raise ValueError('Unsupported video container')
         raw=decode(req['video'],MAX_VIDEO);path=root/('original.'+ext);path.write_bytes(raw)
-        rows=frame_extract(path,folder,req.get('frame_count',32))
+        rows=frame_extract(path,folder,req.get('frame_count',32),req.get('start_seconds',0),req.get('end_seconds'))
         original=[sha(raw)]
     elif source=='photos':
         images=req.get('images')
