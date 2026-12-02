@@ -219,6 +219,31 @@ def registered(path):
         header=f.read(8)
     return struct.unpack('<Q',header)[0] if len(header)==8 else 0
 
+def sparse_register(exe,root,folder,req):
+    """Run CPU sparse registration only, with all artifacts scoped to root."""
+    db=root/'database.db';sparse=root/'sparse';sparse.mkdir()
+    extraction=option(exe,'feature_extractor','--SiftExtraction.use_gpu','--FeatureExtraction.use_gpu')
+    matching=option(exe,'exhaustive_matcher','--SiftMatching.use_gpu','--FeatureMatching.use_gpu')
+    camera='1' if req.get('source_kind')=='video' else '0'
+    run(exe,root,'feature_extractor',['--database_path',db,'--image_path',folder,'--ImageReader.single_camera',camera,extraction,'0'])
+    run(exe,root,'exhaustive_matcher',['--database_path',db,matching,'0'])
+    run(exe,root,'mapper',['--database_path',db,'--image_path',folder,'--output_path',sparse])
+    candidates=[p for p in sparse.iterdir() if p.is_dir() and registered(p)>0]
+    return max(candidates,key=registered) if candidates else None
+
+def registration_assessment(req):
+    if not RUN_LOCK.acquire(blocking=False):raise ValueError('A multi-view job is already running')
+    try:
+        exe=engine()
+        if exe is None:raise ValueError('Install local COLMAP for sparse camera registration')
+        with tempfile.TemporaryDirectory(prefix='ezcad-registration-') as tmp:
+            root=Path(tmp);folder,rows,hashes=prepare(req,root)
+            best=sparse_register(exe,root,folder,req)
+            n=registered(best) if best is not None else 0
+            if not 0<=n<=len(rows):raise ValueError('Invalid registered view count')
+            return {'registered_views':n,'count':len(rows),'registered_fraction':n/len(rows),'coverage':'unverified','dense_ready':n>=max(6,math.ceil(.6*len(rows))),'engine':'COLMAP sparse registration','source_hashes':hashes}
+    finally:RUN_LOCK.release()
+
 def reconstruct(req):
     if not RUN_LOCK.acquire(blocking=False):raise ValueError('A multi-view reconstruction is already running')
     try:
@@ -228,16 +253,9 @@ def reconstruct(req):
         import numpy as np
         with tempfile.TemporaryDirectory(prefix='ezcad-multiview-') as tmp:
             root=Path(tmp);folder,rows,hashes=prepare(req,root)
-            db=root/'database.db';sparse=root/'sparse';sparse.mkdir();dense=root/'dense';dense.mkdir()
-            extraction=option(exe,'feature_extractor','--SiftExtraction.use_gpu','--FeatureExtraction.use_gpu')
-            matching=option(exe,'exhaustive_matcher','--SiftMatching.use_gpu','--FeatureMatching.use_gpu')
-            camera='1' if req.get('source_kind')=='video' else '0'
-            run(exe,root,'feature_extractor',['--database_path',db,'--image_path',folder,'--ImageReader.single_camera',camera,extraction,'0'])
-            run(exe,root,'exhaustive_matcher',['--database_path',db,matching,'0'])
-            run(exe,root,'mapper',['--database_path',db,'--image_path',folder,'--output_path',sparse])
-            candidates=[p for p in sparse.iterdir() if p.is_dir() and registered(p)>0]
-            if not candidates:raise ValueError('Camera registration failed; use overlapping views of a static subject')
-            best=max(candidates,key=registered);n=registered(best)
+            best=sparse_register(exe,root,folder,req)
+            if best is None:raise ValueError('Camera registration failed; use overlapping views of a static subject')
+            n=registered(best);dense=root/'dense';dense.mkdir()
             if n<max(6,math.ceil(.6*len(rows))):raise ValueError(f'Only {n}/{len(rows)} views registered; capture more overlapping viewpoints')
             run(exe,root,'image_undistorter',['--image_path',folder,'--input_path',best,'--output_path',dense,'--output_type','COLMAP','--max_image_size','1600'])
             run(exe,root,'patch_match_stereo',['--workspace_path',dense,'--workspace_format','COLMAP','--PatchMatchStereo.geom_consistency','true'],1800)
@@ -264,6 +282,7 @@ def execute(req):
             if len(overlap['components'])>1:
                 recommendation='Capture intermediate views to connect isolated or disconnected groups. '+recommendation
             return {'views':rows,'source_hashes':hashes,'count':len(rows),'flagged_views':sum(bool(r['quality_flags']) for r in rows),'coverage':'unverified','overlap':overlap,'recommendation':recommendation}
+    if op=='register':return registration_assessment(req)
     if op=='reconstruct':
         if req.get('allow_estimate') is not True:raise ValueError('Confirm estimated reconstruction; exact likeness and unseen surfaces are not guaranteed')
         return reconstruct(req)
