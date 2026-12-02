@@ -11,15 +11,18 @@ FIELDS = {
     "sketch": {"x", "y", "w", "h", "r", "offset"},
     "extrude": {"distance"},
     "fillet": {"size"}, "chamfer": {"size"}, "shell": {"size"},
-    "hole": {"x", "y", "diameter", "depth", "head_diameter", "head_depth"},
+    "hole": {"x", "y", "diameter", "depth", "head_diameter", "head_depth", "offset", "pitch", "major_diameter"},
     "sheet_metal": {"thickness", "radius", "width", "base", "flange"},
     "sheet_face": {"thickness", "width", "length"},
     "sheet_flange": {"length", "radius"},
     "component": {"tx", "ty", "tz"},
+    "linear_pattern": {"spacing"},
+    "mirror": {"offset"},
 }
 OPS = {ast.Add: operator.add, ast.Sub: operator.sub, ast.Mult: operator.mul,
        ast.Div: operator.truediv}
 NAME = re.compile(r"[A-Za-z][A-Za-z0-9_]{0,31}\Z")
+FRACTION_LITERAL = re.compile(r"(?<![\w.])(?:(\d+)\s+)?(\d+)\s*/\s*(\d+)\s*(mm|in)\b")
 LITERAL = re.compile(r"(?<![\w.])((?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?)\s*(mm|in)\b")
 
 
@@ -64,6 +67,13 @@ def resolve(model):
             raise ValueError("Invalid expression: " + name)
         raw = raw.strip().removeprefix("=").strip()
         if raw:
+            # Bind the unit to the whole fraction, not just its denominator.
+            def fraction_literal(match):
+                whole, numerator, denominator, unit = match.groups()
+                function = "inch" if unit == "in" else "millimetre"
+                # Convert each integer separately so the AST stays restricted.
+                return "(" + function + "(" + str(int(whole or 0)) + ")+" + function + "(" + str(int(numerator)) + ")/" + str(int(denominator)) + ")"
+            raw = FRACTION_LITERAL.sub(fraction_literal, raw)
             raw = LITERAL.sub(lambda m: ("inch" if m[2] == "in" else "millimetre") + "(" + m[1] + ")", raw)
             expressions[name] = ast.parse(raw, mode="eval").body
     values, visiting = {}, set()
