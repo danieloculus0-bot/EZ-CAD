@@ -18,7 +18,7 @@ def apply_edits(mesh, edits):
         raise ValueError("Invalid mesh edit list")
     out = mesh.copy()
     for edit in edits:
-        if edit.get("type") != "translate_region" or edit.get("topology") != topology_key(out):
+        if edit.get("type") not in ("translate_region", "smooth_region") or edit.get("topology") != topology_key(out):
             raise ValueError("Invalid or stale mesh selection")
         kind = edit.get("selection")
         ids = edit.get("indices")
@@ -40,13 +40,19 @@ def apply_edits(mesh, edits):
             indices = np.unique(ids)
             if kind == "face":
                 indices = np.unique(out.faces[indices])
-        delta = np.asarray(edit.get("delta_mm"), dtype=float)
-        if delta.shape != (3,) or not np.isfinite(delta).all() or np.any(abs(delta) > 1e6):
-            raise ValueError("Invalid translation")
         before = out.face_normals.copy()
         was_volume = out.is_volume
-        vertices = out.vertices.copy()
-        vertices[indices] += delta
+        if edit["type"] == "smooth_region":
+            from .hybrid_smoothing import smooth_vertices
+            vertices = smooth_vertices(out, indices, float(edit["strength"]),
+                                       edit["iterations"], float(edit["angle_deg"]),
+                                       float(edit["max_mm"]))
+        else:
+            delta = np.asarray(edit.get("delta_mm"), dtype=float)
+            if delta.shape != (3,) or not np.isfinite(delta).all() or np.any(abs(delta) > 1e6):
+                raise ValueError("Invalid translation")
+            vertices = out.vertices.copy()
+            vertices[indices] += delta
         if not np.isfinite(vertices).all() or np.any(abs(vertices) > 1e6):
             raise ValueError("Edited vertices outside model bounds")
         out.vertices = vertices

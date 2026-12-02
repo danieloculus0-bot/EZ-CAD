@@ -64,21 +64,29 @@
             return;
         }
         session={model,mesh,record,kind:'face',ids:[],busy:false};
-        $('form').innerHTML='<h3>Translate mesh region</h3><p>Click visible triangles, vertices or edges to toggle selection. Other bodies occlude picks. Apply validates the edit; Save remains explicit.</p>'+
+        $('form').innerHTML='<h3>Edit mesh region</h3><p>Click visible triangles, vertices or edges to toggle selection. Other bodies occlude picks. Apply validates the edit; Save remains explicit.</p>'+
+            select('Operation','region_op',[['translate','Translate'],['smooth','Protected smoothing']],'translate')+
             select('Selection','region_kind',[['face','Faces'],['vertex','Vertices'],['edge','Edges']],'face')+
             ['X','Y','Z'].map(axis=>field('Delta '+axis+' ('+lengthUnit()+')','region_'+axis,'0','text')).join('')+
+            '<div id="region_smooth" hidden>'+field('Strength (0–0.5)','region_strength',0.25)+field('Iterations (1–20)','region_iterations',3)+field('Protect crease angle (°)','region_angle',35)+field('Maximum displacement ('+lengthUnit()+')','region_max',String(displayLength(1)),'text')+'<p>Selection boundary, open edges and sharp creases stay fixed.</p></div>'+
             '<p id="region_count">0 selected</p><div class="actions"><button class="primary" id="region_apply" disabled>Apply</button><button id="region_clear">Clear</button><button id="region_cancel">Cancel</button></div>';
+        $('region_op').onchange=()=>{const smooth=$('region_op').value==='smooth';$('region_smooth').hidden=!smooth;for(const axis of ['X','Y','Z'])$('region_'+axis).closest('.field').hidden=smooth;refresh()};
         $('region_kind').onchange=()=>{session.kind=$('region_kind').value;session.ids=[];refresh()};
         $('region_clear').onclick=()=>{session.ids=[];refresh()};
         $('region_cancel').onclick=()=>{renderForm();draw()};
         $('region_apply').onclick=async()=>{
             if (!active() || session.busy || !session.ids.length) return;
-            const s=session, delta=['X','Y','Z'].map(axis=>parseLength($('region_'+axis).value));
-            if (!delta.every(Number.isFinite) || !delta.some(x=>x!==0)) {
-                status('Enter a valid nonzero translation',true);return;
+            const s=session, candidate=copy(model),f=candidate.features.find(x=>x.id===s.record.id);
+            const edit={selection:s.kind,indices:copy(s.ids),topology:s.record.topology};
+            if ($('region_op').value==='smooth') {
+                Object.assign(edit,{type:'smooth_region',strength:Number($('region_strength').value),iterations:Number($('region_iterations').value),angle_deg:Number($('region_angle').value),max_mm:parseLength($('region_max').value)});
+                if (![edit.strength,edit.iterations,edit.angle_deg,edit.max_mm].every(Number.isFinite)) {status('Invalid smoothing parameters',true);return;}
+            } else {
+                const delta=['X','Y','Z'].map(axis=>parseLength($('region_'+axis).value));
+                if (!delta.every(Number.isFinite) || !delta.some(x=>x!==0)) {status('Enter a valid nonzero translation',true);return;}
+                Object.assign(edit,{type:'translate_region',delta_mm:delta});
             }
-            const candidate=copy(model),f=candidate.features.find(x=>x.id===s.record.id);
-            (f.mesh_edits??=[]).push({type:'translate_region',selection:s.kind,indices:copy(s.ids),delta_mm:delta,topology:s.record.topology});
+            (f.mesh_edits??=[]).push(edit);
             s.busy=true;refresh();
             const ok=await commit(candidate,f.id);
             if (!ok && session===s) {s.busy=false;refresh();}
@@ -89,7 +97,7 @@
         if (!active()) return;
         $('region_count').textContent=session.ids.length+' selected';
         $('region_apply').disabled=session.busy||!session.ids.length;
-        for (const id of ['region_kind','region_clear','region_cancel','region_X','region_Y','region_Z']) $(id).disabled=session.busy;
+        for (const id of ['region_op','region_kind','region_clear','region_cancel','region_X','region_Y','region_Z','region_strength','region_iterations','region_angle','region_max']) $(id).disabled=session.busy;
         draw();
     }
     c.addEventListener('click',e=>{
