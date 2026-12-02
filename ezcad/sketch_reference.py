@@ -99,12 +99,14 @@ def prepare(s,sketches,shape):
 
 def catalog(model,draft):
     from .kernel import rebuild
+    from .parameters import resolve_document
+    model,_=resolve_document(model)
     features=model.get('features',[])
     if any(f.get('type') in ('component','mesh_body','sheet_face') and not f.get('suppressed') for f in features):
         raise ValueError('Project Geometry currently supports native part sketches and B-rep edges')
     i=next((i for i,f in enumerate(features) if f['id']==draft['id']),len(features))
     sketches={}
-    shape=rebuild({**model,'features':features[:i]},sketch_results=sketches)
+    shape=rebuild({**model,'parameters':{},'features':features[:i]},sketch_results=sketches)
     target=plane(draft)
     refs=[{'source':'origin'}]
     for sid,s in sketches.items():
