@@ -1,0 +1,39 @@
+"""Native drawing inspection handoff, not a completed FAI report."""
+import csv
+import io
+from decimal import Decimal
+
+
+def inspection_csv(dimensions, annotations):
+    stream = io.StringIO(newline='')
+    writer = csv.writer(stream, lineterminator='\r\n')
+    writer.writerow(['ID','TYPE','REFERENCE','REQUIREMENT','LOWER IN','UPPER IN','REVIEW','ACTUAL','RESULT'])
+    def safe(v):
+        v = str(v)
+        return "'" + v if v.lstrip().startswith(('=', '+', '-', '@')) or v.startswith(('\t','\r','\n')) else v
+    for d in dimensions:
+        nominal = Decimal(d['nominal_text'])
+        # Use displayed drawing requirements, not hidden kernel precision.
+        explicit = d['notation'] in ('stacked','limits') or not d['label'].endswith(' (REF)') and d['notation'] != 'basic'
+        low = high = ''
+        review = 'REFERENCE ONLY'
+        if d['notation'] == 'basic':
+            review = 'BASIC - REVIEW RELATED GD&T'
+        elif explicit:
+            if d['notation'] == 'limits':
+                low, high = d['lower_text'], d['upper_text']
+            else:
+                low = str(nominal + Decimal(d['minus_text']))
+                high = str(nominal + Decimal(d['plus_text']))
+            review = 'REVIEW REQUIRED'
+        writer.writerow([safe(d['id']),'ENVELOPE',safe((d['component_id'] or 'ALL')+' '+d['axis']),
+                         safe(d['label']),low,high,review,'',''])
+    for a in annotations:
+        if a['kind'] != 'frame':
+            continue
+        requirement = a['characteristic']+' '+('DIAMETER ' if a['diameter'] else '')+format(a['tolerance'],'.'+str(a['precision'])+'f')
+        if a['modifier']:
+            requirement += ' '+a['modifier']
+        requirement += ''.join(' | '+d['letter']+(' '+d['modifier'] if d['modifier'] else '') for d in a['datums'])
+        writer.writerow([safe(a['id']),'GD&T','MANUAL SHEET ANCHOR',safe(requirement),'','','REVIEW REQUIRED - NO FEATURE ASSOCIATION','',''])
+    return stream.getvalue()
