@@ -9,7 +9,7 @@ function openEditor(){
   if(document.getElementById('ez-drawing-editor'))return;
   if(draft){status('Finish or cancel the active CAD command first',true);return;}
   const source=clone(model), sourceTitle=String(documentName||'Drawing').replace(/\.ezcad$/i,'');
-  let sheet='A', block=null, ledger=null, last=null, request=0, closed=false, busy=false, dimensions=[];
+  let sheet='A', block=null, ledger=null, last=null, request=0, closed=false, busy=false, dimensions=[], annotations=[];
   const overlay=document.createElement('div');overlay.id='ez-drawing-editor';
   overlay.style.cssText='position:fixed;inset:0;z-index:10000;background:#101417;display:flex;flex-direction:column;padding:12px;gap:8px;color:var(--text)';
   const bar=document.createElement('div');bar.style.cssText='display:flex;gap:7px;flex-wrap:wrap;align-items:center';
@@ -22,15 +22,15 @@ function openEditor(){
   const menu=document.createElement('div');menu.style.cssText='position:fixed;z-index:10001;display:none;background:#171c20;border:1px solid #506746;padding:5px;gap:5px;flex-direction:column';
   const closeMenu=()=>{menu.style.display='none';menu.replaceChildren();};
   function menuAt(e,actions){e.preventDefault();e.stopPropagation();closeMenu();for(const [name,fn] of actions)menu.append(btn(name,()=>{closeMenu();try{fn();}catch(err){note.textContent=err.message;}}));menu.style.display='flex';menu.style.left=Math.min(e.clientX,innerWidth-210)+'px';menu.style.top=Math.min(e.clientY,innerHeight-220)+'px';}
-  function options(){return {sheet,title:sourceTitle,dimensions:clone(dimensions),...(block?{title_block:block}:{}),...(ledger?{item_ledger:ledger}:{})};}
+  function options(){return {sheet,title:sourceTitle,dimensions:clone(dimensions),annotations:clone(annotations),...(block?{title_block:block}:{}),...(ledger?{item_ledger:ledger}:{})};}
   async function call(fmt,opts){const r=await fetch('/api/drawing',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({model:source,format:fmt,drawing:opts})});if(!r.ok)throw Error((await r.json()).error||'Drawing failed');return r;}
-  async function refresh(next=block,nextSheet=sheet,nextDimensions=dimensions,nextLedger=ledger){
+  async function refresh(next=block,nextSheet=sheet,nextDimensions=dimensions,nextLedger=ledger,nextAnnotations=annotations){
     const seq=++request;busy=true;note.textContent='Regenerating drawing…';
     try{
-      const opts={sheet:nextSheet,title:sourceTitle,dimensions:clone(nextDimensions),...(next?{title_block:next}:{}),...(nextLedger?{item_ledger:nextLedger}:{})};
+      const opts={sheet:nextSheet,title:sourceTitle,dimensions:clone(nextDimensions),annotations:clone(nextAnnotations),...(next?{title_block:next}:{}),...(nextLedger?{item_ledger:nextLedger}:{})};
       const data=await (await call('DRAWING_PREVIEW',opts)).json();
       if(closed||seq!==request)return;
-      block=data.title_block;sheet=data.sheet;ledger=data.item_ledger;dimensions=clone(nextDimensions);last=data;
+      block=data.title_block;sheet=data.sheet;ledger=data.item_ledger;dimensions=clone(nextDimensions);annotations=clone(data.annotations||nextAnnotations);last=data;
       select.value=sheet;toggle.textContent=block.visible?'Suppress title block':'Show title block';
       const parsed=new DOMParser().parseFromString(data.svg,'image/svg+xml');
       if(parsed.querySelector('parsererror'))throw Error('Invalid SVG preview');
@@ -90,7 +90,80 @@ function openEditor(){
     };
     axis.focus();
   }
+  function gdtDialog(kind,id=null){
+    if(busy||!last||closed||overlay.querySelector('[data-gdt-editor]'))return;
+    const existing=annotations.find(a=>a.id===id);
+    if(id&&!existing)return;
+    const modal=document.createElement('div');modal.dataset.gdtEditor='true';
+    modal.style.cssText='position:absolute;inset:0;z-index:10002;background:#101417bb;display:grid;place-items:center';
+    const form=document.createElement('form');form.style.cssText='width:min(480px,95%);max-height:95%;overflow:auto;background:#171c20;border:1px solid #506746;border-radius:6px;padding:18px;display:grid;gap:7px';
+    const title=document.createElement('h3');title.textContent=kind==='datum'?'Datum identifier':'Feature control frame';form.append(title);
+    function field(label,el){const row=document.createElement('label');row.style.cssText='display:grid;gap:3px';row.append(document.createTextNode(label),el);form.append(row);return el;}
+    function val(name,value,type='text'){const el=document.createElement('input');el.name=name;el.type=type;el.value=String(value);if(type==='number'){el.step='any';el.min='0';}return el;}
+    function choose(name,items,value){const el=document.createElement('select');el.name=name;for(const [v,t] of items){const opt=document.createElement('option');opt.value=v;opt.textContent=t;el.append(opt);}el.value=value;return el;}
+    const symbols=['straightness','flatness','circularity','cylindricity','profile_line','profile_surface','parallelism','perpendicularity','angularity','position','circular_runout','total_runout'];
+    const mods=[['','None'],['M','M'],['L','L']];
+    let letter,characteristic,tolerance,precision,diameter,modifier,refs=[];
+    if(kind==='datum'){letter=field('Datum letter',val('letter',existing?.letter||'A'));}
+    else{
+      characteristic=field('Geometric characteristic',choose('characteristic',symbols.map(c=>[c,c.replaceAll('_',' ')]),existing?.characteristic||'position'));
+      tolerance=field('Tolerance (in)',val('tolerance',existing?.tolerance??.01,'number'));
+      precision=field('Decimal places',choose('precision',Array.from({length:7},(_,i)=>[String(i),String(i)]),String(existing?.precision??3)));
+      diameter=field('Cylindrical zone',choose('diameter',[['no','No'],['yes','Diameter']],existing?.diameter?'yes':'no'));
+      modifier=field('Material condition',choose('modifier',[['','RFS / none'],['M','MMC'],['L','LMC']],existing?.modifier||''));
+      for(let i=0;i<3;i++){
+        const row=document.createElement('div');row.style.cssText='display:grid;grid-template-columns:1fr 1fr;gap:7px';form.append(row);
+        const label=document.createElement('label');label.textContent=['Primary datum','Secondary datum','Tertiary datum'][i];
+        const input=val('datum'+i,existing?.datums?.[i]?.letter||'');input.maxLength=2;label.append(input);
+        const m=choose('datum_modifier'+i,mods,existing?.datums?.[i]?.modifier||'');
+        row.append(label,m);refs.push([input,m]);
+      }
+      const sync=()=>{const pos=characteristic.value==='position';diameter.disabled=!pos;modifier.disabled=!pos;};
+      characteristic.onchange=sync;sync();
+    }
+    const at=existing?.at||[.5,.35];
+    const x=field('Frame X (sheet in)',val('x',at[0],'number'));
+    const y=field('Frame Y (sheet in)',val('y',at[1],'number'));
+    const lead=field('Leader endpoint, X,Y (sheet in; optional)',val('leader',existing?.leader?.join(',')||''));
+    const err=document.createElement('div');err.setAttribute('role','alert');form.append(err);
+    const actions=document.createElement('div');actions.style.cssText='display:flex;gap:8px';
+    const submit=document.createElement('button');submit.type='submit';submit.className='primary';submit.textContent='Apply annotation';
+    actions.append(submit,btn('Cancel',()=>modal.remove()));form.append(actions);modal.append(form);overlay.append(modal);
+    modal.addEventListener('keydown',e=>{if(e.key==='Escape'){e.stopPropagation();modal.remove();}});
+    form.onsubmit=e=>{e.preventDefault();if(busy)return;
+      const a={id:id||(globalThis.crypto?.randomUUID?.()||'gdt-'+Date.now()),kind,at:[x.valueAsNumber,y.valueAsNumber]};
+      if(!a.at.every(Number.isFinite)){err.textContent='Enter sheet coordinates.';return;}
+      if(lead.value.trim()){const points=lead.value.split(',').map(v=>v.trim());if(points.length!==2||points.some(v=>!v||!Number.isFinite(Number(v)))){err.textContent='Leader requires X,Y.';return;}a.leader=points.map(Number);}
+      if(kind==='datum')a.letter=letter.value.trim().toUpperCase();
+      else{
+        const pos=characteristic.value==='position';
+        Object.assign(a,{characteristic:characteristic.value,tolerance:tolerance.valueAsNumber,precision:Number(precision.value),diameter:pos&&diameter.value==='yes',modifier:pos?modifier.value:'',datums:[]});
+        if(!Number.isFinite(a.tolerance)){err.textContent='Enter a tolerance.';return;}
+        let gap=false;
+        for(const [d,m] of refs){const letter=d.value.trim().toUpperCase();if(!letter){if(m.value){err.textContent='Datum modifier requires a datum.';return;}gap=true;continue;}if(gap){err.textContent='Fill datum references in order.';return;}a.datums.push({letter,modifier:m.value});}
+      }
+      const next=existing?annotations.map(v=>v.id===id?a:v):[...annotations,a];
+      modal.remove();refresh(block,sheet,dimensions,ledger,next);
+    };
+  }
   function attach(svg){
+    for(const g of svg.querySelectorAll('[data-gdt]')){
+      const id=g.getAttribute('data-gdt'),kind=g.getAttribute('data-kind');
+      g.style.cursor='move';g.setAttribute('tabindex','0');g.setAttribute('role','button');g.setAttribute('aria-label','Edit '+kind+' annotation');
+      g.ondblclick=()=>gdtDialog(kind,id);
+      g.onkeydown=e=>{if(e.key==='Enter'){e.preventDefault();gdtDialog(kind,id);}};
+      g.oncontextmenu=e=>menuAt(e,[['Edit annotation',()=>gdtDialog(kind,id)],['Delete annotation',()=>{if(!busy)refresh(block,sheet,dimensions,ledger,annotations.filter(a=>a.id!==id));}]]);
+      g.onpointerdown=e=>{
+        if(e.button!==0||busy)return;
+        const point=ev=>new DOMPoint(ev.clientX,ev.clientY).matrixTransform(svg.getScreenCTM().inverse());
+        const start=point(e);g.setPointerCapture(e.pointerId);
+        const cleanup=()=>{g.removeAttribute('transform');g.onpointermove=null;g.onpointerup=null;g.onpointercancel=null;};
+        g.onpointermove=m=>{const p=point(m);g.setAttribute('transform','translate('+(p.x-start.x)+' '+(p.y-start.y)+')');};
+        g.onpointerup=u=>{const p=point(u),dx=p.x-start.x,dy=p.y-start.y;cleanup();if(Math.hypot(dx,dy)<.035)return;
+          const next=annotations.map(a=>a.id===id?{...a,at:[a.at[0]+dx,a.at[1]+dy]}:a);refresh(block,sheet,dimensions,ledger,next);};
+        g.onpointercancel=cleanup;
+      };
+    }
     for(const g of svg.querySelectorAll('[data-dimension]')){
       const id=g.getAttribute('data-dimension');g.style.cursor='pointer';g.setAttribute('tabindex','0');
       g.setAttribute('role','button');g.setAttribute('aria-label','Edit drawing dimension');
@@ -122,12 +195,12 @@ function openEditor(){
   }
   select.onchange=()=>{if(busy){select.value=sheet;return;}refresh(block,select.value);};
   logoInput.onchange=async()=>{const f=logoInput.files[0];logoInput.value='';if(!f)return;if(f.size>1_000_000){note.textContent='Logo exceeds 1 MB';return;}const reader=new FileReader();reader.onload=()=>change(b=>b.logo=reader.result);reader.onerror=()=>note.textContent='Logo read failed';reader.readAsDataURL(f);};
-  loadInput.onchange=async()=>{const f=loadInput.files[0];loadInput.value='';if(!f)return;try{if(f.size>1_500_000)throw Error('Drawing setup too large');const t=JSON.parse(await f.text());if(t.version!==1||!['A','B'].includes(t.sheet)||!t.title_block)throw Error('Invalid title block template');if(busy)return;if(t.kind==='drawing-setup'){if(!Array.isArray(t.dimensions)||!t.item_ledger||typeof t.item_ledger!=='object'||Array.isArray(t.item_ledger))throw Error('Invalid drawing setup');refresh(t.title_block,t.sheet,t.dimensions,t.item_ledger);}else refresh(t.title_block,t.sheet);}catch(err){note.textContent=err.message;}};
+  loadInput.onchange=async()=>{const f=loadInput.files[0];loadInput.value='';if(!f)return;try{if(f.size>1_500_000)throw Error('Drawing setup too large');const t=JSON.parse(await f.text());if(t.version!==1||!['A','B'].includes(t.sheet)||!t.title_block)throw Error('Invalid title block template');if(busy)return;if(t.kind==='drawing-setup'){if(!Array.isArray(t.dimensions)||!t.item_ledger||typeof t.item_ledger!=='object'||Array.isArray(t.item_ledger))throw Error('Invalid drawing setup');if(t.annotations!==undefined&&!Array.isArray(t.annotations))throw Error('Invalid annotations');refresh(t.title_block,t.sheet,t.dimensions,t.item_ledger,t.annotations||[]);}else refresh(t.title_block,t.sheet);}catch(err){note.textContent=err.message;}};
   function saveTemplate(){if(!last||busy)return;download(new Blob([JSON.stringify({version:1,sheet,title_block:block},null,2)],{type:'application/json'}),'drawing-title-block.json');}
-  function saveSetup(){if(!last||busy)return;download(new Blob([JSON.stringify({version:1,kind:'drawing-setup',sheet,title_block:block,dimensions,item_ledger:ledger},null,2)],{type:'application/json'}),'drawing-setup.json');}
+  function saveSetup(){if(!last||busy)return;download(new Blob([JSON.stringify({version:1,kind:'drawing-setup',sheet,title_block:block,dimensions,annotations,item_ledger:ledger},null,2)],{type:'application/json'}),'drawing-setup.json');}
   async function exportFile(fmt){if(!last||busy)return;try{const r=await call(fmt,options());download(await r.blob(),fmt==='BOM_CSV'?'drawing-bom.csv':'drawing-ansi-'+sheet.toLowerCase()+'.svg');}catch(err){note.textContent=err.message;}}
   const close=()=>{closed=true;request++;overlay.remove();};
-  bar.append(select,toggle,btn('Add dimension',()=>dimensionDialog()),btn('Save template',saveTemplate),btn('Save drawing setup',saveSetup),btn('Load template / setup',()=>loadInput.click()),btn('Export SVG',()=>exportFile('ANSI_'+sheet+'_SVG')),btn('Export BOM CSV',()=>exportFile('BOM_CSV')),btn('Close',close));
+  bar.append(select,toggle,btn('Add dimension',()=>dimensionDialog()),btn('GD&T frame',()=>gdtDialog('frame')),btn('Datum',()=>gdtDialog('datum')),btn('Save template',saveTemplate),btn('Save drawing setup',saveSetup),btn('Load template / setup',()=>loadInput.click()),btn('Export SVG',()=>exportFile('ANSI_'+sheet+'_SVG')),btn('Export BOM CSV',()=>exportFile('BOM_CSV')),btn('Close',close));
   overlay.append(bar,paper,note,logoInput,loadInput,menu);overlay.addEventListener('click',e=>{if(!menu.contains(e.target))closeMenu();});
   overlay.addEventListener('keydown',e=>{e.stopPropagation();if(e.key==='Escape'){if(menu.style.display!=='none')closeMenu();else close();}});
   document.body.append(overlay);refresh();
