@@ -110,7 +110,7 @@ def render_sheet(model, posed_shapes, prior_items=None, scale=None, title='Assem
     else:
         text(.45,sh-1.65,'WIREFRAME REFERENCE - Occlusion not resolved',.10)
     block = render_title_block(root, title_block if title_block is not None else
-                               default_block(title,revision,scale,sheet),sw-.5,sh-.25)
+                               default_block(title,revision,scale,sheet),sw-.5,sh-.25,scale=scale,sheet=sheet)
     return {'svg':ET.tostring(root,encoding='unicode'), 'csv':bom_csv(bom['rows']),
             'item_ledger':bom['item_ledger'], 'scale':scale, 'sheet':sheet, 'title_block':block,
             'projection':'sampled_wireframe_reference'}
