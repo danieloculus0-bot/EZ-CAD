@@ -4,7 +4,7 @@ const labels={hole:'Hole',linear_pattern:'Linear pattern',circular_pattern:'Circ
 const axisOptions=[['X','X'],['Y','Y'],['Z','Z']];
 const oldStartFeature=startFeature,oldRenderForm=renderForm,oldFormValues=formValues,oldDrawSketch=drawSketch,oldDraw=draw;
 const bar=document.createElement('div');bar.className='ribbon';bar.style.minHeight='76px';bar.innerHTML='<div class="group"><button class="tool" data-work="hole"><span class="glyph">◎</span>Hole</button><button class="tool" data-work="linear_pattern"><span class="glyph">▦</span>Linear pattern</button><button class="tool" data-work="circular_pattern"><span class="glyph">◉</span>Circular pattern</button><button class="tool" data-work="mirror"><span class="glyph">◧</span>Mirror</button><small>Feature tools</small></div><div class="group"><button class="tool" data-work="sheet_metal"><span class="glyph">∟</span>Sheet metal</button><button class="tool" id="add_component"><span class="glyph">⬡</span>Insert part</button><small>Fabrication / assembly</small></div><div class="group"><button class="tool" id="sheet_export"><span class="glyph">▤</span>A3 drawing</button><button class="tool" id="flat_export"><span class="glyph">▱</span>Flat DXF</button><small>Documentation</small></div><input id="component_file" type="file" accept=".EZpt,.ezcad,.json" hidden>';
-document.querySelector('.main').before(bar);bar.querySelectorAll('[data-work]').forEach(b=>b.onclick=()=>startFeature(b.dataset.work));$('sheet_export').onclick=()=>output('SHEET_SVG');$('flat_export').onclick=()=>output('FLAT_DXF');$('add_component').onclick=()=>{if(model.features.some(f=>f.type!=='component'&&!f.suppressed)){status('Start a new document for assembly components',true);return}$('component_file').click()};$('component_file').onchange=async()=>{try{const file=$('component_file').files[0];if(!file)return;const doc=nativeDocument(JSON.parse(await file.text()));if(nativeKind(doc)!=='part')throw Error('Place a native part, not an assembly');draft={id:uid(),name:file.name,type:'component',document:doc,tx:0,ty:0,tz:0,rx:0,ry:0,rz:0};mode='model';renderForm();draw()}catch(e){status(e.message,true)}finally{$('component_file').value=''}};
+document.querySelector('.main').before(bar);bar.querySelectorAll('[data-work]').forEach(b=>b.onclick=()=>startFeature(b.dataset.work));$('sheet_export').onclick=()=>output('SHEET_SVG');$('flat_export').onclick=()=>output('FLAT_DXF');$('add_component').onclick=()=>{if(model.features.some(f=>!['component','component_pattern'].includes(f.type)&&!f.suppressed)){status('Start a new document for assembly components',true);return}$('component_file').click()};$('component_file').onchange=async()=>{try{const file=$('component_file').files[0];if(!file)return;const doc=nativeDocument(JSON.parse(await file.text()));if(nativeKind(doc)!=='part')throw Error('Place a native part, not an assembly');draft={id:uid(),name:file.name,type:'component',document:doc,tx:0,ty:0,tz:0,rx:0,ry:0,rz:0};mode='model';renderForm();draw()}catch(e){status(e.message,true)}finally{$('component_file').value=''}};
 startFeature=function(type){if(!workshopTypes.includes(type))return oldStartFeature(type);const source=model.features.filter(f=>['extrude','revolve','sweep','loft','hole','sheet_metal'].includes(f.type)&&!f.suppressed);if(['linear_pattern','circular_pattern','mirror'].includes(type)&&!source.length){status('Create a feature to pattern or mirror first',true);return}if(type==='hole'&&!mesh.properties){status('Create a solid before drilling',true);return}draft={id:uid(),type,name:labels[type]+' '+(model.features.filter(f=>f.type===type).length+1),source:source.find(f=>f.id===selected)?.id||source.at(-1)?.id,axis:type==='circular_pattern'?'Z':'X',count:3,spacing:15,angle:360,offset:0,x:0,y:0,plane:'XY',diameter:6,depth:10,hole_kind:'plain',head_diameter:10,head_depth:3,included_angle:90,pitch:1,major_diameter:8,thickness:2,radius:3,width:40,base:50,flange:20,k_factor:.4};if(type==='hole')draft.offset=mesh.hybrid?.cad_bounds?.[1][2]??mesh.vertices.reduce((z,p)=>Math.max(z,p[2]),-Infinity);mode='model';renderForm();draw()};
 formValues=function(){oldFormValues();if(!draft)return;for(const k of ['diameter','depth','head_diameter','head_depth','included_angle','pitch','major_diameter','count','spacing','thickness','radius','width','base','flange','k_factor','tx','ty','tz','rx','ry','rz'])if($('f_'+k))draft[k]=Number($('f_'+k).value);for(const k of ['source','axis','hole_kind'])if($('f_'+k))draft[k]=$('f_'+k).value;if($('f_constraints'))try{draft.constraints=JSON.parse($('f_constraints').value)}catch{draft.constraints=null}};
 function numberFields(f,fields){return fields.map(([key,label])=>field(label,'f_'+key,f[key])).join('')}
@@ -22,7 +22,7 @@ output=async function(fmt,v='iso'){try{status('Exporting '+fmt+'…');const r=aw
 renderForm();draw();
 
 // Explicit sketch session and soft inference. Inferred geometry never adds permanent constraints.
-const sketchGroup=document.createElement('div');sketchGroup.className='group';sketchGroup.innerHTML='<button class="tool" id="new_sketch" title="Start 2D Sketch (S)"><span class="glyph">▧</span>Start 2D Sketch</button><button class="tool" id="finish_sketch" disabled><span class="glyph">✓</span>Finish Sketch</button><button class="tool" id="cancel_sketch" disabled><span class="glyph">×</span>Cancel</button><small>Sketch session</small>';document.querySelector('.ribbon').prepend(sketchGroup);
+const sketchGroup=document.createElement('div');sketchGroup.className='group';sketchGroup.innerHTML='<button class="tool" id="new_sketch" title="Start 2D Sketch (S)"><span class="glyph">▧</span>Start 2D Sketch</button><button class="tool" id="construction_line">Construction Line</button><button class="tool" id="project_geometry">Project Geometry</button><button class="tool" id="finish_sketch" disabled><span class="glyph">✓</span>Finish Sketch</button><button class="tool" id="cancel_sketch" disabled><span class="glyph">×</span>Cancel</button><small>Sketch session</small>';document.querySelector('.ribbon').prepend(sketchGroup);
 const sketchCSS=document.createElement('style');sketchCSS.textContent='#new_sketch{min-width:105px;color:var(--accent);background:#263429;border:1px solid #4c6740;font-weight:650}#finish_sketch:not(:disabled){background:var(--accent);color:#182113;border-color:var(--accent);font-weight:650}#finish_sketch:not(:disabled) .glyph{color:#182113}.plane-choice{display:flex;flex-direction:column;gap:7px;margin:12px 0}.plane-choice button{text-align:left;padding:12px 10px}.plane-choice button b{color:var(--accent);display:inline-block;min-width:30px}.sketch-tool-grid{display:grid;grid-template-columns:1fr 1fr;gap:6px;margin:12px 0}';document.head.append(sketchCSS);
 const sessionRender=renderForm,sessionStart=startSketch,sessionFeature=startFeature,sessionDraw=drawSketch,sessionEdit=edit,sessionUnproject=sketchUnproject;
 let inferSketch=true,editDrag=null,snapHint='',isEditingProfile=false;
@@ -51,7 +51,7 @@ const motionBaseRender=renderForm;
 let motionSession=null;
 function closeMotion(){const m=motionSession;if(!m)return;motionSession=null;m.play=false;m.serial++;if(model===m.original)showMesh(m.originalMesh)}
 renderForm=function(){closeMotion();motionBaseRender();if(draft?.type!=='component')return;const f=draft,j=f.joint||{kind:'fixed',axis:[0,0,1],pivot:[0,0,0],min:-180,max:180,value:0};const ix=model.features.findIndex(x=>x.id===f.id);const earlier=model.features.slice(0,ix<0?model.features.length:ix).filter(x=>x.type==='component'&&!x.suppressed);const html='<h3 style="margin-top:18px">Assembly joint</h3>'+select('Parent component','joint_parent',[['','World / grounded'],...earlier.map(x=>[x.id,x.name])],f.parent||'')+select('Joint type','joint_kind',[['fixed','Rigid'],['revolute','Revolute (deg)'],['slider','Slider (mm)']],j.kind)+field('Parent-local axis XYZ','joint_axis',JSON.stringify(j.axis),'text')+field('Parent-local pivot XYZ (mm)','joint_pivot',JSON.stringify(j.pivot),'text')+field('Minimum','joint_min',j.min)+field('Maximum','joint_max',j.max)+field('Driven position','joint_value',j.value)+'<p>Component placement is its zero pose relative to the parent. A moving joint requires a parent.</p>';const a=$('form').querySelector('.actions');a.insertAdjacentHTML('beforebegin',html);const previous=$('apply').onclick;$('apply').onclick=()=>{try{const kind=$('joint_kind').value;f.parent=$('joint_parent').value||null;f.joint={kind,axis:JSON.parse($('joint_axis').value),pivot:JSON.parse($('joint_pivot').value),min:Number($('joint_min').value),max:Number($('joint_max').value),value:kind==='fixed'?0:Number($('joint_value').value)};previous()}catch(e){status(e.message,true)}}};
-const driveButton=document.createElement('button');driveButton.className='tool';driveButton.id='drive_joint';driveButton.innerHTML='<span class="glyph">⏵</span>Drive joint';$('add_component').after(driveButton);driveButton.onclick=openMotion;
+const driveButton=document.createElement('button');driveButton.className='tool';driveButton.id='drive_joint';driveButton.innerHTML='<span class="glyph">⏵</span>Drive joint';$('add_component').after(driveButton);const patternButton=document.createElement('button');patternButton.className='tool';patternButton.id='component_pattern';patternButton.textContent='Pattern Component';driveButton.after(patternButton);patternButton.onclick=startComponentPattern;driveButton.onclick=openMotion;
 function openMotion(){if(draft){status('Finish or cancel the current feature first',true);return}closeMotion();const parts=model.features.filter(f=>f.type==='component'&&!f.suppressed&&['revolute','slider'].includes(f.joint?.kind)&&!f.joint.coupling);if(!parts.length){status('Define a revolute or slider joint on a component first',true);return}const m={original:model,originalMesh:mesh,driver:parts.find(f=>f.id===selected)||parts[0],serial:0,play:false};motionSession=m;renderMotionPanel(m,parts)}
 function renderMotionPanel(m,parts){const j=m.driver.joint,unit=j.kind==='revolute'?'°':' mm';$('form').innerHTML='<h3>Drive assembly joint</h3><p>Rigid-body motion · transient preview</p>'+select('Moving component','motion_driver',parts.map(f=>[f.id,f.name]),m.driver.id)+field('Range start','motion_start',j.min)+field('Range end','motion_end',j.max)+field('Scan samples','motion_samples',21)+'<label for="motion_value">Position <b id="motion_label">'+fmt(j.value)+unit+'</b></label><input id="motion_value" type="range" min="'+j.min+'" max="'+j.max+'" step="any" value="'+j.value+'" style="width:100%;margin:10px 0;accent-color:var(--accent)"><div class="actions"><button id="motion_play">Play</button><button id="motion_scan">Check range</button></div><div class="actions"><button class="primary" id="motion_apply">Apply pose</button><button id="motion_close">Close</button></div><p id="motion_result">No range scan yet.</p><p>Range scans detect positive-volume intersections at discrete samples, not continuous collision-free travel.</p>';
 $('motion_driver').onchange=()=>{m.play=false;m.serial++;m.driver=parts.find(f=>f.id===$('motion_driver').value);showMesh(m.originalMesh);renderMotionPanel(m,parts)};$('motion_value').oninput=()=>{m.play=false;$('motion_play').textContent='Play';previewMotion(m,Number($('motion_value').value))};$('motion_play').onclick=async()=>{if(m.play){m.play=false;$('motion_play').textContent='Play';return}const a=Number($('motion_start').value),b=Number($('motion_end').value);if(!Number.isFinite(a)||!Number.isFinite(b)||Math.min(a,b)<j.min||Math.max(a,b)>j.max){status('Motion range must be within joint limits',true);return}m.play=true;$('motion_play').textContent='Stop';for(let i=0;i<=30&&m.play&&motionSession===m;i++){const q=a+(b-a)*i/30;$('motion_value').value=q;if(!await previewMotion(m,q))break;await new Promise(r=>setTimeout(r,35))}m.play=false;if(motionSession===m)$('motion_play').textContent='Play'};
@@ -102,6 +102,8 @@ const specs=[
 ['#pdf_to_cad','PDF to CAD','Vector drawing','generation','Generation','Generate editable sketches and extrusion from selected PDF vector profiles.','sheet'],
 ['#multi_view','Multi-View Reconstruction','Photo set or video','generation','Generation','Reconstruct a shared 3D surface from overlapping photos or frames of a static subject.','multiview'],
 ['#image_to_mesh','Image to Mesh','Local reconstruction','generation','Generation','Export an exact photo reference or reconstruct an estimated mesh locally.','loft'],
+['#construction_line','Construction Line','Reference only','sketch','Reference','Draw a construction line excluded from solid profiles.','path'],
+['#project_geometry','Project Geometry','Associative reference','sketch','Reference','Project earlier sketch entities or native solid edges onto the active sketch.','sketch'],
 ['#new_sketch','Start 2D Sketch','Choose a plane','sketch','Draw','Start a 2D sketch on the top, front or right plane.','sketch'],
 ['#finish_sketch','Finish Sketch','Keep your profile','sketch','Draw','Save the closed sketch so it can become a solid.','check'],
 ['#cancel_sketch','Cancel Sketch','Discard changes','sketch','Draw','Exit the current sketch without applying the changes.','cross'],
@@ -125,6 +127,7 @@ const specs=[
 ['[data-work="mirror"]','Mirror','Reflect across plane','modify','Modify','Create a reflected copy of an additive or cutting feature.','mirror'],
 ['[data-work="sheet_metal"]','Contour Flange (Legacy)','Sheet metal','fabricate','Legacy','Create the original single 90-degree flange model. Use Face and Flange for new sheet metal documents.','bend'],
 ['#flat_export','Export Flat Pattern','Flat DXF','fabricate','Fabricate','Export the developed sheet metal blank with tabs and cutouts.','flat'],
+['#component_pattern','Pattern Component','Rectangular / circular','assembly','Assemble','Pattern an existing component with associative occurrences.','linear'],
 ['#add_component','Place Component','Build an assembly','assembly','Assemble','Insert a saved native part into an empty or existing assembly.','assembly'],
 ['#drive_joint','Drive Joint','Drive motion','assembly','Assemble','Move an independent joint through its travel and check sampled interference.','motion'],
 ['#mechanism_tools','Mechanisms','Mechanisms','assembly','Assemble','Calculate linkages, inverse kinematics, sequences and sampled swept envelopes.','mechanism'],
@@ -959,3 +962,173 @@ draw();
     $('render_quick').onclick=()=>run(false);$('render_full').onclick=()=>run(true);
     $('render_save').onclick=()=>canvas.toBlob(blob=>{if(blob)download(blob,'EZ-CAD-render.png')},'image/png');
 })();
+
+
+// Sketch reference tools. Reference paths are displayed separately from profile geometry.
+let referenceMode=null,referenceDisplay=null,referenceRequest=0,showSketchConstraints=true;
+async function projectCall(f){
+    const r=await fetch('/api/project_geometry',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({model,sketch:f})});
+    const d=await r.json();if(!r.ok)throw Error(d.error||'Projection failed');return d;
+}
+function referenceReady(){
+    if(draft?.type!=='sketch'||mode!=='sketch'){status('Start a 2D Sketch and choose its plane first',true);return false}
+    return true;
+}
+function stopReferenceMode(){referenceMode=null;draw()}
+async function refreshReferences(f=draft,showCandidates=false){
+    if(!f||f.type!=='sketch')return;
+    const serial=++referenceRequest;
+    try{
+        const data=await projectCall(f);
+        if(draft!==f||serial!==referenceRequest)return;
+        referenceDisplay={...data,id:f.id};
+        if(data.resolved.kind==='polygon'&&f.constraints?.some(c=>c.type==='reference_point'))f.points=data.resolved.points;
+        if(f.center_reference){f.x=data.resolved.x;f.y=data.resolved.y}
+        if(showCandidates)referenceMode={kind:'project'};
+        renderForm();draw();
+    }catch(e){if(draft===f&&serial===referenceRequest)status(e.message,true)}
+}
+function constructionCommand(){
+    if(!referenceReady())return;
+    referenceMode={kind:'construction',first:null};status('Construction Line: click the first and second endpoint');draw();c.focus()
+}
+function projectCommand(){
+    if(!referenceReady())return;
+    refreshReferences(draft,true);status('Project Geometry: select a source edge or sketch curve');c.focus()
+}
+$('construction_line').onclick=constructionCommand;
+$('project_geometry').onclick=projectCommand;
+const referenceStart=startSketch;
+startSketch=function(kind){
+    const f=draft?.type==='sketch'?draft:null;
+    const saved=f?{construction:f.construction,projected:f.projected}:null;
+    if(f?.kind==='reference')f.kind=null;
+    referenceStart(kind);
+    if(saved&&draft?.id===f.id&&draft!==f){Object.assign(draft,saved);referenceMode=null;renderForm();draw()}
+};
+const referenceEdit=edit;
+edit=function(f){referenceMode=null;referenceDisplay=null;referenceEdit(f);if(f.type==='sketch'&&(f.projected?.length||f.center_reference))refreshReferences(draft)};
+const referenceCancel=cancel;
+cancel=function(){referenceMode=null;referenceDisplay=null;referenceRequest++;referenceCancel()};
+const finishReference=$('finish_sketch').onclick;
+$('finish_sketch').onclick=()=>{
+    if(draft?.type==='sketch'&&!draft.kind&&(draft.construction?.length||draft.projected?.length)){
+        referenceMode=null;apply({...copy(draft),kind:'reference'});return
+    }
+    referenceMode=null;finishReference();
+};
+function bindAnchor(binding){
+    const f=draft;if(!f?.kind||f.kind==='reference'){status('Create a profile before binding an anchor',true);return}
+    if(f.kind==='polygon'){
+        const i=Number($('reference_vertex').value);
+        f.constraints=[...(f.constraints||[]).filter(x=>!(x.type==='reference_point'&&x.i===i)),{type:'reference_point',i,...binding}];
+    }else if(['circle','rectangle','ellipse','slot'].includes(f.kind))f.center_reference=binding;
+    else{status('Unsupported profile anchor',true);return}
+    refreshReferences(f);
+}
+async function addProjection(candidate){
+    const f=draft;
+    if(!f||!candidate)return;
+    f.projected=f.projected||[];
+    if(f.projected.some(r=>same(r,candidate.ref)))return;
+    if(f.projected.length>=100){status('Maximum 100 projected references',true);return}
+    f.projected.push(copy(candidate.ref));await refreshReferences(f,true);
+}
+const referenceRender=renderForm;
+renderForm=function(){
+    const f=draft,referenceOnly=f?.type==='sketch'&&f.kind==='reference';
+    if(referenceOnly)f.kind=null;
+    referenceRender();
+    if(referenceOnly)f.kind='reference';
+    if(f?.type==='component_pattern'){
+        const candidates=model.features.slice(0,model.features.findIndex(x=>x.id===f.id)<0?model.features.length:model.features.findIndex(x=>x.id===f.id)).filter(x=>x.type==='component'&&!x.suppressed);
+        $('form').innerHTML='<h3>Pattern Component</h3><p>Linked occurrences follow changes to the source component. Pattern axes are assembly world axes.</p>'+
+            select('Source component','pc_source',candidates.map(x=>[x.id,x.name]),f.source)+select('Pattern type','pc_kind',[['rectangular','Rectangular'],['circular','Circular']],f.kind)+
+            select('First / rotation axis','pc_axis',axisOptions,f.axis)+field('Count (including source)','pc_count',f.count)+
+            field('Spacing (mm)','pc_spacing',f.spacing)+select('Second axis','pc_axis2',axisOptions,f.axis2)+field('Second count','pc_count2',f.count2)+field('Second spacing (mm)','pc_spacing2',f.spacing2)+
+            field('Total angle (deg)','pc_angle',f.angle)+field('Rotation center XYZ','pc_center',JSON.stringify(f.center),'text')+'<div class="actions"><button id="apply" class="primary">Apply</button><button id="cancel">Cancel</button></div>';
+        const toggle=()=>{const circular=$('pc_kind').value==='circular';for(const k of ['spacing','axis2','count2','spacing2'])$('pc_'+k).closest('.field').hidden=circular;for(const k of ['angle','center'])$('pc_'+k).closest('.field').hidden=!circular};
+        $('pc_kind').onchange=toggle;toggle();
+        $('cancel').onclick=cancel;$('apply').onclick=()=>{try{
+            for(const k of ['source','kind','axis','axis2'])f[k]=$('pc_'+k).value;
+            for(const k of ['count','spacing','count2','spacing2','angle'])f[k]=Number($('pc_'+k).value);
+            f.center=JSON.parse($('pc_center').value);apply(copy(f))
+        }catch(e){status(e.message,true)}};return
+    }
+    if(f?.type!=='sketch')return;
+    const host=$('form'),data=referenceDisplay?.id===f.id?referenceDisplay:null;
+    const construction=f.construction||[],projected=f.projected||[];
+    if(construction.length||projected.length)$('finish_sketch').disabled=false;
+    host.insertAdjacentHTML('beforeend','<h3>Construction & Projected Geometry</h3><div class="actions"><button id="ref_line">Construction Line</button><button id="ref_project">Project Geometry</button><button id="ref_done">Done</button></div><p>Construction: '+construction.length+' · Projected: '+projected.length+'</p>');
+    $('ref_line').onclick=constructionCommand;$('ref_project').onclick=projectCommand;$('ref_done').onclick=stopReferenceMode;
+    if(referenceOnly){host.insertAdjacentHTML('beforeend','<button id="ref_finish" class="primary">Finish Reference Sketch</button>');$('ref_finish').onclick=()=>apply(copy(f))}
+    if(data&&referenceMode?.kind==='project'){
+        host.insertAdjacentHTML('beforeend',select('Source geometry','ref_candidate',data.candidates.map((x,i)=>[String(i),x.ref.source==='origin'?'Origin':x.ref.source==='sketch'?'Sketch '+(model.features.find(y=>y.id===x.ref.id)?.name||x.ref.id)+' · '+x.kind+' '+(x.ref.entity+1):'Solid edge '+(i+1)+' · '+x.kind]),'0')+'<button id="ref_add">Project selected geometry</button>');
+        $('ref_add').onclick=()=>addProjection(data.candidates[Number($('ref_candidate').value)]);
+    }
+    if(construction.length||projected.length){
+        const options=[];
+        construction.forEach((x,i)=>[0,1].forEach(j=>options.push(['construction:'+i+':'+j,'Construction '+(i+1)+' · endpoint '+(j+1)])));
+        (data?.projected||[]).forEach((x,i)=>x.anchors.forEach((a,j)=>options.push(['projected:'+i+':'+j,'Projection '+(i+1)+' · anchor '+(j+1)])));
+        if(options.length&&f.kind&&f.kind!=='reference'){
+            host.insertAdjacentHTML('beforeend',select('Anchor','reference_anchor',options,options[0][0])+(f.kind==='polygon'?select('Profile vertex','reference_vertex',f.points.map((_,i)=>[String(i),'Vertex '+(i+1)]),'0'):'')+'<button id="ref_bind">Constrain '+(f.kind==='polygon'?'vertex':'center')+' to anchor</button>');
+            $('ref_bind').onclick=()=>{const [source,i,j]=$('reference_anchor').value.split(':');bindAnchor({source,ref:Number(i),anchor:Number(j)})};
+        }
+        host.insertAdjacentHTML('beforeend','<div class="actions"><button id="ref_refresh">Refresh References</button><button id="ref_clear">Clear References & Bindings</button></div>');
+        $('ref_refresh').onclick=()=>refreshReferences(f);
+        $('ref_clear').onclick=()=>{delete f.projected;delete f.construction;delete f.center_reference;f.constraints=(f.constraints||[]).filter(c=>c.type!=='reference_point');referenceDisplay=null;referenceMode=null;renderForm();draw()};
+    }
+    if($('rel_list'))$('rel_list').hidden=!showSketchConstraints;
+};
+function startComponentPattern(){
+    if(draft){status('Finish or cancel the active command first',true);return}
+    const parts=model.features.filter(f=>f.type==='component'&&!f.suppressed);
+    if(!parts.length){status('Place a component first',true);return}
+    draft={id:uid(),type:'component_pattern',name:'Component Pattern '+(model.features.filter(f=>f.type==='component_pattern').length+1),source:parts.find(f=>f.id===selected)?.id||parts[0].id,kind:'rectangular',axis:'X',axis2:'Y',count:3,count2:1,spacing:20,spacing2:20,angle:360,center:[0,0,0]};
+    mode='model';renderForm();draw();
+}
+const oldReferenceDraw=drawSketch;
+drawSketch=function(){
+    oldReferenceDraw();
+    const f=draft;if(f?.type!=='sketch')return;
+    const data=referenceDisplay?.id===f.id?referenceDisplay:null;
+    const path=(p,color,dash=[])=>{
+        ctx.save();ctx.setLineDash(dash);ctx.strokeStyle=color;ctx.fillStyle=color;ctx.lineWidth=1.5;
+        if(p.length===1){const a=sketchProject(p[0]);ctx.beginPath();ctx.arc(a[0],a[1],4,0,Math.PI*2);ctx.stroke()}
+        else{ctx.beginPath();p.forEach((x,i)=>{const a=sketchProject(x);i?ctx.lineTo(...a):ctx.moveTo(...a)});ctx.stroke()}
+        ctx.restore()
+    };
+    if(referenceMode?.kind==='project')for(const x of data?.candidates||[])path(x.points,'#738793',[3,4]);
+    for(const x of f.construction||[])path([x.a,x.b],'#70b7df',[8,4]);
+    for(const x of data?.projected||[])path(x.points,'#e9c56a',[5,3]);
+    if(referenceMode?.kind==='construction'&&referenceMode.first&&cursor)path([referenceMode.first,cursor],'#70b7df',[8,4]);
+    if(showSketchConstraints&&f.kind==='polygon')for(const r of f.constraints||[]){
+        const p=f.points?.[r.i];if(!p)continue;const a=sketchProject(p);ctx.fillStyle='#e9c56a';ctx.fillText(r.type==='reference_point'?'REF':r.type.toUpperCase(),a[0]+6,a[1]-6)
+    }
+};
+window.addEventListener('pointerdown',e=>{
+    if(e.target!==c||e.button!==0||keyMode||!referenceMode||mode!=='sketch'||draft?.type!=='sketch')return;
+    e.preventDefault();e.stopImmediatePropagation();c.focus();
+    if(referenceMode.kind==='construction'){
+        const p=sessionUnproject(...loc(e));
+        if(!referenceMode.first){referenceMode.first=p;cursor=p;draw();return}
+        if(Math.hypot(p[0]-referenceMode.first[0],p[1]-referenceMode.first[1])<1e-6)return;
+        draft.construction=draft.construction||[];
+        if(draft.construction.length>=100){status('Maximum 100 construction lines',true);return}
+        draft.construction.push({a:referenceMode.first,b:p});referenceMode.first=null;renderForm();draw();return;
+    }
+    if(referenceMode.kind==='project'){
+        const [x,y]=loc(e);let best=10,hit=null;
+        for(const candidate of referenceDisplay?.candidates||[]){
+            const p=candidate.points.map(sketchProject);
+            for(let i=0;i<p.length;i++){
+                const a=p[i],b=p[Math.min(i+1,p.length-1)],dx=b[0]-a[0],dy=b[1]-a[1],t=Math.max(0,Math.min(1,((x-a[0])*dx+(y-a[1])*dy)/(dx*dx+dy*dy||1)));
+                const d=Math.hypot(x-a[0]-t*dx,y-a[1]-t*dy);if(d<best){best=d;hit=candidate}
+            }
+        }
+        if(hit)addProjection(hit);
+    }
+},true);
+window.addEventListener('pointermove',e=>{
+    if(e.target===c&&referenceMode?.kind==='construction'&&mode==='sketch'&&!drag){cursor=sessionUnproject(...loc(e));draw();e.stopImmediatePropagation()}
+},true);
