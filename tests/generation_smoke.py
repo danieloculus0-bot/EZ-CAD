@@ -25,6 +25,7 @@ try:
             html=(ROOT/'ezcad'/'index.html').read_text(encoding='utf-8').replace('<script>',bridge+'<script>',1).replace('<script src="/workshop.js"></script>','<script>'+(ROOT/'ezcad'/'workshop.js').read_text(encoding='utf-8')+'</script>')
             page.set_content(html)
         else:page.goto(url)
+        page.evaluate("model.units='mm'")  # Explicit metric regression fixture.
         from test_generation import raster
         page.locator('[data-cad-tab=generation]').click();page.locator('#auto_sketch').click()
         page.locator('#gen_file').set_input_files({'name':'plate.png','mimeType':'image/png','buffer':raster()});page.locator('#gen_plane').select_option('XZ');page.locator('#gen_offset').fill('5');page.locator('#gen_scan').click();page.locator('#gen_apply').wait_for();page.locator('#gen_apply').click();page.locator('#finish_sketch').wait_for();assert page.evaluate('draft.holes.length')==1;assert page.evaluate('draft.plane')=='XZ';assert page.evaluate('draft.offset')==5
