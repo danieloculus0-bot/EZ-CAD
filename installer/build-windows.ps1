@@ -36,6 +36,8 @@ Copy-Item -Recurse (Join-Path $full 'tcl') $runtime
 foreach($name in @('_tkinter.pyd','tcl86t.dll','tk86t.dll')){
     Copy-Item (Join-Path $full "DLLs\$name") $runtime
 }
+# Tcl/Tk can depend on the MSVC runtime shipped alongside full CPython.
+Get-ChildItem (Join-Path $full 'vcruntime*.dll') -ErrorAction SilentlyContinue | Copy-Item -Destination $runtime -Force
 $fairModules=@('controlled_handoff','dimension_tolerance','extractor_active','extractor_engine','extractor_fraction_weld_patch','extractor_precision_patch','ez_fai_builder','ez_fair','ez_fair_enhancements','fai_template_writer','hybrid_extraction','default_fai_template','local_test_runner','ocr_support','polished_gui')
 foreach($name in $fairModules){Copy-Item (Join-Path $fair "$name.py") $site}
 Copy-Item -Recurse (Join-Path $cam 'ezcam') $site
