@@ -59,6 +59,10 @@ class Handler(BaseHTTPRequestHandler):
                         self.send(200,result,'application/zip','EZ-FAIR-report.zip')
                     else:
                         self.send(200,json.dumps(result,allow_nan=False,default=str).encode(),'application/json')
+                elif self.path == '/api/parameters':
+                    from .parameters import resolve
+                    _, values = resolve(data['model'])
+                    self.send(200, json.dumps(values,allow_nan=False).encode(), 'application/json')
                 elif self.path == '/api/rebuild':
                     result = preview(data['model'])
                     self.send(200, json.dumps(result).encode(), 'application/json')
