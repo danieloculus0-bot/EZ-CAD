@@ -9,7 +9,7 @@ function openEditor(){
   if(document.getElementById('ez-drawing-editor'))return;
   if(draft){status('Finish or cancel the active CAD command first',true);return;}
   const source=clone(model), sourceTitle=String(documentName||'Drawing').replace(/\.ezcad$/i,'');
-  let sheet='A', block=null, ledger=null, last=null, request=0, closed=false;
+  let sheet='A', block=null, ledger=null, last=null, request=0, closed=false, busy=false, dimensions=[];
   const overlay=document.createElement('div');overlay.id='ez-drawing-editor';
   overlay.style.cssText='position:fixed;inset:0;z-index:10000;background:#101417;display:flex;flex-direction:column;padding:12px;gap:8px;color:var(--text)';
   const bar=document.createElement('div');bar.style.cssText='display:flex;gap:7px;flex-wrap:wrap;align-items:center';
@@ -22,25 +22,25 @@ function openEditor(){
   const menu=document.createElement('div');menu.style.cssText='position:fixed;z-index:10001;display:none;background:#171c20;border:1px solid #506746;padding:5px;gap:5px;flex-direction:column';
   const closeMenu=()=>{menu.style.display='none';menu.replaceChildren();};
   function menuAt(e,actions){e.preventDefault();e.stopPropagation();closeMenu();for(const [name,fn] of actions)menu.append(btn(name,()=>{closeMenu();try{fn();}catch(err){note.textContent=err.message;}}));menu.style.display='flex';menu.style.left=Math.min(e.clientX,innerWidth-210)+'px';menu.style.top=Math.min(e.clientY,innerHeight-220)+'px';}
-  function options(){return {sheet,title:sourceTitle,...(block?{title_block:block}:{}),...(ledger?{item_ledger:ledger}:{})};}
+  function options(){return {sheet,title:sourceTitle,dimensions:clone(dimensions),...(block?{title_block:block}:{}),...(ledger?{item_ledger:ledger}:{})};}
   async function call(fmt,opts){const r=await fetch('/api/drawing',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({model:source,format:fmt,drawing:opts})});if(!r.ok)throw Error((await r.json()).error||'Drawing failed');return r;}
-  async function refresh(next=block,nextSheet=sheet){
-    const seq=++request;note.textContent='Regenerating drawing…';
+  async function refresh(next=block,nextSheet=sheet,nextDimensions=dimensions,nextLedger=ledger){
+    const seq=++request;busy=true;note.textContent='Regenerating drawing…';
     try{
-      const opts={sheet:nextSheet,title:sourceTitle,...(next?{title_block:next}:{}),...(ledger?{item_ledger:ledger}:{})};
+      const opts={sheet:nextSheet,title:sourceTitle,dimensions:clone(nextDimensions),...(next?{title_block:next}:{}),...(nextLedger?{item_ledger:nextLedger}:{})};
       const data=await (await call('DRAWING_PREVIEW',opts)).json();
       if(closed||seq!==request)return;
-      block=data.title_block;sheet=data.sheet;ledger=data.item_ledger;last=data;
+      block=data.title_block;sheet=data.sheet;ledger=data.item_ledger;dimensions=clone(nextDimensions);last=data;
       select.value=sheet;toggle.textContent=block.visible?'Suppress title block':'Show title block';
       const parsed=new DOMParser().parseFromString(data.svg,'image/svg+xml');
       if(parsed.querySelector('parsererror'))throw Error('Invalid SVG preview');
       const svg=document.importNode(parsed.documentElement,true);
       svg.style.cssText='width:min(100%,1400px);height:auto;max-height:100%;display:block;background:white;touch-action:none';
       paper.replaceChildren(svg);attach(svg);
-      note.textContent='Right-click a cell to edit. Drag a divider or enter its exact size. Changes are not saved until exported.';
-    }catch(err){if(!closed&&seq===request){select.value=sheet;note.textContent=err.message;}}
+      note.textContent='Right-click cells or dimensions to edit. Add dimensions from the toolbar. Changes remain unsaved.';
+    }catch(err){if(!closed&&seq===request){select.value=sheet;note.textContent=err.message;}}finally{if(seq===request)busy=false;}
   }
-  function change(fn){if(!block||closed)return;const next=clone(block);try{fn(next);refresh(next);}catch(err){note.textContent=err.message;}}
+  function change(fn){if(!block||closed||busy)return;const next=clone(block);try{fn(next);refresh(next);}catch(err){note.textContent=err.message;}}
   function editCell(ri,ci){const c=block.rows[ri].cells[ci];const label=prompt('Field label',c.label);if(label===null)return;if(c.binding){change(b=>b.rows[ri].cells[ci].label=label);return;}const value=prompt('Field text',c.text);if(value!==null)change(b=>Object.assign(b.rows[ri].cells[ci],{label,text:value}));}
   function setColumn(b,ri,ci,width){const row=b.rows[ri],cells=row.cells,span=sheet==='A'?10.5:16.5;
     const total=cells.reduce((a,c)=>a+c.weight,0),sizes=cells.map(c=>span*c.weight/total);
@@ -49,7 +49,54 @@ function openEditor(){
     const pair=sizes[ci]+sizes[neighbor];if(width<.2||pair-width<.2)throw Error('Both columns must remain at least 0.20 inches wide');
     sizes[ci]=width;sizes[neighbor]=pair-width;cells.forEach((c,i)=>c.weight=sizes[i]);}
   function resizeRow(b,ri,height){if(height<.2)throw Error('Minimum row height is 0.20 inches');b.rows[ri].height=height;}
+  // Each dimension holds a stable model reference, never a cached nominal.
+  function dimensionDialog(id=null){
+    if(busy||!last||closed||overlay.querySelector('[data-dimension-editor]'))return;
+    const existing=dimensions.find(d=>d.id===id);
+    if(id&&!existing)return;
+    const modal=document.createElement('div');modal.dataset.dimensionEditor='true';
+    modal.style.cssText='position:absolute;inset:0;z-index:10002;background:#101417bb;display:grid;place-items:center';
+    const form=document.createElement('form');form.style.cssText='width:min(420px,95%);background:#171c20;border:1px solid #506746;border-radius:6px;padding:18px;display:grid;gap:10px';
+    const title=document.createElement('h3');title.textContent=existing?'Edit envelope dimension':'Add envelope dimension';form.append(title);
+    const input=(label,control)=>{const row=document.createElement('label');row.style.cssText='display:grid;gap:4px';row.append(document.createTextNode(label),control);form.append(row);return control;};
+    const choose=(name,items,value)=>{const e=document.createElement('select');e.name=name;for(const [v,t] of items){const o=document.createElement('option');o.value=v;o.textContent=t;e.append(o);}e.value=value;return e;};
+    const used=new Set(dimensions.filter(d=>d.id!==id).map(d=>d.axis));
+    const axes=['X','Y','Z'].filter(a=>!used.has(a));
+    if(!axes.length){note.textContent='One envelope dimension per axis is supported; edit an existing dimension.';return;}
+    const axis=input('Model axis',choose('axis',axes.map(a=>[a,a]),existing?.axis||axes[0]));
+    const components=source.features.filter(f=>f.type==='component'&&!f.suppressed);
+    const component=input('Geometry reference',choose('component',[['',components.length?'Entire assembly':'Entire part'],...components.map(f=>[f.id,f.name||f.id])],existing?.component_id||''));
+    const precision=input('Decimal places',choose('precision',Array.from({length:7},(_,i)=>[String(i),String(i)]),String(existing?.precision??3)));
+    const mode=input('Tolerance',choose('tolerance',[['reference','Reference only'],['symmetric','Symmetric ±'],['bilateral','Asymmetric + / −']],existing&&('plus' in existing||'minus' in existing)?((existing.plus??0)===(existing.minus??0)?'symmetric':'bilateral'):'reference'));
+    const numeric=(name,value)=>{const e=document.createElement('input');e.name=name;e.type='number';e.min='0';e.step='any';e.value=String(value);return e;};
+    const plus=input('Plus tolerance (in)',numeric('plus',existing?.plus??0));
+    const minus=input('Minus tolerance (in)',numeric('minus',existing?.minus??0));
+    const sync=()=>{plus.parentElement.hidden=mode.value==='reference';minus.parentElement.hidden=mode.value!=='bilateral';};
+    mode.onchange=sync;sync();
+    const error=document.createElement('div');error.setAttribute('role','alert');form.append(error);
+    const actions=document.createElement('div');actions.style.cssText='display:flex;gap:8px';
+    const submit=document.createElement('button');submit.type='submit';submit.textContent='Apply dimension';submit.className='primary';
+    actions.append(submit,btn('Cancel',()=>modal.remove()));form.append(actions);modal.append(form);overlay.append(modal);
+    modal.addEventListener('keydown',e=>{if(e.key==='Escape'){e.stopPropagation();modal.remove();}});
+    form.onsubmit=e=>{e.preventDefault();if(busy)return;
+      const d={id:id||(globalThis.crypto?.randomUUID?.()||'dimension-'+Date.now()),axis:axis.value,component_id:component.value||null,precision:Number(precision.value)};
+      if(mode.value!=='reference'){
+        d.plus=plus.valueAsNumber;d.minus=mode.value==='symmetric'?d.plus:minus.valueAsNumber;
+        if(!Number.isFinite(d.plus)||!Number.isFinite(d.minus)||Math.min(d.plus,d.minus)<0){error.textContent='Enter nonnegative tolerances in inches.';return;}
+      }
+      const next=existing?dimensions.map(old=>old.id===id?d:old):[...dimensions,d];
+      modal.remove();refresh(block,sheet,next);
+    };
+    axis.focus();
+  }
   function attach(svg){
+    for(const g of svg.querySelectorAll('[data-dimension]')){
+      const id=g.getAttribute('data-dimension');g.style.cursor='pointer';g.setAttribute('tabindex','0');
+      g.setAttribute('role','button');g.setAttribute('aria-label','Edit drawing dimension');
+      g.ondblclick=()=>dimensionDialog(id);
+      g.onkeydown=e=>{if(e.key==='Enter'){e.preventDefault();dimensionDialog(id);}};
+      g.oncontextmenu=e=>menuAt(e,[['Edit dimension',()=>dimensionDialog(id)],['Delete dimension',()=>{if(!busy)refresh(block,sheet,dimensions.filter(d=>d.id!==id));}]]);
+    }
     const cells=[...svg.querySelectorAll('[data-title-block] > rect[data-row]')];
     const hit=(x,y,w,h,dir,fn)=>{const e=document.createElementNS(NS,'rect');for(const [k,v] of Object.entries({x,y,width:w,height:h,fill:'transparent'}))e.setAttribute(k,v);e.style.cursor=dir==='x'?'col-resize':'row-resize';svg.append(e);
       e.onpointerdown=ev=>{if(ev.button!==0)return;ev.preventDefault();e.setPointerCapture(ev.pointerId);
@@ -72,13 +119,13 @@ function openEditor(){
       if(ci===0)hit(.25,y-.025,sheet==='A'?10.5:16.5,.05,'y',delta=>change(b=>resizeRow(b,ri,h-delta)));
     }
   }
-  select.onchange=()=>refresh(block,select.value);
+  select.onchange=()=>{if(busy){select.value=sheet;return;}refresh(block,select.value);};
   logoInput.onchange=async()=>{const f=logoInput.files[0];logoInput.value='';if(!f)return;if(f.size>1_000_000){note.textContent='Logo exceeds 1 MB';return;}const reader=new FileReader();reader.onload=()=>change(b=>b.logo=reader.result);reader.onerror=()=>note.textContent='Logo read failed';reader.readAsDataURL(f);};
   loadInput.onchange=async()=>{const f=loadInput.files[0];loadInput.value='';if(!f)return;try{if(f.size>1_500_000)throw Error('Template too large');const t=JSON.parse(await f.text());if(t.version!==1||!['A','B'].includes(t.sheet)||!t.title_block)throw Error('Invalid title block template');refresh(t.title_block,t.sheet);}catch(err){note.textContent=err.message;}};
   function saveTemplate(){if(!last)return;download(new Blob([JSON.stringify({version:1,sheet,title_block:block},null,2)],{type:'application/json'}),'drawing-title-block.json');}
-  async function exportFile(fmt){if(!last)return;try{const r=await call(fmt,options());download(await r.blob(),fmt==='BOM_CSV'?'drawing-bom.csv':'drawing-ansi-'+sheet.toLowerCase()+'.svg');}catch(err){note.textContent=err.message;}}
+  async function exportFile(fmt){if(!last||busy)return;try{const r=await call(fmt,options());download(await r.blob(),fmt==='BOM_CSV'?'drawing-bom.csv':'drawing-ansi-'+sheet.toLowerCase()+'.svg');}catch(err){note.textContent=err.message;}}
   const close=()=>{closed=true;request++;overlay.remove();};
-  bar.append(select,toggle,btn('Save template',saveTemplate),btn('Load template',()=>loadInput.click()),btn('Export SVG',()=>exportFile('ANSI_'+sheet+'_SVG')),btn('Export BOM CSV',()=>exportFile('BOM_CSV')),btn('Close',close));
+  bar.append(select,toggle,btn('Add dimension',()=>dimensionDialog()),btn('Save template',saveTemplate),btn('Load template',()=>loadInput.click()),btn('Export SVG',()=>exportFile('ANSI_'+sheet+'_SVG')),btn('Export BOM CSV',()=>exportFile('BOM_CSV')),btn('Close',close));
   overlay.append(bar,paper,note,logoInput,loadInput,menu);overlay.addEventListener('click',e=>{if(!menu.contains(e.target))closeMenu();});
   overlay.addEventListener('keydown',e=>{e.stopPropagation();if(e.key==='Escape'){if(menu.style.display!=='none')closeMenu();else close();}});
   document.body.append(overlay);refresh();
