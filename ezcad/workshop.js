@@ -79,7 +79,7 @@ renderForm();draw();
 
 // Task-oriented ribbon. Move existing buttons, preserving their original handlers and IDs.
 (()=>{
-const genGroup=document.createElement('div');genGroup.className='group';genGroup.innerHTML='<button class="tool" id="mesh_import">Import Mesh</button><button class="tool" id="mesh_base">Add Base</button><button class="tool" id="mesh_combine">Combine Mesh</button><button class="tool" id="insert_image">Insert Image</button><button class="tool" id="auto_sketch">Auto Sketch</button><button class="tool" id="pdf_to_cad">PDF to CAD</button><button class="tool" id="image_to_mesh">Image to Mesh</button><button class="tool" id="multi_view">Multi-View Reconstruction</button>';document.querySelector('.ribbon').append(genGroup);$('mesh_import').onclick=importMeshPanel;$('mesh_base').onclick=addMeshBase;$('mesh_combine').onclick=combineMeshPanel;$('insert_image').onclick=insertSketchImage;$('auto_sketch').onclick=()=>generationPanel('trace');$('pdf_to_cad').onclick=()=>generationPanel('pdf');$('image_to_mesh').onclick=()=>generationPanel('photo');$('multi_view').onclick=multiViewPanel;
+const genGroup=document.createElement('div');genGroup.className='group';genGroup.innerHTML='<button class="tool" id="mesh_import">Import Mesh</button><button class="tool" id="mesh_base">Add Base</button><button class="tool" id="mesh_combine">Combine Mesh</button><button class="tool" id="insert_image">Insert Image</button><button class="tool" id="auto_sketch">Auto Sketch</button><button class="tool" id="pdf_to_cad">PDF to CAD</button><button class="tool" id="image_to_mesh">Image to Mesh</button><button class="tool" id="multi_view">Multi-View Reconstruction</button><button class="tool" id="text_to_cad">Text to CAD</button>';document.querySelector('.ribbon').append(genGroup);$('mesh_import').onclick=importMeshPanel;$('mesh_base').onclick=addMeshBase;$('mesh_combine').onclick=combineMeshPanel;$('insert_image').onclick=insertSketchImage;$('auto_sketch').onclick=()=>generationPanel('trace');$('pdf_to_cad').onclick=()=>generationPanel('pdf');$('image_to_mesh').onclick=()=>generationPanel('photo');$('multi_view').onclick=multiViewPanel;$('text_to_cad').onclick=textGenerationPanel;
 const smGroup=document.createElement('div');smGroup.className='group';smGroup.innerHTML='<button class="tool" id="sm_face">Face</button><button class="tool" id="sm_flange">Flange</button><button class="tool" id="sm_tab">Tab</button><button class="tool" id="sm_slot">Slot</button><button class="tool" id="sm_hole">Hole</button><button class="tool" id="sm_cut">Cut</button><button class="tool" id="sm_unfold">Unfold</button><button class="tool" id="sm_refold">Refold</button><button class="tool" id="sm_flat">Flat Pattern</button>';document.querySelector('.ribbon').append(smGroup);for(const key of ['face','flange','tab','slot','hole','cut'])$('sm_'+key).onclick=()=>startSheetFeature(key);$('sm_unfold').onclick=()=>sheetView(true);$('sm_refold').onclick=()=>sheetView(false);$('sm_flat').onclick=sheetPatternPanel;
 const wbGroup=document.createElement('div');wbGroup.className='group';wbGroup.innerHTML='<button class="tool" id="wb_fair">FAI Report</button><button class="tool" id="wb_cam">Facing Preview</button><button class="tool" id="wb_parameters">Parameters</button>';document.querySelector('.ribbon').append(wbGroup);$('wb_fair').onclick=()=>window.EZWorkbenches?.fair();$('wb_cam').onclick=()=>window.EZWorkbenches?.cam();$('wb_parameters').onclick=()=>window.EZWorkbenches?.parameters();
 const specs=[
@@ -101,6 +101,7 @@ const specs=[
 ['#insert_image','Insert Image','Image reference','sketch','Insert','Place an unmodified image on a sketch plane for manual tracing or Auto Sketch.','image'],
 ['#auto_sketch','Auto Sketch','Contour trace','generation','Generation','Place an image on a sketch plane and trace closed contours.','sketch'],
 ['#pdf_to_cad','PDF to CAD','Vector drawing','generation','Generation','Generate editable sketches and extrusion from selected PDF vector profiles.','sheet'],
+['#text_to_cad','Text to CAD','Offline dimensional prompt','generation','Generation','Review a native sketch and extrusion from explicit dimensions.','sketch'],
 ['#multi_view','Multi-View Reconstruction','Photo set or video','generation','Generation','Reconstruct a shared 3D surface from overlapping photos or frames of a static subject.','multiview'],
 ['#image_to_mesh','Image to Mesh','Local reconstruction','generation','Generation','Export an exact photo reference or reconstruct an estimated mesh locally.','loft'],
 ['#new_sketch','Start 2D Sketch','Choose a plane','sketch','Draw','Start a 2D sketch on the top, front or right plane.','sketch'],
@@ -173,6 +174,60 @@ const observer=new MutationObserver(()=>{const current=draft?.type==='sketch'||d
 })();
 
 // Local model generation and Auto Sketch.
+
+/* Text plan review is session-only; never replace an occupied document implicitly. */
+function textGenerationPanel(){
+    if(draft){status('Finish or cancel the active command first',true);return}
+    if(model.features.length){status('Start an empty document for text generation. Existing geometry is unchanged.',true);return}
+    const base=model,p=$('form');
+    p.innerHTML='<h3>Text to CAD</h3><p>Offline dimensional grammar. Try: Create a plate 6 x 4 x 0.25 in, or cylinder 30 x 50 mm. Inches are the default. No prompt history is saved.</p>'+
+        '<label for="text_gen_prompt">Modeling request</label><textarea id="text_gen_prompt" rows="3" maxlength="512" autocomplete="off" style="width:100%;background:#101719;color:inherit;border:1px solid var(--border)"></textarea>'+
+        '<div class="actions"><button class="primary" id="text_gen_review">Review Model</button><button id="text_gen_apply" disabled>Apply to Document</button><button id="text_gen_close">Cancel</button></div>'+
+        '<div id="text_gen_preview"></div><p id="text_gen_status" role="status"></p>';
+    const input=$('text_gen_prompt'), marker=$('text_gen_status'), preview=$('text_gen_preview'), review=$('text_gen_review'), applyButton=$('text_gen_apply'), close=$('text_gen_close');
+    let serial=0, candidate=null, applying=false;
+    const active=()=>model===base&&!draft&&$('text_gen_status')===marker;
+    function clear(){serial++;candidate=null;preview.replaceChildren();applyButton.disabled=true;review.disabled=false;marker.textContent=''}
+    input.oninput=clear;
+    close.onclick=()=>{if(applying)return;clear();input.value='';renderForm();draw()};
+    review.onclick=async()=>{
+        if(!active()||applying)return;
+        clear();const token=serial;review.disabled=true;marker.textContent='Validating native geometry locally…';
+        try{
+            const result=await generationCall({operation:'text_plan',prompt:input.value});
+            if(!active()||token!==serial)return;
+            const next={...copy(base),features:copy(result.model.features)};
+            const data=await build(next);
+            if(!active()||token!==serial)return;
+            const paths=(data.edges||[]).filter(e=>Array.isArray(e)&&e.length>1).map(e=>e.map(v=>[(v[0]-v[1])*.866,(v[0]+v[1])*.5-v[2]]));
+            if(!paths.length||paths.some(e=>e.some(v=>!v.every(Number.isFinite))))throw Error('Native preview returned no valid edges');
+            const pts=paths.flat(),xs=pts.map(v=>v[0]),ys=pts.map(v=>v[1]);
+            const minX=Math.min(...xs),maxX=Math.max(...xs),minY=Math.min(...ys),maxY=Math.max(...ys);
+            const pad=Math.max(maxX-minX,maxY-minY)*.08||1;
+            const ns='http://www.w3.org/2000/svg',svg=document.createElementNS(ns,'svg');
+            svg.setAttribute('viewBox',[minX-pad,minY-pad,maxX-minX+2*pad,maxY-minY+2*pad].join(' '));
+            svg.setAttribute('width','100%');svg.setAttribute('height','180');svg.setAttribute('role','img');svg.setAttribute('aria-label','Native CAD isometric wireframe preview');
+            for(const path of paths){const line=document.createElementNS(ns,'polyline');line.setAttribute('points',path.map(v=>v.join(',')).join(' '));line.setAttribute('fill','none');line.setAttribute('stroke','#bcf36b');line.setAttribute('vector-effect','non-scaling-stroke');line.setAttribute('stroke-width','1.5');svg.append(line)}
+            const info=document.createElement('p');
+            info.textContent='Dimensions: '+result.dimensions_mm.map(v=>Number((v/25.4).toFixed(6))).join(' × ')+' in ('+result.dimensions_mm.map(v=>Number(v.toFixed(6))).join(' × ')+' mm). Volume: '+Number(result.volume_mm3.toFixed(3))+' mm³. '+result.assumptions.join('. ')+'.';
+            preview.replaceChildren(svg,info);
+            candidate=next;applyButton.disabled=false;marker.textContent='Native solid validated. Review dimensions and apply, or cancel.';
+        }catch(e){if(active()&&token===serial)marker.textContent=e.message}
+        finally{if(active()&&token===serial)review.disabled=false}
+    };
+    applyButton.onclick=async()=>{
+        if(!active()||!candidate||applying)return;
+        applying=true;applyButton.disabled=true;review.disabled=true;input.disabled=true;close.disabled=true;
+        const next=candidate;candidate=null;
+        try{
+            const ok=await commit(next,next.features.at(-1).id);
+            if(ok){input.value='';status('Text-generated native sketch and extrusion applied. Save explicitly to retain the document.')}
+            else if(active())marker.textContent='Model was not applied; review again.';
+        }catch(e){if(active())marker.textContent=e.message}
+        finally{applying=false;if(active()){review.disabled=false;input.disabled=false;close.disabled=false}}
+    };
+}
+
 const generationRefs=new Map(),generationImages=new Map();
 async function generationCall(body){const r=await fetch('/api/generation',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});const d=await r.json();if(!r.ok)throw Error(d.error||'Generation failed');return d}
 function sourceBase64(file){return new Promise((resolve,reject)=>{if(!file||file.size>10000000){reject(Error('Choose a source file under 10 MB'));return}const r=new FileReader();r.onload=()=>resolve(String(r.result).split(',')[1]);r.onerror=()=>reject(Error('Cannot read source'));r.readAsDataURL(file)})}
