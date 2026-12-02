@@ -21,7 +21,7 @@ The GitHub Pages preview uses the actual EZ-CAD interface with a reduced client-
 
 A native launcher and Inno Setup packaging workflow build a self-contained x64 Windows installer with Python, CAD dependencies, Start menu shortcut, optional desktop shortcut, and uninstaller. No separate Python installation is intended for the packaged app. Windows builds are available from the workflow artifacts after successful compilation and testing. The installer is not code-signed. Neural image reconstruction weights remain separate.
 
-Free, open-source, local-first parametric CAD. Original graphite/lime BEAN-style ribbon, Inventor-style mouse navigation and exact Open CASCADE boundary representation through CadQuery. MIT source; dependencies retain their own licenses. No Autodesk code, accounts, CAM, PDM, Vault or simulation.
+Free, open-source, local-first parametric CAD. Original graphite/lime BEAN-style ribbon, Inventor-style mouse navigation and exact Open CASCADE boundary representation through CadQuery. MIT source; dependencies retain their own licenses. No Autodesk code or accounts. Optional manufacturing workspaces are separated from core CAD commands. No PDM or Vault.
 
 ## Start
 
@@ -113,3 +113,7 @@ Local component verification: video extraction returned 12 distinct sampled fram
 ## SpaceMouse navigation (development)
 
 Open **SpaceMouse** in the desktop workspace header, enable native input, close the settings panel and focus the viewport. The Windows package includes HIDAPI; no vendor SDK redistribution or device writes are required. The initial allowlist covers selected SpaceNavigator, SpacePilot, SpaceExplorer, SpaceMouse Pro, Compact, Wireless and Enterprise VID/PID layouts. Other receivers, Bluetooth variants and device-specific buttons are not assumed supported. The first supported multi-axis HID interface is selected. Adjust pan, zoom and rotation speed, dead zone, range, six axis inversions and horizon lock; use Zero center with the cap released. Button 1/2 mappings are optional and initially disabled. Sketch mode only pans/zooms. Input expires on loss of focus, disconnect or stale reports, and idle readers close automatically. Settings are session-only. If the vendor driver prevents direct access or generates duplicate commands, leave button mappings disabled and inspect its per-application settings. The hosted demo has no native HID endpoint. Physical device testing and official 3DxWare certification remain outstanding.
+
+## Integrated EZ FAIR and EZ CAM
+
+Both manufacturing modules share the EZ-CAD ribbon and theme. The installer includes the original MIT-licensed EZ FAIR Excel template writer and neutral form, plus the EZ CAM facing planner and sampled stock preview. EZ FAIR supports manually entered, reviewed requirements and private XLSX templates; measurements are blank. Full existing PDF extraction and balloon generation are available through an optional installed EZ FAIR Python environment (`EZCAD_FAIR_PYTHON`, absolute path to its interpreter); PyMuPDF and Tesseract are not bundled. Native associative drawing ballooning remains under development. EZ CAM uses the current exact native single solid, stock and tool settings, preview playback and review-only JSON export. No machine-ready controller output. See docs/manufacturing-workspaces.md.
