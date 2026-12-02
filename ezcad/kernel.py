@@ -73,6 +73,8 @@ def sweep_profile(wp, f):
     return wp.sweep(wire, makeSolid=True, combine=False, transition=transition,isFrenet=orientation=='frenet').val()
 
 def rebuild(model, sketch_results=None):
+    from .parameters import resolve_document
+    model,_=resolve_document(model)
     from .sheetmetal import active as sheet_active, build as sheet_build
     if any(f.get('type')=='mold' and not f.get('suppressed') for f in model.get('features',[])):
         if sheet_active(model) or any(f.get('type')=='component' and not f.get('suppressed') for f in model.get('features',[])):
@@ -189,6 +191,8 @@ def rebuild(model, sketch_results=None):
     return shape
 
 def preview(model):
+    from .parameters import resolve_document
+    model,_=resolve_document(model)
     from .hybrid import active, preview as hybrid_preview
     if active(model):return hybrid_preview(model)
     from .sheetmetal import active as sheet_active, build as sheet_build, info as sheet_info
@@ -218,6 +222,8 @@ def preview(model):
                            'bounds': [bb.xlen, bb.ylen, bb.zlen], 'center': list(bb.center.toTuple())}}
 
 def export_model(model, path, fmt, sketch_id=None, view='iso'):
+    from .parameters import resolve_document
+    model,_=resolve_document(model)
     from .hybrid import active, export as hybrid_export
     if active(model) and fmt!='DXF':return hybrid_export(model,path,fmt)
     if fmt in ('FLAT_DXF','FLAT_DXF_BENDS'):
