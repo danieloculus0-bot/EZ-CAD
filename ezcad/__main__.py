@@ -22,7 +22,12 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
     def do_GET(self):
-        if self.path == '/workshop.js':
+        if self.path == '/api/workbenches':
+            from .workbenches import status
+            self.send(200, json.dumps(status()).encode(), 'application/json')
+        elif self.path == '/workbenches.js':
+            self.send(200, HTML.with_name('workbenches.js').read_bytes(), 'application/javascript; charset=utf-8')
+        elif self.path == '/workshop.js':
             self.send(200, HTML.with_name('workshop.js').read_bytes(), 'application/javascript; charset=utf-8')
         elif self.path == '/':
             self.send(200, HTML.read_bytes(), 'text/html; charset=utf-8')
@@ -33,7 +38,7 @@ class Handler(BaseHTTPRequestHandler):
             if self.headers.get('Content-Type','').split(';')[0] != 'application/json':
                 raise ValueError('Expected JSON')
             n = int(self.headers.get('Content-Length','0'))
-            if not 0 < n < (90_000_000 if self.path=='/api/multiview' else 14_000_000 if self.path=='/api/generation' else 16_000_000 if self.path in ('/api/rebuild','/api/export') else 4_000_000):
+            if not 0 < n < (35_000_000 if self.path=='/api/fair' else 90_000_000 if self.path=='/api/multiview' else 14_000_000 if self.path=='/api/generation' else 16_000_000 if self.path in ('/api/rebuild','/api/export') else 4_000_000):
                 raise ValueError('Invalid request size')
             data = json.loads(self.rfile.read(n))
             if self.path=='/api/multiview':
@@ -43,7 +48,18 @@ class Handler(BaseHTTPRequestHandler):
                 from .generation import execute
                 self.send(200,json.dumps(execute(data)).encode(),'application/json');return
             with LOCK:
-                if self.path == '/api/rebuild':
+                if self.path in ('/api/fair','/api/cam'):
+                    origin = self.headers.get('Origin')
+                    host = self.headers.get('Host','')
+                    if host != f'127.0.0.1:{self.server.server_port}' or (origin and origin != 'http://' + host):
+                        raise ValueError('Local application origin required')
+                    from .workbenches import fair, cam
+                    result = fair(data) if self.path == '/api/fair' else cam(data)
+                    if isinstance(result, bytes):
+                        self.send(200,result,'application/zip','EZ-FAIR-report.zip')
+                    else:
+                        self.send(200,json.dumps(result,allow_nan=False,default=str).encode(),'application/json')
+                elif self.path == '/api/rebuild':
                     result = preview(data['model'])
                     self.send(200, json.dumps(result).encode(), 'application/json')
                 elif self.path == '/api/gear':
