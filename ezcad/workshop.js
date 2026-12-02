@@ -1035,11 +1035,11 @@ async function addProjection(candidate){
     if(f.projected.length>=100){status('Maximum 100 projected references',true);return}
     f.projected.push(copy(candidate.ref));await refreshReferences(f,true);
 }
-const referenceRender=renderForm;
+const geometryReferenceRender=renderForm;
 renderForm=function(){
     const f=draft,referenceOnly=f?.type==='sketch'&&f.kind==='reference';
     if(referenceOnly)f.kind=null;
-    referenceRender();
+    geometryReferenceRender();
     if(referenceOnly)f.kind='reference';
     if(f?.type==='component_pattern'){
         const candidates=model.features.slice(0,model.features.findIndex(x=>x.id===f.id)<0?model.features.length:model.features.findIndex(x=>x.id===f.id)).filter(x=>x.type==='component'&&!x.suppressed);
