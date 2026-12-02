@@ -1,0 +1,96 @@
+/* Local integrated workbenches, using the CAD theme. */
+(()=>{
+const el=(tag,txt,attrs={})=>{const n=document.createElement(tag);if(txt!==undefined)n.textContent=txt;for(const [k,v] of Object.entries(attrs))n.setAttribute(k,v);return n};
+const add=(p,...c)=>{p.append(...c);return p};
+const button=(label,fn)=>{const b=el('button',label,{type:'button'});b.onclick=fn;return b};
+const input=(value,type='text')=>{const n=el('input',undefined,{type});n.value=value??'';return n};
+const dialog=el('dialog',undefined,{id:'ez_workbench_dialog'});
+document.head.append(el('style','#ez_workbench_dialog{color:var(--text);background:var(--panel);border:1px solid var(--border);border-radius:8px;width:min(1120px,94vw);max-height:88vh;overflow:auto;padding:22px}#ez_workbench_dialog::backdrop{background:#000a}#ez_workbench_dialog h2{color:var(--accent);margin:0}#ez_workbench_dialog table{width:100%;border-collapse:collapse}#ez_workbench_dialog td,#ez_workbench_dialog th{padding:6px;border-bottom:1px solid var(--border);text-align:left}#ez_workbench_dialog td input:not([type=checkbox]){width:100%;min-width:65px}#ez_workbench_dialog .wb-row{display:flex;flex-wrap:wrap;align-items:center;gap:12px;margin:12px 0}#ez_workbench_dialog .wb-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(145px,1fr));gap:12px}#ez_workbench_dialog label{display:grid;gap:5px}#ez_workbench_dialog canvas{width:100%;max-height:380px;background:var(--bg);border:1px solid var(--border)}#ez_workbench_dialog .wb-status{color:var(--accent);white-space:pre-wrap}'));
+document.body.append(dialog);
+function panel(title,desc){
+    if(dialog.open)dialog.close();dialog.replaceChildren();
+    const head=el('div',undefined,{class:'wb-row'}),close=button('Close',()=>dialog.close());
+    close.style.marginLeft='auto';add(head,el('h2',title),close);
+    const message=el('p','',{class:'wb-status'});
+    add(dialog,head,el('p',desc),message);dialog.showModal();return message;
+}
+async function request(path,data){
+    const response=await fetch(path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)});
+    if(!response.ok){let message='Local workbench unavailable';try{message=(await response.json()).error||message}catch{}throw Error(message)}
+    return response;
+}
+async function requireModule(key){const r=await fetch('/api/workbenches');if(!r.ok)throw Error('Use the installed desktop build for this workbench.');const d=await r.json();if(!d[key]?.available)throw Error(d[key]?.reason||'Module not installed')}
+async function encode(file){if(!file||file.size>12000000)throw Error('Select a local file of at most 12 MB');const a=new Uint8Array(await file.arrayBuffer());let s='';for(let i=0;i<a.length;i+=16384)s+=String.fromCharCode(...a.subarray(i,i+16384));return btoa(s)}
+function download(blob,name){const url=URL.createObjectURL(blob),a=el('a',undefined,{href:url,download:name});document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),3000)}
+function fair(){
+    const message=panel('EZ FAIR','Extract and review drawing characteristics, then export a ballooned PDF and FAI Excel workbook.');
+    const pdf=el('input',undefined,{type:'file',accept:'.pdf'}),template=el('input',undefined,{type:'file',accept:'.xlsx'}),ocr=input('','checkbox');
+    const area=el('div'),row=el('div',undefined,{class:'wb-row'});let session=null;
+    const inspect=button('Extract characteristics',async()=>{
+        inspect.disabled=true;exportButton.disabled=true;session=null;area.replaceChildren();
+        try{
+            await requireModule('fair');message.textContent='Extracting local drawing…';
+            const r=await request('/api/fair',{operation:'inspect',pdf:await encode(pdf.files[0]),ocr:ocr.checked});
+            const d=await r.json();session=d.session;
+            const table=el('table'),head=el('tr');for(const h of ['Include','Source','Nominal','LSL','USL','Tooling','Comments'])head.append(el('th',h));table.append(head);
+            const fields=[];
+            for(const c of d.rows){
+                const tr=el('tr'),include=input('','checkbox');include.checked=true;
+                tr.append(add(el('td'),include),el('td',c.raw_text+' · '+c.reference_location));
+                const edits={};for(const key of ['nominal','lsl','usl','tooling','comments']){const i=input(c[key]);edits[key]=i;tr.append(add(el('td'),i))}
+                fields.push({id:c.id,include,edits});table.append(tr)
+            }
+            area.append(table);area.fields=fields;
+            message.textContent=d.rows.length+' candidate characteristics. Review values and include only those wanted.';
+            exportButton.disabled=!d.rows.length;
+        }catch(e){message.textContent=e.message}finally{inspect.disabled=false}
+    });
+    const exportButton=button('Export selected FAI package',async()=>{
+        exportButton.disabled=true;
+        try{
+            const rows=area.fields.filter(c=>c.include.checked).map(c=>({id:c.id,...Object.fromEntries(Object.entries(c.edits).map(([k,v])=>[k,v.value]))}));
+            if(!rows.length)throw Error('Select at least one characteristic.');
+            const data={operation:'export',session,rows};if(template.files[0])data.template=await encode(template.files[0]);
+            const r=await request('/api/fair',data);download(await r.blob(),'EZ-FAIR-report.zip');message.textContent='Ballooned drawing and FAI workbook exported.';
+        }catch(e){message.textContent=e.message}finally{exportButton.disabled=false}
+    });exportButton.disabled=true;
+    pdf.onchange=()=>{session=null;exportButton.disabled=true;area.replaceChildren()};
+    add(row,add(el('label','Drawing PDF'),pdf),add(el('label','Optional Excel template'),template),add(el('label','Offline OCR (if installed)'),ocr),inspect,exportButton);
+    add(dialog,row,area);
+}
+function cam(){
+    const message=panel('EZ CAM','Generate a local facing preview from the active CAD solid. Values shown in inches; the engine uses millimetres internally.');
+    const bounds=mesh?.properties?.bounds||[0,0,0],grid=el('div',undefined,{class:'wb-grid'}),fields={};
+    for(const [k,label,v] of [['w','Stock X (in)',(bounds[0]+6)/25.4],['h','Stock Y (in)',(bounds[1]+6)/25.4],['a','Facing allowance (in)',0.04],['d','Cutter diameter (in)',0.5],['s','Stepover (%)',60],['z','Stepdown (in)',0.02],['f','Feed (in/min)',18],['p','Plunge (in/min)',4],['c','Clearance (in)',0.2]]){
+        const i=input(Number(v.toFixed(5)),'number');i.step='any';i.min='0';fields[k]=i;grid.append(add(el('label',label),i));
+    }
+    const origin=el('select');for(const v of ['front-left','center'])origin.append(el('option',v,{value:v}));grid.append(add(el('label','G54 XY origin'),origin));
+    const canvas=el('canvas',undefined,{width:'1000',height:'380'}),slider=input('100','range');slider.min=0;slider.max=100;let result=null;
+    const n=k=>{const v=Number(fields[k].value);if(!fields[k].value||!Number.isFinite(v)||v<=0)throw Error('Enter positive values for all fields');return v};
+    function draw(){
+        const ctx=canvas.getContext('2d');ctx.clearRect(0,0,canvas.width,canvas.height);if(!result)return;
+        const moves=result.moves;if(!moves.length)return;let xmin=0,ymin=0,xmax=0,ymax=0;
+        for(const m of moves){xmin=Math.min(xmin,m.x);xmax=Math.max(xmax,m.x);ymin=Math.min(ymin,m.y);ymax=Math.max(ymax,m.y)}
+        const scale=Math.min(920/Math.max(1,xmax-xmin),300/Math.max(1,ymax-ymin)),px=x=>40+(x-xmin)*scale,py=y=>340-(y-ymin)*scale;
+        ctx.strokeStyle='#657781';ctx.strokeRect(px(0),py(n('h')*25.4),n('w')*25.4*scale,n('h')*25.4*scale);
+        for(let i=1;i<Math.ceil(moves.length*Number(slider.value)/100);i++){ctx.strokeStyle=moves[i].mode==='rapid'?'#71818b':'#bcf36b';ctx.beginPath();ctx.moveTo(px(moves[i-1].x),py(moves[i-1].y));ctx.lineTo(px(moves[i].x),py(moves[i].y));ctx.stroke()}
+    }
+    const invalidate=()=>{result=null;json.disabled=true;txt.disabled=true;draw()};slider.oninput=draw;
+    const json=button('Export review JSON',()=>download(new Blob([result.plan_json],{type:'application/json'}),'EZ-CAM-review.json'));
+    const txt=button('Export review TXT',()=>download(new Blob([result.review_text],{type:'text/plain'}),'EZ-CAM-review.txt'));json.disabled=txt.disabled=true;
+    for(const i of [...Object.values(fields),origin])i.oninput=invalidate;
+    const build=button('Build facing preview',async()=>{
+        invalidate();build.disabled=true;
+        try{
+            await requireModule('cam');
+            const requestBody={model:JSON.parse(JSON.stringify(model)),setup:{width_mm:n('w')*25.4,height_mm:n('h')*25.4,facing_allowance_mm:n('a')*25.4,origin:origin.value},tool:{diameter_mm:n('d')*25.4,stepover_ratio:n('s')/100,stepdown_mm:n('z')*25.4,feed_mm_min:n('f')*25.4,plunge_mm_min:n('p')*25.4,clearance_mm:n('c')*25.4}};
+            const r=await request('/api/cam',requestBody);result=await r.json();
+            if(JSON.stringify(model)!==JSON.stringify(requestBody.model)){invalidate();throw Error('CAD model changed; rebuild preview')}
+            message.textContent=result.moves.length+' moves, '+result.passes+' depth levels. '+result.scope;
+            json.disabled=txt.disabled=false;draw();
+        }catch(e){message.textContent=e.message}finally{build.disabled=false}
+    });
+    add(dialog,grid,add(el('div',undefined,{class:'wb-row'}),build,json,txt),canvas,add(el('label','Toolpath playback'),slider));
+}
+window.EZWorkbenches={fair,cam};
+})();
