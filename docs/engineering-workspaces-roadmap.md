@@ -27,3 +27,13 @@ Acceptance: parameter-driven assembly configurations, motion and interference te
 
 ## Release order
 Complete and verify current imperial/dimensional input, feature controls, parameters and installer batch first. Next prioritize the drawing workspace. Expand assembly rules and properties after drawing foundation, sharing the same native parameter model. Avoid repeated full installer downloads for tiny changes; verified incremental updater is a separate deliverable.
+
+### Local AI terminal
+
+The existing `python -m ezcad.agent` interface takes versioned JSON on stdin and returns JSON on stdout, with no network or GUI required. New operations: capabilities (discover commands), parameters (inspect names/equations and evaluated values), edit_model (prepare a bounded model revision).
+
+Example discovery request: `{"version":1,"operation":"capabilities"}`.
+
+For edit_model, supply the native model, its expected_sha256 (canonical document SHA from inspection), and 1–32 changes. The initial commands are set_parameter (name/equation), suppress_feature (id/suppressed), and append_feature (feature). Invalid geometry, dependency cycles and stale revisions reject the entire candidate. Response includes the candidate model, new SHA, measured geometry and committed=false. The caller decides whether to save it. Existing inspect, verify, motion and export operations remain available.
+
+The next GUI layer should be a dockable terminal using this same contract, with discoverable commands, model preview, explicit Apply, undo history and readable errors. A simple WHEN / IF / SET / MOVE / SUPPRESS rule editor can compile into these typed operations. Do not require ordinary designers to write JSON or scripts.
