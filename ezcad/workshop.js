@@ -1012,7 +1012,7 @@ const referenceCancel=cancel;
 cancel=function(){referenceMode=null;referenceDisplay=null;referenceRequest++;referenceCancel()};
 const finishReference=$('finish_sketch').onclick;
 $('finish_sketch').onclick=()=>{
-    if(draft?.type==='sketch'&&!draft.kind&&(draft.construction?.length||draft.projected?.length)){
+    if(draft?.type==='sketch'&&(!draft.kind||draft.kind==='reference')&&(draft.construction?.length||draft.projected?.length)){
         referenceMode=null;apply({...copy(draft),kind:'reference'});return
     }
     referenceMode=null;finishReference();
@@ -1131,4 +1131,90 @@ window.addEventListener('pointerdown',e=>{
 },true);
 window.addEventListener('pointermove',e=>{
     if(e.target===c&&referenceMode?.kind==='construction'&&mode==='sketch'&&!drag){cursor=sessionUnproject(...loc(e));draw();e.stopImmediatePropagation()}
+},true);
+
+
+// Use the same associative solver for ordinary line relations when a sketch
+// also has projected bindings. Never silently replace a reference with a constant.
+const priorRelationSolver=solveDraftRelations;
+solveDraftRelations=async function(f,constraints){
+    if(!constraints.some(x=>x.type==='reference_point')&&!f.projected?.length&&!f.construction?.length)return priorRelationSolver(f,constraints);
+    const old=JSON.stringify(f.constraints||[]),p=JSON.stringify(f.points);
+    try{
+        const result=await projectCall({...f,constraints});
+        if(draft!==f||JSON.stringify(f.constraints||[])!==old||JSON.stringify(f.points)!==p)return;
+        f.points=result.resolved.points;f.constraints=constraints;referenceDisplay={...result,id:f.id};isEditingProfile=true;points=[];renderForm();draw();status('Sketch constraints solved');
+    }catch(e){if(draft===f)status(e.message,true)}
+};
+const priorBindAnchor=bindAnchor;
+bindAnchor=async function(binding){
+    const f=draft;if(!f?.kind||f.kind==='reference')return priorBindAnchor(binding);
+    const before=copy(f),next=copy(f);
+    if(f.kind==='polygon'){
+        const i=Number($('reference_vertex').value);
+        next.constraints=[...(f.constraints||[]).filter(x=>!(x.type==='reference_point'&&x.i===i)),{type:'reference_point',i,...binding}];
+    }else next.center_reference=binding;
+    try{
+        const data=await projectCall(next);
+        if(draft!==f||JSON.stringify(f)!==JSON.stringify(before))return;
+        Object.assign(f,next);
+        if(f.kind==='polygon')f.points=data.resolved.points;else{f.x=data.resolved.x;f.y=data.resolved.y}
+        referenceDisplay={...data,id:f.id};renderForm();draw();status('Associative constraint added');
+    }catch(e){if(draft===f)status(e.message,true)}
+};
+
+// Context-sensitive Inventor shortcuts. P for projection in a sketch is an
+// EZ-CAD convenience alias; in an assembly P and PC retain their usual meanings.
+let priorCamera=null,aliasTimer=null,aliasPrefix='';
+function cameraSnapshot(){return copy(view)}
+const standardSetView=setView;
+setView=function(name){priorCamera=cameraSnapshot();standardSetView(name)};
+function previousView(){
+    if(!priorCamera)return;
+    const old=cameraSnapshot();view=priorCamera;priorCamera=old;draw()
+}
+function dimensionCommand(){
+    if(!referenceReady())return;
+    if(draft.kind==='polygon'&&$('rel_type')){
+        $('rel_type').value='length';$('rel_type').dispatchEvent(new Event('change'));$('rel_length').focus();$('rel_length').select();
+    }else{
+        const el=$('f_r')||$('f_w');
+        if(el){el.focus();el.select()}else status('Create a profile before dimensioning',true)
+    }
+}
+function constraintCommand(){
+    if(referenceReady()&&$('rel_type'))$('rel_type').focus();
+}
+function shortcutAction(e){
+    e.preventDefault();e.stopImmediatePropagation()
+}
+window.addEventListener('keydown',e=>{
+    if(e.repeat||e.altKey||e.metaKey||e.target?.isContentEditable||['INPUT','SELECT','TEXTAREA'].includes(e.target?.tagName)||document.querySelector('dialog[open]'))return;
+    const key=e.key.toLowerCase(),sketch=mode==='sketch'&&draft?.type==='sketch',assembly=model.features.some(f=>f.type==='component');
+    if(e.ctrlKey){
+        if(key==='y'){shortcutAction(e);redo()}
+        else if(e.shiftKey&&key==='r'&&!draft){shortcutAction(e);assembly?startComponentPattern():startFeature('linear_pattern')}
+        return
+    }
+    if(key==='escape'&&referenceMode){shortcutAction(e);stopReferenceMode();return}
+    if(key==='f5'){shortcutAction(e);previousView();return}
+    if(key==='f6'){shortcutAction(e);setView('iso');return}
+    if(sketch&&['f8','f9'].includes(key)){shortcutAction(e);showSketchConstraints=key==='f8';renderForm();draw();return}
+    if(sketch){
+        const actions={c:()=>startSketch('circle'),l:()=>startSketch('polygon'),d:dimensionCommand,p:projectCommand,'-':()=>{if($('rel_type')){$('rel_type').value='horizontal';$('rel_type').dispatchEvent(new Event('change'));$('rel_i').focus()}},i:()=>{if($('rel_type')){$('rel_type').value='vertical';$('rel_type').dispatchEvent(new Event('change'));$('rel_i').focus()}}};
+        if(actions[key]){shortcutAction(e);if(!['d','p','-','i'].includes(key))referenceMode=null;actions[key]()}return
+    }
+    if(draft)return;
+    if(aliasPrefix==='p'){
+        clearTimeout(aliasTimer);aliasPrefix='';
+        if(key==='c'&&assembly){shortcutAction(e);startComponentPattern();return}
+    }
+    if(key==='p'&&(assembly||!model.features.length)){
+        shortcutAction(e);aliasPrefix='p';aliasTimer=setTimeout(()=>{aliasPrefix='';$('add_component').click()},450);return
+    }
+    if(assembly){
+        if(key==='c'){const f=model.features.find(x=>x.id===selected&&x.type==='component');if(f){shortcutAction(e);edit(f)}}return
+    }
+    const features={e:'extrude',r:'revolve',f:'fillet',h:'hole'};
+    if(features[key]){shortcutAction(e);startFeature(features[key])}
 },true);
