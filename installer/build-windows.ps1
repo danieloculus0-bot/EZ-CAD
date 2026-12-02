@@ -26,20 +26,11 @@ $fair=Get-PinnedSource 'EZ-FAIR' '51208687be42b91c9ffed75fc5ae8f108b330e8f'
 $cam=Get-PinnedSource 'EZ-CAM' 'e7fa46bfc0028a76fc5a4fb36cc64bcb785e66b8'
 python -m pip install --only-binary=:all: --target $site -r requirements.txt -r (Join-Path $fair 'requirements.txt')
 if($LASTEXITCODE){throw 'Combined dependency wheel installation failed'}
-# FAIR's existing parser imports tkinter, even without opening the legacy GUI.
-# Use the matching CPython installation's standard library and Tcl/Tk runtime.
-$full=python -c "import sys; print(sys.base_prefix)"
-$version=python -c "import platform; print(platform.python_version())"
-if($version -ne $pythonVersion){throw "Need CPython $pythonVersion, found $version"}
-Copy-Item -Recurse (Join-Path $full 'Lib\tkinter') $site
-Copy-Item -Recurse (Join-Path $full 'tcl') $runtime
-foreach($name in @('_tkinter.pyd','tcl86t.dll','tk86t.dll')){
-    Copy-Item (Join-Path $full "DLLs\$name") $runtime
-}
-# Tcl/Tk can depend on the MSVC runtime shipped alongside full CPython.
-Get-ChildItem (Join-Path $full 'vcruntime*.dll') -ErrorAction SilentlyContinue | Copy-Item -Destination $runtime -Force
-$fairModules=@('controlled_handoff','dimension_tolerance','extractor_active','extractor_engine','extractor_fraction_weld_patch','extractor_precision_patch','ez_fai_builder','ez_fair','ez_fair_enhancements','fai_template_writer','hybrid_extraction','default_fai_template','local_test_runner','ocr_support','polished_gui')
+# The CAD ribbon is the GUI. Keep the actual FAIR engine, not its legacy Tk desktop.
+$fairModules=@('dimension_tolerance','extractor_active','extractor_engine','extractor_fraction_weld_patch','extractor_precision_patch','ez_fai_builder','ez_fair_enhancements','fai_template_writer','hybrid_extraction','default_fai_template','ocr_support')
 foreach($name in $fairModules){Copy-Item (Join-Path $fair "$name.py") $site}
+python installer/prepare-fair-engine.py (Join-Path $site 'ez_fai_builder.py')
+if($LASTEXITCODE){throw 'FAIR headless source preparation failed'}
 Copy-Item -Recurse (Join-Path $cam 'ezcam') $site
 $notices=Join-Path $runtime 'licenses'
 New-Item -ItemType Directory -Force $notices | Out-Null
