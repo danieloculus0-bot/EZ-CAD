@@ -86,8 +86,10 @@ def preview_bodies(model):
     if cad is not None and not consumed:
         colors.extend([[154, 179, 188]] * len(cad.faces))
     first = records[0]
-    return {"vertices": merged.vertices.tolist(), "triangles": merged.faces.tolist(),
-            "edges": [], "edge_refs": [], "face_meshes": [], "face_colors": colors,
+    from .hybrid_native_selection import native_selection
+    native_refs = native_selection(model, visible=cad is not None and not consumed)
+    return {**native_refs, "vertices": merged.vertices.tolist(), "triangles": merged.faces.tolist(),
+            "face_colors": colors,
             "properties": {"volume": float(merged.volume) if known else None,
                            "area": float(merged.area),
                            "solids": len(merged.split(only_watertight=False)) if known else None,

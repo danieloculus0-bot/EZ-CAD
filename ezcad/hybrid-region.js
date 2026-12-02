@@ -38,13 +38,38 @@
         const edge=pairs.reduce((a,b)=>segment(...a)<=segment(...b)?a:b);
         return segment(...edge)<=14?edge.map(j=>j-record.vertex_start).sort((a,b)=>a-b):null;
     }
+    // Native face/edge selection must also respect visible mesh occluders.
+    function meshOcclusion(vertices, triangles, bodies, x, y, initial) {
+        let depth=initial;
+        for (const body of bodies) {
+            const end=body.face_start+body.face_count;
+            for(let i=body.face_start;i<end;i++){
+                const [a,b,c]=triangles[i].map(j=>vertices[j]);
+                const den=(b[1]-c[1])*(a[0]-c[0])+(c[0]-b[0])*(a[1]-c[1]);
+                if(Math.abs(den)<1e-10)continue;
+                const u=((b[1]-c[1])*(x-c[0])+(c[0]-b[0])*(y-c[1]))/den;
+                const v=((c[1]-a[1])*(x-c[0])+(a[0]-c[0])*(y-c[1]))/den;
+                const w=1-u-v;
+                if(Math.min(u,v,w)>=-1e-8)depth=Math.max(depth,u*a[2]+v*b[2]+w*c[2]);
+            }
+        }
+        return depth;
+    }
     if (typeof module !== 'undefined' && module.exports) {
-        module.exports={frontTriangle,pick};
+        module.exports={frontTriangle,pick,meshOcclusion};
         return;
     }
 
     let session=null;
     const originalRender=renderForm, originalDraw=draw;
+    const nativeFrontFace=frontFace;
+    frontFace=function(x,y){
+        const hit=nativeFrontFace(x,y);
+        if(!mesh.hybrid?.bodies?.length || mesh.hybrid.combined)return hit;
+        const b=basis(),depth=meshOcclusion(mesh.vertices.map(v=>project(v,b)),
+            mesh.triangles,mesh.hybrid.bodies,x,y,hit.z);
+        return depth>hit.z+1e-6?{z:depth,hit:null}:hit;
+    };
     const active=()=>session && session.model===model && session.mesh===mesh &&
         !draft && mode==='model' && selected===session.record.id && $('region_apply');
     renderForm=function(){
@@ -56,14 +81,18 @@
         if(converted){
             const p=document.createElement('p');
             p.textContent=converted.conversion_mode==='cylinder'?'Analytic cylinder fit; original mesh retained.':converted.conversion_mode==='planar'?'Planar B-rep: coplanar triangles consolidated into native planar faces. Original mesh retained.':'Faceted B-rep: planar triangle faces, not fitted analytic surfaces. Original mesh retained.';
+            p.textContent='EXPERIMENTAL · '+p.textContent;
             $('form').append(p);
             const receipt=mesh.conversions?.find(x=>x.id===converted.id);
             if(receipt){const q=document.createElement('p');q.textContent='Native faces: '+receipt.native_faces+' / '+receipt.original_faces+'; maximum bounds deviation: '+receipt.max_bounds_deviation_mm.toExponential(3)+' mm';$('form').append(q);}
             return;
         }
         if (!body) return;
+        const note=document.createElement('p');
+        note.textContent='EXPERIMENTAL · Mesh editing and conversion. Native CAD modeling remains the primary beta workflow.';
+        $('form').append(note);
         const button=document.createElement('button');
-        button.textContent='Edit mesh region'; button.id='region_open';
+        button.textContent='Edit mesh region (Experimental)'; button.id='region_open';
         button.onclick=()=>open(body.id);
         $('form').append(button);
         const convert=document.createElement('button');
@@ -96,7 +125,7 @@
             return;
         }
         session={model,mesh,record,kind:'face',ids:[],busy:false};
-        $('form').innerHTML='<h3>Edit mesh region</h3><p>Click visible triangles, vertices or edges to toggle selection. Other bodies occlude picks. Apply validates the edit; Save remains explicit.</p>'+
+        $('form').innerHTML='<h3>Edit mesh region · Experimental</h3><p>Click visible triangles, vertices or edges to toggle selection. Other bodies occlude picks. Apply validates the edit; Save remains explicit.</p>'+
             select('Operation','region_op',[['translate','Translate'],['smooth','Protected smoothing']],'translate')+
             select('Selection','region_kind',[['face','Faces'],['vertex','Vertices'],['edge','Edges']],'face')+
             ['X','Y','Z'].map(axis=>field('Delta '+axis+' ('+lengthUnit()+')','region_'+axis,'0','text')).join('')+

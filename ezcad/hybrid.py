@@ -127,7 +127,9 @@ def preview(model):
     colors=None
     if joined is None and m.visual.kind=='vertex':
         colors=m.visual.face_colors[:,:3].tolist()+([[154,179,188]]*len(c.faces) if c is not None else [])
-    return {'face_colors':colors,'vertices':visible.vertices.tolist(),'triangles':visible.faces.tolist(),'edges':[],'edge_refs':[],'face_meshes':[],'properties':props,
+    from .hybrid_native_selection import native_selection
+    native_refs=native_selection(model,visible=c is not None and joined is None)
+    return {**native_refs,'face_colors':colors,'vertices':visible.vertices.tolist(),'triangles':visible.faces.tolist(),'properties':props,
             'hybrid':{'bodies':[record],'source_sha256':digest,'mesh_bounds':m.bounds.tolist(),'mesh_watertight':bool(m.is_watertight),'mesh_triangles':len(m.faces),'has_cad':c is not None,'cad_bounds':c.bounds.tolist() if c is not None else None,'combined':joined is not None,'mode':'mesh_boolean' if joined is not None else 'separate','mesh_boolean_engine':engine,'mesh_boolean_available':'manifold' in trimesh.boolean.engines_available or (m.is_volume and len(m.faces)<=2000)}}
 
 def export(model,path,fmt):

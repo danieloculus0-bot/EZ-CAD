@@ -304,7 +304,7 @@ renderForm=function(){
     if(!draft&&mesh.hybrid){$('form').insertAdjacentHTML('beforeend','<p>Hybrid mesh · '+fmt(mesh.hybrid.mesh_triangles)+' triangles · '+(mesh.hybrid.mesh_watertight?'closed mesh':'open mesh')+' · '+(mesh.hybrid.combined?'Boolean result':'separate bodies')+'</p>')}
 };
 const meshShow=showMesh;
-showMesh=function(data,doFit=false){meshShow(data,doFit);const tag=document.querySelector('.stats .tag');if(tag)tag.textContent=data.hybrid?'HYBRID / TESSELLATED GEOMETRY':'GEOMETRY / EXACT B-REP';if(data.properties?.volume===null)$('vol').textContent='Not combined';if(data.properties?.solids===null)$('solids').textContent='—';if(!draft&&data.hybrid)renderForm()};
+showMesh=function(data,doFit=false){meshShow(data,doFit);const tag=document.querySelector('.stats .tag');if(tag)tag.textContent=data.hybrid?'EXPERIMENTAL HYBRID / TESSELLATED GEOMETRY':'GEOMETRY / EXACT B-REP';if(data.properties?.volume===null)$('vol').textContent='Not combined';if(data.properties?.solids===null)$('solids').textContent='—';if(!draft&&data.hybrid)renderForm()};
 const meshExport=exportPanel;
 exportPanel=function(drawing=false){
     if(!model.features.some(f=>f.type==='mesh_body'&&!f.suppressed))return meshExport(drawing);
