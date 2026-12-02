@@ -1,0 +1,88 @@
+/* Drawing title-block editor. State is volatile; exports are explicit. */
+(() => {
+'use strict';
+const NS='http://www.w3.org/2000/svg';
+const clone=x=>JSON.parse(JSON.stringify(x));
+const btn=(label,fn)=>{const e=document.createElement('button');e.type='button';e.textContent=label;e.onclick=fn;return e;};
+const askNumber=(label,value)=>{const s=prompt(label,String(value));if(s===null)return null;const n=Number(s);if(!Number.isFinite(n)||n<.2)throw Error('Enter a dimension of at least 0.20 inches');return n;};
+function openEditor(){
+  if(document.getElementById('ez-drawing-editor'))return;
+  if(draft){status('Finish or cancel the active CAD command first',true);return;}
+  const source=clone(model);
+  let sheet='A', block=null, ledger=null, last=null, request=0, closed=false;
+  const overlay=document.createElement('div');overlay.id='ez-drawing-editor';
+  overlay.style.cssText='position:fixed;inset:0;z-index:10000;background:#101417;display:flex;flex-direction:column;padding:12px;gap:8px;color:var(--text)';
+  const bar=document.createElement('div');bar.style.cssText='display:flex;gap:7px;flex-wrap:wrap;align-items:center';
+  const paper=document.createElement('div');paper.style.cssText='flex:1;min-height:0;overflow:auto;display:grid;place-items:center;background:#293238';
+  const note=document.createElement('div');note.setAttribute('role','status');
+  const select=document.createElement('select');for(const [key,label] of [['A','ANSI A (11 × 8.5 in)'],['B','ANSI B (17 × 11 in)']]){const o=document.createElement('option');o.value=key;o.textContent=label;select.append(o);}
+  const toggle=btn('Suppress title block',()=>change(b=>{b.visible=!b.visible;}));
+  const logoInput=document.createElement('input');logoInput.type='file';logoInput.accept='image/png,image/jpeg';logoInput.hidden=true;
+  const loadInput=document.createElement('input');loadInput.type='file';loadInput.accept='.json,application/json';loadInput.hidden=true;
+  const menu=document.createElement('div');menu.style.cssText='position:fixed;z-index:10001;display:none;background:#171c20;border:1px solid #506746;padding:5px;gap:5px;flex-direction:column';
+  const closeMenu=()=>{menu.style.display='none';menu.replaceChildren();};
+  function menuAt(e,actions){e.preventDefault();e.stopPropagation();closeMenu();for(const [name,fn] of actions)menu.append(btn(name,()=>{closeMenu();try{fn();}catch(err){note.textContent=err.message;}}));menu.style.display='flex';menu.style.left=Math.min(e.clientX,innerWidth-210)+'px';menu.style.top=Math.min(e.clientY,innerHeight-220)+'px';}
+  function options(){return {sheet,...(block?{title_block:block}:{}),...(ledger?{item_ledger:ledger}:{})};}
+  async function call(fmt,opts){const r=await fetch('/api/drawing',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({model:source,format:fmt,drawing:opts})});if(!r.ok)throw Error((await r.json()).error||'Drawing failed');return r;}
+  async function refresh(next=block,nextSheet=sheet){
+    const seq=++request;note.textContent='Regenerating drawing…';
+    try{
+      const opts={sheet:nextSheet,...(next?{title_block:next}:{}),...(ledger?{item_ledger:ledger}:{})};
+      const data=await (await call('DRAWING_PREVIEW',opts)).json();
+      if(closed||seq!==request)return;
+      block=data.title_block;sheet=data.sheet;ledger=data.item_ledger;last=data;
+      select.value=sheet;toggle.textContent=block.visible?'Suppress title block':'Show title block';
+      const parsed=new DOMParser().parseFromString(data.svg,'image/svg+xml');
+      if(parsed.querySelector('parsererror'))throw Error('Invalid SVG preview');
+      const svg=document.importNode(parsed.documentElement,true);
+      svg.style.cssText='width:min(100%,1400px);height:auto;max-height:100%;display:block;background:white;touch-action:none';
+      paper.replaceChildren(svg);attach(svg);
+      note.textContent='Right-click a cell to edit. Drag a divider or enter its exact size. Changes are not saved until exported.';
+    }catch(err){if(!closed&&seq===request){select.value=sheet;note.textContent=err.message;}}
+  }
+  function change(fn){if(!block||closed)return;const next=clone(block);try{fn(next);refresh(next);}catch(err){note.textContent=err.message;}}
+  function editCell(ri,ci){const c=block.rows[ri].cells[ci];const label=prompt('Field label',c.label);if(label===null)return;const value=prompt('Field text',c.text);if(value!==null)change(b=>Object.assign(b.rows[ri].cells[ci],{label,text:value}));}
+  function setColumn(b,ri,ci,width){const row=b.rows[ri],cells=row.cells,span=sheet==='A'?10.5:16.5;
+    const total=cells.reduce((a,c)=>a+c.weight,0),sizes=cells.map(c=>span*c.weight/total);
+    const neighbor=ci+1<cells.length?ci+1:ci-1;
+    if(neighbor<0)throw Error('Add a column before resizing');
+    const pair=sizes[ci]+sizes[neighbor];if(width<.2||pair-width<.2)throw Error('Both columns must remain at least 0.20 inches wide');
+    sizes[ci]=width;sizes[neighbor]=pair-width;cells.forEach((c,i)=>c.weight=sizes[i]);}
+  function resizeRow(b,ri,height){if(height<.2)throw Error('Minimum row height is 0.20 inches');b.rows[ri].height=height;}
+  function attach(svg){
+    const cells=[...svg.querySelectorAll('[data-title-block] > rect[data-row]')];
+    const hit=(x,y,w,h,dir,fn)=>{const e=document.createElementNS(NS,'rect');for(const [k,v] of Object.entries({x,y,width:w,height:h,fill:'transparent'}))e.setAttribute(k,v);e.style.cursor=dir==='x'?'col-resize':'row-resize';svg.append(e);
+      e.onpointerdown=ev=>{if(ev.button!==0)return;ev.preventDefault();e.setPointerCapture(ev.pointerId);
+        const point=event=>new DOMPoint(event.clientX,event.clientY).matrixTransform(svg.getScreenCTM().inverse());
+        const start=point(ev);const guide=document.createElementNS(NS,'line');guide.setAttribute('stroke','#426b15');guide.setAttribute('stroke-width','.025');svg.append(guide);
+        const drawGuide=p=>{const d=dir==='x'?p.x:p.y;for(const [k,v] of Object.entries(dir==='x'?{x1:d,x2:d,y1:y,y2:y+h}:{x1:x,x2:x+w,y1:d,y2:d}))guide.setAttribute(k,v);};drawGuide(start);
+        e.onpointermove=m=>drawGuide(point(m));
+        e.onpointerup=u=>{const p=point(u);cleanup();fn(dir==='x'?p.x-start.x:p.y-start.y);};
+        const cleanup=()=>{guide.remove();e.onpointermove=null;e.onpointerup=null;e.onpointercancel=null;};
+        e.onpointercancel=cleanup;
+      };};
+    for(const rect of cells){
+      const ri=Number(rect.dataset.row),ci=Number(rect.dataset.col),c=block.rows[ri].cells[ci];
+      const [x,y,w,h]=['x','y','width','height'].map(k=>Number(rect.getAttribute(k)));
+      const viewport=svg.querySelector('[data-cell="'+ri+':'+ci+'"]');
+      const actions=[['Edit text',()=>editCell(ri,ci)],['Column width…',()=>{const n=askNumber('Column width (in)',w.toFixed(3));if(n!==null)change(b=>setColumn(b,ri,ci,n));}],['Row height…',()=>{const n=askNumber('Row height (in)',h.toFixed(3));if(n!==null)change(b=>resizeRow(b,ri,n));}],['Add column',()=>change(b=>{const row=b.rows[ri];const old=row.cells[ci];old.weight/=2;row.cells.splice(ci+1,0,{kind:'text',label:'',text:'',weight:old.weight});})],['Add row',()=>change(b=>b.rows.splice(ri+1,0,{height:.24,cells:[{kind:'text',label:'',text:'',weight:1}]}))]];
+      if(c.kind==='logo')actions.unshift(['Change logo',()=>logoInput.click()],['Restore EZ-CAD logo',()=>change(b=>{b.logo=null;b.rows[ri].cells[ci].text='EZ-CAD';})]);
+      for(const target of [rect,viewport])if(target){target.style.cursor='pointer';target.oncontextmenu=e=>menuAt(e,actions);target.ondblclick=()=>c.kind==='logo'?logoInput.click():editCell(ri,ci);}
+      if(ci+1<block.rows[ri].cells.length)hit(x+w-.035,y,.07,h,'x',delta=>change(b=>setColumn(b,ri,ci,w+delta)));
+      if(ci===0)hit(.25,y-.025,sheet==='A'?10.5:16.5,.05,'y',delta=>change(b=>resizeRow(b,ri,h-delta)));
+    }
+  }
+  select.onchange=()=>refresh(block,select.value);
+  logoInput.onchange=async()=>{const f=logoInput.files[0];logoInput.value='';if(!f)return;if(f.size>1_000_000){note.textContent='Logo exceeds 1 MB';return;}const reader=new FileReader();reader.onload=()=>change(b=>b.logo=reader.result);reader.onerror=()=>note.textContent='Logo read failed';reader.readAsDataURL(f);};
+  loadInput.onchange=async()=>{const f=loadInput.files[0];loadInput.value='';if(!f)return;try{if(f.size>1_500_000)throw Error('Template too large');const t=JSON.parse(await f.text());if(t.version!==1||!['A','B'].includes(t.sheet)||!t.title_block)throw Error('Invalid title block template');refresh(t.title_block,t.sheet);}catch(err){note.textContent=err.message;}};
+  function saveTemplate(){if(!last)return;download(new Blob([JSON.stringify({version:1,sheet,title_block:block},null,2)],{type:'application/json'}),'drawing-title-block.json');}
+  async function exportFile(fmt){if(!last)return;try{const r=await call(fmt,options());download(await r.blob(),fmt==='BOM_CSV'?'drawing-bom.csv':'drawing-ansi-'+sheet.toLowerCase()+'.svg');}catch(err){note.textContent=err.message;}}
+  const close=()=>{closed=true;request++;overlay.remove();};
+  bar.append(select,toggle,btn('Save template',saveTemplate),btn('Load template',()=>loadInput.click()),btn('Export SVG',()=>exportFile('ANSI_'+sheet+'_SVG')),btn('Export BOM CSV',()=>exportFile('BOM_CSV')),btn('Close',close));
+  overlay.append(bar,paper,note,logoInput,loadInput,menu);overlay.addEventListener('click',e=>{if(!menu.contains(e.target))closeMenu();});
+  overlay.addEventListener('keydown',e=>{e.stopPropagation();if(e.key==='Escape'){if(menu.style.display!=='none')closeMenu();else close();}});
+  document.body.append(overlay);refresh();
+}
+const nav=document.querySelector('.cad-nav')||document.querySelector('header');
+if(nav)nav.append(btn('Drawing sheet editor',openEditor));
+})();
