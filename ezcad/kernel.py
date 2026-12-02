@@ -22,6 +22,7 @@ def positive(x):
     return v
 
 def profile(s):
+    if s.get('kind')=='reference':raise ValueError('Construction-only sketch has no solid profile')
     wp = cq.Workplane(PLANES[s.get('plane', 'XY')]).workplane(offset=number(s.get('offset', 0)))
     kind = s['kind']
     if kind == 'rectangle':
@@ -69,7 +70,7 @@ def sweep_profile(wp, f):
     wire = path_wire(wp.plane, f)
     return wp.sweep(wire, makeSolid=True, combine=False, transition=transition).val()
 
-def rebuild(model):
+def rebuild(model, sketch_results=None):
     from .sheetmetal import active as sheet_active, build as sheet_build
     if any(f.get('type')=='mold' and not f.get('suppressed') for f in model.get('features',[])):
         if sheet_active(model) or any(f.get('type')=='component' and not f.get('suppressed') for f in model.get('features',[])):
@@ -107,8 +108,11 @@ def rebuild(model):
                 shape=imported_shape(f)
                 continue
             if t == 'sketch':
-                profile(f)
+                from .sketch_reference import prepare
+                f,_=prepare(f,sketches,shape)
+                if f.get('kind')!='reference':profile(f)
                 sketches[fid] = f
+                if sketch_results is not None:sketch_results[fid]=f
                 continue
             if t == 'path':
                 path_points(f)
@@ -233,6 +237,9 @@ def export_model(model, path, fmt, sketch_id=None, view='iso'):
         s = next((f for f in model['features'] if f['id'] == sketch_id and f['type'] == 'sketch' and not f.get('suppressed')), None)
         if s is None:
             raise ValueError('Select a sketch for DXF export')
+        if s.get('projected') or s.get('center_reference') or s.get('construction') or any(c.get('type')=='reference_point' for c in s.get('constraints',[])):
+            from .sketch_reference import catalog
+            s=catalog(model,s)['resolved']
         wp = profile({**s, 'plane': 'XY', 'offset': 0})
         exporters.export(wp, str(path), exportType='DXF')
         return
