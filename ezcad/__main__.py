@@ -36,7 +36,7 @@ class Handler(BaseHTTPRequestHandler):
             if self.headers.get('Content-Type','').split(';')[0] != 'application/json':
                 raise ValueError('Expected JSON')
             n = int(self.headers.get('Content-Length','0'))
-            if not 0 < n < (90_000_000 if self.path=='/api/multiview' else 14_000_000 if self.path in ('/api/generation','/api/interchange') else 16_000_000 if self.path in ('/api/rebuild','/api/export') else 4_000_000):
+            if not 0 < n < (90_000_000 if self.path=='/api/multiview' else 14_000_000 if self.path in ('/api/generation','/api/interchange') else 16_000_000 if self.path in ('/api/rebuild','/api/export','/api/project_geometry') else 4_000_000):
                 raise ValueError('Invalid request size')
             data = json.loads(self.rfile.read(n))
             if self.path=='/api/multiview':
