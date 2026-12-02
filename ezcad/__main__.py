@@ -27,6 +27,8 @@ class Handler(BaseHTTPRequestHandler):
             self.send(200, json.dumps(status()).encode(), 'application/json')
         elif self.path == '/workbenches.js':
             self.send(200, HTML.with_name('workbenches.js').read_bytes(), 'application/javascript; charset=utf-8')
+        elif self.path == '/drawing_editor.js':
+            self.send(200, HTML.with_name('drawing_editor.js').read_bytes(), 'application/javascript; charset=utf-8')
         elif self.path == '/workshop.js':
             self.send(200, HTML.with_name('workshop.js').read_bytes(), 'application/javascript; charset=utf-8')
         elif self.path == '/':
