@@ -73,6 +73,19 @@ try:
         page.wait_for_function("document.querySelector('#status').textContent==='Geometry regenerated'")
         assert abs(page.evaluate('mesh.properties.volume')-25.4**3)<1e-5
         assert abs(page.evaluate("model.features.find(f=>f.type==='sweep').path[1][2]")-50.8)<1e-9
+        # Direct field equations persist in the native parameter table.
+        page.evaluate("model.parameters={d9:{feature:model.features.find(f=>f.type==='sketch').id,field:'w',expression:''}}")
+        page.evaluate("edit(model.features.find(f=>f.type==='sketch'))")
+        page.locator('#f_h').fill('=d9/2')
+        page.locator('#finish_sketch').click()
+        page.wait_for_function("document.querySelector('#status').textContent==='Geometry regenerated'")
+        assert page.evaluate("Object.values(model.parameters).some(r=>r.field==='h'&&r.expression==='=d9/2')")
+        page.evaluate("edit(model.features.find(f=>f.type==='sketch'))")
+        assert page.locator('#f_h').input_value()=='=d9/2'
+        page.locator('#f_w').fill('2')
+        page.locator('#finish_sketch').click()
+        page.wait_for_function("document.querySelector('#status').textContent==='Geometry regenerated'")
+        assert abs(page.evaluate('mesh.properties.volume')-4*25.4**3)<1e-4
         browser.close()
 finally:
     server.terminate();server.wait(timeout=10)
