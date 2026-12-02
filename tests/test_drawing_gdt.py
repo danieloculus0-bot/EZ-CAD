@@ -1,0 +1,57 @@
+import copy
+import unittest
+from xml.etree import ElementTree as ET
+
+from ezcad.drawing_gdt import NS, SYMBOLS, normalize_annotations, render_annotations
+
+
+class DrawingGdtTests(unittest.TestCase):
+    def fixture(self):
+        return {'id':'f1','kind':'frame','at':[1,1],'leader':[2,3],
+                'characteristic':'position','tolerance':.01,'diameter':True,
+                'modifier':'M','datums':[{'letter':'A'},{'letter':'B','modifier':'M'},{'letter':'C'}]}
+
+    def test_frame_vector_cells_and_modifiers(self):
+        spec = self.fixture()
+        original = copy.deepcopy(spec)
+        root = ET.Element('{'+NS+'}svg')
+        normalized = render_annotations(root,[spec],11,8.5)
+        self.assertEqual(spec,original)
+        group = root.find('{'+NS+'}g')
+        self.assertEqual(group.get('data-gdt'),'f1')
+        self.assertIsNotNone(group.find('{'+NS+'}path'))
+        self.assertEqual([e.text for e in group.findall('{'+NS+'}text')],
+                         ['0.010','M','A','B','M','C'])
+        self.assertEqual(normalized[0]['datums'][1]['modifier'],'M')
+        self.assertEqual(normalized[0]['leader'],[2,3])
+        self.assertEqual(len(group.findall('{'+NS+'}circle')),4)
+
+    def test_all_current_characteristic_vectors(self):
+        self.assertEqual(len(SYMBOLS),12)
+        for char in SYMBOLS:
+            root=ET.Element('{'+NS+'}svg')
+            spec=dict(self.fixture(),characteristic=char,diameter=False,modifier='',
+                      datums=[] if char in ('straightness','flatness','circularity','cylindricity') else [{'letter':'A'}])
+            render_annotations(root,[spec],11,8.5)
+            self.assertEqual(root.find('.//{'+NS+'}path').get('d'),SYMBOLS[char])
+
+    def test_reject_malformed_and_outside(self):
+        base=self.fixture()
+        for changed in ({'tolerance':float('nan')},{'tolerance':-.1},
+                        {'characteristic':'concentricity'},{'characteristic':'flatness'},
+                        {'datums':[{'letter':'A'},{'letter':'A'}]},
+                        {'at':[10.7,1]},{'leader':[1,8.4]},
+                        {'characteristic':'parallelism','diameter':False,'modifier':'','datums':[]}):
+            with self.subTest(changed=changed), self.assertRaises(ValueError):
+                render_annotations(ET.Element('{'+NS+'}svg'),[dict(base,**changed)],11,8.5)
+        with self.assertRaises(ValueError):
+            normalize_annotations([base,base])
+
+    def test_datum_and_frame_round_trip(self):
+        data=[{'id':'datum1','kind':'datum','at':[.5,.5],'letter':'A','leader':[1,2]},self.fixture()]
+        root=ET.Element('{'+NS+'}svg')
+        first=render_annotations(root,data,11,8.5)
+        again=ET.Element('{'+NS+'}svg')
+        self.assertEqual(first,render_annotations(again,first,11,8.5))
+        self.assertEqual(ET.tostring(root),ET.tostring(again))
+        self.assertEqual(root.find('.//{'+NS+'}g[@data-kind="datum"]/{'+NS+'}text').text,'A')
