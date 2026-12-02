@@ -75,3 +75,26 @@ class Generation(unittest.TestCase):
         with self.assertRaises(ValueError):edit('Set diameter to 2 in','missing')
         base['parameters']={'radius':{'feature':'text-s1','field':'r','expression':'15 mm'}}
         with self.assertRaisesRegex(ValueError,'equation-driven'):edit('Set diameter to 2 in')
+
+
+    def test_text_hole_boss_and_cutout_native_volume(self):
+        base=execute({'operation':'text_plan','prompt':'plate 100 x 80 x 10 mm'})['model']
+        original=json.dumps(base,sort_keys=True)
+        def edit(prompt,model=base):
+            return execute({'operation':'text_edit_plan','prompt':prompt,'model':model,'feature_id':'text-e1'})
+        hole=edit('Add a 10 mm through-hole at 20, 0 mm')
+        self.assertAlmostEqual(hole['previous_volume_mm3']-hole['volume_mm3'],math.pi*25*10,places=5)
+        boss=edit('Add a boss 20 x 5 mm at center',hole['model'])
+        self.assertAlmostEqual(boss['volume_mm3']-hole['volume_mm3'],math.pi*100*5,places=5)
+        self.assertEqual(boss['model']['features'][:-2],hole['model']['features'])
+        self.assertEqual(boss['model']['features'][-1]['operation'],'join')
+        # Test a through cutout separately on the original flat plate.
+        cut=edit('Add a rectangular cutout 15 x 10 mm at -20, 0 mm')
+        self.assertAlmostEqual(cut['previous_volume_mm3']-cut['volume_mm3'],1500,places=5)
+        self.assertEqual(cut['model']['features'][-1]['operation'],'cut')
+        self.assertTrue(rebuild(json.loads(json.dumps(cut['model']))).isValid())
+        self.assertEqual(json.dumps(base,sort_keys=True),original)
+        for prompt in ('Add a boss 20 x 5 mm at 100, 0 mm','Add a boss 20 x 5 mm at 48, 0 mm',
+                       'Add a rectangular cutout 15 x 10 mm at 49, 0 mm',
+                       'Add a 10 mm through-hole at 49, 0 mm'):
+            with self.assertRaises(ValueError):edit(prompt)
