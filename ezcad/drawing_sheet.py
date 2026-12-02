@@ -23,7 +23,10 @@ def render_sheet(model, posed_shapes, prior_items=None, scale=None, title='Assem
     if sheet not in SIZES:
         raise ValueError('Unsupported ANSI sheet size')
     sw, sh = SIZES[sheet]
-    bom = build_bom(model, posed_shapes, prior_items)
+    is_assembly = any(f.get('type')=='component' and not f.get('suppressed') for f in model.get('features', []))
+    bom = build_bom(model, posed_shapes, prior_items) if is_assembly else {'rows': [], 'anchors': [], 'item_ledger': {}}
+    if not is_assembly and (set(posed_shapes) != {'part'} or prior_items):
+        raise ValueError('Part drawings require a single rebuilt part and no BOM ledger')
     if len(bom['rows']) > 19 or len(bom['anchors']) > 20:
         raise ValueError('ANSI B preview supports 19 BOM rows and 20 occurrences; split the drawing')
     curves = []
@@ -39,7 +42,7 @@ def render_sheet(model, posed_shapes, prior_items=None, scale=None, title='Assem
     if not curves:
         raise ValueError('No drawing edges')
     # Physical sheet inches; footer space is reserved even when suppressed.
-    split = sw * .70
+    split = sw * .70 if is_assembly else sw-.25
     leftw, rightw = (split-.9)*.65, (split-.9)*.35
     rowh = (sh-3.3)/2
     slots = {'TOP': (.45,.65,leftw,rowh), 'FRONT': (.45,.65+rowh+.55,leftw,rowh),
@@ -92,17 +95,20 @@ def render_sheet(model, posed_shapes, prior_items=None, scale=None, title='Assem
         line(px,py,bx,by-.14,data_component=a['component_id'])
         el('circle',cx=bx,cy=by,r=.14,fill='white',stroke='black',stroke_width=.012)
         text(bx,by+.045,a['item'],.12,text_anchor='middle')
-    text(split+.12,.55,'PARTS LIST',.15)
-    text(split+.12,.80,'ITEM  PART / DESCRIPTION  QTY',.10)
-    row_step = min(.30, (sh-2.8)/19)
-    for i,row in enumerate(bom['rows']):
-        label = (str(row['part_number'])+' '+str(row['description'])).strip()
-        limit_chars = 21 if sheet == 'A' else 32
-        if len(label)>limit_chars: label=label[:limit_chars-3]+'...'
-        text(split+.12,1.04+i*row_step,f"{row['item']:>4}  {label:<{limit_chars}} {row['quantity']:>3}",.10)
-    line(split,.4,split,sh-1.5)
-    text(split+.12,sh-1.85,'WIREFRAME REFERENCE',.10)
-    text(split+.12,sh-1.65,'Occlusion not resolved',.10)
+    if is_assembly:
+        text(split+.12,.55,'PARTS LIST',.15)
+        text(split+.12,.80,'ITEM  PART / DESCRIPTION  QTY',.10)
+        row_step = min(.30, (sh-2.8)/19)
+        for i,row in enumerate(bom['rows']):
+            label = (str(row['part_number'])+' '+str(row['description'])).strip()
+            limit_chars = 21 if sheet == 'A' else 32
+            if len(label)>limit_chars: label=label[:limit_chars-3]+'...'
+            text(split+.12,1.04+i*row_step,f"{row['item']:>4}  {label:<{limit_chars}} {row['quantity']:>3}",.10)
+        line(split,.4,split,sh-1.5)
+        text(split+.12,sh-1.85,'WIREFRAME REFERENCE',.10)
+        text(split+.12,sh-1.65,'Occlusion not resolved',.10)
+    else:
+        text(.45,sh-1.65,'WIREFRAME REFERENCE - Occlusion not resolved',.10)
     block = render_title_block(root, title_block if title_block is not None else
                                default_block(title,revision,scale,sheet),sw-.5,sh-.25)
     return {'svg':ET.tostring(root,encoding='unicode'), 'csv':bom_csv(bom['rows']),
@@ -115,4 +121,11 @@ def assembly_sheet(model, prior_items=None, **options):
     from .motion import Assembly
     from .parameters import resolve
     resolved,_ = resolve(model)
-    return render_sheet(model,Assembly(resolved,rebuild).pose(),prior_items,**options)
+    if any(f.get('type')=='component' and not f.get('suppressed') for f in resolved.get('features',[])):
+        pose = Assembly(resolved,rebuild).pose()
+    else:
+        part = rebuild(resolved)
+        if part is None:
+            raise ValueError('Drawing requires a solid model')
+        pose = {'part':part}
+    return render_sheet(model,pose,prior_items,**options)
