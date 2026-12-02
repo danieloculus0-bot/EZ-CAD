@@ -19,7 +19,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
-          python-version: '3.12'
+          python-version: '3.12.10'
           architecture: x64
       - run: choco install innosetup --no-progress -y
       - shell: pwsh
@@ -47,6 +47,8 @@ jobs:
               }catch{Start-Sleep -Milliseconds 500}
             }
             if(!$ready){throw 'Installed local application did not become ready'}
+            $modules=Invoke-RestMethod -Uri "http://127.0.0.1:$port/api/workbenches"
+            if(!$modules.fair.available -or !$modules.cam.available){throw 'Installed workbench imports failed'}
             $doc='{"model":{"version":1,"features":[{"id":"s","type":"sketch","kind":"rectangle","x":0,"y":0,"w":20,"h":30},{"id":"e","type":"extrude","sketch":"s","distance":10}]}}'
             $result=Invoke-RestMethod -Uri "http://127.0.0.1:$port/api/rebuild" -Method Post -ContentType 'application/json' -Body $doc
             if([Math]::Abs($result.properties.volume-6000) -gt .0001 -or $result.properties.solids -ne 1){throw 'Installed geometry verification failed'}
