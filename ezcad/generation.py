@@ -211,7 +211,56 @@ def text_plan(prompt):
         raise ValueError('Generated solid is invalid')
     return {'model':model,'volume_mm3':solid.Volume(),'dimensions_mm':dims,'assumptions':['Centered XY profile','Positive Z extrusion','Inches unless mm specified'],'method':'deterministic_text_grammar','review_required':True}
 
+def text_hole_plan(prompt, model):
+    """Add a native XY through-hole, requiring explicit global coordinates or bounds center."""
+    import copy
+    import re
+    from fractions import Fraction
+    from .kernel import rebuild
+    n=r'([+-]?(?:\d+\s+\d+/\d+|\d+/\d+|\d+(?:\.\d+)?|\.\d+))'
+    u=r'(inches|inch|in|mm|")?'
+    if not isinstance(prompt,str) or len(prompt)>512:
+        raise ValueError('Enter a hole request of at most 512 characters')
+    m=re.fullmatch(r'\s*add\s+(?:a\s+)?'+n+r'\s*'+u+r'\s+through[- ]hole\s+at\s+(?:the\s+)?(?:center|centre|'+n+r'\s*,\s*'+n+r'\s*'+u+r')\s*',prompt,re.I)
+    if not m:
+        raise ValueError('Use Add a 3/8 in through-hole at center or Add a 10 mm through-hole at 20, 30 mm')
+    if not isinstance(model,dict) or model.get('version')!=1 or not isinstance(model.get('features'),list) or not 1<=len(model['features'])<500:
+        raise ValueError('A native solid document is required')
+    if any(f.get('type') in ('mesh_body','component','sheet_face','sheet_metal') for f in model['features']):
+        raise ValueError('Through-hole prompts currently require an ordinary native solid')
+    def mm(s,unit):
+        try:
+            sign=-1 if s.startswith('-') else 1
+            v=sign*sum(float(Fraction(p)) for p in s.lstrip('+-').split())*(1 if unit and unit.lower()=='mm' else 25.4)
+        except (ValueError,ZeroDivisionError,OverflowError):
+            raise ValueError('Invalid hole dimension')
+        if not math.isfinite(v) or abs(v)>1e6:raise ValueError('Hole dimension out of range')
+        return v
+    d,du,x,y,xyu=m.groups()
+    diameter=positive(mm(d,du))
+    before=rebuild(model)
+    bb=before.BoundingBox()
+    x=(bb.xmin+bb.xmax)/2 if x is None else mm(x,xyu or du)
+    y=(bb.ymin+bb.ymax)/2 if y is None else mm(y,xyu or du)
+    depth=positive(bb.zmax-bb.zmin)
+    next_model=copy.deepcopy(model)
+    ids={f['id'] for f in next_model['features']}
+    i=1
+    while 'text-hole-'+str(i) in ids:i+=1
+    fid='text-hole-'+str(i)
+    next_model['features'].append({'id':fid,'type':'hole','name':'Generated through-hole','plane':'XY','x':x,'y':y,'offset':bb.zmax,'diameter':diameter,'depth':depth,'hole_kind':'plain'})
+    after=rebuild(next_model)
+    removed=before.Volume()-after.Volume()
+    expected=math.pi*(diameter/2)**2*depth
+    if not after.isValid() or after.Volume()<=0 or abs(removed-expected)>max(1e-6,expected*1e-6):
+        raise ValueError('Hole must remove a full cylinder through the solid; choose a different location or diameter')
+    return {'model':next_model,'volume_mm3':after.Volume(),'previous_volume_mm3':before.Volume(),'dimensions_mm':[diameter,depth],
+            'assumptions':['Global XY coordinates; drill along negative Z from bounding-box top','Full cylindrical removal verified; depth is fixed at review time'],
+            'feature_id':fid,'method':'deterministic_text_hole','review_required':True}
+
 def text_edit_plan(prompt, model, feature_id):
+    if isinstance(prompt,str) and prompt.lstrip().lower().startswith('add '):
+        return text_hole_plan(prompt,model)
     """Review a literal dimension edit to an explicitly chosen native feature."""
     import copy
     import re
