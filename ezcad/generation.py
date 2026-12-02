@@ -211,9 +211,71 @@ def text_plan(prompt):
         raise ValueError('Generated solid is invalid')
     return {'model':model,'volume_mm3':solid.Volume(),'dimensions_mm':dims,'assumptions':['Centered XY profile','Positive Z extrusion','Inches unless mm specified'],'method':'deterministic_text_grammar','review_required':True}
 
+def text_edit_plan(prompt, model, feature_id):
+    """Review a literal dimension edit to an explicitly chosen native feature."""
+    import copy
+    import re
+    from .kernel import rebuild
+    from .parameters import resolve
+    if not isinstance(prompt, str) or len(prompt)>512:
+        raise ValueError('Enter a dimensional edit of at most 512 characters')
+    if not isinstance(model, dict) or model.get('version') != 1:
+        raise ValueError('Expected a native version 1 document')
+    features = model.get('features')
+    if not isinstance(features, list) or not 1 <= len(features) <= 500:
+        raise ValueError('Select a native feature in an existing document')
+    if any(f.get('type') in ('mesh_body','component') for f in features):
+        raise ValueError('Mixed and assembly document text edits are not supported yet')
+    number = r'(\d+\s+\d+/\d+|\d+/\d+|\d+(?:\.\d+)?|\.\d+)'
+    match = re.fullmatch(r'\s*(?:set|change|increase|decrease|make)\s+(?:the\s+)?(?:plate\s+)?(width|height|thickness|distance|diameter|radius|depth|size)\s+(?:to\s+)?'+number+r'\s*(inches|inch|in|mm|")?\s*', prompt, re.I)
+    if not match:
+        raise ValueError('Use Set thickness to 0.5 in, Set width to 100 mm, or Set diameter to 3/8 in')
+    dimension, literal, unit = match.groups()
+    dimension = dimension.lower()
+    candidates = [f for f in features if f.get('id') == feature_id and not f.get('suppressed')]
+    if len(candidates)!=1:
+        raise ValueError('Select exactly one active native feature')
+    feature = candidates[0]
+    fields = {
+        ('sketch','rectangle'): {'width':'w','height':'h'},
+        ('sketch','circle'): {'radius':'r','diameter':'r'},
+        ('extrude',None): {'thickness':'distance','depth':'distance','distance':'distance'},
+        ('hole',None): {'diameter':'diameter','depth':'depth'},
+        ('chamfer',None): {'size':'size'},
+        ('fillet',None): {'radius':'size','size':'size'},
+    }
+    key = (feature.get('type'), feature.get('kind') if feature.get('type')=='sketch' else None)
+    field = fields.get(key, {}).get(dimension)
+    if field is None or type(feature.get(field)) not in (int,float):
+        raise ValueError('That dimension is not supported on the selected feature')
+    if any(row.get('feature') == feature_id and row.get('field') == field and row.get('expression','').strip().removeprefix('=').strip() for row in model.get('parameters',{}).values()):
+        raise ValueError('Selected dimension is equation-driven; edit its named equation instead')
+    from fractions import Fraction
+    try:
+        value = sum(float(Fraction(part)) for part in literal.split())
+    except (ValueError, ZeroDivisionError, OverflowError):
+        raise ValueError('Invalid dimension')
+    requested = positive(value * (1 if unit and unit.lower()=='mm' else 25.4))
+    stored = requested / 2 if key==('sketch','circle') and dimension=='diameter' else requested
+    original, _ = resolve(model)
+    before = rebuild(original)
+    next_model = copy.deepcopy(model)
+    edited = next(f for f in next_model['features'] if f['id']==feature_id)
+    edited[field] = stored
+    resolved, _ = resolve(next_model)
+    after = rebuild(resolved)
+    if not after.isValid() or not math.isfinite(after.Volume()) or after.Volume()<=0:
+        raise ValueError('Edit does not produce a valid positive-volume solid')
+    old_value = feature[field] * (2 if key==('sketch','circle') and dimension=='diameter' else 1)
+    return {'model':next_model,'volume_mm3':after.Volume(),'previous_volume_mm3':before.Volume(),
+            'dimensions_mm':[requested],'assumptions':['Only the selected native dimension is changed; dependent features are rebuilt'],
+            'change':{'feature_id':feature_id,'field':field,'dimension':dimension,'before_mm':old_value,'after_mm':requested},
+            'method':'deterministic_text_edit','review_required':True}
+
 def execute(req):
     op=req['operation']
     if op=='text_plan':return text_plan(req.get('prompt'))
+    if op=='text_edit_plan':return text_edit_plan(req.get('prompt'),req.get('model'),req.get('feature_id'))
     if op=='status':return {'photo_engine_configured':engine_config() is not None,'photo_engine':'TripoSR','exact_photo_mode':'reference plane only'}
     if op=='sketch_relations':
         from .drafting import constrained_polygon
