@@ -51,11 +51,34 @@
         session=null;
         originalRender();
         const body=model.features.find(f=>f.id===selected && f.type==='mesh_body' && !f.suppressed);
-        if (!body || draft || mode!=='model') return;
+        if (draft || mode!=='model') return;
+        const converted=model.features.find(f=>f.id===selected && f.type==='faceted_brep');
+        if(converted){
+            const p=document.createElement('p');
+            p.textContent='Faceted B-rep: planar triangle faces, not fitted analytic surfaces. Original mesh retained.';
+            $('form').append(p);
+            const receipt=mesh.conversions?.find(x=>x.id===converted.id);
+            if(receipt){const q=document.createElement('p');q.textContent='Maximum bounds deviation: '+receipt.max_bounds_deviation_mm.toExponential(3)+' mm';$('form').append(q);}
+            return;
+        }
+        if (!body) return;
         const button=document.createElement('button');
         button.textContent='Edit mesh region'; button.id='region_open';
         button.onclick=()=>open(body.id);
         $('form').append(button);
+        const convert=document.createElement('button');
+        convert.textContent='Convert to faceted solid';
+        convert.onclick=async()=>{
+            const record=mesh.hybrid?.bodies?.find(x=>x.id===body.id);
+            if(!record?.editable || !record.topology || record.face_count>2000){
+                status('Conversion requires a separate closed mesh of at most 2000 triangles',true);return;
+            }
+            const next=copy(model),i=next.features.findIndex(f=>f.id===body.id);
+            next.features[i]={id:body.id,type:'faceted_brep',name:(body.name||'Mesh')+' · Faceted solid',
+                mesh_source:copy(body),source_topology:record.topology};
+            await commit(next,body.id);
+        };
+        $('form').append(convert);
     };
     function open(id){
         const record=mesh.hybrid?.bodies?.find(b=>b.id===id);

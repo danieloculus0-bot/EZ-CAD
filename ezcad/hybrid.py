@@ -83,15 +83,8 @@ def cad_mesh(shape):
 
 def occt_boolean(mesh,part,operation):
     """Bounded faceted-solid fallback for low-poly watertight meshes."""
-    import cadquery as cq
-    if len(mesh.faces)>2000 or len(mesh.split(only_watertight=False))!=1:
-        raise ValueError('Install Manifold3D for larger or multi-shell mesh Booleans')
-    faces=[cq.Face.makeFromWires(cq.Wire.makePolygon([cq.Vector(*v) for v in tri],close=True)) for tri in mesh.triangles]
-    shell=cq.Shell.makeShell(faces)
-    if not shell.isValid() or not shell.Closed():raise ValueError('Mesh sewing did not yield a closed shell')
-    solid=cq.Solid.makeSolid(shell)
-    if not solid.isValid() or not math.isclose(solid.Volume(),mesh.volume,rel_tol=1e-6,abs_tol=1e-7):
-        raise ValueError('Mesh sewing failed volume validation')
+    from .hybrid_conversion import faceted_solid
+    solid=faceted_solid(mesh)
     result={'union':solid.fuse,'difference':solid.cut,'intersection':solid.intersect}[operation](part).clean()
     if not result.isValid() or not result.Solids():raise ValueError('Faceted Boolean failed')
     return cad_mesh(result)
