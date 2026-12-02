@@ -51,6 +51,43 @@ def frame_extract(path,folder,count=32):
     if len(rows)<8:raise ValueError('Fewer than eight distinct usable video frames')
     return rows
 
+def assess_views(folder,rows,thumbnails=False):
+    """Bounded image diagnostics; overlap and camera coverage remain unverified."""
+    import cv2
+    import numpy as np
+    for row in rows:
+        im=cv2.imread(str(folder/row['name']),cv2.IMREAD_COLOR)
+        if im is None:raise ValueError('View could not be decoded')
+        h,w=im.shape[:2]
+        scale=min(1,640/max(h,w))
+        if scale<1:im=cv2.resize(im,(max(1,round(w*scale)),max(1,round(h*scale))),interpolation=cv2.INTER_AREA)
+        gray=cv2.cvtColor(im,cv2.COLOR_BGR2GRAY)
+        dark=float(np.mean(gray<=10));bright=float(np.mean(gray>=245))
+        sharp=float(cv2.Laplacian(gray,cv2.CV_64F).var())
+        flags=[]
+        if sharp<40:flags.append('low_detail_or_blur')
+        if dark>.5:flags.append('predominantly_dark')
+        if bright>.5:flags.append('predominantly_bright')
+        row.update(width=w,height=h,sharpness=sharp,dark_fraction=dark,bright_fraction=bright,mean_luminance=float(gray.mean()),quality_flags=flags)
+        if thumbnails:
+            scale=min(1,160/max(im.shape[:2]))
+            thumb=cv2.resize(im,(max(1,round(im.shape[1]*scale)),max(1,round(im.shape[0]*scale))),interpolation=cv2.INTER_AREA)
+            ok,encoded=cv2.imencode('.jpg',thumb,[cv2.IMWRITE_JPEG_QUALITY,75])
+            if ok:row['thumbnail_jpeg']=base64.b64encode(encoded.tobytes()).decode('ascii')
+    return rows
+
+def select_views(folder,rows,selected):
+    """Select exact assessed source hashes, rejecting stale or ambiguous requests."""
+    if selected is None:return rows
+    if not isinstance(selected,list) or not 8<=len(selected)<=MAX_VIEWS or any(not isinstance(x,str) for x in selected) or len(set(selected))!=len(selected):
+        raise ValueError('Select 8–48 distinct assessed view hashes')
+    available={r['sha256'] for r in rows}
+    if not set(selected)<=available:raise ValueError('Selected views no longer match the source; inspect again')
+    keep=set(selected)
+    for row in rows:
+        if row['sha256'] not in keep:(folder/row['name']).unlink()
+    return [row for row in rows if row['sha256'] in keep]
+
 def prepare(req,root):
     from .generation import image_info
     folder=root/'images';folder.mkdir()
@@ -74,6 +111,7 @@ def prepare(req,root):
             (folder/name).write_bytes(raw);rows.append({'name':name,'sha256':h})
         if len(rows)<8:raise ValueError('Fewer than eight distinct source photos')
     else:raise ValueError('Select photos or video')
+    rows=select_views(folder,rows,req.get('selected_views'))
     return folder,rows,original
 
 def run(exe,root,stage,args,timeout=1200):
@@ -142,8 +180,9 @@ def execute(req):
     if op=='status':return {'configured':engine() is not None,'engine':'COLMAP','dense_requires_cuda':True,'inference_verified':False}
     if op=='inspect':
         with tempfile.TemporaryDirectory(prefix='ezcad-frames-') as tmp:
-            _,rows,hashes=prepare(req,Path(tmp))
-            return {'views':rows,'source_hashes':hashes,'count':len(rows)}
+            folder,rows,hashes=prepare(req,Path(tmp))
+            assess_views(folder,rows,thumbnails=req.get('thumbnails') is True)
+            return {'views':rows,'source_hashes':hashes,'count':len(rows),'flagged_views':sum(bool(r['quality_flags']) for r in rows),'coverage':'unverified','recommendation':'Review flagged views and retain overlapping views of a static subject; camera registration is required to establish coverage.'}
     if op=='reconstruct':
         if req.get('allow_estimate') is not True:raise ValueError('Confirm estimated reconstruction; exact likeness and unseen surfaces are not guaranteed')
         return reconstruct(req)
