@@ -68,7 +68,9 @@ def sweep_profile(wp, f):
     if transition not in ('right', 'round'):
         raise ValueError('Unsupported sweep corner transition')
     wire = path_wire(wp.plane, f)
-    return wp.sweep(wire, makeSolid=True, combine=False, transition=transition).val()
+    orientation=f.get('orientation','minimum_twist')
+    if orientation not in ('minimum_twist','frenet'):raise ValueError('Unsupported sweep orientation')
+    return wp.sweep(wire, makeSolid=True, combine=False, transition=transition,isFrenet=orientation=='frenet').val()
 
 def rebuild(model, sketch_results=None):
     from .sheetmetal import active as sheet_active, build as sheet_build
@@ -124,20 +126,13 @@ def rebuild(model, sketch_results=None):
                 if t == 'loft':
                     solid = loft_solid([sketches[k] for k in f['sections']], profile, f.get('ruled', False))
                 elif t == 'extrude':
-                    d = number(f['distance'])
-                    if d == 0:
-                        raise ValueError('Extrusion distance cannot be zero')
-                    solid = wp.extrude(d, combine=False).val()
+                    from .feature_controls import extrusion
+                    solid=extrusion(wp,f,shape)
                 elif t == 'sweep':
                     solid = sweep_profile(wp, {**f, **({k: paths[f['path_id']][k] for k in ('path', 'curve') if k in paths[f['path_id']]} if f.get('path_id') else {})})
                 else:
-                    angle = positive(f['angle'])
-                    if angle > 360:
-                        raise ValueError('Revolution angle cannot exceed 360°')
-                    s = sketches[f['sketch']]
-                    if s['kind'] in ('rectangle', 'circle', 'ellipse', 'slot'):
-                        wp = wp.center(-number(s['x']), -number(s['y']))
-                    solid = wp.revolve(angle, (0, 0), (0, 1), combine=False).val()
+                    from .feature_controls import revolution
+                    solid=revolution(wp,sketches[f['sketch']],f)
                 op = f.get('operation', 'join')
                 shape = combine(shape, solid, op)
                 tools[fid] = (solid, op)
@@ -181,7 +176,10 @@ def rebuild(model, sketch_results=None):
                     edges = wp.newObject([resolve(shape.Edges(), r) for r in f['edge_refs']]) if f.get('edge_refs') else (wp.edges(sel) if sel else wp.edges())
                     if not edges.size():
                         raise ValueError('No edges match selector')
-                    shape = getattr(edges, t)(positive(f['size'])).val()
+                    if t=='chamfer' and f.get('chamfer_mode','equal')!='equal':
+                        from .feature_controls import chamfer
+                        shape=chamfer(shape,edges.vals(),f)
+                    else:shape = getattr(edges, t)(positive(f['size'])).val()
             else:
                 raise ValueError('Unsupported feature type')
             if not shape.isValid() or not shape.Solids() or shape.Volume() <= 1e-9:
