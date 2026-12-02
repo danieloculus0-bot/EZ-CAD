@@ -46,5 +46,31 @@ def render_dimensions(root, pose, specs, transforms, slots):
         arrow(p,sign);arrow(q,-sign)
         attrs={'x':str(tx),'y':str(ty),'font-size':'.105','font-family':'Arial','text-anchor':'middle'}
         if direction: attrs['transform']=f'rotate(-90 {tx} {ty})'
-        ET.SubElement(g,'{'+NS+'}text',attrs).text=d['label']
+        if d['notation']=='inline':
+            ET.SubElement(g,'{'+NS+'}text',attrs).text=d['label']
+        else:
+            # Coordinates local to the dimension baseline; rotate the complete
+            # annotation as a unit for vertical dimensions.
+            label = ET.SubElement(g,'{'+NS+'}g',{'transform':
+                f'translate({tx} {ty})'+(' rotate(-90)' if direction else ''),
+                'data-notation':d['notation']})
+            def text(value,px,py,size='.105',anchor='middle'):
+                ET.SubElement(label,'{'+NS+'}text',{'x':str(px),'y':str(py),
+                    'font-size':size,'font-family':'monospace','text-anchor':anchor}).text=value
+            if d['notation']=='basic':
+                width = max(.18,len(d['nominal_text'])*.065+.07)
+                ET.SubElement(label,'{'+NS+'}rect',{'x':str(-width/2),'y':'-.105',
+                    'width':str(width),'height':'.135','fill':'white','stroke':'black','stroke-width':'.008'})
+                text(d['nominal_text'],0,0)
+            elif d['notation']=='limits':
+                text(d['upper_text'],0,-.105,'.085')
+                text(d['lower_text'],0,-.01,'.085')
+            else:
+                nominal = d['nominal_text']
+                tolerance_width = max(len(d['plus_text']),len(d['minus_text']))*.051
+                nominal_width = len(nominal)*.063
+                left = -(nominal_width+tolerance_width+.045)/2
+                text(nominal,left,-.045,anchor='start')
+                text(d['plus_text'],left+nominal_width+.045,-.105,'.085','start')
+                text(d['minus_text'],left+nominal_width+.045,-.01,'.085','start')
     return dims
