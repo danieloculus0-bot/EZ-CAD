@@ -6,7 +6,7 @@ def execute(data):
     if fmt not in ('ANSI_A_SVG', 'ANSI_B_SVG', 'BOM_CSV', 'DRAWING_PREVIEW'):
         raise ValueError('Unsupported drawing format')
     options = data.get('drawing', {})
-    if not isinstance(options, dict) or set(options) - {'item_ledger', 'scale', 'title', 'revision', 'sheet', 'title_block', 'dimensions'}:
+    if not isinstance(options, dict) or set(options) - {'item_ledger', 'scale', 'title', 'revision', 'sheet', 'title_block', 'dimensions', 'annotations'}:
         raise ValueError('Invalid drawing options')
     options = dict(options)
     if fmt in ('ANSI_A_SVG','ANSI_B_SVG'):
