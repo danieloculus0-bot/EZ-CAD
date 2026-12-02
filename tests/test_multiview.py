@@ -61,3 +61,28 @@ class MultiView(unittest.TestCase):
             execute({**req,'selected_views':chosen[:-1]+['stale']})
         with self.assertRaisesRegex(ValueError,'distinct'):
             execute({**req,'selected_views':chosen[:7]})
+
+
+    def test_feature_overlap(self):
+        from ezcad.multiview import assess_overlap
+        rng=np.random.default_rng(12)
+        a=rng.integers(0,256,(480,640),dtype=np.uint8)
+        b=cv2.warpAffine(a,np.float32([[1,0,20],[0,1,12]]),(640,480))
+        c=np.zeros_like(a)
+        d=rng.integers(0,256,a.shape,dtype=np.uint8)
+        with tempfile.TemporaryDirectory() as tmp:
+            p=Path(tmp);rows=[]
+            for i,img in enumerate([a,b,c,d]):
+                name=f'{i}.png'
+                self.assertTrue(cv2.imwrite(str(p/name),img))
+                rows.append({'name':name,'sha256':sha((p/name).read_bytes()),'quality_flags':[]})
+            before=[sha((p/r['name']).read_bytes()) for r in rows]
+            result=assess_overlap(p,rows)
+            self.assertEqual(result['coverage'],'unverified')
+            self.assertEqual(result['pairs_considered'],6)
+            self.assertEqual(len(result['links']),1)
+            self.assertEqual(result['isolated_views'],2)
+            self.assertEqual(len(result['components']),3)
+            self.assertGreaterEqual(result['links'][0]['inliers'],12)
+            self.assertEqual([r['linked_views'] for r in rows],[1,1,0,0])
+            self.assertEqual(before,[sha((p/r['name']).read_bytes()) for r in rows])
