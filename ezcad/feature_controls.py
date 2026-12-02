@@ -36,7 +36,7 @@ def extrusion(wp,f,shape):
     if direction=='reverse':return wp.extrude(-d,combine=False).val()
     if direction=='symmetric':return wp.extrude(d/2,both=True,combine=False).val()
     second=positive(f['distance2'])
-    return wp.extrude(d,combine=False).val().fuse(wp.extrude(-second,combine=False).val()).clean()
+    return wp.extrude(d+second,combine=False).val().translate(wp.plane.zDir.multiply(-second))
 
 def revolution(wp,s,f):
     angle=positive(f['angle'])
