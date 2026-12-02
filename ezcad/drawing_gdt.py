@@ -133,8 +133,16 @@ def render_annotations(root, items, width, height):
         g=el(root,'g',data_gdt=item['id'],data_kind=item['kind'])
         if 'leader' in item:
             line(g,x,y+HEIGHT/2,lx,ly)
-            # Open endpoint: manually placed, not an associative feature attachment.
-            el(g,'circle',cx=lx,cy=ly,r=.025,fill='black')
+            # Manually placed endpoints, not associative feature references.
+            dx,dy=x-lx,y+HEIGHT/2-ly
+            length=math.hypot(dx,dy)
+            if length<.10:
+                raise ValueError('GD&T leader is too short')
+            ux,uy=dx/length,dy/length
+            depth,half=(.10,.065) if item['kind']=='datum' else (.085,.025)
+            points=[(lx,ly),(lx+ux*depth-uy*half,ly+uy*depth+ux*half),
+                    (lx+ux*depth+uy*half,ly+uy*depth-ux*half)]
+            el(g,'polygon',points=' '.join(f'{a},{b}' for a,b in points),fill='black')
         el(g,'rect',x=x,y=y,width=w,height=HEIGHT,fill='white',stroke='black',stroke_width=.009)
         if item['kind']=='datum':
             text(g,x+w/2,y+.16,item['letter'])
