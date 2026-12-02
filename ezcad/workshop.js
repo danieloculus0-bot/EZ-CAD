@@ -984,6 +984,7 @@ async function refreshReferences(f=draft,showCandidates=false){
         referenceDisplay={...data,id:f.id};
         if(data.resolved.kind==='polygon'&&f.constraints?.some(c=>c.type==='reference_point'))f.points=data.resolved.points;
         if(f.center_reference){f.x=data.resolved.x;f.y=data.resolved.y}
+        if(f.profile_source)copyLinkedProfile(f,data.resolved);
         if(showCandidates)referenceMode={kind:'project'};
         renderForm();draw();
     }catch(e){if(draft===f&&serial===referenceRequest)status(e.message,true)}
@@ -1007,7 +1008,7 @@ startSketch=function(kind){
     if(saved&&draft?.id===f.id&&draft!==f){Object.assign(draft,saved);referenceMode=null;renderForm();draw()}
 };
 const referenceEdit=edit;
-edit=function(f){referenceMode=null;referenceDisplay=null;referenceEdit(f);if(f.type==='sketch'&&(f.projected?.length||f.center_reference))refreshReferences(draft)};
+edit=function(f){referenceMode=null;referenceDisplay=null;referenceEdit(f);if(f.type==='sketch'&&(f.projected?.length||f.center_reference||f.profile_source))refreshReferences(draft)};
 const referenceCancel=cancel;
 cancel=function(){referenceMode=null;referenceDisplay=null;referenceRequest++;referenceCancel()};
 const finishReference=$('finish_sketch').onclick;
@@ -1218,3 +1219,57 @@ window.addEventListener('keydown',e=>{
     const features={e:'extrude',r:'revolve',f:'fillet',h:'hole'};
     if(features[key]){shortcutAction(e);startFeature(features[key])}
 },true);
+
+
+function copyLinkedProfile(f,resolved){
+    f.kind=resolved.kind;
+    for(const key of ['x','y','w','h','r','rotation','points','holes','curve_loops']){
+        if(Object.hasOwn(resolved,key))f[key]=copy(resolved[key]);else delete f[key]
+    }
+}
+async function linkProjectedProfile(){
+    const f=draft,data=referenceDisplay;
+    if(!f||!data||data.id!==f.id)return;
+    const source=data.profiles.find(x=>x.id===$('ref_profile_source').value);
+    if(!source)return;
+    if(f.kind&&f.kind!=='reference'&&!confirm('Replace this profile with the associative projected profile?'))return;
+    const before=JSON.stringify(f),next={...copy(f),kind:source.kind,profile_source:{id:source.id,kind:source.kind},constraints:[]};
+    delete next.center_reference;
+    try{
+        const result=await projectCall(next);
+        if(draft!==f||JSON.stringify(f)!==before)return;
+        Object.assign(f,next);delete f.center_reference;copyLinkedProfile(f,result.resolved);
+        referenceDisplay={...result,id:f.id};referenceMode=null;points=[];isEditingProfile=false;renderForm();draw();status('Associative closed profile projected');
+    }catch(e){if(draft===f)status(e.message,true)}
+}
+const projectedProfileRender=renderForm;
+renderForm=function(){
+    projectedProfileRender();
+    const f=draft;if(f?.type!=='sketch')return;
+    const data=referenceDisplay?.id===f.id?referenceDisplay:null;
+    if(referenceMode?.kind==='project'&&data?.profiles?.length){
+        $('form').insertAdjacentHTML('beforeend','<h3>Project Closed Profile</h3><p>Use a previous parallel sketch as an exact, linked extrusion or cut profile.</p>'+
+            select('Source profile','ref_profile_source',data.profiles.map(x=>[x.id,x.name+' · '+x.kind]),data.profiles[0].id)+'<button id="ref_link_profile">Project Profile</button>');
+        $('ref_link_profile').onclick=linkProjectedProfile;
+    }
+    if(f.profile_source){
+        $('form').insertAdjacentHTML('beforeend','<h3>Associative profile</h3><p>Dimensions are driven by '+escape(model.features.find(x=>x.id===f.profile_source.id)?.name||f.profile_source.id)+'. Detach to edit independently.</p><button id="ref_detach_profile">Detach Profile</button>');
+        $('ref_detach_profile').onclick=async()=>{
+            try{const result=await projectCall(f);if(draft!==f)return;copyLinkedProfile(f,result.resolved);delete f.profile_source;renderForm();draw()}catch(e){status(e.message,true)}
+        };
+        for(const id of ['f_x','f_y','f_w','f_h','f_r','f_points','f_rotation','f_constraints','rel_add','ref_bind','ref_clear']){
+            if($(id))$(id).disabled=true
+        }
+    }
+};
+const linkedProfileStart=startSketch;
+startSketch=function(kind){
+    if(draft?.profile_source){status('Detach projected profile before changing its geometry',true);return}
+    referenceMode=null;return linkedProfileStart(kind)
+};
+window.addEventListener('pointerdown',e=>{
+    if(e.target===c&&e.button===0&&mode==='sketch'&&draft?.profile_source&&!keyMode&&!referenceMode){
+        e.preventDefault();e.stopImmediatePropagation();status('Projected profile is driven by its source; detach to edit',true)
+    }
+},true);
+renderForm();draw();
