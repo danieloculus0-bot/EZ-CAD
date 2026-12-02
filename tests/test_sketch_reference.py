@@ -26,6 +26,15 @@ class SketchReferences(unittest.TestCase):
         d['features'][0]['suppressed']=True
         with self.assertRaises(ValueError):rebuild(d)
 
+    def test_linked_profile_extrusion_follows_source(self):
+        d=doc()
+        d['features'] += [
+            {'id':'p','type':'sketch','kind':'rectangle','plane':'XY','offset':10,'profile_source':{'id':'s','kind':'rectangle'}},
+            {'id':'extra','type':'extrude','sketch':'p','distance':5}]
+        self.assertAlmostEqual(rebuild(d).Volume(),9000)
+        d['features'][0]['w']=40
+        self.assertAlmostEqual(rebuild(d).Volume(),18000)
+
     def test_construction_is_not_profile(self):
         d=doc();d['features'][0]['construction']=[{'a':[0,0],'b':[100,100]}]
         self.assertAlmostEqual(rebuild(d).Volume(),6000)
