@@ -67,11 +67,11 @@ function openEditor(){
     const components=source.features.filter(f=>f.type==='component'&&!f.suppressed);
     const component=input('Geometry reference',choose('component',[['',components.length?'Entire assembly':'Entire part'],...components.map(f=>[f.id,f.name||f.id])],existing?.component_id||''));
     const precision=input('Decimal places',choose('precision',Array.from({length:7},(_,i)=>[String(i),String(i)]),String(existing?.precision??3)));
-    const mode=input('Tolerance',choose('tolerance',[['reference','Reference only'],['symmetric','Symmetric ±'],['bilateral','Asymmetric + / −']],existing&&('plus' in existing||'minus' in existing)?((existing.plus??0)===(existing.minus??0)?'symmetric':'bilateral'):'reference'));
+    const mode=input('Tolerance',choose('tolerance',[['reference','Reference only'],['symmetric','Symmetric ±'],['bilateral','Asymmetric inline + / −'],['stacked','Stacked + / −'],['limits','Upper / lower limits'],['basic','Basic dimension (boxed)']],existing?.notation&&existing.notation!=='inline'?existing.notation:existing&&('plus' in existing||'minus' in existing)?((existing.plus??0)===(existing.minus??0)?'symmetric':'bilateral'):'reference'));
     const numeric=(name,value)=>{const e=document.createElement('input');e.name=name;e.type='number';e.min='0';e.step='any';e.value=String(value);return e;};
     const plus=input('Plus tolerance (in)',numeric('plus',existing?.plus??0));
     const minus=input('Minus tolerance (in)',numeric('minus',existing?.minus??0));
-    const sync=()=>{plus.parentElement.style.display=mode.value==='reference'?'none':'grid';minus.parentElement.style.display=mode.value==='bilateral'?'grid':'none';};
+    const sync=()=>{plus.parentElement.style.display=['reference','basic'].includes(mode.value)?'none':'grid';minus.parentElement.style.display=['bilateral','stacked','limits'].includes(mode.value)?'grid':'none';};
     mode.onchange=sync;sync();
     const error=document.createElement('div');error.setAttribute('role','alert');form.append(error);
     const actions=document.createElement('div');actions.style.cssText='display:flex;gap:8px';
@@ -80,7 +80,8 @@ function openEditor(){
     modal.addEventListener('keydown',e=>{if(e.key==='Escape'){e.stopPropagation();modal.remove();}});
     form.onsubmit=e=>{e.preventDefault();if(busy)return;
       const d={id:id||(globalThis.crypto?.randomUUID?.()||'dimension-'+Date.now()),axis:axis.value,component_id:component.value||null,precision:Number(precision.value)};
-      if(mode.value!=='reference'){
+      if(['stacked','limits','basic'].includes(mode.value))d.notation=mode.value;
+      if(!['reference','basic'].includes(mode.value)){
         d.plus=plus.valueAsNumber;d.minus=mode.value==='symmetric'?d.plus:minus.valueAsNumber;
         if(!Number.isFinite(d.plus)||!Number.isFinite(d.minus)||Math.min(d.plus,d.minus)<0){error.textContent='Enter nonnegative tolerances in inches.';return;}
       }
