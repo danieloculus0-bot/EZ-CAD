@@ -34,12 +34,36 @@ def build(feature):
     if feature.get("source_topology")!=topology_key(mesh):
         raise ValueError("Conversion source geometry changed")
     solid=faceted_solid(mesh)
+    representation="faceted_brep"
+    original_faces=len(solid.Faces())
+    mode=feature.get("conversion_mode","faceted")
+    if mode not in ("faceted","planar"):
+        raise ValueError("Unknown conversion mode")
+    if mode=="planar":
+        # OCCT unifies adjacent same-domain faces without fitting or moving them.
+        # Reject any change in volume or non-planar result.
+        merged=solid.clean()
+        if not merged.isValid() or len(merged.Solids())!=1 or not math.isclose(
+                merged.Volume(),solid.Volume(),rel_tol=1e-9,abs_tol=1e-7):
+            raise ValueError("Planar consolidation failed solid validation")
+        if any(f.geomType()!="PLANE" for f in merged.Faces()):
+            raise ValueError("Planar consolidation produced unexpected surface type")
+        # Symmetric difference catches material changes even at equal volume.
+        error=solid.cut(merged).Volume()+merged.cut(solid).Volume()
+        if not math.isfinite(error) or error>max(1e-7,solid.Volume()*1e-9):
+            raise ValueError("Planar consolidation changed source material")
+        solid=merged
+        representation="planar_brep"
+    else:
+        error=0.0
     bb=solid.BoundingBox()
     bounds=np.array([[bb.xmin,bb.ymin,bb.zmin],[bb.xmax,bb.ymax,bb.zmax]])
     deviation=float(np.max(np.abs(bounds-mesh.bounds)))
     if deviation>1e-5:
         raise ValueError("Converted solid bounds differ from source")
-    return solid, {"representation":"faceted_brep","source_triangles":len(mesh.faces),
+    return solid, {"representation":representation,"source_triangles":len(mesh.faces),
+                   "original_faces":original_faces,"native_faces":len(solid.Faces()),
+                   "symmetric_difference_mm3":error,
                    "source_volume_mm3":float(mesh.volume),"solid_volume_mm3":solid.Volume(),
                    "max_bounds_deviation_mm":deviation,
-                   "source_surface":"one planar face per source triangle; no analytic fit"}
+                   "source_surface":("coplanar same-domain faces unified; no curved fit" if mode=="planar" else "one planar face per source triangle; no analytic fit")}
