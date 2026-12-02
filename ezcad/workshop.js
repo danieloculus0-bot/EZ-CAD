@@ -181,7 +181,7 @@ function textGenerationPanel(){
     const base=model,p=$('form'),editing=base.features.length>0;
     const targets=base.features.filter(f=>!f.suppressed&&(['extrude','hole','fillet','chamfer'].includes(f.type)||(f.type==='sketch'&&['rectangle','circle'].includes(f.kind))));
     if(editing&&!targets.length){status('No supported native dimension target in this document',true);return}
-    p.innerHTML='<h3>Text to CAD</h3><p>'+(editing?'Choose a feature and try: Set thickness to 0.5 in, or Set diameter to 3/8 in.':'Create a plate 6 x 4 x 0.25 in, or cylinder 30 x 50 mm.')+' Inches are the default. No prompt history is saved.</p>'+
+    p.innerHTML='<h3>Text to CAD</h3><p>'+(editing?'Choose a feature to change its dimensions, or add a hole: Add a 3/8 in through-hole at center.':'Create a plate 6 x 4 x 0.25 in, or cylinder 30 x 50 mm.')+' Inches are the default. No prompt history is saved.</p>'+
         (editing?'<label for="text_gen_target">Native feature to edit</label><select id="text_gen_target"></select>':'')+
         '<label for="text_gen_prompt">Modeling request</label><textarea id="text_gen_prompt" rows="3" maxlength="512" autocomplete="off" style="width:100%;background:#101719;color:inherit;border:1px solid var(--border)"></textarea>'+
         '<div class="actions"><button class="primary" id="text_gen_review">Review Model</button><button id="text_gen_apply" disabled>Apply to Document</button><button id="text_gen_close">Cancel</button></div>'+
@@ -189,9 +189,9 @@ function textGenerationPanel(){
     const input=$('text_gen_prompt'), marker=$('text_gen_status'), preview=$('text_gen_preview'), review=$('text_gen_review'), applyButton=$('text_gen_apply'), close=$('text_gen_close');
     const target=$('text_gen_target');
     if(target){for(const f of targets){const opt=document.createElement('option');opt.value=f.id;opt.textContent=f.name||f.type;target.append(opt)}if(targets.some(f=>f.id===selected))target.value=selected}
-    let serial=0, candidate=null, applying=false;
+    let serial=0, candidate=null, candidateId=null, applying=false;
     const active=()=>model===base&&!draft&&$('text_gen_status')===marker;
-    function clear(){serial++;candidate=null;preview.replaceChildren();applyButton.disabled=true;review.disabled=false;marker.textContent=''}
+    function clear(){serial++;candidate=null;candidateId=null;preview.replaceChildren();applyButton.disabled=true;review.disabled=false;marker.textContent=''}
     input.oninput=clear;if(target)target.onchange=clear;
     close.onclick=()=>{if(applying)return;clear();input.value='';renderForm();draw()};
     review.onclick=async()=>{
@@ -215,8 +215,9 @@ function textGenerationPanel(){
             const info=document.createElement('p');
             info.textContent='Dimensions: '+result.dimensions_mm.map(v=>Number((v/25.4).toFixed(6))).join(' × ')+' in ('+result.dimensions_mm.map(v=>Number(v.toFixed(6))).join(' × ')+' mm). Volume: '+Number(result.volume_mm3.toFixed(3))+' mm³. '+result.assumptions.join('. ')+'.';
             if(result.change)info.textContent='Selected '+result.change.dimension+': '+Number((result.change.before_mm/25.4).toFixed(6))+' to '+Number((result.change.after_mm/25.4).toFixed(6))+' in. Volume: '+Number(result.previous_volume_mm3.toFixed(3))+' to '+Number(result.volume_mm3.toFixed(3))+' mm³. '+result.assumptions.join('. ')+'.';
+            if(result.method==='deterministic_text_hole') {const hole=next.features.find(f=>f.id===result.feature_id);if(!hole)throw Error('Missing native hole feature');info.textContent+=' Center X/Y: '+[hole.x,hole.y].map(v=>Number((v/25.4).toFixed(6))).join(', ')+' in. Removed volume: '+Number((result.previous_volume_mm3-result.volume_mm3).toFixed(3))+' mm³.';}
             preview.replaceChildren(svg,info);
-            candidate=next;applyButton.disabled=false;marker.textContent='Native solid validated. Review dimensions and apply, or cancel.';
+            candidate=next;candidateId=result.feature_id||result.change?.feature_id||next.features.at(-1).id;applyButton.disabled=false;marker.textContent='Native solid validated. Review dimensions and apply, or cancel.';
         }catch(e){if(active()&&token===serial)marker.textContent=e.message}
         finally{if(active()&&token===serial)review.disabled=false}
     };
@@ -225,8 +226,8 @@ function textGenerationPanel(){
         applying=true;applyButton.disabled=true;review.disabled=true;input.disabled=true;close.disabled=true;if(target)target.disabled=true;
         const next=candidate;candidate=null;
         try{
-            const ok=await commit(next,editing?target.value:next.features.at(-1).id);
-            if(ok){input.value='';status((editing?'Native dimension edit applied.':'Text-generated native sketch and extrusion applied.')+' Save explicitly to retain the document.')}
+            const ok=await commit(next,candidateId);
+            if(ok){input.value='';status((editing?'Native model modification applied.':'Text-generated native sketch and extrusion applied.')+' Save explicitly to retain the document.')}
             else if(active())marker.textContent='Model was not applied; review again.';
         }catch(e){if(active())marker.textContent=e.message}
         finally{applying=false;if(active()){review.disabled=false;input.disabled=false;close.disabled=false;if(target)target.disabled=false}}
