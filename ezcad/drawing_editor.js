@@ -8,7 +8,7 @@ const askNumber=(label,value)=>{const s=prompt(label,String(value));if(s===null)
 function openEditor(){
   if(document.getElementById('ez-drawing-editor'))return;
   if(draft){status('Finish or cancel the active CAD command first',true);return;}
-  const source=clone(model);
+  const source=clone(model), sourceTitle=String(documentName||'Drawing').replace(/\.ezcad$/i,'');
   let sheet='A', block=null, ledger=null, last=null, request=0, closed=false;
   const overlay=document.createElement('div');overlay.id='ez-drawing-editor';
   overlay.style.cssText='position:fixed;inset:0;z-index:10000;background:#101417;display:flex;flex-direction:column;padding:12px;gap:8px;color:var(--text)';
@@ -22,12 +22,12 @@ function openEditor(){
   const menu=document.createElement('div');menu.style.cssText='position:fixed;z-index:10001;display:none;background:#171c20;border:1px solid #506746;padding:5px;gap:5px;flex-direction:column';
   const closeMenu=()=>{menu.style.display='none';menu.replaceChildren();};
   function menuAt(e,actions){e.preventDefault();e.stopPropagation();closeMenu();for(const [name,fn] of actions)menu.append(btn(name,()=>{closeMenu();try{fn();}catch(err){note.textContent=err.message;}}));menu.style.display='flex';menu.style.left=Math.min(e.clientX,innerWidth-210)+'px';menu.style.top=Math.min(e.clientY,innerHeight-220)+'px';}
-  function options(){return {sheet,...(block?{title_block:block}:{}),...(ledger?{item_ledger:ledger}:{})};}
+  function options(){return {sheet,title:sourceTitle,...(block?{title_block:block}:{}),...(ledger?{item_ledger:ledger}:{})};}
   async function call(fmt,opts){const r=await fetch('/api/drawing',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({model:source,format:fmt,drawing:opts})});if(!r.ok)throw Error((await r.json()).error||'Drawing failed');return r;}
   async function refresh(next=block,nextSheet=sheet){
     const seq=++request;note.textContent='Regenerating drawing…';
     try{
-      const opts={sheet:nextSheet,...(next?{title_block:next}:{}),...(ledger?{item_ledger:ledger}:{})};
+      const opts={sheet:nextSheet,title:sourceTitle,...(next?{title_block:next}:{}),...(ledger?{item_ledger:ledger}:{})};
       const data=await (await call('DRAWING_PREVIEW',opts)).json();
       if(closed||seq!==request)return;
       block=data.title_block;sheet=data.sheet;ledger=data.item_ledger;last=data;
@@ -41,7 +41,7 @@ function openEditor(){
     }catch(err){if(!closed&&seq===request){select.value=sheet;note.textContent=err.message;}}
   }
   function change(fn){if(!block||closed)return;const next=clone(block);try{fn(next);refresh(next);}catch(err){note.textContent=err.message;}}
-  function editCell(ri,ci){const c=block.rows[ri].cells[ci];const label=prompt('Field label',c.label);if(label===null)return;const value=prompt('Field text',c.text);if(value!==null)change(b=>Object.assign(b.rows[ri].cells[ci],{label,text:value}));}
+  function editCell(ri,ci){const c=block.rows[ri].cells[ci];const label=prompt('Field label',c.label);if(label===null)return;if(c.binding){change(b=>b.rows[ri].cells[ci].label=label);return;}const value=prompt('Field text',c.text);if(value!==null)change(b=>Object.assign(b.rows[ri].cells[ci],{label,text:value}));}
   function setColumn(b,ri,ci,width){const row=b.rows[ri],cells=row.cells,span=sheet==='A'?10.5:16.5;
     const total=cells.reduce((a,c)=>a+c.weight,0),sizes=cells.map(c=>span*c.weight/total);
     const neighbor=ci+1<cells.length?ci+1:ci-1;
