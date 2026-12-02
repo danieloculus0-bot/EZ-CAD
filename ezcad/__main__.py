@@ -46,7 +46,10 @@ class Handler(BaseHTTPRequestHandler):
                 from .generation import execute
                 self.send(200,json.dumps(execute(data)).encode(),'application/json');return
             with LOCK:
-                if self.path == '/api/interchange':
+                if self.path == '/api/project_geometry':
+                    from .sketch_reference import catalog
+                    self.send(200,json.dumps(catalog(data['model'],data['sketch']),allow_nan=False).encode(),'application/json')
+                elif self.path == '/api/interchange':
                     from .interchange import execute
                     self.send(200,json.dumps(execute(data),allow_nan=False).encode(),'application/json')
                 elif self.path == '/api/rebuild':
