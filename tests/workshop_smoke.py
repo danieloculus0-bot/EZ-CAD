@@ -25,6 +25,7 @@ try:
             html=(ROOT/'ezcad'/'index.html').read_text(encoding='utf-8').replace('<script>',bridge+'<script>',1).replace('<script src="/workshop.js"></script>','<script>'+(ROOT/'ezcad'/'workshop.js').read_text(encoding='utf-8')+'</script>')
             page.set_content(html)
         else:page.goto(url)
+        page.evaluate("model.units='mm'")  # Existing regression fixtures explicitly use metric.
         page.locator('[data-cad-tab=all]').click()
         def ready():page.wait_for_function("document.querySelector('#status').textContent==='Geometry regenerated'",timeout=15000)
         def apply():page.locator('#apply').click();ready()
@@ -39,12 +40,12 @@ try:
         if os.environ.get('EZCAD_SCREENSHOT'):page.screenshot(path=os.environ['EZCAD_SCREENSHOT'])
         with page.expect_download() as d:page.locator('#sheet_export').click()
         assert d.value.suggested_filename=='drawing-a3.svg'
-        page.on('dialog',lambda d:d.accept());page.locator('#new').click();ready()
+        page.on('dialog',lambda d:d.accept());page.locator('#new').click();ready();page.evaluate("model.units='mm'")
         tool('sheet_metal');apply();assert abs(volume()-40*(140+4*math.pi))<.02
         with page.expect_download() as d:page.locator('#flat_export').click()
         assert d.value.suggested_filename=='flat-pattern.dxf'
         if os.environ.get('EZCAD_SHEET_SCREENSHOT'):page.screenshot(path=os.environ['EZCAD_SHEET_SCREENSHOT'])
-        page.locator('#new').click();ready()
+        page.locator('#new').click();ready();page.evaluate("model.units='mm'")
         part={'version':1,'features':[{'id':'s','name':'Sketch','type':'sketch','kind':'rectangle','x':0,'y':0,'w':10,'h':20},{'id':'e','name':'Extrude','type':'extrude','sketch':'s','distance':5}]}
         page.locator('#component_file').set_input_files({'name':'part.ezcad','mimeType':'application/json','buffer':json.dumps(part).encode()});apply();assert abs(volume()-1000)<.02
         page.locator('#component_file').set_input_files({'name':'part2.ezcad','mimeType':'application/json','buffer':json.dumps(part).encode()});page.locator('#f_tx').fill('20');apply();assert abs(volume()-2000)<.02

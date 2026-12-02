@@ -25,6 +25,7 @@ try:
             html=(ROOT/'ezcad'/'index.html').read_text(encoding='utf-8').replace('<script>',bridge+'<script>',1).replace('<script src="/workshop.js"></script>','<script>'+(ROOT/'ezcad'/'workshop.js').read_text(encoding='utf-8')+'</script>')
             page.set_content(html)
         else:page.goto(url)
+        page.evaluate("model.units='mm'")  # Existing regression fixtures explicitly use metric.
         page.locator('[data-cad-tab=all]').click()
         def ready():page.wait_for_function("document.querySelector('#status').textContent==='Geometry regenerated'",timeout=15000)
         def apply():page.locator('#apply').click();ready()
@@ -47,7 +48,7 @@ try:
         page.mouse.move(box['x']+corner[0],box['y']+corner[1]);page.mouse.down();page.mouse.move(box['x']+target[0],box['y']+target[1],steps=5);page.mouse.up()
         assert abs(float(page.locator('#f_w').input_value())-30)<.3
         page.locator('#finish_sketch').click();ready();assert abs(volume()-3000)<60
-        page.on('dialog',lambda d:d.accept());page.locator('#new').click();ready()
+        page.on('dialog',lambda d:d.accept());page.locator('#new').click();ready();page.evaluate("model.units='mm'")
         page.locator('#new_sketch').click();page.locator('[data-plane="XY"]').click();page.locator('[data-profile="polygon"]').click()
         for pt in [[0,0],[20,.5],[20.5,10],[.5,10.5],[.2,.2]]:
             x,y=page.evaluate('(p)=>sketchProject(p)',pt);page.mouse.click(box['x']+x,box['y']+y)

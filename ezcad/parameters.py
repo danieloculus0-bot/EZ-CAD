@@ -1,0 +1,112 @@
+"""Persistent CAD dimension equations. Geometry remains in millimetres."""
+from __future__ import annotations
+import ast
+import copy
+import math
+import operator
+import re
+
+# Start with scalar length fields that have unambiguous millimetre semantics.
+FIELDS = {
+    "sketch": {"x", "y", "w", "h", "r", "offset"},
+    "extrude": {"distance"},
+    "fillet": {"size"}, "chamfer": {"size"}, "shell": {"size"},
+    "hole": {"x", "y", "diameter", "depth", "head_diameter", "head_depth"},
+    "sheet_metal": {"thickness", "radius", "width", "base", "flange"},
+    "sheet_face": {"thickness", "width", "length"},
+    "sheet_flange": {"length", "radius"},
+    "component": {"tx", "ty", "tz"},
+}
+OPS = {ast.Add: operator.add, ast.Sub: operator.sub, ast.Mult: operator.mul,
+       ast.Div: operator.truediv}
+NAME = re.compile(r"[A-Za-z][A-Za-z0-9_]{0,31}\Z")
+LITERAL = re.compile(r"(?<![\w.])((?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?)\s*(mm|in)\b")
+
+
+def resolve(model):
+    """Return a resolved copy and a receipt. Do not mutate the source document.
+
+    All equation operands use the selected document length unit; explicit
+    inch/mm literals are converted to that unit before arithmetic.
+    """
+    rows = model.get("parameters", {})
+    if not isinstance(rows, dict) or len(rows) > 300:
+        raise ValueError("Invalid parameter table")
+    units = model.get("units", "in")
+    if units not in ("in", "mm"):
+        raise ValueError("Length unit must be in or mm")
+    if not rows:
+        return model, {}
+    scale = 25.4 if units == "in" else 1.0
+    result = copy.deepcopy(model)
+    result.pop("parameters", None)
+    features = {f["id"]: f for f in result.get("features", [])}
+    targets, expressions = {}, {}
+    used = set()
+    for name, row in rows.items():
+        if not isinstance(name, str) or not NAME.fullmatch(name) or name in ("inch", "millimetre"):
+            raise ValueError("Invalid parameter name: " + str(name))
+        if not isinstance(row, dict):
+            raise ValueError("Invalid parameter: " + name)
+        f = features.get(row.get("feature"))
+        field = row.get("field")
+        if f is None or field not in FIELDS.get(f.get("type"), set()) or field not in f:
+            raise ValueError("Invalid parameter target: " + name)
+        if type(f[field]) not in (float, int):
+            raise ValueError("Parameter target must be numeric: " + name)
+        target = (f["id"], field)
+        if target in used:
+            raise ValueError("Duplicate parameter target: " + name)
+        used.add(target)
+        targets[name] = (f, field)
+        raw = row.get("expression", "")
+        if not isinstance(raw, str) or len(raw) > 180:
+            raise ValueError("Invalid expression: " + name)
+        raw = raw.strip().removeprefix("=").strip()
+        if raw:
+            raw = LITERAL.sub(lambda m: ("inch" if m[2] == "in" else "millimetre") + "(" + m[1] + ")", raw)
+            expressions[name] = ast.parse(raw, mode="eval").body
+    values, visiting = {}, set()
+
+    def finite(value):
+        if not math.isfinite(value) or abs(value * scale) > 1e6:
+            raise ValueError("Nonfinite or out-of-range dimension")
+        return value
+
+    def evaluate(node):
+        if isinstance(node, ast.Constant) and type(node.value) in (int, float):
+            return finite(float(node.value))
+        if isinstance(node, ast.Name):
+            return compute(node.id)
+        if isinstance(node, ast.UnaryOp) and type(node.op) in (ast.UAdd, ast.USub):
+            return finite(evaluate(node.operand) * (-1 if isinstance(node.op, ast.USub) else 1))
+        if isinstance(node, ast.BinOp) and type(node.op) in OPS:
+            return finite(OPS[type(node.op)](evaluate(node.left), evaluate(node.right)))
+        if (isinstance(node, ast.Call) and isinstance(node.func, ast.Name)
+                and node.func.id in ("inch", "millimetre") and len(node.args) == 1
+                and not node.keywords and isinstance(node.args[0], ast.Constant)):
+            return finite(evaluate(node.args[0]) * (25.4 if node.func.id == "inch" else 1.0) / scale)
+        raise ValueError("Unsupported equation; use numbers, named dimensions, + - * / and parentheses")
+
+    def compute(name):
+        if name in values:
+            return values[name]
+        if name in visiting:
+            raise ValueError("Circular dimension reference: " + name)
+        if name not in targets:
+            raise ValueError("Unknown dimension: " + name)
+        visiting.add(name)
+        try:
+            f, field = targets[name]
+            value = evaluate(expressions[name]) if name in expressions else finite(float(f[field]) / scale)
+            values[name] = value
+            return value
+        finally:
+            visiting.remove(name)
+
+    for name, (feature, field) in targets.items():
+        try:
+            feature[field] = compute(name) * scale
+        except (ValueError, ArithmeticError) as exc:
+            raise ValueError(f"Parameter {name}: {exc}") from exc
+    return result, {name: {"value": value, "mm": value * scale} for name, value in values.items()}

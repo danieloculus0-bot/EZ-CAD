@@ -25,6 +25,7 @@ try:
             html=(ROOT/'ezcad'/'index.html').read_text(encoding='utf-8').replace('<script>',bridge+'<script>',1).replace('<script src="/workshop.js"></script>','<script>'+(ROOT/'ezcad'/'workshop.js').read_text(encoding='utf-8')+'</script>')
             page.set_content(html)
         else:page.goto(url)
+        page.evaluate("model.units='mm'")  # Explicit metric regression fixture.
         assert page.locator('[data-cad-tab=solid]').get_attribute('aria-selected')=='true'
         assert page.locator('#new_sketch').is_visible()
         assert page.locator('#new_sketch .cad-title').inner_text()=='Start 2D Sketch'
@@ -41,7 +42,10 @@ try:
         assert page.locator('[data-cad-tab=solid]').get_attribute('aria-selected')=='true'
         page.locator('[data-feature=extrude]').click();page.locator('#apply').click()
         page.wait_for_function("document.querySelector('#status').textContent==='Geometry regenerated'")
-        assert '32,000' in page.locator('#vol').inner_text(),page.locator('#vol').inner_text()
+        volume_text=page.locator('#vol').inner_text()
+        # Check the physical value and metric unit, not optional thousands grouping.
+        value,unit=volume_text.rsplit(' ',1)
+        assert unit=='mm³' and math.isclose(float(value.replace(',','')),32000,rel_tol=1e-7),volume_text
         page.locator('#cad_search').fill('round');assert page.locator('[data-feature=fillet]').is_visible()
         page.locator('#cad_search').fill('nosuchtool');assert page.locator('.cad-noresults').is_visible()
         page.locator('[data-cad-tab=modify]').click();assert page.locator('[data-work=hole]').is_visible()
