@@ -451,16 +451,16 @@ function multiViewPanel(){
         select('Source','mv_kind',[['photos','Multiple photographs'],['video','Video frames']],'photos')+
         '<div class="field" id="mv_photos_field"><label for="mv_photos">8–48 PNG/JPEG images · 48 MB total</label><input id="mv_photos" type="file" accept="image/png,image/jpeg" multiple></div>'+
         '<div class="field" id="mv_video_field" hidden><label for="mv_video">Video · 64 MB, up to 3 minutes</label><input id="mv_video" type="file" accept=".mp4,.mov,.avi,.mkv,.webm"></div>'+
-        field('Sample frame count','mv_frames',32)+
+        field('Sample frame count','mv_frames',32)+field('Start time (seconds)','mv_start',0)+field('End time (seconds, blank = end)','mv_end','')+
         '<p id="mv_engine">Checking local engine…</p><label><input type="checkbox" id="mv_accept"> Allow estimated 3D surface. Exact likeness, scale and unseen details are not guaranteed.</label>'+
         '<div class="actions"><button id="mv_inspect">Inspect Views</button><button id="mv_run" class="primary" disabled>Reconstruct</button><button id="mv_close">Close</button></div><div id="mv_receipt" role="status"></div><div id="mv_review"></div><div id="mv_actions" class="actions" hidden><button id="mv_insert">Insert Mesh Body</button><button id="mv_export">Export GLB</button><button id="mv_report">Export Receipt</button></div>';
     const marker=$('mv_receipt');let serial=0,configured=false,busy=false,result=null,assessed=null;
     const active=()=>model===base&&$('mv_receipt')===marker&&!draft;
     const report=m=>{if(active())marker.textContent=m};
-    function buttons(){if(!active())return;$('mv_inspect').disabled=busy;$('mv_run').disabled=busy||!configured||!$('mv_accept').checked;$('mv_close').disabled=busy;for(const id of ['mv_kind','mv_photos','mv_video','mv_frames','mv_accept'])$(id).disabled=busy}
+    function buttons(){if(!active())return;$('mv_inspect').disabled=busy;$('mv_run').disabled=busy||!configured||!$('mv_accept').checked;$('mv_close').disabled=busy;for(const id of ['mv_kind','mv_photos','mv_video','mv_frames','mv_start','mv_end','mv_accept'])$(id).disabled=busy}
     function clear(){serial++;result=null;assessed=null;$('mv_review').replaceChildren();$('mv_actions').hidden=true;report('');buttons()}
-    function toggle(){const v=$('mv_kind').value==='video';$('mv_photos_field').hidden=v;$('mv_video_field').hidden=!v;$('mv_frames').closest('.field').hidden=!v;clear()}
-    $('mv_kind').onchange=toggle;$('mv_photos').onchange=clear;$('mv_video').onchange=clear;$('mv_frames').onchange=clear;$('mv_accept').onchange=buttons;$('mv_close').onclick=()=>{serial++;renderForm();draw()};toggle();
+    function toggle(){const v=$('mv_kind').value==='video';$('mv_photos_field').hidden=v;$('mv_video_field').hidden=!v;for(const id of ['mv_frames','mv_start','mv_end'])$(id).closest('.field').hidden=!v;clear()}
+    $('mv_kind').onchange=toggle;$('mv_photos').onchange=clear;$('mv_video').onchange=clear;$('mv_frames').onchange=clear;$('mv_start').onchange=clear;$('mv_end').onchange=clear;$('mv_accept').onchange=buttons;$('mv_close').onclick=()=>{serial++;renderForm();draw()};toggle();
     multiCall({operation:'status'}).then(d=>{if(active()){configured=d.configured;$('mv_engine').textContent=configured?'COLMAP executable detected. Dense CUDA support is tested during reconstruction.':'COLMAP not installed. View inspection still works; install CUDA-enabled COLMAP for reconstruction.';buttons()}}).catch(e=>{if(active())$('mv_engine').textContent=e.message});
     async function request(op){
         if(busy||!active())return;const id=++serial;busy=true;buttons();$('mv_actions').hidden=true;result=null;
@@ -469,7 +469,7 @@ function multiViewPanel(){
             if(op==='inspect')body.thumbnails=true;
             if(op==='reconstruct'&&assessed){body.selected_views=[...$('mv_review').querySelectorAll('input:checked')].map(x=>x.value);if(body.selected_views.length<8)throw Error('Retain at least eight assessed views')}
             if(kind==='photos'){const files=[...$('mv_photos').files];if(files.length<8||files.length>48||files.some(f=>f.size>10000000)||files.reduce((a,f)=>a+f.size,0)>48000000)throw Error('Select 8–48 images, max 10 MB each and 48 MB total');body.images=[];for(const f of files)body.images.push(await multiRead(f))}
-            else{const file=$('mv_video').files[0];if(!file||file.size>64000000)throw Error('Choose a video under 64 MB');body.extension=file.name.split('.').at(-1).toLowerCase();body.frame_count=Number($('mv_frames').value);body.video=await multiRead(file)}
+            else{const file=$('mv_video').files[0];if(!file||file.size>64000000)throw Error('Choose a video under 64 MB');body.extension=file.name.split('.').at(-1).toLowerCase();body.frame_count=Number($('mv_frames').value);body.start_seconds=Number($('mv_start').value);if($('mv_end').value.trim()!=='')body.end_seconds=Number($('mv_end').value);body.video=await multiRead(file)}
             if(!active()||id!==serial)return;
             report(op==='inspect'?'Extracting and validating views…':'Registering cameras and reconstructing dense surface locally…');
             const d=await multiCall(body);if(!active()||id!==serial)return;
