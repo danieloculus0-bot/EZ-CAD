@@ -1,0 +1,90 @@
+"""Targeted browser regression; run after installing Playwright + Chromium."""
+import json
+import subprocess
+import sys
+import time
+import urllib.request
+from pathlib import Path
+from xml.etree import ElementTree as ET
+from playwright.sync_api import sync_playwright
+
+ROOT = Path(__file__).resolve().parents[1]
+PORT = 18771
+URL = f'http://127.0.0.1:{PORT}/'
+server = subprocess.Popen([sys.executable, '-m', 'ezcad', '--port', str(PORT), '--no-browser'],
+                          cwd=ROOT, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+try:
+    for _ in range(200):
+        try:
+            urllib.request.urlopen(URL, timeout=.2).close()
+            break
+        except OSError:
+            time.sleep(.1)
+    else:
+        raise RuntimeError('Local CAD server did not start')
+    with sync_playwright() as p:
+        browser = p.chromium.launch()
+        page = browser.new_page(viewport={'width':1440,'height':900}, accept_downloads=True)
+        errors = []
+        page.on('pageerror', lambda e: errors.append(str(e)))
+        page.goto(URL)
+        page.evaluate("""async () => {
+            const a = 'synthetic-sketch';
+            const ok = await commit({version:1,units:'in',features:[
+                {id:a,type:'sketch',kind:'rectangle',plane:'XY',offset:0,x:0,y:0,w:25.4,h:12.7},
+                {id:'synthetic-extrude',type:'extrude',sketch:a,distance:6.35,operation:'join'}
+            ]},null);
+            if(!ok)throw Error('Synthetic part failed to rebuild');
+        }""")
+        original = page.evaluate('JSON.stringify(model)')
+        page.get_by_role('button',name='Drawing sheet editor').click()
+        editor = page.locator('#ez-drawing-editor')
+        editor.locator('svg[viewBox="0 0 11 8.5"]').wait_for()
+        add = editor.get_by_role('button',name='Add dimension',exact=True)
+        add.click()
+        form = editor.locator('[data-dimension-editor]')
+        form.locator('[name=axis]').select_option('X')
+        form.locator('[name=tolerance]').select_option('bilateral')
+        form.locator('[name=plus]').fill('0.005')
+        form.locator('[name=minus]').fill('0.002')
+        form.get_by_role('button',name='Apply dimension').click()
+        dim = editor.locator('g[data-dimension]')
+        dim.wait_for()
+        assert dim.locator('text').text_content() == '1.000 +0.005/-0.002'
+        dim_id = dim.get_attribute('data-dimension')
+        dim.locator('text').click(button='right')
+        editor.get_by_role('button',name='Edit dimension',exact=True).click()
+        form.locator('[name=precision]').select_option('4')
+        form.locator('[name=tolerance]').select_option('symmetric')
+        form.locator('[name=plus]').fill('0.003')
+        form.get_by_role('button',name='Apply dimension').click()
+        page.wait_for_function(
+            """() => document.querySelector('g[data-dimension] text')?.textContent === '1.0000 ±0.0030'""")
+        assert dim.get_attribute('data-dimension') == dim_id
+        with page.expect_download() as event:
+            editor.get_by_role('button',name='Export SVG',exact=True).click()
+        download = event.value
+        assert download.suggested_filename == 'drawing-ansi-a.svg'
+        root = ET.parse(download.path()).getroot()
+        ns = '{http://www.w3.org/2000/svg}'
+        assert any(e.get('data-dimension') == dim_id for e in root.findall(ns+'g'))
+        with page.expect_download() as event:
+            editor.get_by_role('button',name='Save drawing setup',exact=True).click()
+        setup = event.value
+        data = json.loads(Path(setup.path()).read_text(encoding='utf-8'))
+        assert data['dimensions'][0]['plus'] == .003
+        assert 'nominal_in' not in data['dimensions'][0]
+        dim.locator('text').click(button='right')
+        editor.get_by_role('button',name='Delete dimension',exact=True).click()
+        dim.wait_for(state='detached')
+        editor.locator('input[type=file][accept=".json,application/json"]').set_input_files(str(setup.path()))
+        dim.wait_for()
+        assert dim.get_attribute('data-dimension') == dim_id
+        assert dim.locator('text').text_content() == '1.0000 ±0.0030'
+        assert page.evaluate('JSON.stringify(model)') == original
+        assert not errors, errors
+        browser.close()
+        print('PASS: ANSI A part, dimension create/edit/delete, explicit SVG/setup roundtrip, unchanged native model')
+finally:
+    server.terminate()
+    server.wait(timeout=10)
