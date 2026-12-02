@@ -114,7 +114,8 @@ def collisions(shapes,tolerance=1e-6):
 def scan(assembly,driver,start,end,samples,tolerance=1e-6):
     if driver not in assembly.parts or assembly.parts[driver][2]=='fixed': raise ValueError('Select a movable joint')
     if type(samples) is not int or not 2<=samples<=101: raise ValueError('Choose 2–101 samples')
-    if len(assembly.parts)>30 or samples*len(assembly.parts)*(len(assembly.parts)-1)//2>10000: raise ValueError('Motion scan exceeds pair budget')
+    n=len(assembly.parts)+sum(p['occurrences'] for p in assembly.patterns.values())
+    if n>30 or samples*n*(n-1)//2>10000: raise ValueError('Motion scan exceeds pair budget')
     start,end=val(start),val(end); frames=[]
     for i in range(samples):
         q=start+(end-start)*i/(samples-1)
