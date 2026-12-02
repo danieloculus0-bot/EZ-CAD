@@ -25,6 +25,7 @@ try:
             html=(ROOT/'ezcad'/'index.html').read_text(encoding='utf-8').replace('<script>',bridge+'<script>',1).replace('<script src="/workshop.js"></script>','<script>'+(ROOT/'ezcad'/'workshop.js').read_text(encoding='utf-8')+'</script>')
             page.set_content(html)
         else:page.goto(url)
+        page.evaluate("model.units='mm'")  # Explicit metric regression fixture.
         from test_generation import raster
         raw=raster()
         page.on('dialog',lambda d:d.accept())
@@ -41,7 +42,7 @@ try:
         assert page.evaluate('draft.plane')=='XZ'
         page.locator('#finish_sketch').click();page.wait_for_function("document.querySelector('#status').textContent==='Geometry regenerated'")
         assert page.evaluate('model.features[0].reference.source')==base64.b64encode(raw).decode()
-        page.locator('#new').click();page.wait_for_function("document.querySelector('#status').textContent==='Geometry regenerated'")
+        page.locator('#new').click();page.wait_for_function("document.querySelector('#status').textContent==='Geometry regenerated'");page.evaluate("model.units='mm'")
         page.locator('[data-cad-tab=sketch]').click();page.locator('#insert_image').click()
         page.locator('#ref_file').set_input_files({'name':'plate.png','mimeType':'image/png','buffer':raw});page.locator('#ref_apply').click()
         page.wait_for_function('draft?.reference?.width_mm===100 && draft?.kind===null')
