@@ -70,15 +70,17 @@ def preview_bodies(model):
     # Independent bodies may overlap; their summed volume is not a union.
     known = len(visible) == 1 and merged.is_volume
     records, colors = [], []
-    face_start = 0
+    from .hybrid_edits import selection_record
+    face_start = vertex_start = 0
     for f, source, out, digest, mode, engine in results:
-        records.append({"id": f["id"], "source_sha256": digest,
+        records.append({**selection_record(f, source, out, face_start, vertex_start), "source_sha256": digest,
                         "bounds": out.bounds.tolist(), "source_bounds": source.bounds.tolist(),
                         "triangles": len(out.faces), "watertight": bool(out.is_watertight),
                         "volume": float(out.volume) if out.is_volume else None,
                         "face_start": face_start, "face_count": len(out.faces),
                         "mode": mode, "engine": engine})
         face_start += len(out.faces)
+        vertex_start += len(out.vertices)
         colors.extend(out.visual.face_colors[:, :3].tolist() if out.visual.kind == "vertex"
                       else [[154, 179, 188]] * len(out.faces))
     if cad is not None and not consumed:

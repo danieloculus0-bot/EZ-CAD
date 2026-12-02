@@ -1,0 +1,122 @@
+/* Body-local region picking. The backend validates every edit transaction. */
+(function () {
+    'use strict';
+    function frontTriangle(vertices, triangles, x, y) {
+        let best = null, depth = -Infinity;
+        for (let i = 0; i < triangles.length; i++) {
+            const [a,b,c] = triangles[i].map(j => vertices[j]);
+            const den = (b[1]-c[1])*(a[0]-c[0])+(c[0]-b[0])*(a[1]-c[1]);
+            if (Math.abs(den) < 1e-10) continue;
+            const u = ((b[1]-c[1])*(x-c[0])+(c[0]-b[0])*(y-c[1]))/den;
+            const v = ((c[1]-a[1])*(x-c[0])+(a[0]-c[0])*(y-c[1]))/den;
+            const w = 1-u-v;
+            if (Math.min(u,v,w) < -1e-8) continue;
+            const z = u*a[2]+v*b[2]+w*c[2];
+            if (z > depth) { depth=z; best=i; }
+        }
+        return best;
+    }
+    function pick(vertices, triangles, record, kind, x, y) {
+        if (!record.editable) return null;
+        const i = frontTriangle(vertices, triangles, x, y);
+        if (i === null || i < record.face_start || i >= record.face_start+record.face_count) return null;
+        if (kind === 'face') return i-record.face_start;
+        const ids = triangles[i];
+        if (ids.some(j => j < record.vertex_start || j >= record.vertex_start+record.vertex_count)) return null;
+        const dist = j => Math.hypot(vertices[j][0]-x,vertices[j][1]-y);
+        if (kind === 'vertex') {
+            const j = ids.reduce((a,b)=>dist(a)<=dist(b)?a:b);
+            return dist(j)<=14 ? j-record.vertex_start : null;
+        }
+        if (kind !== 'edge') return null;
+        function segment(a,b) {
+            const p=vertices[a],q=vertices[b],dx=q[0]-p[0],dy=q[1]-p[1];
+            const t=Math.max(0,Math.min(1,((x-p[0])*dx+(y-p[1])*dy)/(dx*dx+dy*dy||1)));
+            return Math.hypot(x-p[0]-t*dx,y-p[1]-t*dy);
+        }
+        const pairs=[[ids[0],ids[1]],[ids[1],ids[2]],[ids[2],ids[0]]];
+        const edge=pairs.reduce((a,b)=>segment(...a)<=segment(...b)?a:b);
+        return segment(...edge)<=14?edge.map(j=>j-record.vertex_start).sort((a,b)=>a-b):null;
+    }
+    if (typeof module !== 'undefined' && module.exports) {
+        module.exports={frontTriangle,pick};
+        return;
+    }
+
+    let session=null;
+    const originalRender=renderForm, originalDraw=draw;
+    const active=()=>session && session.model===model && session.mesh===mesh &&
+        !draft && mode==='model' && selected===session.record.id && $('region_apply');
+    renderForm=function(){
+        session=null;
+        originalRender();
+        const body=model.features.find(f=>f.id===selected && f.type==='mesh_body' && !f.suppressed);
+        if (!body || draft || mode!=='model') return;
+        const button=document.createElement('button');
+        button.textContent='Edit mesh region'; button.id='region_open';
+        button.onclick=()=>open(body.id);
+        $('form').append(button);
+    };
+    function open(id){
+        const record=mesh.hybrid?.bodies?.find(b=>b.id===id);
+        if (!record?.editable || !record.topology) {
+            status('Set this mesh to Separate and regenerate before editing its source region',true);
+            return;
+        }
+        session={model,mesh,record,kind:'face',ids:[],busy:false};
+        $('form').innerHTML='<h3>Translate mesh region</h3><p>Click visible triangles, vertices or edges to toggle selection. Other bodies occlude picks. Apply validates the edit; Save remains explicit.</p>'+
+            select('Selection','region_kind',[['face','Faces'],['vertex','Vertices'],['edge','Edges']],'face')+
+            ['X','Y','Z'].map(axis=>field('Delta '+axis+' ('+lengthUnit()+')','region_'+axis,'0','text')).join('')+
+            '<p id="region_count">0 selected</p><div class="actions"><button class="primary" id="region_apply" disabled>Apply</button><button id="region_clear">Clear</button><button id="region_cancel">Cancel</button></div>';
+        $('region_kind').onchange=()=>{session.kind=$('region_kind').value;session.ids=[];refresh()};
+        $('region_clear').onclick=()=>{session.ids=[];refresh()};
+        $('region_cancel').onclick=()=>{renderForm();draw()};
+        $('region_apply').onclick=async()=>{
+            if (!active() || session.busy || !session.ids.length) return;
+            const s=session, delta=['X','Y','Z'].map(axis=>parseLength($('region_'+axis).value));
+            if (!delta.every(Number.isFinite) || !delta.some(x=>x!==0)) {
+                status('Enter a valid nonzero translation',true);return;
+            }
+            const candidate=copy(model),f=candidate.features.find(x=>x.id===s.record.id);
+            (f.mesh_edits??=[]).push({type:'translate_region',selection:s.kind,indices:copy(s.ids),delta_mm:delta,topology:s.record.topology});
+            s.busy=true;refresh();
+            const ok=await commit(candidate,f.id);
+            if (!ok && session===s) {s.busy=false;refresh();}
+        };
+        refresh();
+    }
+    function refresh(){
+        if (!active()) return;
+        $('region_count').textContent=session.ids.length+' selected';
+        $('region_apply').disabled=session.busy||!session.ids.length;
+        for (const id of ['region_kind','region_clear','region_cancel','region_X','region_Y','region_Z']) $(id).disabled=session.busy;
+        draw();
+    }
+    c.addEventListener('click',e=>{
+        if (!active() || session.busy || e.button!==0 || keyMode || drag) return;
+        const [x,y]=loc(e),b=basis();
+        const id=pick(mesh.vertices.map(v=>project(v,b)),mesh.triangles,session.record,session.kind,x,y);
+        if (id===null) return;
+        const index=session.ids.findIndex(v=>JSON.stringify(v)===JSON.stringify(id));
+        if(index<0) session.ids.push(id);else session.ids.splice(index,1);
+        refresh();
+    });
+    draw=function(){
+        originalDraw();
+        if(!active()) return;
+        const r=session.record, v=j=>project(mesh.vertices[j+r.vertex_start]);
+        ctx.save();
+        for(const id of session.ids){
+            if(session.kind==='vertex'){
+                const p=v(id);ctx.fillStyle='#bcf36b';ctx.beginPath();ctx.arc(p[0],p[1],5,0,Math.PI*2);ctx.fill();
+            }else if(session.kind==='edge') line(v(id[0]),v(id[1]),'#bcf36b',3);
+            else{
+                const t=mesh.triangles[r.face_start+id];ctx.beginPath();
+                t.forEach((j,i)=>{const p=project(mesh.vertices[j]);i?ctx.lineTo(p[0],p[1]):ctx.moveTo(p[0],p[1])});
+                ctx.closePath();ctx.fillStyle='#bcf36b77';ctx.fill();ctx.strokeStyle='#bcf36b';ctx.stroke();
+            }
+        }
+        ctx.restore();
+    };
+    renderForm();draw();
+})();

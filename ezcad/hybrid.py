@@ -123,6 +123,9 @@ def preview(model):
     bodies=active_bodies(model)
     if len(bodies)>1:return preview_bodies(model)
     m,c,joined,digest,engine=evaluate(model)
+    from .hybrid_edits import selection_record
+    body=bodies[0]
+    record=selection_record(body,m,joined if joined is not None else m)
     visible=joined if joined is not None else trimesh.util.concatenate([m,c]) if c is not None else m
     known=joined is not None or (c is None and m.is_volume)
     # Separate bodies may overlap: never label summed volumes as a fused solid.
@@ -131,7 +134,7 @@ def preview(model):
     if joined is None and m.visual.kind=='vertex':
         colors=m.visual.face_colors[:,:3].tolist()+([[154,179,188]]*len(c.faces) if c is not None else [])
     return {'face_colors':colors,'vertices':visible.vertices.tolist(),'triangles':visible.faces.tolist(),'edges':[],'edge_refs':[],'face_meshes':[],'properties':props,
-            'hybrid':{'source_sha256':digest,'mesh_bounds':m.bounds.tolist(),'mesh_watertight':bool(m.is_watertight),'mesh_triangles':len(m.faces),'has_cad':c is not None,'cad_bounds':c.bounds.tolist() if c is not None else None,'combined':joined is not None,'mode':'mesh_boolean' if joined is not None else 'separate','mesh_boolean_engine':engine,'mesh_boolean_available':'manifold' in trimesh.boolean.engines_available or (m.is_volume and len(m.faces)<=2000)}}
+            'hybrid':{'bodies':[record],'source_sha256':digest,'mesh_bounds':m.bounds.tolist(),'mesh_watertight':bool(m.is_watertight),'mesh_triangles':len(m.faces),'has_cad':c is not None,'cad_bounds':c.bounds.tolist() if c is not None else None,'combined':joined is not None,'mode':'mesh_boolean' if joined is not None else 'separate','mesh_boolean_engine':engine,'mesh_boolean_available':'manifold' in trimesh.boolean.engines_available or (m.is_volume and len(m.faces)<=2000)}}
 
 def export(model,path,fmt):
     from .hybrid_bodies import active_bodies, export_bodies

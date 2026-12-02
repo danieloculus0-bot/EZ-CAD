@@ -11,6 +11,6 @@ license = {text = "MIT"}
 [project.scripts]
 ez-cad = "ezcad.__main__:main"
 [tool.setuptools.package-data]
-ezcad = ["index.html", "workshop.js", "workbenches.js"]
+ezcad = ["index.html", "workshop.js", "workbenches.js", "hybrid-region.js"]
 [tool.setuptools.packages.find]
 include = ["ezcad*"]

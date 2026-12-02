@@ -1,4 +1,4 @@
-"""Transactional body-local vertex/face translation in CAD millimetres.
+"""Transactional body-local vertex/edge/face translation in CAD millimetres.
 
 STL and GLB are supported. GLB displacements are mapped back onto the
 original scene. Original source bytes are never replaced.
@@ -22,14 +22,24 @@ def apply_edits(mesh, edits):
             raise ValueError("Invalid or stale mesh selection")
         kind = edit.get("selection")
         ids = edit.get("indices")
-        if kind not in ("vertex", "face") or not isinstance(ids, list) or not ids:
-            raise ValueError("Select vertices or faces")
-        limit = len(out.vertices) if kind == "vertex" else len(out.faces)
-        if len(ids) > limit or any(type(i) is not int or not 0 <= i < limit for i in ids):
-            raise ValueError("Selection index out of range")
-        indices = np.unique(ids)
-        if kind == "face":
-            indices = np.unique(out.faces[indices])
+        if kind not in ("vertex", "edge", "face") or not isinstance(ids, list) or not ids:
+            raise ValueError("Select vertices, edges or faces")
+        if kind == "edge":
+            edges = {tuple(e) for e in np.sort(out.edges_unique, axis=1).tolist()}
+            if len(ids) > len(edges) or any(
+                not isinstance(e, list) or len(e) != 2 or
+                any(type(i) is not int for i in e) or tuple(sorted(e)) not in edges
+                for e in ids
+            ):
+                raise ValueError("Invalid selected mesh edge")
+            indices = np.unique(ids)
+        else:
+            limit = len(out.vertices) if kind == "vertex" else len(out.faces)
+            if len(ids) > limit or any(type(i) is not int or not 0 <= i < limit for i in ids):
+                raise ValueError("Selection index out of range")
+            indices = np.unique(ids)
+            if kind == "face":
+                indices = np.unique(out.faces[indices])
         delta = np.asarray(edit.get("delta_mm"), dtype=float)
         if delta.shape != (3,) or not np.isfinite(delta).all() or np.any(abs(delta) > 1e6):
             raise ValueError("Invalid translation")
@@ -45,6 +55,15 @@ def apply_edits(mesh, edits):
         if was_volume and not out.is_volume:
             raise ValueError("Edit invalidates closed volume")
     return out
+
+def selection_record(body, mesh, displayed, face_start=0, vertex_start=0):
+    """Only uncombined preview triangles are selectable in source-body space."""
+    editable = body.get('mesh_operation', 'separate') == 'separate'
+    return {'id': body['id'], 'editable': editable,
+            'topology': topology_key(mesh) if editable else None,
+            'face_start': face_start, 'face_count': len(displayed.faces),
+            'vertex_start': vertex_start, 'vertex_count': len(displayed.vertices)}
+
 
 def translate_region(model, body_id, selection, indices, delta_mm):
     """Return validated candidate document; caller owns explicit save/undo."""
