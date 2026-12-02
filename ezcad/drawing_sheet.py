@@ -6,6 +6,7 @@ No files are written; callers explicitly export the returned SVG and save ledger
 import math
 from xml.etree import ElementTree as ET
 from .drawing_dimension_graphics import render_dimensions
+from .drawing_gdt import render_annotations
 from .drawing_bom import build_bom, bom_csv
 from .drawing_title_block import SIZES, default_block, render as render_title_block
 
@@ -20,7 +21,7 @@ def project(point, basis):
     return tuple(sum(a*b for a,b in zip(point, axis)) for axis in basis)
 
 
-def render_sheet(model, posed_shapes, prior_items=None, scale=None, title='Assembly', revision='', sheet='A', title_block=None, dimensions=None):
+def render_sheet(model, posed_shapes, prior_items=None, scale=None, title='Assembly', revision='', sheet='A', title_block=None, dimensions=None, annotations=None):
     if sheet not in SIZES:
         raise ValueError('Unsupported ANSI sheet size')
     sw, sh = SIZES[sheet]
@@ -113,9 +114,10 @@ def render_sheet(model, posed_shapes, prior_items=None, scale=None, title='Assem
         text(.45,sh-1.65,'WIREFRAME REFERENCE - Occlusion not resolved',.10)
     block = render_title_block(root, title_block if title_block is not None else
                                default_block(title,revision,scale,sheet),sw-.5,sh-.25,scale=scale,sheet=sheet)
+    gdt = render_annotations(root, annotations if annotations is not None else [], sw, sh)
     return {'svg':ET.tostring(root,encoding='unicode'), 'csv':bom_csv(bom['rows']),
             'item_ledger':bom['item_ledger'], 'scale':scale, 'sheet':sheet, 'title_block':block,
-            'dimensions':resolved_dims, 'projection':'sampled_wireframe_reference'}
+            'dimensions':resolved_dims, 'annotations':gdt, 'projection':'sampled_wireframe_reference'}
 
 
 def assembly_sheet(model, prior_items=None, **options):
