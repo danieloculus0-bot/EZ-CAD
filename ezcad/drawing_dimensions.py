@@ -21,7 +21,7 @@ def resolve_dimensions(pose, specs):
     result = []
     seen = set()
     for spec in specs:
-        if not isinstance(spec, dict) or set(spec) - {'id', 'component_id', 'axis', 'plus', 'minus', 'precision'}:
+        if not isinstance(spec, dict) or set(spec) - {'id', 'component_id', 'axis', 'plus', 'minus', 'precision', 'notation'}:
             raise ValueError('Invalid dimension specification')
         fid = spec.get('id')
         if not isinstance(fid, str) or not fid or fid in seen:
@@ -49,13 +49,27 @@ def resolve_dimensions(pose, specs):
         minus = _finite(spec.get('minus', 0))
         if min(plus, minus) < 0 or minus > nominal:
             raise ValueError('Invalid bilateral tolerance')
-        label = f'{nominal:.{precision}f}'
+        notation = spec.get('notation','inline')
+        if notation not in ('inline','stacked','limits','basic'):
+            raise ValueError('Unsupported dimension notation')
+        explicit = 'plus' in spec or 'minus' in spec
+        if notation in ('stacked','limits') and not explicit:
+            raise ValueError('Stacked or limit notation requires explicit tolerances')
+        if notation == 'basic' and explicit:
+            raise ValueError('Basic dimensions cannot carry direct plus/minus tolerances')
+        nominal_text = f'{nominal:.{precision}f}'
+        label = nominal_text
         if 'plus' in spec or 'minus' in spec:
             label += (f' ±{plus:.{precision}f}' if plus == minus else
                       f' +{plus:.{precision}f}/-{minus:.{precision}f}')
-        else:
+        elif notation != 'basic':
             label += ' (REF)'
+        upper = f'{nominal+plus:.{precision}f}'
+        lower = f'{nominal-minus:.{precision}f}'
+        if notation=='limits': label = upper+' / '+lower
         result.append({'id': fid, 'component_id': component, 'axis': axis.upper(),
                        'nominal_in': nominal, 'plus_in': plus, 'minus_in': minus,
-                       'label': label, 'bounds_mm': [lo, hi]})
+                       'label': label, 'bounds_mm': [lo, hi], 'notation':notation,
+                       'nominal_text':nominal_text, 'upper_text':upper, 'lower_text':lower,
+                       'plus_text':f'+{plus:.{precision}f}', 'minus_text':f'-{minus:.{precision}f}'})
     return result
