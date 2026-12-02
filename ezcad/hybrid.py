@@ -126,6 +126,7 @@ def preview(model):
     from .hybrid_edits import selection_record
     body=bodies[0]
     record=selection_record(body,m,joined if joined is not None else m)
+    record['source_bounds']=m.bounds.tolist()
     visible=joined if joined is not None else trimesh.util.concatenate([m,c]) if c is not None else m
     known=joined is not None or (c is None and m.is_volume)
     # Separate bodies may overlap: never label summed volumes as a fused solid.

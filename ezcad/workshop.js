@@ -250,10 +250,12 @@ renderForm=function(){
 renderForm();draw();
 
 /* Hybrid mesh body tools: parametric CAD remains separate until an explicit Boolean. */
-function activeMeshBody(){return model.features.find(f=>f.type==='mesh_body'&&!f.suppressed)}
+function activeMeshBody(){
+    const bodies=model.features.filter(f=>f.type==='mesh_body'&&!f.suppressed);
+    return bodies.find(f=>f.id===selected)||(bodies.length===1?bodies[0]:null);
+}
 async function insertMeshData(source,format,name='Mesh Body',digest=null,photoHash=null){
     if(draft){status('Finish or cancel the current command first',true);return}
-    if(model.features.some(f=>f.type==='mesh_body')){status('One mesh body per document is supported currently',true);return}
     if(model.features.some(f=>f.type==='component'&&!f.suppressed)){status('Use a part document, not a motion assembly',true);return}
     if(typeof source!=='string'||source.length>10666668){status('Mesh exceeds the 8 MB native document limit; simplify it or export GLB',true);return}
     const f={id:uid(),type:'mesh_body',name,source,format,source_sha256:digest,photo_sha256:photoHash,size_mm:100,tx:0,ty:0,tz:0,rx:0,ry:0,rz:0,mesh_operation:'separate'};
@@ -268,8 +270,8 @@ function importMeshPanel(){
 }
 function addMeshBase(){
     if(draft){status('Finish or cancel the current feature first',true);return}
-    const f=activeMeshBody(),b=mesh.hybrid?.mesh_bounds;
-    if(!f||!b){status('Import or generate a mesh body first',true);return}
+    const f=activeMeshBody(),b=mesh.hybrid?.bodies?.find(x=>x.id===f?.id)?.source_bounds;
+    if(!f||!b){status('Select an active mesh body in the feature tree first',true);return}
     const x=(b[0][0]+b[1][0])/2,y=(b[0][1]+b[1][1])/2,w=b[1][0]-b[0][0]+10,h=b[1][1]-b[0][1]+10;
     $('form').innerHTML='<h3>Add Base</h3><p>Create an editable base sketch and extrusion at the bottom of the mesh. Combine Mesh can fuse the two bodies afterward.</p>'+
         select('Shape','base_shape',[['circle','Circular'],['rectangle','Rectangular']],'circle')+
@@ -283,7 +285,7 @@ function addMeshBase(){
 }
 function combineMeshPanel(){
     if(draft){status('Finish or cancel the current command first',true);return}
-    const f=activeMeshBody();if(!f||!mesh.hybrid?.has_cad){status('Create a mesh body and a CAD solid first',true);return}
+    const f=activeMeshBody();if(!f||!mesh.hybrid?.has_cad){status('Select a mesh body in the tree and create a CAD solid first',true);return}
     draft=copy(f);if(draft.mesh_operation==='separate')draft.mesh_operation='union';mode='model';renderForm();draw()
 }
 const meshRender=renderForm;
@@ -292,7 +294,7 @@ renderForm=function(){
         const f=draft;
         $('form').innerHTML='<h3>'+escape(f.name)+'</h3><p>Mesh Body · scale by longest dimension. Centered on XY and grounded on Z before translation. Source mesh stays unchanged.</p>'+
             field('Longest dimension (mm)','m_size_mm',f.size_mm)+['tx','ty','tz','rx','ry','rz'].map(k=>field((k[0]==='t'?'Translate ':'Rotate ')+k[1].toUpperCase()+(k[0]==='t'?' (mm)':' (°)'),'m_'+k,f[k]||0)).join('')+
-            select('Mesh Boolean','m_operation',[['separate','Separate bodies'],['union','Union with CAD solid'],['difference','Subtract CAD solid from mesh']],f.mesh_operation||'separate')+
+            select('Mesh Boolean','m_operation',[['separate','Separate bodies'],['union','Union with CAD solid'],['difference','Subtract CAD solid from mesh'],['intersection','Intersect with CAD solid']],f.mesh_operation||'separate')+
             '<p>Boolean requires closed meshes; Manifold3D is preferred, with a limited low-poly fallback. CAD solids remain independently editable. Vertex colors are shown when available. Separate GLB exports retain source materials; Boolean exports are geometry-only.</p>'+
             '<div class="actions"><button class="primary" id="apply">Apply</button><button id="cancel">Cancel</button></div><button id="mesh_source">Export Original Mesh</button>';
         $('apply').onclick=()=>{for(const k of ['size_mm','tx','ty','tz','rx','ry','rz'])f[k]=Number($('m_'+k).value);f.mesh_operation=$('m_operation').value;apply(copy(f))};$('cancel').onclick=cancel;
@@ -305,8 +307,13 @@ const meshShow=showMesh;
 showMesh=function(data,doFit=false){meshShow(data,doFit);const tag=document.querySelector('.stats .tag');if(tag)tag.textContent=data.hybrid?'HYBRID / TESSELLATED GEOMETRY':'GEOMETRY / EXACT B-REP';if(data.properties?.volume===null)$('vol').textContent='Not combined';if(data.properties?.solids===null)$('solids').textContent='—';if(!draft&&data.hybrid)renderForm()};
 const meshExport=exportPanel;
 exportPanel=function(drawing=false){
-    if(!activeMeshBody())return meshExport(drawing);
+    if(!model.features.some(f=>f.type==='mesh_body'&&!f.suppressed))return meshExport(drawing);
     if(drawing){status('Native drawing projections are not available for mesh bodies',true);return}
+    const multiple=model.features.filter(f=>f.type==='mesh_body'&&!f.suppressed).length>1;
+    if(multiple){
+        cancel();$('form').innerHTML='<h3>Export Hybrid Model</h3><p>Independent hybrid bodies export as GLB. Save the native document to retain all source geometry and editable features.</p><div class="actions"><button id="hybrid_multi_glb">GLB</button><button id="back">Back</button></div>';
+        $('hybrid_multi_glb').onclick=()=>output('GLB');$('back').onclick=renderForm;return;
+    }
     cancel();$('form').innerHTML='<h3>Export Hybrid Model</h3><p>STL and OBJ require a combined result if both bodies exist. GLB can retain separate geometry. Separate GLB preserves materials; fused exports are geometry-only. Save the native document to preserve the original mesh and CAD history.</p><div class="actions"><button data-out="STL">STL</button><button data-out="OBJ">OBJ</button><button data-out="GLB">GLB</button><button id="back">Back</button></div>';$('form').querySelectorAll('[data-out]').forEach(b=>b.onclick=()=>output(b.dataset.out));$('back').onclick=renderForm
 };
 $('export').onclick=()=>exportPanel();
