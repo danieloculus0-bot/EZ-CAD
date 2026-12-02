@@ -1381,3 +1381,145 @@ window.addEventListener('keydown',e=>{
     if((e.key==='Tab'||/^[0-9.=]$/.test(e.key))&&openPrecision(e.key==='Tab'?'':e.key)){e.preventDefault();e.stopImmediatePropagation()}
 },true);
 window.addEventListener('pointerdown',e=>{if(precisionState&&e.target===c){e.preventDefault();e.stopImmediatePropagation();closePrecision();draw()}},true);
+
+
+// Named dimensions and equations use the same resolver as headless clients.
+const parameterFields={
+ sketch:{x:'mm',y:'mm',w:'mm',h:'mm',r:'mm',offset:'mm',rotation:'deg'},
+ extrude:{distance:'mm',distance2:'mm'},revolve:{angle:'deg'},
+ fillet:{size:'mm'},chamfer:{size:'mm',size2:'mm',chamfer_angle:'deg'},
+ shell:{size:'mm'},hole:{x:'mm',y:'mm',offset:'mm',diameter:'mm',depth:'mm',head_diameter:'mm',head_depth:'mm',major_diameter:'mm',pitch:'mm',included_angle:'deg'},
+ linear_pattern:{spacing:'mm',count:'ul'},circular_pattern:{angle:'deg',count:'ul'}
+};
+function parameterFor(id,key,params=model.parameters||{}){
+    return Object.keys(params).find(n=>params[n].feature===id&&params[n].field===key)
+}
+function addDimension(doc,f,key,unit,equation){
+    doc.parameters=doc.parameters||{};
+    let name=parameterFor(f.id,key,doc.parameters);
+    if(!name){
+        let i=Number.isInteger(doc.parameter_next)?doc.parameter_next:0;
+        while(Object.hasOwn(doc.parameters,'d'+i))i++;
+        name='d'+i;doc.parameter_next=i+1;
+    }
+    doc.parameters[name]={feature:f.id,field:key,unit,equation};return name
+}
+async function resolveParameters(doc){
+    const response=await fetch('/api/parameters',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({model:doc})});
+    const result=await response.json();if(!response.ok)throw Error(result.error||'Invalid equation');return result
+}
+const equationReadNumber=readNumber;
+readNumber=function(id){
+    const input=$(id);
+    if(input?.dataset.parameter&&input.value.trim().startsWith('=')){
+        input.removeAttribute('aria-invalid');return Number(input.dataset.parameterValue)
+    }
+    return equationReadNumber(id)
+};
+const parameterRender=renderForm;
+renderForm=function(){
+    parameterRender();if(!draft||window.ezcadBrowserPreview)return;
+    for(const [key,unit] of Object.entries(parameterFields[draft.type]||{})){
+        const input=$(key==='chamfer_angle'?'chamfer_angle':'f_'+key);
+        if(!input||input.disabled||!Number.isFinite(Number(draft[key]??input.dataset.mm??input.value)))continue;
+        if(draft.profile_source||draft.center_reference&&['x','y'].includes(key))continue;
+        const name=parameterFor(draft.id,key);
+        input.dataset.parameter=key;input.dataset.parameterUnit=unit;
+        input.dataset.parameterValue=String(draft[key]??input.dataset.mm??input.value);
+        input.type='text';input.title='Type a value or =d0 / =Width*2';
+        if(name){
+            const p=model.parameters[name];
+            const label=input.closest('.field')?.querySelector('label');if(label)label.textContent+=' · '+name;
+            if(p.equation.startsWith('='))input.value=p.equation
+        }
+    }
+};
+const parameterApply=apply;
+apply=async function(f){
+    if(window.ezcadBrowserPreview||draft?.id!==f.id)return parameterApply(f);
+    const base=model,activeDraft=draft,fields=parameterFields[f.type]||{},next=copy(model);
+    const i=next.features.findIndex(x=>x.id===f.id);
+    if(i<0)next.features.push(f);else next.features[i]=f;
+    let changed=false;
+    for(const [key,unit] of Object.entries(fields)){
+        const input=$(key==='chamfer_angle'?'chamfer_angle':'f_'+key);
+        if(!input?.dataset.parameter||input.disabled||input.closest('.field')?.hidden)continue;
+        if(input.value.trim().startsWith('=')){
+            addDimension(next,f,key,unit==='mm'?displayUnit():unit,input.value.trim());changed=true
+        }else{
+            const value=readNumber(input.id);
+            if(!Number.isFinite(value)||input.getAttribute('aria-invalid')==='true'){input.focus();status('Invalid dimension',true);return}
+            f[key]=value;addDimension(next,f,key,unit,String(value)+' '+unit);changed=true
+        }
+    }
+    if(!changed)return parameterApply(f);
+    try{
+        const resolved=await resolveParameters(next);
+        if(model!==base||draft!==activeDraft)return;
+        await commit(resolved.model,f.id)
+    }catch(e){if(draft===activeDraft)status(e.message,true)}
+};
+const parameterCommit=commit;
+commit=async function(next,id,record=true){
+    if(window.ezcadBrowserPreview||!next.parameters)return parameterCommit(next,id,record);
+    const base=model,activeDraft=draft,ids=new Set(next.features.map(f=>f.id));
+    next={...next,parameters:Object.fromEntries(Object.entries(next.parameters).filter(([n,p])=>!p.feature||ids.has(p.feature)))};
+    try{
+        const resolved=await resolveParameters(next);
+        if(model!==base||draft!==activeDraft)return false;
+        return parameterCommit(resolved.model,id,record)
+    }catch(e){status(e.message,true);return false}
+};
+const parameterButton=document.createElement('button');parameterButton.id='parameters';parameterButton.textContent='Parameters (fx)';document.querySelector('header').append(parameterButton);
+const parameterDialog=document.createElement('dialog');parameterDialog.id='parameter_dialog';parameterDialog.style.cssText='width:min(850px,90vw);background:#20292e;color:#e1e8eb;border:1px solid #56656c;max-height:85vh;overflow:auto';
+document.body.append(parameterDialog);
+let parameterDraft=null,parameterBase=null;
+function parameterTable(){
+    parameterDialog.innerHTML='<h2>Parameters</h2><p>Model dimensions and named user parameters. Enter equations such as =d9, =Width/2 or =d0+0.125 in.</p><table style="width:100%;text-align:left"><thead><tr><th>Name</th><th>Dimension</th><th>Unit</th><th>Equation</th><th>Value</th></tr></thead><tbody id="parameter_rows"></tbody></table><hr><div class="actions"><button id="parameter_add">Add user parameter</button><button id="parameter_check">Evaluate</button><button id="parameter_apply" class="primary">Apply & Regenerate</button><button id="parameter_cancel">Cancel</button></div><p id="parameter_status"></p>';
+    const tbody=$('parameter_rows');
+    for(const [name,p] of Object.entries(parameterDraft.parameters)){
+        const row=document.createElement('tr'),feature=parameterDraft.features.find(x=>x.id===p.feature);
+        for(const text of [name,feature?(feature.name+' · '+p.field):'User parameter',p.unit]){
+            const cell=document.createElement('td');cell.textContent=text;row.append(cell)
+        }
+        const cell=document.createElement('td'),input=document.createElement('input');input.value=p.equation;input.style.width='100%';
+        input.oninput=()=>{p.equation=input.value};cell.append(input);row.append(cell);
+        const value=document.createElement('td');value.dataset.result=name;value.textContent='—';row.append(value);tbody.append(row)
+    }
+    $('parameter_add').onclick=()=>{
+        const name=prompt('Parameter name (example: Width)');
+        if(!name)return;
+        if(!/^[A-Za-z_][A-Za-z_0-9]{0,63}$/.test(name)||Object.hasOwn(parameterDraft.parameters,name)||/^(?:d\d+|pi|Q)$/.test(name)){ $('parameter_status').textContent='Choose a unique user parameter name';return }
+        const unit=prompt('Unit: in, mm, deg or ul (unitless)',displayUnit());
+        if(!['in','mm','deg','ul'].includes(unit))return;
+        parameterDraft.parameters[name]={unit,equation:'1 '+unit};parameterTable()
+    };
+    async function evaluate(save){
+        try{
+            const candidate=copy(parameterDraft),result=await resolveParameters(candidate);
+            if(!parameterDialog.open||model!==parameterBase||JSON.stringify(candidate)!==JSON.stringify(parameterDraft))return;
+            for(const cell of tbody.querySelectorAll('[data-result]')){
+                const p=candidate.parameters[cell.dataset.result],v=result.values[cell.dataset.result];
+                cell.textContent=String(Number((v/(p.unit==='in'?25.4:1)).toFixed(6)));
+            }
+            $('parameter_status').textContent='All equations resolved';
+            if(save){if(await commit(result.model,selected)){parameterDialog.close();parameterDraft=null}}
+        }catch(e){$('parameter_status').textContent=e.message}
+    }
+    $('parameter_check').onclick=()=>evaluate(false);$('parameter_apply').onclick=()=>evaluate(true);$('parameter_cancel').onclick=()=>parameterDialog.close()
+}
+parameterButton.onclick=()=>{
+    if(window.ezcadBrowserPreview){status('Parameters require the desktop geometry engine',true);return}
+    if(draft){status('Finish or cancel the active command first',true);return}
+    parameterBase=model;parameterDraft=copy(model);parameterDraft.parameters=parameterDraft.parameters||{};
+    for(const f of parameterDraft.features){
+        if(f.profile_source)continue;
+        for(const [key,unit] of Object.entries(parameterFields[f.type]||{})){
+            if(f.center_reference&&['x','y'].includes(key))continue;
+            if(Number.isFinite(f[key])&&!parameterFor(f.id,key,parameterDraft.parameters))
+                addDimension(parameterDraft,f,key,unit,String(f[key])+' '+unit)
+        }
+    }
+    parameterTable();parameterDialog.showModal()
+};
+parameterDialog.addEventListener('close',()=>{parameterDraft=null;parameterBase=null});
