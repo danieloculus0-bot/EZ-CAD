@@ -1,7 +1,7 @@
 """Transactional body-local vertex/face translation in CAD millimetres.
 
-Only STL is accepted in this first slice: flattening textured GLB would
-discard material/UV information. Original source bytes are never replaced.
+STL and GLB are supported. GLB displacements are mapped back onto the
+original scene. Original source bytes are never replaced.
 """
 import copy
 import hashlib
@@ -55,8 +55,6 @@ def translate_region(model, body_id, selection, indices, delta_mm):
     if len(matches) != 1:
         raise ValueError("Unknown active mesh body")
     body = matches[0]
-    if body.get("format") != "stl":
-        raise ValueError("Region editing currently supports STL only")
     mesh, _ = load_body(body)
     edits = body.setdefault("mesh_edits", [])
     edits.append({"type":"translate_region", "selection":selection,

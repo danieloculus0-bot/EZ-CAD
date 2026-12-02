@@ -46,7 +46,7 @@ def load_body(f,retain_scene=False):
     m=trimesh.Trimesh(vertices=m.vertices,faces=m.faces,vertex_colors=colors,process=True)
     def transform(matrix):
         m.apply_transform(matrix)
-        if retain_scene:scene.apply_transform(matrix)
+        if retain_scene or (fmt=='glb' and f.get('mesh_edits')):scene.apply_transform(matrix)
     if not len(m.faces) or not np.isfinite(m.vertices).all():raise ValueError('Empty or invalid mesh')
     if fmt=='glb':
         # glTF Y-up to CAD Z-up, preserving handedness.
@@ -59,10 +59,14 @@ def load_body(f,retain_scene=False):
     center=m.bounds.mean(axis=0);center[2]=m.bounds[0,2]
     transform(trimesh.transformations.translation_matrix(-center+np.array([number(f.get(k,0)) for k in ('tx','ty','tz')])))
     if f.get('mesh_edits'):
-        if fmt != 'stl':raise ValueError('Region editing currently supports STL only')
         from .hybrid_edits import apply_edits
-        m=apply_edits(m,f['mesh_edits'])
-        if retain_scene:scene=trimesh.Scene(m)
+        edited=apply_edits(m,f['mesh_edits'])
+        if fmt=='glb':
+            from .hybrid_scene_edits import deform_scene
+            scene=deform_scene(scene,m,edited)
+        elif retain_scene:
+            scene=trimesh.Scene(edited)
+        m=edited
     return (m,digest,scene) if retain_scene else (m,digest)
 
 def cad_mesh(shape):
