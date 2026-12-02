@@ -17,6 +17,7 @@ try:
         page=browser.new_page(viewport={'width':1440,'height':900},accept_downloads=True,locale='en-US')
         errors=[];page.on('pageerror',lambda e:errors.append(str(e)))
         page.goto(url)
+        page.evaluate("model.units='mm'")  # Existing regression fixtures explicitly use metric.
         page.locator('[data-cad-tab=all]').click()
         def ready():
             page.wait_for_function("document.querySelector('#status').textContent==='Geometry regenerated'")
@@ -32,7 +33,7 @@ try:
         with page.expect_download() as d:page.locator('[data-out="STEP"]').click()
         assert d.value.suggested_filename=='part.step'
         page.on('dialog',lambda dialog:dialog.accept())
-        page.locator('#new').click();ready()
+        page.locator('#new').click();ready();page.evaluate("model.units='mm'")
         page.locator('[data-tool="circle"]').click()
         page.locator('#f_r').fill('2');page.locator('#apply').click();ready()
         page.locator('[data-feature="sweep"]').click()
@@ -51,14 +52,14 @@ try:
         assert abs(volume()-math.pi*4*50)<0.02
         with page.expect_download() as d:page.locator('#save').click()
         assert d.value.suggested_filename=='part.ezcad'
-        page.locator('#new').click();ready()
+        page.locator('#new').click();ready();page.evaluate("model.units='mm'")
         page.locator('[data-tool="circle"]').click()
         page.locator('#f_r').fill('10');page.locator('#apply').click();ready()
         page.locator('[data-tool="circle"]').click()
         page.locator('#f_r').fill('5');page.locator('#f_offset').fill('30');page.locator('#apply').click();ready()
         page.locator('[data-feature="loft"]').click();page.locator('#apply').click();ready()
         assert abs(volume()-math.pi*10*(100+50+25))<.02
-        page.locator('#new').click();ready()
+        page.locator('#new').click();ready();page.evaluate("model.units='mm'")
         page.locator('[data-tool="circle"]').click()
         page.locator('#f_r').fill('2');page.locator('#apply').click();ready()
         page.locator('[data-feature="path"]').click()
