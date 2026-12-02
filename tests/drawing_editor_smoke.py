@@ -40,6 +40,15 @@ try:
         page.get_by_role('button',name='Drawing sheet editor').click()
         editor = page.locator('#ez-drawing-editor')
         editor.locator('svg[viewBox="0 0 11 8.5"]').wait_for()
+        scale = editor.get_by_role('combobox',name='Drawing scale')
+        with page.expect_response(lambda r: '/api/drawing' in r.url and r.request.method=='POST') as event:
+            scale.select_option('1')
+        assert event.value.ok
+        page.wait_for_function("""() => {
+            const lines=[...document.querySelectorAll('#ez-drawing-editor polyline[data-view="FRONT"]')];
+            const xs=lines.flatMap(l=>l.getAttribute('points').split(' ').map(p=>Number(p.split(',')[0])));
+            return xs.length && Math.abs(Math.max(...xs)-Math.min(...xs)-1)<.00001;
+        }""")
         add = editor.get_by_role('button',name='Add dimension',exact=True)
         add.click()
         form = editor.locator('[data-dimension-editor]')
@@ -72,6 +81,7 @@ try:
             editor.get_by_role('button',name='Save drawing setup',exact=True).click()
         setup = event.value
         data = json.loads(Path(setup.path()).read_text(encoding='utf-8'))
+        assert data['scale'] == 1
         assert data['dimensions'][0]['plus'] == .003
         assert 'nominal_in' not in data['dimensions'][0]
         dim.locator('text').click(button='right')
