@@ -40,3 +40,24 @@ class MultiView(unittest.TestCase):
             p=Path(d);self.assertEqual(registered(p),0)
             (p/'images.bin').write_bytes(struct.pack('<Q',17))
             self.assertEqual(registered(p),17)
+
+    def test_assessment_and_selection(self):
+        data=[]
+        for i in range(10):
+            im=Image.new('RGB',(64,64),(i, i, i))
+            b=io.BytesIO();im.save(b,format='PNG')
+            data.append(base64.b64encode(b.getvalue()).decode())
+        req={'operation':'inspect','source_kind':'photos','images':data,'thumbnails':True}
+        r=execute(req)
+        self.assertEqual(r['coverage'],'unverified')
+        self.assertEqual(r['flagged_views'],10)
+        self.assertTrue(all('predominantly_dark' in v['quality_flags'] for v in r['views']))
+        self.assertTrue(all(base64.b64decode(v['thumbnail_jpeg']).startswith(b'\xff\xd8') for v in r['views']))
+        chosen=[v['sha256'] for v in r['views'][1:9]]
+        selected=execute({**req,'selected_views':chosen})
+        self.assertEqual([v['sha256'] for v in selected['views']],chosen)
+        self.assertEqual(selected['source_hashes'],r['source_hashes'])
+        with self.assertRaisesRegex(ValueError,'no longer match'):
+            execute({**req,'selected_views':chosen[:-1]+['stale']})
+        with self.assertRaisesRegex(ValueError,'distinct'):
+            execute({**req,'selected_views':chosen[:7]})
