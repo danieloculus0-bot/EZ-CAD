@@ -162,6 +162,52 @@ try:
         assert page.evaluate("Array.from(document.querySelector('#render_canvas').getContext('2d').getImageData(0,0,1,1).data)")==[20,160,200,255]
         page.locator('#render_close').click()
         assert page.evaluate('JSON.stringify(model)')==before
+        # Project an earlier exact profile into a parallel sketch, then extrude.
+        fixture={'version':1,'features':[
+            {'id':'source','name':'Master profile','type':'sketch','kind':'rectangle','plane':'XY','offset':0,'x':0,'y':0,'w':20,'h':30},
+            {'id':'base','name':'Base','type':'extrude','sketch':'source','distance':10}]}
+        page.locator('#file').set_input_files({'name':'reference.EZpt','mimeType':'application/json','buffer':json.dumps(fixture).encode()})
+        page.wait_for_function("model.features[0]?.id==='source'")
+        page.locator('[data-cad-tab=all]').click()
+        page.locator('#new_sketch').click()
+        page.locator('#new_plane_offset').fill('10')
+        page.locator('[data-plane=XY]').click()
+        page.locator('#construction_line').click()
+        page.evaluate("""()=>{
+            const p=sketchProject([0,0]),q=sketchProject([5,5]),r=c.getBoundingClientRect();
+            for(const a of [p,q])c.dispatchEvent(new PointerEvent('pointerdown',{bubbles:true,button:0,clientX:r.left+a[0],clientY:r.top+a[1]}))
+        }""")
+        assert page.evaluate('draft.construction.length')==1
+        page.locator('#ref_done').click()
+        page.locator('#project_geometry').click()
+        page.locator('#ref_link_profile').wait_for(timeout=30000)
+        page.locator('#ref_link_profile').click()
+        page.wait_for_function("draft?.profile_source?.id==='source'")
+        page.locator('#finish_sketch').click()
+        page.wait_for_function("model.features.length===3 && !draft")
+        page.locator('#canvas').focus()
+        page.keyboard.press('e')
+        page.locator('#f_distance').fill('5')
+        page.locator('#apply').click()
+        page.wait_for_function("model.features.length===4 && !draft")
+        assert abs(volume()-9000)<.01
+        page.get_by_text('Master profile',exact=True).dblclick()
+        page.locator('#f_w').fill('40')
+        page.locator('#finish_sketch').click()
+        page.wait_for_function("model.features[0].w===40 && !draft")
+        assert abs(volume()-18000)<.01
+        # Assembly pattern ribbon and context-specific PC alias.
+        fixture_assembly={'version':1,'features':[{'id':'seed','name':'Seed','type':'component','document':fixture,'tx':0,'ty':0,'tz':0}]}
+        page.locator('#file').set_input_files({'name':'pattern.EZasm','mimeType':'application/json','buffer':json.dumps(fixture_assembly).encode()})
+        page.wait_for_function("model.features[0]?.id==='seed'")
+        page.locator('#canvas').focus()
+        page.keyboard.press('p')
+        page.keyboard.press('c')
+        page.locator('#pc_count').fill('3')
+        page.locator('#pc_spacing').fill('40')
+        page.locator('#apply').click()
+        page.wait_for_function("model.features.length===2 && model.features[1].type==='component_pattern'")
+        assert abs(volume()-18000)<.01
         assert not errors,errors
         browser.close()
         print('PASS: sketch edits, sample, sweep creation/edit/undo, native save, STEP export, no JS errors')
