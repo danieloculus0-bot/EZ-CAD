@@ -5,6 +5,7 @@ No files are written; callers explicitly export the returned SVG and save ledger
 """
 import math
 from xml.etree import ElementTree as ET
+from .drawing_dimension_graphics import render_dimensions
 from .drawing_bom import build_bom, bom_csv
 from .drawing_title_block import SIZES, default_block, render as render_title_block
 
@@ -19,7 +20,7 @@ def project(point, basis):
     return tuple(sum(a*b for a,b in zip(point, axis)) for axis in basis)
 
 
-def render_sheet(model, posed_shapes, prior_items=None, scale=None, title='Assembly', revision='', sheet='A', title_block=None):
+def render_sheet(model, posed_shapes, prior_items=None, scale=None, title='Assembly', revision='', sheet='A', title_block=None, dimensions=None):
     if sheet not in SIZES:
         raise ValueError('Unsupported ANSI sheet size')
     sw, sh = SIZES[sheet]
@@ -86,6 +87,7 @@ def render_sheet(model, posed_shapes, prior_items=None, scale=None, title='Assem
                fill='none',stroke='black',stroke_width=.012,data_view=name)
         if name != 'ISO':
             text(x,y+h+.12,f'{(hi[0]-lo[0])/25.4:.3f} x {(hi[1]-lo[1])/25.4:.3f} in (REF)')
+    resolved_dims = render_dimensions(root, posed_shapes, dimensions if dimensions is not None else [], transforms, slots)
     # Separate leader rail below front view. Anchors are real model vertices;
     # occlusion and leader crossing are not solved by this preview.
     anchors = sorted(bom['anchors'],key=lambda a:(a['point_mm'][0],a['component_id']))
@@ -113,7 +115,7 @@ def render_sheet(model, posed_shapes, prior_items=None, scale=None, title='Assem
                                default_block(title,revision,scale,sheet),sw-.5,sh-.25,scale=scale,sheet=sheet)
     return {'svg':ET.tostring(root,encoding='unicode'), 'csv':bom_csv(bom['rows']),
             'item_ledger':bom['item_ledger'], 'scale':scale, 'sheet':sheet, 'title_block':block,
-            'projection':'sampled_wireframe_reference'}
+            'dimensions':resolved_dims, 'projection':'sampled_wireframe_reference'}
 
 
 def assembly_sheet(model, prior_items=None, **options):
