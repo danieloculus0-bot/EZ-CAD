@@ -237,7 +237,7 @@ def export_model(model, path, fmt, sketch_id=None, view='iso'):
         s = next((f for f in model['features'] if f['id'] == sketch_id and f['type'] == 'sketch' and not f.get('suppressed')), None)
         if s is None:
             raise ValueError('Select a sketch for DXF export')
-        if s.get('projected') or s.get('center_reference') or s.get('construction') or any(c.get('type')=='reference_point' for c in s.get('constraints',[])):
+        if s.get('profile_source') or s.get('projected') or s.get('center_reference') or s.get('construction') or any(c.get('type')=='reference_point' for c in s.get('constraints',[])):
             from .sketch_reference import catalog
             s=catalog(model,s)['resolved']
         wp = profile({**s, 'plane': 'XY', 'offset': 0})
