@@ -39,3 +39,5 @@ Upload a set of photos or a video; assess independently; select useful views; ge
 
 ## Evidence ledger
 Each iteration records milestone ID, status (planned/partial/implemented/verified/blocked), actual code commit, tests and exact CI run, real inference receipt if applicable, measured limitations and next dependency. Do not count mock tests as actual inference or queued CI as pass.
+
+- G1 partial, 2026-12-02: `7359c2c` adds bounded ORB/RANSAC tentative feature links and disconnected groups; `1649a04` adds synthetic regression; `4a33dd7` surfaces counts in the view review. Local isolated function test on OpenCV 4.13.0: translated textured pair 129/130 inliers, 2 isolated views, 3 components across 4 images. Not camera registration, physical overlap, inference or full-suite CI evidence. Exact-head CI pending. Next: selectable video time range and sparse registration evidence; validate real captures.
