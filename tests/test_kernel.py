@@ -38,6 +38,19 @@ class Geometry(unittest.TestCase):
             with self.subTest(t=t):
                 a=rebuild(model(rect(),ext(),dict(type=t,id='f',size=2,edges='vertical')))
                 self.assertTrue(a.isValid()); self.assertLess(a.Volume(),8000)
+    def test_uniform_scale(self):
+        for pivot, expected in [('origin', (20,0,10)), ('center', (10,0,5))]:
+            with self.subTest(pivot=pivot):
+                f=dict(type='scale',id='scale',factor=2,pivot=pivot)
+                a=rebuild(model(rect(x=10),ext(),f))
+                self.assertTrue(a.isValid())
+                self.assertAlmostEqual(a.Volume(),64000)
+                for actual, target in zip(a.Center().toTuple(),expected):
+                    self.assertAlmostEqual(actual,target)
+                self.assertAlmostEqual(rebuild(model(rect(x=10),ext(),dict(f,suppressed=True))).Volume(),8000)
+        for factor in (0,-1,float('nan')):
+            with self.assertRaises(ValueError):
+                rebuild(model(rect(),ext(),dict(type='scale',id='scale',factor=factor)))
     def test_shell(self):
         a=rebuild(model(rect(),ext(),dict(type='shell',id='f',size=1,side='top')))
         self.assertAlmostEqual(a.Volume(),8000-38*18*9)

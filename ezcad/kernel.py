@@ -153,6 +153,15 @@ def rebuild(model):
                     raise ValueError('Components belong in an assembly document')
                 components.append(component_solid(f, rebuild))
                 shape = cq.Compound.makeCompound(components)
+            elif t == 'scale':
+                if shape is None:
+                    raise ValueError('Scale requires a solid')
+                factor = positive(f['factor'])
+                pivot = f.get('pivot', 'origin')
+                if pivot not in ('origin', 'center'):
+                    raise ValueError('Unknown scale pivot')
+                center = shape.Center() if pivot == 'center' else cq.Vector(0, 0, 0)
+                shape = shape.translate(-center).scale(factor).translate(center)
             elif t in ('fillet', 'chamfer', 'shell'):
                 if shape is None:
                     raise ValueError('Feature requires a solid')

@@ -86,6 +86,19 @@ try:
         page.locator('#finish_sketch').click()
         page.wait_for_function("document.querySelector('#status').textContent==='Geometry regenerated'")
         assert abs(page.evaluate('mesh.properties.volume')-4*25.4**3)<1e-4
+        before=page.evaluate('mesh.properties.volume')
+        page.locator('[data-cad-tab=all]').click()
+        page.locator('[data-feature=scale]').click()
+        page.locator('#f_factor').fill('2')
+        page.locator('#f_pivot').select_option('center')
+        page.locator('#apply').click()
+        page.wait_for_function("document.querySelector('#status').textContent==='Geometry regenerated'")
+        assert abs(page.evaluate('mesh.properties.volume')-8*before)<1e-4
+        page.evaluate("edit(model.features.find(f=>f.type==='scale'))")
+        page.locator('#f_factor').fill('0.5')
+        page.locator('#apply').click()
+        page.wait_for_function("document.querySelector('#status').textContent==='Geometry regenerated'")
+        assert abs(page.evaluate('mesh.properties.volume')-before/8)<1e-4
         browser.close()
 finally:
     server.terminate();server.wait(timeout=10)
