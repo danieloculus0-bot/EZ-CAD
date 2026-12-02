@@ -71,7 +71,7 @@ function openEditor(){
     const numeric=(name,value)=>{const e=document.createElement('input');e.name=name;e.type='number';e.min='0';e.step='any';e.value=String(value);return e;};
     const plus=input('Plus tolerance (in)',numeric('plus',existing?.plus??0));
     const minus=input('Minus tolerance (in)',numeric('minus',existing?.minus??0));
-    const sync=()=>{plus.parentElement.hidden=mode.value==='reference';minus.parentElement.hidden=mode.value!=='bilateral';};
+    const sync=()=>{plus.parentElement.style.display=mode.value==='reference'?'none':'grid';minus.parentElement.style.display=mode.value==='bilateral'?'grid':'none';};
     mode.onchange=sync;sync();
     const error=document.createElement('div');error.setAttribute('role','alert');form.append(error);
     const actions=document.createElement('div');actions.style.cssText='display:flex;gap:8px';
@@ -121,11 +121,12 @@ function openEditor(){
   }
   select.onchange=()=>{if(busy){select.value=sheet;return;}refresh(block,select.value);};
   logoInput.onchange=async()=>{const f=logoInput.files[0];logoInput.value='';if(!f)return;if(f.size>1_000_000){note.textContent='Logo exceeds 1 MB';return;}const reader=new FileReader();reader.onload=()=>change(b=>b.logo=reader.result);reader.onerror=()=>note.textContent='Logo read failed';reader.readAsDataURL(f);};
-  loadInput.onchange=async()=>{const f=loadInput.files[0];loadInput.value='';if(!f)return;try{if(f.size>1_500_000)throw Error('Template too large');const t=JSON.parse(await f.text());if(t.version!==1||!['A','B'].includes(t.sheet)||!t.title_block)throw Error('Invalid title block template');refresh(t.title_block,t.sheet);}catch(err){note.textContent=err.message;}};
-  function saveTemplate(){if(!last)return;download(new Blob([JSON.stringify({version:1,sheet,title_block:block},null,2)],{type:'application/json'}),'drawing-title-block.json');}
+  loadInput.onchange=async()=>{const f=loadInput.files[0];loadInput.value='';if(!f)return;try{if(f.size>1_500_000)throw Error('Drawing setup too large');const t=JSON.parse(await f.text());if(t.version!==1||!['A','B'].includes(t.sheet)||!t.title_block)throw Error('Invalid title block template');if(busy)return;if(t.kind==='drawing-setup'){if(!Array.isArray(t.dimensions)||!t.item_ledger||typeof t.item_ledger!=='object'||Array.isArray(t.item_ledger))throw Error('Invalid drawing setup');refresh(t.title_block,t.sheet,t.dimensions,t.item_ledger);}else refresh(t.title_block,t.sheet);}catch(err){note.textContent=err.message;}};
+  function saveTemplate(){if(!last||busy)return;download(new Blob([JSON.stringify({version:1,sheet,title_block:block},null,2)],{type:'application/json'}),'drawing-title-block.json');}
+  function saveSetup(){if(!last||busy)return;download(new Blob([JSON.stringify({version:1,kind:'drawing-setup',sheet,title_block:block,dimensions,item_ledger:ledger},null,2)],{type:'application/json'}),'drawing-setup.json');}
   async function exportFile(fmt){if(!last||busy)return;try{const r=await call(fmt,options());download(await r.blob(),fmt==='BOM_CSV'?'drawing-bom.csv':'drawing-ansi-'+sheet.toLowerCase()+'.svg');}catch(err){note.textContent=err.message;}}
   const close=()=>{closed=true;request++;overlay.remove();};
-  bar.append(select,toggle,btn('Add dimension',()=>dimensionDialog()),btn('Save template',saveTemplate),btn('Load template',()=>loadInput.click()),btn('Export SVG',()=>exportFile('ANSI_'+sheet+'_SVG')),btn('Export BOM CSV',()=>exportFile('BOM_CSV')),btn('Close',close));
+  bar.append(select,toggle,btn('Add dimension',()=>dimensionDialog()),btn('Save template',saveTemplate),btn('Save drawing setup',saveSetup),btn('Load template / setup',()=>loadInput.click()),btn('Export SVG',()=>exportFile('ANSI_'+sheet+'_SVG')),btn('Export BOM CSV',()=>exportFile('BOM_CSV')),btn('Close',close));
   overlay.append(bar,paper,note,logoInput,loadInput,menu);overlay.addEventListener('click',e=>{if(!menu.contains(e.target))closeMenu();});
   overlay.addEventListener('keydown',e=>{e.stopPropagation();if(e.key==='Escape'){if(menu.style.display!=='none')closeMenu();else close();}});
   document.body.append(overlay);refresh();
