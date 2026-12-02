@@ -181,7 +181,7 @@ function textGenerationPanel(){
     const base=model,p=$('form'),editing=base.features.length>0;
     const targets=base.features.filter(f=>!f.suppressed&&(['extrude','hole','fillet','chamfer'].includes(f.type)||(f.type==='sketch'&&['rectangle','circle'].includes(f.kind))));
     if(editing&&!targets.length){status('No supported native dimension target in this document',true);return}
-    p.innerHTML='<h3>Text to CAD</h3><p>'+(editing?'Choose a feature to change its dimensions, or add a hole: Add a 3/8 in through-hole at center.':'Create a plate 6 x 4 x 0.25 in, or cylinder 30 x 50 mm.')+' Inches are the default. No prompt history is saved.</p>'+
+    p.innerHTML='<h3>Text to CAD</h3><p>'+(editing?'Choose a feature to change dimensions, or use Add a 3/8 in through-hole at center; Add a boss 1 x 0.5 in at center; Add a rectangular cutout 1 x 0.5 in at 1, 0 in.':'Create a plate 6 x 4 x 0.25 in, or cylinder 30 x 50 mm.')+' Inches are the default. No prompt history is saved.</p>'+
         (editing?'<label for="text_gen_target">Native feature to edit</label><select id="text_gen_target"></select>':'')+
         '<label for="text_gen_prompt">Modeling request</label><textarea id="text_gen_prompt" rows="3" maxlength="512" autocomplete="off" style="width:100%;background:#101719;color:inherit;border:1px solid var(--border)"></textarea>'+
         '<div class="actions"><button class="primary" id="text_gen_review">Review Model</button><button id="text_gen_apply" disabled>Apply to Document</button><button id="text_gen_close">Cancel</button></div>'+
@@ -216,6 +216,7 @@ function textGenerationPanel(){
             info.textContent='Dimensions: '+result.dimensions_mm.map(v=>Number((v/25.4).toFixed(6))).join(' × ')+' in ('+result.dimensions_mm.map(v=>Number(v.toFixed(6))).join(' × ')+' mm). Volume: '+Number(result.volume_mm3.toFixed(3))+' mm³. '+result.assumptions.join('. ')+'.';
             if(result.change)info.textContent='Selected '+result.change.dimension+': '+Number((result.change.before_mm/25.4).toFixed(6))+' to '+Number((result.change.after_mm/25.4).toFixed(6))+' in. Volume: '+Number(result.previous_volume_mm3.toFixed(3))+' to '+Number(result.volume_mm3.toFixed(3))+' mm³. '+result.assumptions.join('. ')+'.';
             if(result.method==='deterministic_text_hole') {const hole=next.features.find(f=>f.id===result.feature_id);if(!hole)throw Error('Missing native hole feature');info.textContent+=' Center X/Y: '+[hole.x,hole.y].map(v=>Number((v/25.4).toFixed(6))).join(', ')+' in. Removed volume: '+Number((result.previous_volume_mm3-result.volume_mm3).toFixed(3))+' mm³.';}
+            if(result.placement_mm)info.textContent+=' Placement X/Y/Z: '+result.placement_mm.map(v=>Number((v/25.4).toFixed(6))).join(', ')+' in. Volume change: '+Number((result.volume_mm3-result.previous_volume_mm3).toFixed(3))+' mm³.';
             preview.replaceChildren(svg,info);
             candidate=next;candidateId=result.feature_id||result.change?.feature_id||next.features.at(-1).id;applyButton.disabled=false;marker.textContent='Native solid validated. Review dimensions and apply, or cancel.';
         }catch(e){if(active()&&token===serial)marker.textContent=e.message}
