@@ -1,4 +1,4 @@
-"""ANSI B drawing preview with common physical scale and linked BOM leaders.
+"""ANSI A/B drawing preview with common physical scale and linked BOM leaders.
 
 Projected sampled B-rep edges are wireframe references, not hidden-line removal.
 No files are written; callers explicitly export the returned SVG and save ledger.
@@ -6,6 +6,7 @@ No files are written; callers explicitly export the returned SVG and save ledger
 import math
 from xml.etree import ElementTree as ET
 from .drawing_bom import build_bom, bom_csv
+from .drawing_title_block import SIZES, default_block, render as render_title_block
 
 NS = 'http://www.w3.org/2000/svg'
 VIEWS = {'TOP': ((1,0,0),(0,1,0)), 'FRONT': ((1,0,0),(0,0,1)),
@@ -18,7 +19,10 @@ def project(point, basis):
     return tuple(sum(a*b for a,b in zip(point, axis)) for axis in basis)
 
 
-def render_sheet(model, posed_shapes, prior_items=None, scale=None, title='Assembly', revision=''):
+def render_sheet(model, posed_shapes, prior_items=None, scale=None, title='Assembly', revision='', sheet='A', title_block=None):
+    if sheet not in SIZES:
+        raise ValueError('Unsupported ANSI sheet size')
+    sw, sh = SIZES[sheet]
     bom = build_bom(model, posed_shapes, prior_items)
     if len(bom['rows']) > 19 or len(bom['anchors']) > 20:
         raise ValueError('ANSI B preview supports 19 BOM rows and 20 occurrences; split the drawing')
@@ -34,9 +38,12 @@ def render_sheet(model, posed_shapes, prior_items=None, scale=None, title='Assem
             curves.append(points)
     if not curves:
         raise ValueError('No drawing edges')
-    # ANSI B landscape, SVG coordinates in physical inches.
-    slots = {'TOP': (.45,.6,7.3,3.6), 'FRONT': (.45,5.1,7.3,4.1),
-             'RIGHT': (8.1,5.1,3.5,4.1), 'ISO': (8.1,.6,3.5,3.6)}
+    # Physical sheet inches; footer space is reserved even when suppressed.
+    split = sw * .70
+    leftw, rightw = (split-.9)*.65, (split-.9)*.35
+    rowh = (sh-3.3)/2
+    slots = {'TOP': (.45,.65,leftw,rowh), 'FRONT': (.45,.65+rowh+.55,leftw,rowh),
+             'RIGHT': (.70+leftw,.65+rowh+.55,rightw,rowh), 'ISO': (.70+leftw,.65,rightw,rowh)}
     projected = {}
     limit = math.inf
     for name,basis in VIEWS.items():
@@ -51,17 +58,17 @@ def render_sheet(model, posed_shapes, prior_items=None, scale=None, title='Assem
     if scale is None:
         scale = next((s for s in SCALES if s <= limit), None)
     if scale is None or not math.isfinite(scale) or scale <= 0 or scale > limit:
-        raise ValueError('Requested scale does not fit ANSI B')
+        raise ValueError('Requested scale does not fit ANSI '+sheet)
     ET.register_namespace('', NS)
-    root = ET.Element('{'+NS+'}svg', width='17in', height='11in', viewBox='0 0 17 11')
+    root = ET.Element('{'+NS+'}svg', width=f'{sw:g}in', height=f'{sh:g}in', viewBox=f'0 0 {sw:g} {sh:g}')
     def el(tag, **attrs):
         return ET.SubElement(root,'{'+NS+'}'+tag,{k.replace('_','-'):str(v) for k,v in attrs.items()})
     def text(x,y,value,size=.13,**attrs):
         el('text',x=x,y=y,font_size=size,font_family='monospace',**attrs).text=str(value)
     def line(x1,y1,x2,y2,**attrs):
         el('line',x1=x1,y1=y1,x2=x2,y2=y2,stroke='black',stroke_width=.012,**attrs)
-    el('rect',x=0,y=0,width=17,height=11,fill='white')
-    el('rect',x=.25,y=.25,width=16.5,height=10.5,fill='none',stroke='black',stroke_width=.02)
+    el('rect',x=0,y=0,width=sw,height=sh,fill='white')
+    el('rect',x=.25,y=.25,width=sw-.5,height=sh-.5,fill='none',stroke='black',stroke_width=.02)
     transforms = {}
     for name,(lines,lo,hi) in projected.items():
         x,y,w,h = slots[name]
@@ -81,27 +88,25 @@ def render_sheet(model, posed_shapes, prior_items=None, scale=None, title='Assem
     anchors = sorted(bom['anchors'],key=lambda a:(a['point_mm'][0],a['component_id']))
     for i,a in enumerate(anchors):
         px,py = transforms['FRONT'](project(a['point_mm'],VIEWS['FRONT']))
-        bx,by = .65+(i+.5)*6.9/len(anchors),9.65
+        bx,by = .45+(i+.5)*(split-.65)/len(anchors),sh-1.8
         line(px,py,bx,by-.14,data_component=a['component_id'])
         el('circle',cx=bx,cy=by,r=.14,fill='white',stroke='black',stroke_width=.012)
         text(bx,by+.045,a['item'],.12,text_anchor='middle')
-    text(12,.55,'PARTS LIST',.18)
-    text(12,.85,'ITEM  PART / DESCRIPTION          QTY',.12)
+    text(split+.12,.55,'PARTS LIST',.15)
+    text(split+.12,.80,'ITEM  PART / DESCRIPTION  QTY',.10)
+    row_step = min(.30, (sh-2.8)/19)
     for i,row in enumerate(bom['rows']):
         label = (str(row['part_number'])+' '+str(row['description'])).strip()
-        if len(label)>26: label=label[:23]+'...'
-        text(12,1.12+i*.36,f"{row['item']:>4}  {label:<26} {row['quantity']:>3}",.12)
-    line(11.8,.4,11.8,10.75)
-    line(11.8,8.3,16.75,8.3)
-    text(12,8.6,str(title)[:45],.16)
-    text(12,8.9,'REV '+str(revision)[:20])
-    text(12,9.2,f'ANSI B | IN | SCALE {scale:g}:1')
-    text(12,9.5,'THIRD ANGLE | SHEET 1 / 1')
-    text(12,9.8,'WIREFRAME REFERENCE PREVIEW')
-    text(12,10.1,'Sampled edges; occlusion not resolved',.11)
-    text(12,10.35,'Full part descriptions in CSV',.11)
+        limit_chars = 21 if sheet == 'A' else 32
+        if len(label)>limit_chars: label=label[:limit_chars-3]+'...'
+        text(split+.12,1.04+i*row_step,f"{row['item']:>4}  {label:<{limit_chars}} {row['quantity']:>3}",.10)
+    line(split,.4,split,sh-1.5)
+    text(split+.12,sh-1.85,'WIREFRAME REFERENCE',.10)
+    text(split+.12,sh-1.65,'Occlusion not resolved',.10)
+    block = render_title_block(root, title_block if title_block is not None else
+                               default_block(title,revision,scale,sheet),sw-.5,sh-.25)
     return {'svg':ET.tostring(root,encoding='unicode'), 'csv':bom_csv(bom['rows']),
-            'item_ledger':bom['item_ledger'], 'scale':scale,
+            'item_ledger':bom['item_ledger'], 'scale':scale, 'sheet':sheet, 'title_block':block,
             'projection':'sampled_wireframe_reference'}
 
 
