@@ -9,6 +9,7 @@ import json
 import math
 import secrets
 import tempfile
+import threading
 import time
 import zipfile
 from collections import OrderedDict
@@ -17,6 +18,7 @@ from pathlib import Path
 
 _SESSIONS = OrderedDict()
 _LIMIT = 12_000_000
+_FAIR_EXTRACTION_LOCK = threading.RLock()
 
 
 def _bytes(value):
@@ -33,15 +35,21 @@ def status():
     for name, modules in (("fair", ("hybrid_extraction", "fai_template_writer", "pymupdf", "ez_fair_enhancements")),
                           ("cam", ("ezcam.core", "ezcam.post"))):
         try:
+            details = {}
+            if name == "fair":
+                from .fair_engine import verify_fair_engine
+                details = verify_fair_engine()
             for module in modules:
                 __import__(module)
-            result[name] = {"available": True}
+            result[name] = {"available": True, **details}
         except ImportError as exc:
             result[name] = {"available": False, "reason": str(exc)}
     return result
 
 
 def fair(data):
+    from .fair_engine import verify_fair_engine
+    verify_fair_engine()
     from hybrid_extraction import extract_pdf_dimensions_hybrid
     from ez_fair_enhancements import ExtractionSettings
     from extractor_active import add_pdf_balloons
@@ -63,8 +71,11 @@ def fair(data):
             with pymupdf.open(source) as doc:
                 if not 1 <= len(doc) <= 50 or doc.needs_pass:
                     raise ValueError("Expected an unlocked PDF with 1 to 50 pages")
-            settings = ExtractionSettings(enable_ocr_fallback=bool(data.get("ocr", False)))
-            chars = extract_pdf_dimensions_hybrid(source, settings)
+            settings = ExtractionSettings(enable_ocr_fallback=bool(data.get("ocr", True)))
+            # The approved engine uses mutable legacy defaults. Do not run its
+            # extraction concurrently in the local threaded CAD server.
+            with _FAIR_EXTRACTION_LOCK:
+                chars = extract_pdf_dimensions_hybrid(source, settings)
         if len(chars) > 2000:
             raise ValueError("Too many characteristics for a single review")
         token = secrets.token_urlsafe(24)
@@ -134,6 +145,7 @@ def fair(data):
                 archive.write(book, book.name)
             archive.writestr("review.json", json.dumps({
                 "source_sha256": hashlib.sha256(raw).hexdigest(),
+                "fair_engine": verify_fair_engine(),
                 "rows": [asdict(c) for c in selected],
                 "status": "operator-selected; inspection actuals not generated"
             }, default=str, indent=2))
