@@ -1,5 +1,6 @@
 /* Real EZ-CAD workspace, explicitly limited to browser mesh features. */
 (()=>{
+ window.ezcadBrowserPreview=true;
  const label=document.querySelector('header .tag');if(label)label.textContent='BROWSER PREVIEW · MESH ENGINE';
  const badge=document.querySelector('header .badge');if(badge)badge.textContent='WEB DEMO';
  const stats=document.querySelector('.stats .tag');if(stats)stats.textContent='GEOMETRY / MESH ESTIMATE';
