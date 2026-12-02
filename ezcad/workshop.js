@@ -479,9 +479,9 @@ function multiViewPanel(){
                     const label=document.createElement('label');label.style.display='flex';label.style.alignItems='center';label.style.gap='8px';
                     const check=document.createElement('input');check.type='checkbox';check.checked=true;check.value=v.sha256;label.append(check);
                     if(v.thumbnail_jpeg){const img=document.createElement('img');img.src='data:image/jpeg;base64,'+v.thumbnail_jpeg;img.width=80;img.alt='View preview';label.append(img)}
-                    const caption=document.createElement('span');caption.textContent=(v.seconds===undefined?v.name:v.seconds.toFixed(2)+' s')+' · '+(v.quality_flags||[]).join(', ')+' · sharpness '+Number(v.sharpness).toFixed(1);label.append(caption);review.append(label);
+                    const caption=document.createElement('span');caption.textContent=(v.seconds===undefined?v.name:v.seconds.toFixed(2)+' s')+' · '+(v.quality_flags||[]).join(', ')+' · sharpness '+Number(v.sharpness).toFixed(1)+' · '+(v.linked_views??0)+' feature links';label.append(caption);review.append(label);
                 }
-                report(d.count+' distinct views; '+d.flagged_views+' flagged. '+d.recommendation);return
+                const o=d.overlap;report(d.count+' distinct views; '+d.flagged_views+' flagged. '+(o?o.links.length+' tentative feature links; '+o.components.length+' connected groups; '+o.isolated_views+' isolated views. ':'')+d.recommendation);return
             }
             result=d;report('Registered '+d.registered_views+' / '+d.views.length+' views. '+d.triangles.toLocaleString()+' triangles. '+(d.positive_volume?'Closed positive-volume mesh.':'Surface requires repair before printing.')+' Scale is not calibrated.');
             $('mv_actions').hidden=false;$('mv_insert').disabled=!d.native_import;
