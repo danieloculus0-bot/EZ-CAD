@@ -1,0 +1,61 @@
+"""Regenerated overall dimensions from native posed B-rep bounds.
+
+References identify an occurrence (or whole assembly) and world axis.
+No cached measurement is persisted; tolerances are explicit inch values.
+These are envelope dimensions, not arbitrary topology-linked dimensions.
+"""
+import math
+
+AXES = {'X': 'x', 'Y': 'y', 'Z': 'z'}
+
+
+def _finite(value):
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
+        raise ValueError('Expected finite numeric tolerance')
+    return float(value)
+
+
+def resolve_dimensions(pose, specs):
+    if not isinstance(specs, list) or len(specs) > 100:
+        raise ValueError('Expected up to 100 dimension specifications')
+    result = []
+    seen = set()
+    for spec in specs:
+        if not isinstance(spec, dict) or set(spec) - {'id', 'component_id', 'axis', 'plus', 'minus', 'precision'}:
+            raise ValueError('Invalid dimension specification')
+        fid = spec.get('id')
+        if not isinstance(fid, str) or not fid or fid in seen:
+            raise ValueError('Invalid or duplicate dimension ID')
+        seen.add(fid)
+        axis = AXES.get(spec.get('axis'))
+        if axis is None:
+            raise ValueError('Expected X, Y or Z axis')
+        component = spec.get('component_id')
+        if component is not None and component not in pose:
+            raise ValueError('Dimension references missing component')
+        shapes = list(pose.values()) if component is None else [pose[component]]
+        if not shapes:
+            raise ValueError('Dimension requires geometry')
+        boxes = [s.BoundingBox() for s in shapes]
+        lo = min(getattr(b, axis+'min') for b in boxes)
+        hi = max(getattr(b, axis+'max') for b in boxes)
+        nominal = (hi-lo)/25.4
+        if not math.isfinite(nominal) or nominal <= 0:
+            raise ValueError('Invalid dimension extent')
+        precision = spec.get('precision', 3)
+        if type(precision) is not int or not 0 <= precision <= 6:
+            raise ValueError('Invalid dimension precision')
+        plus = _finite(spec.get('plus', 0))
+        minus = _finite(spec.get('minus', 0))
+        if min(plus, minus) < 0 or minus > nominal:
+            raise ValueError('Invalid bilateral tolerance')
+        label = f'{nominal:.{precision}f}'
+        if 'plus' in spec or 'minus' in spec:
+            label += (f' ±{plus:.{precision}f}' if plus == minus else
+                      f' +{plus:.{precision}f}/-{minus:.{precision}f}')
+        else:
+            label += ' (REF)'
+        result.append({'id': fid, 'component_id': component, 'axis': axis.upper(),
+                       'nominal_in': nominal, 'plus_in': plus, 'minus_in': minus,
+                       'label': label, 'bounds_mm': [lo, hi]})
+    return result
