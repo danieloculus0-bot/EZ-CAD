@@ -10,7 +10,7 @@ def run(*args,**kw):subprocess.run([str(x) for x in args],check=True,**kw)
 def digest(p):
     with p.open('rb') as f:return hashlib.file_digest(f,'sha256').hexdigest()
 def main():
-    p=argparse.ArgumentParser();p.add_argument('--directory',type=Path,default=Path.home()/'.ezcad'/'triposr');p.add_argument('--torch-index',default='https://download.pytorch.org/whl/cpu',choices=['https://download.pytorch.org/whl/cpu','https://download.pytorch.org/whl/cu124']);a=p.parse_args()
+    p=argparse.ArgumentParser();p.add_argument('--directory',type=Path,default=Path.home()/'.ezcad'/'triposr');p.add_argument('--torch-index',default='https://download.pytorch.org/whl/cpu',choices=['https://download.pytorch.org/whl/cpu','https://download.pytorch.org/whl/cu124']);p.add_argument('--with-segmentation',action='store_true');a=p.parse_args()
     if sys.version_info[:2]!=(3,11):raise SystemExit('Use Python 3.11 for the separate inference environment')
     root=a.directory.resolve();root.mkdir(parents=True,exist_ok=True);src=root/'source';weights=root/'weights';env=root/'venv'
     # Never advertise a partially reinstalled engine as ready.
@@ -19,13 +19,21 @@ def main():
     run('git','-C',src,'checkout','--detach',SOURCE)
     if not env.exists():venv.EnvBuilder(with_pip=True).create(env)
     py=env/('Scripts/python.exe' if os.name=='nt' else 'bin/python')
-    run(py,'-m','pip','install','--upgrade','pip','setuptools','wheel','cmake','ninja')
+    run(py,'-m','pip','install','--upgrade','pip','setuptools','wheel','cmake>=3.24','ninja','scikit-build-core>=1.0','pybind11>=2.10')
     run(py,'-m','pip','install','torch==2.6.0','--index-url',a.torch_index)
     run(py,'-m','pip','install','numpy==1.26.4','omegaconf==2.3.0','Pillow==10.4.0','einops==0.7.0','transformers==4.35.2','trimesh==4.11.1','rembg[cpu]==2.0.61','opencv-python-headless==4.11.0.86','huggingface-hub>=0.20,<1','imageio[ffmpeg]','xatlas==0.0.9','moderngl==5.10.0')
+    # The pinned upstream pyproject uses scikit-build-core and pybind11.
+    # Build isolation is intentionally disabled to use the selected PyTorch ABI.
     run(py,'-m','pip','install','--no-build-isolation','git+https://github.com/tatsy/torchmcubes.git@'+CUBES)
+    run(py,'-c','import torch, torchmcubes; print(torch.__version__)')
     weights.mkdir(exist_ok=True)
     run(py,'-c',"from huggingface_hub import hf_hub_download; import sys; [hf_hub_download('stabilityai/TripoSR', filename=f, revision=sys.argv[1], local_dir=sys.argv[2]) for f in ('config.yaml','model.ckpt')]; hf_hub_download('facebook/dino-vitb16', filename='config.json')",WEIGHTS,weights)
     if digest(weights/'model.ckpt')!=WEIGHT_SHA:raise SystemExit('Official checkpoint SHA256 mismatch')
+    if a.with_segmentation:
+        # Acquisition is explicit setup work, never part of offline inference.
+        env_mask={**os.environ,'U2NET_HOME':str(weights/'segmentation')}
+        env_mask.pop('MODEL_CHECKSUM_DISABLED',None)
+        run(py,'-c','from rembg.sessions.u2netp import U2netpSession; print(U2netpSession.download_models())',env=env_mask)
     e={**os.environ,'HF_HUB_OFFLINE':'1','TRANSFORMERS_OFFLINE':'1','TORCH_FORCE_WEIGHTS_ONLY_LOAD':'1'}
     run(py,src/'run.py','--help',cwd=src,env=e)
     import json

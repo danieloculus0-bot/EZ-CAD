@@ -30,9 +30,17 @@ class Assembly:
         if len({f['id'] for f in features}) != len(features): raise ValueError('Duplicate feature ID')
         self.parts = {}
         self.couplings = {}
+        self.patterns = {}
         for f in features:
             if f.get('suppressed'): continue
-            if f['type'] != 'component': raise ValueError('Assembly supports components only')
+            if f['type']=='component_pattern':
+                from .component_pattern import validate
+                spec=validate(f,self.parts)
+                self.patterns[f['id']]=spec
+                if len(self.parts)+sum(p['occurrences'] for p in self.patterns.values())>200:
+                    raise ValueError('Assembly exceeds 200 occurrences')
+                continue
+            if f['type'] != 'component': raise ValueError('Assembly supports components and component patterns only')
             parent = f.get('parent') or None
             if parent is not None and parent not in self.parts: raise ValueError('Parent must be an earlier active component')
             joint = f.get('joint') or {'kind':'fixed'}
@@ -79,7 +87,13 @@ class Assembly:
 
     def pose(self, overrides=None):
         frames,_=self.frames(overrides)
-        return {fid:move(part[0],frames[fid]) for fid,part in self.parts.items()}
+        result={fid:move(part[0],frames[fid]) for fid,part in self.parts.items()}
+        from .component_pattern import occurrences
+        for fid,spec in self.patterns.items():
+            for key,shape in occurrences(fid,spec,result[spec['source']]).items():
+                if key in result:raise ValueError('Pattern occurrence ID collision')
+                result[key]=shape
+        return result
 
     def compound(self, overrides=None):
         return cq.Compound.makeCompound(list(self.pose(overrides).values()))
@@ -100,7 +114,8 @@ def collisions(shapes,tolerance=1e-6):
 def scan(assembly,driver,start,end,samples,tolerance=1e-6):
     if driver not in assembly.parts or assembly.parts[driver][2]=='fixed': raise ValueError('Select a movable joint')
     if type(samples) is not int or not 2<=samples<=101: raise ValueError('Choose 2–101 samples')
-    if len(assembly.parts)>30 or samples*len(assembly.parts)*(len(assembly.parts)-1)//2>10000: raise ValueError('Motion scan exceeds pair budget')
+    n=len(assembly.parts)+sum(p['occurrences'] for p in assembly.patterns.values())
+    if n>30 or samples*n*(n-1)//2>10000: raise ValueError('Motion scan exceeds pair budget')
     start,end=val(start),val(end); frames=[]
     for i in range(samples):
         q=start+(end-start)*i/(samples-1)

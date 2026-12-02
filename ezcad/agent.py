@@ -24,9 +24,62 @@ def describe(shape):
             'max_mm':[b.xmax,b.ymax,b.zmax],'center_mm':list(shape.Center().toTuple()),
             'solid_count':len(shape.Solids()),'face_count':len(shape.Faces()),'edge_count':len(shape.Edges())}
 
+
+def document_digest(model):
+    return hashlib.sha256(canonical(model)).hexdigest()
+
+def edit_document(req):
+    """Pure, bounded, atomic candidate editing; caller owns persistence."""
+    import copy
+    from .parameters import resolve_document
+    source=req['model']
+    before=document_digest(source)
+    if req.get('expected_sha256')!=before:
+        raise ValueError('Document revision mismatch')
+    changes=req.get('changes')
+    if not isinstance(changes,list) or not 1<=len(changes)<=32:
+        raise ValueError('Provide 1-32 typed changes')
+    doc=copy.deepcopy(source)
+    for change in changes:
+        op=change.get('command')
+        if op=='set_parameter' and set(change)=={'command','name','equation'}:
+            p=doc.get('parameters',{}).get(change['name'])
+            if p is None:raise ValueError('Unknown parameter')
+            p['equation']=change['equation']
+        elif op=='suppress_feature' and set(change)=={'command','id','suppressed'}:
+            feature=next((x for x in doc['features'] if x['id']==change['id']),None)
+            if feature is None or type(change['suppressed']) is not bool:raise ValueError('Invalid feature suppression')
+            feature['suppressed']=change['suppressed']
+        elif op=='append_feature' and set(change)=={'command','feature'}:
+            feature=change['feature']
+            if not isinstance(feature,dict) or not isinstance(feature.get('id'),str) or not feature['id']:raise ValueError('Feature ID required')
+            if any(x['id']==feature['id'] for x in doc['features']):raise ValueError('Duplicate feature ID')
+            if feature.get('type') not in ('sketch','extrude','revolve','sweep','fillet','chamfer','shell','hole','linear_pattern','circular_pattern','mirror','component','component_pattern','path','loft','mold'):
+                raise ValueError('Unsupported terminal feature type')
+            doc['features'].append(copy.deepcopy(feature))
+        else:raise ValueError('Unsupported typed edit command')
+    resolved,values=resolve_document(doc)
+    from .kernel import preview
+    data=preview(resolved)
+    if not data.get('properties'):raise ValueError('Candidate contains no solid')
+    return {'version':VERSION,'operation':'edit_model','input_sha256':before,
+            'document_sha256':document_digest(resolved),'model':resolved,
+            'parameters':values,'properties':data['properties'],'committed':False}
+
 def execute(req, output_dir=None):
     if req.get('version')!=VERSION: raise ValueError('Unsupported request version')
     op=req.get('operation','inspect')
+    if op=='capabilities':
+        return {'version':VERSION,'operation':op,'input':'JSON stdin','output':'JSON stdout',
+                'geometry_units':'mm','angle_units':'deg','operations':['capabilities','inspect','verify','parameters','edit_model','interference','motion_scan','motion_sequence','inverse_kinematics','swept_envelope','fourbar','gear_dimensions','gear_pair','sheet_inspect','spatial_status','spatial_inspect','export'],
+                'edit_commands':['set_parameter','suppress_feature','append_feature'],'edits_are_candidates':True}
+    if op=='edit_model':return edit_document(req)
+    if op=='parameters':
+        from .parameters import resolve_document
+        doc,values=resolve_document(req['model'])
+        return {'version':VERSION,'operation':op,'document_sha256':document_digest(req['model']),
+                'parameters':doc.get('parameters',{}),'values':values}
+
     if op in ('spatial_status','spatial_inspect'):
         from .spatial_agent import status,read_capture
         allowed={'version','operation'}|({'parameters'} if op=='spatial_inspect' else set())

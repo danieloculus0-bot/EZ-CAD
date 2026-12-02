@@ -89,6 +89,19 @@ def occt_boolean(mesh,part,operation):
 
 def evaluate(model):
     from .kernel import rebuild
+    active_features=[f for f in model['features'] if not f.get('suppressed')]
+    molds=[f for f in active_features if f.get('type')=='mold']
+    if molds:
+        if len(molds)!=1 or active_features[-1] is not molds[0]:
+            raise ValueError('Organic mold must be the final active feature')
+        base={**model,'features':[f for f in model['features'] if f.get('type')!='mold']}
+        m,c,joined,digest,_=evaluate(base)
+        if c is not None and joined is None:
+            raise ValueError('Combine organic and native bodies before making the mold')
+        master=joined if joined is not None else m
+        from .mold import mesh_negative
+        negative=mesh_negative(master,molds[0])
+        return master,None,negative,digest,'manifold3d_mold'
     bodies=[f for f in model['features'] if f.get('type')=='mesh_body' and not f.get('suppressed')]
     if len(bodies)!=1:raise ValueError('Hybrid documents currently support one active mesh body')
     if any(f.get('type')=='component' and not f.get('suppressed') for f in model['features']):raise ValueError('Mesh bodies cannot be used in a motion assembly yet')
@@ -137,5 +150,8 @@ def export(model,path,fmt):
         out=joined if joined is not None else m
         if fmt=='GLB':
             out=out.copy();out.apply_scale(.001);out.apply_transform(trimesh.transformations.rotation_matrix(-math.pi/2,[1,0,0]))
-        data=out.export(file_type=fmt.lower())
+        if fmt=='STL':
+            from .stl_roundtrip import checked_stl
+            data=checked_stl(out)
+        else:data=out.export(file_type=fmt.lower())
     Path(path).write_bytes(data.encode() if isinstance(data,str) else data)

@@ -180,6 +180,15 @@ def photo_mesh(raw,allow_estimate=False,resolution=128,device='auto'):
         if p.read_bytes()!=raw:raise ValueError('Inference modified the original source bytes')
         return data
 
+def prepare_request(raw,req):
+    from .photo_prepare import prepare,auto_prepare
+    mode=req.get('preparation','auto')
+    ratio=req.get('foreground_ratio',.85)
+    if mode=='auto':
+        return auto_prepare(raw,engine_config(),foreground_ratio=ratio)
+    mask=decode_source(req['mask']) if mode=='mask' and 'mask' in req else None
+    return prepare(raw,mode=mode,mask=mask,foreground_ratio=ratio)
+
 def execute(req):
     op=req['operation']
     if op=='status':return {'photo_engine_configured':engine_config() is not None,'photo_engine':'TripoSR','exact_photo_mode':'reference plane only'}
@@ -197,12 +206,25 @@ def execute(req):
         return {'points':solved,'constraints':constraints}
     raw=decode_source(req['source'])
     if op=='image_info':return image_info(raw)
+    if op=='photo_prepare':
+        prepared,receipt=prepare_request(raw,req)
+        return {'png':base64.b64encode(prepared).decode(),'preparation':receipt}
     if op=='auto_sketch':
         from .auto_sketch import trace
         return trace(raw,**req['parameters'])
     if op=='pdf_inspect':return pdf_profiles(raw,req.get('page',0))
     if op=='pdf_model':return blueprint(raw,req.get('page',0),req['outer_id'],req.get('holes',[]),req['reference_width_mm'],req['thickness_mm'])
+    preparation=None
+    prepared=raw
     if op=='photo_reference':data=photo_reference(raw,req['width_mm'])
-    elif op=='photo_mesh':data=photo_mesh(raw,req.get('allow_estimate',False),req.get('resolution',128),req.get('device','auto'))
+    elif op=='photo_mesh':
+        if req.get('allow_estimate') is not True:raise ValueError('Estimated geometry requires explicit opt-in')
+        if req.get('preparation','original')!='original':
+            prepared,preparation=prepare_request(raw,req)
+        data=photo_mesh(prepared,True,req.get('resolution',128),req.get('device','auto'))
     else:raise ValueError('Unsupported generation operation')
-    return {'glb':base64.b64encode(data).decode(),'source_sha256':sha(raw),'artifact_sha256':sha(data),'estimated':op=='photo_mesh','kind':op}
+    result={'glb':base64.b64encode(data).decode(),'source_sha256':sha(raw),'artifact_sha256':sha(data),'estimated':op=='photo_mesh','kind':op}
+    if preparation is not None:
+        result.update({'preparation':preparation,'prepared_png':base64.b64encode(prepared).decode(),
+                       'inference_input_sha256':sha(prepared)})
+    return result

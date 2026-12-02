@@ -1,6 +1,34 @@
 name: TripoSR real inference acceptance
 on:
   workflow_dispatch:
+    inputs:
+      compare_resolutions:
+        description: 'Run additional 192 and 256 surface extraction comparisons'
+        type: boolean
+        default: false
+  pull_request:
+    branches: [main]
+    paths:
+      - '.github/workflows/triposr-acceptance.yml'
+      - 'tools/setup_triposr.py'
+      - 'tools/accept_triposr.py'
+      - 'tools/accept_cad_import.py'
+      - 'tools/accept_hybrid_generation.py'
+      - 'tools/accept_mesh_repair.py'
+      - 'ezcad/mesh_repair.py'
+      - 'tests/test_mesh_repair.py'
+      - 'ezcad/mesh_components.py'
+      - 'pyproject.toml'
+      - 'requirements.txt'
+      - 'ezcad/generation.py'
+      - 'ezcad/photo_prepare.py'
+      - 'ezcad/mesh_refine.py'
+      - 'tools/accept_mesh_refine.py'
+      - 'tests/test_mesh_refine.py'
+      - 'tests/test_photo_prepare.py'
+      - 'ezcad/hybrid.py'
+      - 'ezcad/stl_roundtrip.py'
+      - 'tests/test_stl_roundtrip.py'
   push:
     branches: [main]
     paths:
@@ -29,11 +57,60 @@ jobs:
       - name: Install native build dependencies
         run: sudo apt-get update && sudo apt-get install -y build-essential libgl1 libglib2.0-0 libomp-dev
       - name: Install pinned local neural runtime and official checkpoint
+        id: engine
         run: python tools/setup_triposr.py --directory "$HOME/.ezcad/triposr"
       - name: Reconstruct upstream chair image using real weights offline
         run: |
           mkdir -p inference-results
           "$HOME/.ezcad/triposr/venv/bin/python" -m tools.accept_triposr --engine "$HOME/.ezcad/triposr/engine.json" --image "$HOME/.ezcad/triposr/source/examples/chair.png" --output inference-results --device cpu
+      - name: Install CAD runtime in separate environment
+        id: cad
+        if: ${{ !cancelled() && steps.engine.outcome == 'success' }}
+        run: python -m pip install -e .
+      - name: Test conservative mesh repair
+        run: python -m unittest discover -s tests -p test_mesh_repair.py
+      - name: Repair actual neural output and verify topology
+        run: python -m tools.accept_mesh_repair --directory inference-results
+      - name: Verify real generated mesh in native CAD
+        run: python -m tools.accept_cad_import --directory inference-results
+      - name: Test controlled mesh refinement
+        run: python -m unittest discover -s tests -p test_mesh_refine.py
+      - name: Refine repaired baseline artifact
+        run: python -m tools.accept_mesh_refine --directory inference-results
+      - name: Test source-preserving image preparation
+        if: ${{ !cancelled() && steps.cad.outcome == 'success' }}
+        run: python -m unittest discover -s tests -p test_photo_prepare.py
+      - name: Provision optional local segmentation model
+        id: segmentation
+        if: ${{ !cancelled() && steps.engine.outcome == 'success' }}
+        run: |
+          export U2NET_HOME="$HOME/.ezcad/triposr/weights/segmentation"
+          unset MODEL_CHECKSUM_DISABLED
+          "$HOME/.ezcad/triposr/venv/bin/python" -c 'from rembg.sessions.u2netp import U2netpSession; print(U2netpSession.download_models())'
+      - name: Compare prepared image at independent extraction resolutions
+        if: ${{ !cancelled() && steps.segmentation.outcome == 'success' && steps.cad.outcome == 'success' }}
+        run: |
+          # Preserve every completed inference even if a candidate fails repair.
+          resolutions="128"
+          if [ "${{ github.event_name == 'pull_request' || inputs.compare_resolutions }}" = "true" ]; then resolutions="128 192 256"; fi
+          failed=0
+          for resolution in $resolutions; do
+            output="inference-results/prepared-$resolution"
+            mkdir -p "$output"
+            if "$HOME/.ezcad/triposr/venv/bin/python" -m tools.accept_triposr --engine "$HOME/.ezcad/triposr/engine.json" --image "$HOME/.ezcad/triposr/source/examples/chair.png" --output "$output" --device cpu --resolution "$resolution" --prepare auto; then
+              if python -m tools.accept_mesh_repair --directory "$output"; then
+                python -m tools.accept_cad_import --directory "$output" || failed=1
+              else
+                failed=1
+              fi
+            else
+              failed=1
+            fi
+          done
+          exit "$failed"
+      - name: Verify AI organic mesh with native parametric mounting features
+        if: ${{ !cancelled() && steps.cad.outcome == 'success' && (github.event_name == 'pull_request' || inputs.compare_resolutions) }}
+        run: python -m tools.accept_hybrid_generation --directory inference-results/prepared-256
       - name: Publish generated mesh and acceptance receipt
         if: always()
         uses: actions/upload-artifact@v4

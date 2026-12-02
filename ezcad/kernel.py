@@ -22,6 +22,7 @@ def positive(x):
     return v
 
 def profile(s):
+    if s.get('kind')=='reference':raise ValueError('Construction-only sketch has no solid profile')
     wp = cq.Workplane(PLANES[s.get('plane', 'XY')]).workplane(offset=number(s.get('offset', 0)))
     kind = s['kind']
     if kind == 'rectangle':
@@ -67,10 +68,17 @@ def sweep_profile(wp, f):
     if transition not in ('right', 'round'):
         raise ValueError('Unsupported sweep corner transition')
     wire = path_wire(wp.plane, f)
-    return wp.sweep(wire, makeSolid=True, combine=False, transition=transition).val()
+    orientation=f.get('orientation','minimum_twist')
+    if orientation not in ('minimum_twist','frenet'):raise ValueError('Unsupported sweep orientation')
+    return wp.sweep(wire, makeSolid=True, combine=False, transition=transition,isFrenet=orientation=='frenet').val()
 
-def rebuild(model):
+def rebuild(model, sketch_results=None):
+    from .parameters import resolve_document
+    model,_=resolve_document(model)
     from .sheetmetal import active as sheet_active, build as sheet_build
+    if any(f.get('type')=='mold' and not f.get('suppressed') for f in model.get('features',[])):
+        if sheet_active(model) or any(f.get('type')=='component' and not f.get('suppressed') for f in model.get('features',[])):
+            raise ValueError('Mold requires a part solid, not a sheet-metal or assembly document')
     if model.get('version')==1 and sheet_active(model):return sheet_build(model)
     if model.get('version') != 1:
         raise ValueError('Unsupported document version')
@@ -98,9 +106,17 @@ def rebuild(model):
             if components and t != 'component':
                 raise ValueError('Assembly supports component placement only')
             if t == 'mesh_body':raise ValueError('Use hybrid preview/export for mesh documents')
+            if t == 'imported_solid':
+                from .interchange import imported_shape
+                if shape is not None:raise ValueError('Imported solid must be the initial solid feature')
+                shape=imported_shape(f)
+                continue
             if t == 'sketch':
-                profile(f)
+                from .sketch_reference import prepare
+                f,_=prepare(f,sketches,shape)
+                if f.get('kind')!='reference':profile(f)
                 sketches[fid] = f
+                if sketch_results is not None:sketch_results[fid]=f
                 continue
             if t == 'path':
                 path_points(f)
@@ -112,23 +128,19 @@ def rebuild(model):
                 if t == 'loft':
                     solid = loft_solid([sketches[k] for k in f['sections']], profile, f.get('ruled', False))
                 elif t == 'extrude':
-                    d = number(f['distance'])
-                    if d == 0:
-                        raise ValueError('Extrusion distance cannot be zero')
-                    solid = wp.extrude(d, combine=False).val()
+                    from .feature_controls import extrusion
+                    solid=extrusion(wp,f,shape)
                 elif t == 'sweep':
                     solid = sweep_profile(wp, {**f, **({k: paths[f['path_id']][k] for k in ('path', 'curve') if k in paths[f['path_id']]} if f.get('path_id') else {})})
                 else:
-                    angle = positive(f['angle'])
-                    if angle > 360:
-                        raise ValueError('Revolution angle cannot exceed 360°')
-                    s = sketches[f['sketch']]
-                    if s['kind'] in ('rectangle', 'circle', 'ellipse', 'slot'):
-                        wp = wp.center(-number(s['x']), -number(s['y']))
-                    solid = wp.revolve(angle, (0, 0), (0, 1), combine=False).val()
+                    from .feature_controls import revolution
+                    solid=revolution(wp,sketches[f['sketch']],f)
                 op = f.get('operation', 'join')
                 shape = combine(shape, solid, op)
                 tools[fid] = (solid, op)
+            elif t == 'mold':
+                from .mold import native as negative_mold
+                shape=negative_mold(shape,f)
             elif t == 'gear':
                 from .gears import gear_solid
                 solid = gear_solid(f)
@@ -166,7 +178,10 @@ def rebuild(model):
                     edges = wp.newObject([resolve(shape.Edges(), r) for r in f['edge_refs']]) if f.get('edge_refs') else (wp.edges(sel) if sel else wp.edges())
                     if not edges.size():
                         raise ValueError('No edges match selector')
-                    shape = getattr(edges, t)(positive(f['size'])).val()
+                    if t=='chamfer' and f.get('chamfer_mode','equal')!='equal':
+                        from .feature_controls import chamfer
+                        shape=chamfer(shape,edges.vals(),f)
+                    else:shape = getattr(edges, t)(positive(f['size'])).val()
             else:
                 raise ValueError('Unsupported feature type')
             if not shape.isValid() or not shape.Solids() or shape.Volume() <= 1e-9:
@@ -176,6 +191,8 @@ def rebuild(model):
     return shape
 
 def preview(model):
+    from .parameters import resolve_document
+    model,_=resolve_document(model)
     from .hybrid import active, preview as hybrid_preview
     if active(model):return hybrid_preview(model)
     from .sheetmetal import active as sheet_active, build as sheet_build, info as sheet_info
@@ -205,6 +222,8 @@ def preview(model):
                            'bounds': [bb.xlen, bb.ylen, bb.zlen], 'center': list(bb.center.toTuple())}}
 
 def export_model(model, path, fmt, sketch_id=None, view='iso'):
+    from .parameters import resolve_document
+    model,_=resolve_document(model)
     from .hybrid import active, export as hybrid_export
     if active(model) and fmt!='DXF':return hybrid_export(model,path,fmt)
     if fmt in ('FLAT_DXF','FLAT_DXF_BENDS'):
@@ -222,6 +241,9 @@ def export_model(model, path, fmt, sketch_id=None, view='iso'):
         s = next((f for f in model['features'] if f['id'] == sketch_id and f['type'] == 'sketch' and not f.get('suppressed')), None)
         if s is None:
             raise ValueError('Select a sketch for DXF export')
+        if s.get('profile_source') or s.get('projected') or s.get('center_reference') or s.get('construction') or any(c.get('type')=='reference_point' for c in s.get('constraints',[])):
+            from .sketch_reference import catalog
+            s=catalog(model,s)['resolved']
         wp = profile({**s, 'plane': 'XY', 'offset': 0})
         exporters.export(wp, str(path), exportType='DXF')
         return

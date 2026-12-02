@@ -22,7 +22,10 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
     def do_GET(self):
-        if self.path == '/workshop.js':
+        if self.path == '/api/spacemouse' and self.headers.get('X-EZCAD-Navigation')=='1':
+            from .spacemouse import reader
+            self.send(200,json.dumps(reader.sample()).encode(),'application/json')
+        elif self.path == '/workshop.js':
             self.send(200, HTML.with_name('workshop.js').read_bytes(), 'application/javascript; charset=utf-8')
         elif self.path == '/':
             self.send(200, HTML.read_bytes(), 'text/html; charset=utf-8')
@@ -33,7 +36,7 @@ class Handler(BaseHTTPRequestHandler):
             if self.headers.get('Content-Type','').split(';')[0] != 'application/json':
                 raise ValueError('Expected JSON')
             n = int(self.headers.get('Content-Length','0'))
-            if not 0 < n < (90_000_000 if self.path=='/api/multiview' else 14_000_000 if self.path=='/api/generation' else 16_000_000 if self.path in ('/api/rebuild','/api/export') else 4_000_000):
+            if not 0 < n < (90_000_000 if self.path=='/api/multiview' else 30_000_000 if self.path=='/api/workspaces' else 14_000_000 if self.path in ('/api/generation','/api/interchange') else 16_000_000 if self.path in ('/api/rebuild','/api/export','/api/project_geometry','/api/parameters') else 4_000_000):
                 raise ValueError('Invalid request size')
             data = json.loads(self.rfile.read(n))
             if self.path=='/api/multiview':
@@ -43,7 +46,20 @@ class Handler(BaseHTTPRequestHandler):
                 from .generation import execute
                 self.send(200,json.dumps(execute(data)).encode(),'application/json');return
             with LOCK:
-                if self.path == '/api/rebuild':
+                if self.path == '/api/workspaces':
+                    from .workspaces import execute
+                    self.send(200,json.dumps(execute(data),allow_nan=False).encode(),'application/json')
+                elif self.path == '/api/parameters':
+                    from .parameters import resolve_document
+                    doc,values=resolve_document(data['model'])
+                    self.send(200,json.dumps({'model':doc,'values':values},allow_nan=False).encode(),'application/json')
+                elif self.path == '/api/project_geometry':
+                    from .sketch_reference import catalog
+                    self.send(200,json.dumps(catalog(data['model'],data['sketch']),allow_nan=False).encode(),'application/json')
+                elif self.path == '/api/interchange':
+                    from .interchange import execute
+                    self.send(200,json.dumps(execute(data),allow_nan=False).encode(),'application/json')
+                elif self.path == '/api/rebuild':
                     result = preview(data['model'])
                     self.send(200, json.dumps(result).encode(), 'application/json')
                 elif self.path == '/api/gear':
@@ -84,5 +100,7 @@ def main():
         pass
     finally:
         server.server_close()
+        from .spacemouse import reader
+        reader.close()
 
 if __name__=='__main__': main()
