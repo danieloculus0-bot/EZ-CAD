@@ -53,6 +53,19 @@ def projected(ref,sketches,shape,target):
 def prepare(s,sketches,shape):
     """Re-resolve references against geometry that precedes the sketch."""
     s=dict(s)
+    link=s.get('profile_source')
+    if link:
+        source=sketches.get(link.get('id'))
+        if (source is None or source.get('kind')!=link.get('kind') or
+            source.get('plane','XY')!=s.get('plane','XY') or
+            source.get('kind') not in ('rectangle','circle','polygon','ellipse','slot')):
+            raise ValueError('Projected profile source changed or is not parallel; reselect')
+        if s.get('center_reference') or s.get('constraints'):
+            raise ValueError('Detach projected profile before adding independent constraints')
+        s['kind']=source['kind']
+        for k in ('x','y','w','h','r','rotation','points','holes','curve_loops'):
+            if k in source:s[k]=source[k]
+            else:s.pop(k,None)
     construction=s.get('construction',[])
     refs=s.get('projected',[])
     if not isinstance(construction,list) or len(construction)>100 or not isinstance(refs,list) or len(refs)>100:
@@ -110,4 +123,5 @@ def catalog(model,draft):
             candidates.append({'ref':ref,**entity})
         except ValueError:continue
     resolved,display=prepare(draft,sketches,shape)
-    return {'candidates':candidates,**display,'resolved':resolved}
+    profiles=[{'id':sid,'kind':s['kind'],'name':s.get('name',sid)} for sid,s in sketches.items() if s.get('kind') in ('rectangle','circle','polygon','ellipse','slot') and s.get('plane','XY')==draft.get('plane','XY')]
+    return {'candidates':candidates,'profiles':profiles,**display,'resolved':resolved}
