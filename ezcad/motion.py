@@ -30,9 +30,17 @@ class Assembly:
         if len({f['id'] for f in features}) != len(features): raise ValueError('Duplicate feature ID')
         self.parts = {}
         self.couplings = {}
+        self.patterns = {}
         for f in features:
             if f.get('suppressed'): continue
-            if f['type'] != 'component': raise ValueError('Assembly supports components only')
+            if f['type']=='component_pattern':
+                from .component_pattern import validate
+                spec=validate(f,self.parts)
+                self.patterns[f['id']]=spec
+                if len(self.parts)+sum(p['occurrences'] for p in self.patterns.values())>200:
+                    raise ValueError('Assembly exceeds 200 occurrences')
+                continue
+            if f['type'] != 'component': raise ValueError('Assembly supports components and component patterns only')
             parent = f.get('parent') or None
             if parent is not None and parent not in self.parts: raise ValueError('Parent must be an earlier active component')
             joint = f.get('joint') or {'kind':'fixed'}
@@ -79,7 +87,13 @@ class Assembly:
 
     def pose(self, overrides=None):
         frames,_=self.frames(overrides)
-        return {fid:move(part[0],frames[fid]) for fid,part in self.parts.items()}
+        result={fid:move(part[0],frames[fid]) for fid,part in self.parts.items()}
+        from .component_pattern import occurrences
+        for fid,spec in self.patterns.items():
+            for key,shape in occurrences(fid,spec,result[spec['source']]).items():
+                if key in result:raise ValueError('Pattern occurrence ID collision')
+                result[key]=shape
+        return result
 
     def compound(self, overrides=None):
         return cq.Compound.makeCompound(list(self.pose(overrides).values()))
