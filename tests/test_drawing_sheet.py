@@ -16,7 +16,7 @@ class DrawingSheetTests(unittest.TestCase):
     def test_physical_scale_and_export(self):
         result = render_sheet(self.model, self.pose, scale=1, revision='A')
         root = ET.fromstring(result['svg'])
-        self.assertEqual((root.get('width'), root.get('height')), ('17in', '11in'))
+        self.assertEqual((root.get('width'), root.get('height')), ('11in', '8.5in'))
         lines = root.findall('{'+NS+'}polyline')
         self.assertEqual({e.get('data-view') for e in lines}, {'TOP','FRONT','RIGHT','ISO'})
         points = [tuple(map(float,p.split(','))) for e in lines
@@ -27,6 +27,8 @@ class DrawingSheetTests(unittest.TestCase):
         self.assertEqual(rows[1], ['1','','Plate & bracket','1'])
         self.assertEqual(result['projection'], 'sampled_wireframe_reference')
         self.assertEqual(len(root.findall('{'+NS+'}circle')), 1)
+        b = ET.fromstring(render_sheet(self.model,self.pose,scale=1,sheet='B')['svg'])
+        self.assertEqual((b.get('width'),b.get('height')),('17in','11in'))
 
     def test_regenerate_after_geometry_change(self):
         first = render_sheet(self.model, self.pose, scale=1)
