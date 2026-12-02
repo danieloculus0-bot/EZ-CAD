@@ -97,3 +97,44 @@ class MultiView(unittest.TestCase):
             self.assertGreaterEqual(result['links'][0]['inliers'],12)
             self.assertEqual([r['linked_views'] for r in rows],[1,1,0,0])
             self.assertEqual(before,[sha((p/r['name']).read_bytes()) for r in rows])
+
+
+    def test_sparse_registration_contract_and_cleanup(self):
+        import struct
+        from ezcad.multiview import RUN_LOCK
+        images=[]
+        for i in range(8):
+            b=io.BytesIO()
+            Image.new('RGB',(32,32),(i*20,30,40)).save(b,format='PNG')
+            images.append(base64.b64encode(b.getvalue()).decode())
+        req={'operation':'register','source_kind':'photos','images':images}
+        roots=[]
+        stages=[]
+        def stage(exe,root,name,args):
+            roots.append(root)
+            stages.append(name)
+            if name=='mapper':
+                for index,count in enumerate((3,6)):
+                    p=root/'sparse'/str(index)
+                    p.mkdir()
+                    (p/'images.bin').write_bytes(struct.pack('<Q',count))
+        with patch('ezcad.multiview.engine',return_value='colmap'), patch('ezcad.multiview.option',side_effect=lambda exe,stage,old,new:new), patch('ezcad.multiview.run',side_effect=stage):
+            result=execute(req)
+        self.assertEqual(stages,['feature_extractor','exhaustive_matcher','mapper'])
+        self.assertEqual(result['registered_views'],6)
+        self.assertEqual(result['registered_fraction'],.75)
+        self.assertTrue(result['dense_ready'])
+        self.assertEqual(result['coverage'],'unverified')
+        self.assertTrue(all(not p.exists() for p in roots))
+        def fail(exe,root,name,args):
+            roots.append(root)
+            raise ValueError('synthetic engine failure')
+        with patch('ezcad.multiview.engine',return_value='colmap'), patch('ezcad.multiview.option',return_value='--FeatureExtraction.use_gpu'), patch('ezcad.multiview.run',side_effect=fail):
+            with self.assertRaisesRegex(ValueError,'synthetic engine failure'):
+                execute(req)
+        self.assertTrue(all(not p.exists() for p in roots))
+        self.assertFalse(RUN_LOCK.locked())
+        with patch('ezcad.multiview.engine',return_value=None):
+            with self.assertRaisesRegex(ValueError,'COLMAP'):
+                execute(req)
+        self.assertFalse(RUN_LOCK.locked())
