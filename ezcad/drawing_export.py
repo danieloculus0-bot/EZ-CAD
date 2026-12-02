@@ -1,9 +1,10 @@
 """Explicit, stateless drawing export contract."""
 from .drawing_sheet import assembly_sheet
+from .drawing_inspection import inspection_csv
 
 def execute(data):
     fmt = data.get('format')
-    if fmt not in ('ANSI_A_SVG', 'ANSI_B_SVG', 'BOM_CSV', 'DRAWING_PREVIEW'):
+    if fmt not in ('ANSI_A_SVG', 'ANSI_B_SVG', 'BOM_CSV', 'INSPECTION_CSV', 'DRAWING_PREVIEW'):
         raise ValueError('Unsupported drawing format')
     options = data.get('drawing', {})
     if not isinstance(options, dict) or set(options) - {'item_ledger', 'scale', 'title', 'revision', 'sheet', 'title_block', 'dimensions', 'annotations'}:
@@ -20,4 +21,6 @@ def execute(data):
         return result
     if fmt in ('ANSI_A_SVG','ANSI_B_SVG'):
         return result['svg'].encode('utf-8'), 'image/svg+xml', f'drawing-ansi-{fmt[5].lower()}.svg'
+    if fmt == 'INSPECTION_CSV':
+        return inspection_csv(result['dimensions'], result['annotations']).encode('utf-8'), 'text/csv; charset=utf-8', 'drawing-inspection.csv'
     return result['csv'].encode('utf-8'), 'text/csv; charset=utf-8', 'assembly-bom.csv'
