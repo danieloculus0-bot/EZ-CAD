@@ -83,7 +83,7 @@ def occt_boolean(mesh,part,operation):
     solid=cq.Solid.makeSolid(shell)
     if not solid.isValid() or not math.isclose(solid.Volume(),mesh.volume,rel_tol=1e-6,abs_tol=1e-7):
         raise ValueError('Mesh sewing failed volume validation')
-    result=(solid.fuse(part) if operation=='union' else solid.cut(part)).clean()
+    result={'union':solid.fuse,'difference':solid.cut,'intersection':solid.intersect}[operation](part).clean()
     if not result.isValid() or not result.Solids():raise ValueError('Faceted Boolean failed')
     return cad_mesh(result)
 
@@ -95,13 +95,13 @@ def evaluate(model):
     f=bodies[0];m,digest=load_body(f)
     part=rebuild(native(model));solid=cad_mesh(part) if part is not None else None
     operation=f.get('mesh_operation','separate')
-    if operation not in ('separate','union','difference'):raise ValueError('Invalid mesh operation')
+    if operation not in ('separate','union','difference','intersection'):raise ValueError('Invalid mesh operation')
     combined=None;engine=None
     if operation!='separate':
         if solid is None:raise ValueError('Create a CAD solid before combining')
         if not m.is_volume:raise ValueError('Mesh Boolean requires a watertight, consistently oriented positive-volume mesh')
         if 'manifold' in trimesh.boolean.engines_available:
-            fn=trimesh.boolean.union if operation=='union' else trimesh.boolean.difference
+            fn={'union':trimesh.boolean.union,'difference':trimesh.boolean.difference,'intersection':trimesh.boolean.intersection}[operation]
             combined=fn([m,solid],engine='manifold',check_volume=True);engine='manifold3d'
         else:
             combined=occt_boolean(m,part,operation);engine='occt_faceted'
@@ -110,6 +110,9 @@ def evaluate(model):
     return m,solid,combined,digest,engine
 
 def preview(model):
+    from .hybrid_bodies import active_bodies, preview_bodies
+    bodies=active_bodies(model)
+    if len(bodies)>1:return preview_bodies(model)
     m,c,joined,digest,engine=evaluate(model)
     visible=joined if joined is not None else trimesh.util.concatenate([m,c]) if c is not None else m
     known=joined is not None or (c is None and m.is_volume)
@@ -122,6 +125,8 @@ def preview(model):
             'hybrid':{'source_sha256':digest,'mesh_bounds':m.bounds.tolist(),'mesh_watertight':bool(m.is_watertight),'mesh_triangles':len(m.faces),'has_cad':c is not None,'cad_bounds':c.bounds.tolist() if c is not None else None,'combined':joined is not None,'mode':'mesh_boolean' if joined is not None else 'separate','mesh_boolean_engine':engine,'mesh_boolean_available':'manifold' in trimesh.boolean.engines_available or (m.is_volume and len(m.faces)<=2000)}}
 
 def export(model,path,fmt):
+    from .hybrid_bodies import active_bodies, export_bodies
+    if len(active_bodies(model))>1:return export_bodies(model,path,fmt)
     from pathlib import Path
     m,c,joined,_,_=evaluate(model)
     if fmt not in ('STL','OBJ','GLB'):raise ValueError('Hybrid models export STL, OBJ or GLB; native STEP cannot represent this mesh')
