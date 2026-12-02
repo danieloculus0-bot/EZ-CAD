@@ -46,7 +46,11 @@ class Handler(BaseHTTPRequestHandler):
                 from .generation import execute
                 self.send(200,json.dumps(execute(data)).encode(),'application/json');return
             with LOCK:
-                if self.path == '/api/project_geometry':
+                if self.path == '/api/parameters':
+                    from .parameters import resolve_document
+                    doc,values=resolve_document(data['model'])
+                    self.send(200,json.dumps({'model':doc,'values':values},allow_nan=False).encode(),'application/json')
+                elif self.path == '/api/project_geometry':
                     from .sketch_reference import catalog
                     self.send(200,json.dumps(catalog(data['model'],data['sketch']),allow_nan=False).encode(),'application/json')
                 elif self.path == '/api/interchange':
