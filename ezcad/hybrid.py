@@ -58,6 +58,11 @@ def load_body(f,retain_scene=False):
     transform(trimesh.transformations.scale_matrix(size/extent))
     center=m.bounds.mean(axis=0);center[2]=m.bounds[0,2]
     transform(trimesh.transformations.translation_matrix(-center+np.array([number(f.get(k,0)) for k in ('tx','ty','tz')])))
+    if f.get('mesh_edits'):
+        if fmt != 'stl':raise ValueError('Region editing currently supports STL only')
+        from .hybrid_edits import apply_edits
+        m=apply_edits(m,f['mesh_edits'])
+        if retain_scene:scene=trimesh.Scene(m)
     return (m,digest,scene) if retain_scene else (m,digest)
 
 def cad_mesh(shape):
