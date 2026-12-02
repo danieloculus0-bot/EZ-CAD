@@ -37,3 +37,22 @@ Example discovery request: `{"version":1,"operation":"capabilities"}`.
 For edit_model, supply the native model, its expected_sha256 (canonical document SHA from inspection), and 1–32 changes. The initial commands are set_parameter (name/equation), suppress_feature (id/suppressed), and append_feature (feature). Invalid geometry, dependency cycles and stale revisions reject the entire candidate. Response includes the candidate model, new SHA, measured geometry and committed=false. The caller decides whether to save it. Existing inspect, verify, motion and export operations remain available.
 
 The next GUI layer should be a dockable terminal using this same contract, with discoverable commands, model preview, explicit Apply, undo history and readable errors. A simple WHEN / IF / SET / MOVE / SUPPRESS rule editor can compile into these typed operations. Do not require ordinary designers to write JSON or scripts.
+
+## One-click automatic ballooning
+
+Two independent commands in the drawing workspace: **Auto Balloon Inspection** and **Auto Balloon BOM**. Both use editable, deterministic placement with leader routing and collision checks; preserve manual placement overrides when regenerating. No obligation to learn a separate programming system.
+
+Inspection mode:
+- Native drawing dimensions, tolerances, hole/thread callouts, GD&T feature-control frames, surface finish, weld symbols and selected manufacturing/inspection notes become candidate characteristics, with persistent characteristic IDs separate from visible balloon numbers.
+- Repeated-feature quantities retain their required inspection count. Reference/basic dimensions and title/revision-block text are excluded by default or explicitly classified; basic dimensions remain associated with their applicable GD&T controls. Unclassified notes and ambiguous candidates go to review, not silent omission.
+- Sequential numbering by sheet and reading order, configurable start and number style, manual add/remove/reorder, stable IDs across revisions. Preserve unchanged characteristic numbers by default; flag added/changed/deleted characteristics and never silently renumber released inspection records.
+- Generate editable characteristic register: sheet, view, balloon number, source annotation ID, verbatim requirement, nominal, limits/tolerance where unambiguous, units, quantity, inspection method (user-entered), result and disposition (blank until measured). Export CSV/XLSX and ballooned vector PDF when drawing export is available. No fabricated measurements, pass results, or claim of AS9102 compliance without separate verification.
+- Link to the existing EZ FAIR workflow through a documented characteristic-register schema. Imported PDF/vector and raster/OCR ballooning are separate later input adapters; preserve original source bytes and explicitly flag extraction uncertainty.
+
+BOM mode:
+- Generate parts list from actual assembly occurrence data, including active rectangular/circular pattern copies, excluding suppressed occurrences. Group by verified part identity/configuration, not filename or geometry resemblance. Resolve missing identity and conflicting part properties before consolidation.
+- Assign stable item numbers, quantity, part number, description and available material/revision metadata. Balloon leaders attach to visible component occurrences in selected assembly views; identical part occurrences share BOM item number. Support one balloon per item or per occurrence, exploded views, selective views and manual overrides.
+- Maintain item numbering and quantities when assembly changes. Detect orphaned leaders, occluded parts and unresolved placement; distinguish parts not visible in selected views from unballooned visible parts.
+- Inspection and BOM numbering namespaces are independent, including on a shared drawing sheet. Both provide preview and an explicit completeness report before release.
+
+Acceptance: repeated holes and feature-control frames, multi-sheet numbering, revision stability, collision/leader layout, excluded title-block content, manually corrected characteristics, patterned/suppressed assembly occurrences, identical geometry with different part identity, hidden components, BOM quantities, exported annotation/row correspondence, and no silent omissions. Implement when associative drawing annotation and view infrastructure is available; this section is a requirement, not a claim of completed functionality.
