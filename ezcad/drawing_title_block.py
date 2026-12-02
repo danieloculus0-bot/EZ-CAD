@@ -21,8 +21,8 @@ def default_block(title='Assembly', revision='', scale=1, sheet='A'):
         {'height': .31, 'cells': [
             {'weight': 2, 'label': 'DRAWN BY', 'text': ''},
             {'weight': 2, 'label': 'DATE', 'text': ''},
-            {'weight': 2, 'label': 'SCALE', 'text': f'{scale:g}:1'},
-            {'weight': 2, 'label': 'UNITS / SIZE', 'text': f'IN / ANSI {sheet}'},
+            {'weight': 2, 'label': 'SCALE', 'text': f'{scale:g}:1', 'binding':'scale'},
+            {'weight': 2, 'label': 'UNITS / SIZE', 'text': f'IN / ANSI {sheet}', 'binding':'sheet'},
             {'weight': 2, 'label': 'SHEET', 'text': '1 / 1'}]}]}
 
 
@@ -71,13 +71,18 @@ def normalize(block, width):
             raise ValueError('Invalid title-block columns')
         clean = []
         for cell in cells:
-            if not isinstance(cell, dict) or set(cell) - {'weight','label','text','kind'}:
+            if not isinstance(cell, dict) or set(cell) - {'weight','label','text','kind','binding'}:
                 raise ValueError('Invalid title-block cell')
             kind = cell.get('kind','text')
             label, text = cell.get('label',''), cell.get('text','')
             if kind not in ('text','logo') or not all(isinstance(x,str) and len(x)<=200 for x in (label,text)):
                 raise ValueError('Invalid title-block text')
-            clean.append({'kind':kind,'label':label,'text':text,'weight':_num(cell.get('weight',1),.001,10000)})
+            binding = cell.get('binding')
+            if binding not in (None,'scale','sheet') or (binding and kind!='text'):
+                raise ValueError('Invalid title-block field binding')
+            if any(ord(ch)<32 and ch not in '\t\n\r' for ch in label+text):
+                raise ValueError('Invalid title-block control character')
+            clean.append({'kind':kind,'label':label,'text':text,'weight':_num(cell.get('weight',1),.001,10000), **({'binding':binding} if binding else {})})
         total = sum(c['weight'] for c in clean)
         if any(width*c['weight']/total < MIN_CELL for c in clean):
             raise ValueError('Title-block column too narrow')
@@ -87,9 +92,13 @@ def normalize(block, width):
     return {'visible':visible,'logo':_logo(block.get('logo')),'rows':result}
 
 
-def render(root, block, width, bottom, left=.25):
+def render(root, block, width, bottom, left=.25, scale=1, sheet='A'):
     """Append a self-contained footer. Suppression preserves its editable data."""
     block = normalize(block, width)
+    for row in block['rows']:
+        for cell in row['cells']:
+            if cell.get('binding')=='scale': cell['text'] = f'{scale:g}:1'
+            if cell.get('binding')=='sheet': cell['text'] = f'IN / ANSI {sheet}'
     if not block['visible']:
         return block
     group = ET.SubElement(root, '{'+NS+'}g', {'data-title-block':'true'})
