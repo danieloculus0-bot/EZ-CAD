@@ -44,3 +44,34 @@ class Generation(unittest.TestCase):
         p=[[0,0],[10,1],[11,10],[0,10]]
         r=execute({'operation':'sketch_relations','points':p,'constraints':[{'type':'horizontal','i':0},{'type':'vertical','i':1},{'type':'length','i':0,'value':10}]})
         a,b,c,d=r['points'];self.assertAlmostEqual(a[1],b[1],places=5);self.assertAlmostEqual(b[0],c[0],places=5);self.assertAlmostEqual(math.dist(a,b),10,places=5)
+
+
+    def test_text_edit_preserves_native_features(self):
+        base=execute({'operation':'text_plan','prompt':'Create a plate 6 x 4 x 0.25 in'})['model']
+        base['units']='in'
+        base['parameters']={'plateWidth':{'feature':'text-s1','field':'w','expression':''}}
+        before=json.dumps(base,sort_keys=True)
+        result=execute({'operation':'text_edit_plan','prompt':'Set thickness to 1/2 in','model':base,'feature_id':'text-e1'})
+        self.assertEqual(json.dumps(base,sort_keys=True),before)
+        edited=result['model']
+        self.assertEqual(edited['features'][0],base['features'][0])
+        self.assertEqual(edited['parameters'],base['parameters'])
+        self.assertEqual(edited['features'][1]['id'],'text-e1')
+        self.assertEqual(edited['features'][1]['sketch'],'text-s1')
+        self.assertAlmostEqual(edited['features'][1]['distance'],12.7)
+        self.assertAlmostEqual(result['volume_mm3'],2*result['previous_volume_mm3'],places=5)
+        self.assertTrue(rebuild(json.loads(json.dumps(edited))).isValid())
+
+    def test_text_edit_circle_diameter_and_rejections(self):
+        base=execute({'operation':'text_plan','prompt':'cylinder 30 x 50 mm'})['model']
+        def edit(prompt,feature='text-s1'):
+            return execute({'operation':'text_edit_plan','prompt':prompt,'model':base,'feature_id':feature})
+        result=edit('Set diameter to 1 1/2 in')
+        self.assertAlmostEqual(result['model']['features'][0]['r'],19.05)
+        self.assertAlmostEqual(result['change']['before_mm'],30)
+        self.assertAlmostEqual(result['change']['after_mm'],38.1)
+        for prompt in ('Set width to 2 in','Set diameter to 0','Set diameter to 1/0 in','Set diameter to 2 in; execute code'):
+            with self.assertRaises(ValueError):edit(prompt)
+        with self.assertRaises(ValueError):edit('Set diameter to 2 in','missing')
+        base['parameters']={'radius':{'feature':'text-s1','field':'r','expression':'15 mm'}}
+        with self.assertRaisesRegex(ValueError,'equation-driven'):edit('Set diameter to 2 in')
