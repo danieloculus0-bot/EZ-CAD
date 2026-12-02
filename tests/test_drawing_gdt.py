@@ -24,7 +24,8 @@ class DrawingGdtTests(unittest.TestCase):
                          ['0.010','M','A','B','M','C'])
         self.assertEqual(normalized[0]['datums'][1]['modifier'],'M')
         self.assertEqual(normalized[0]['leader'],[2,3])
-        self.assertEqual(len(group.findall('{'+NS+'}circle')),4)
+        self.assertEqual(len(group.findall('{'+NS+'}circle')),3)
+        self.assertIsNotNone(group.find('{'+NS+'}polygon'))
 
     def test_all_current_characteristic_vectors(self):
         self.assertEqual(len(SYMBOLS),12)
