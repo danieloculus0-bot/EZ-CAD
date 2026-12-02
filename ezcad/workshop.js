@@ -178,25 +178,29 @@ const observer=new MutationObserver(()=>{const current=draft?.type==='sketch'||d
 /* Text plan review is session-only; never replace an occupied document implicitly. */
 function textGenerationPanel(){
     if(draft){status('Finish or cancel the active command first',true);return}
-    if(model.features.length){status('Start an empty document for text generation. Existing geometry is unchanged.',true);return}
-    const base=model,p=$('form');
-    p.innerHTML='<h3>Text to CAD</h3><p>Offline dimensional grammar. Try: Create a plate 6 x 4 x 0.25 in, or cylinder 30 x 50 mm. Inches are the default. No prompt history is saved.</p>'+
+    const base=model,p=$('form'),editing=base.features.length>0;
+    const targets=base.features.filter(f=>!f.suppressed&&(['extrude','hole','fillet','chamfer'].includes(f.type)||(f.type==='sketch'&&['rectangle','circle'].includes(f.kind))));
+    if(editing&&!targets.length){status('No supported native dimension target in this document',true);return}
+    p.innerHTML='<h3>Text to CAD</h3><p>'+(editing?'Choose a feature and try: Set thickness to 0.5 in, or Set diameter to 3/8 in.':'Create a plate 6 x 4 x 0.25 in, or cylinder 30 x 50 mm.')+' Inches are the default. No prompt history is saved.</p>'+
+        (editing?'<label for="text_gen_target">Native feature to edit</label><select id="text_gen_target"></select>':'')+
         '<label for="text_gen_prompt">Modeling request</label><textarea id="text_gen_prompt" rows="3" maxlength="512" autocomplete="off" style="width:100%;background:#101719;color:inherit;border:1px solid var(--border)"></textarea>'+
         '<div class="actions"><button class="primary" id="text_gen_review">Review Model</button><button id="text_gen_apply" disabled>Apply to Document</button><button id="text_gen_close">Cancel</button></div>'+
         '<div id="text_gen_preview"></div><p id="text_gen_status" role="status"></p>';
     const input=$('text_gen_prompt'), marker=$('text_gen_status'), preview=$('text_gen_preview'), review=$('text_gen_review'), applyButton=$('text_gen_apply'), close=$('text_gen_close');
+    const target=$('text_gen_target');
+    if(target){for(const f of targets){const opt=document.createElement('option');opt.value=f.id;opt.textContent=f.name||f.type;target.append(opt)}if(targets.some(f=>f.id===selected))target.value=selected}
     let serial=0, candidate=null, applying=false;
     const active=()=>model===base&&!draft&&$('text_gen_status')===marker;
     function clear(){serial++;candidate=null;preview.replaceChildren();applyButton.disabled=true;review.disabled=false;marker.textContent=''}
-    input.oninput=clear;
+    input.oninput=clear;if(target)target.onchange=clear;
     close.onclick=()=>{if(applying)return;clear();input.value='';renderForm();draw()};
     review.onclick=async()=>{
         if(!active()||applying)return;
         clear();const token=serial;review.disabled=true;marker.textContent='Validating native geometry locally…';
         try{
-            const result=await generationCall({operation:'text_plan',prompt:input.value});
+            const result=await generationCall(editing?{operation:'text_edit_plan',prompt:input.value,model:copy(base),feature_id:target.value}:{operation:'text_plan',prompt:input.value});
             if(!active()||token!==serial)return;
-            const next={...copy(base),features:copy(result.model.features)};
+            const next=editing?copy(result.model):{...copy(base),features:copy(result.model.features)};
             const data=await build(next);
             if(!active()||token!==serial)return;
             const paths=(data.edges||[]).filter(e=>Array.isArray(e)&&e.length>1).map(e=>e.map(v=>[(v[0]-v[1])*.866,(v[0]+v[1])*.5-v[2]]));
@@ -210,6 +214,7 @@ function textGenerationPanel(){
             for(const path of paths){const line=document.createElementNS(ns,'polyline');line.setAttribute('points',path.map(v=>v.join(',')).join(' '));line.setAttribute('fill','none');line.setAttribute('stroke','#bcf36b');line.setAttribute('vector-effect','non-scaling-stroke');line.setAttribute('stroke-width','1.5');svg.append(line)}
             const info=document.createElement('p');
             info.textContent='Dimensions: '+result.dimensions_mm.map(v=>Number((v/25.4).toFixed(6))).join(' × ')+' in ('+result.dimensions_mm.map(v=>Number(v.toFixed(6))).join(' × ')+' mm). Volume: '+Number(result.volume_mm3.toFixed(3))+' mm³. '+result.assumptions.join('. ')+'.';
+            if(result.change)info.textContent='Selected '+result.change.dimension+': '+Number((result.change.before_mm/25.4).toFixed(6))+' to '+Number((result.change.after_mm/25.4).toFixed(6))+' in. Volume: '+Number(result.previous_volume_mm3.toFixed(3))+' to '+Number(result.volume_mm3.toFixed(3))+' mm³. '+result.assumptions.join('. ')+'.';
             preview.replaceChildren(svg,info);
             candidate=next;applyButton.disabled=false;marker.textContent='Native solid validated. Review dimensions and apply, or cancel.';
         }catch(e){if(active()&&token===serial)marker.textContent=e.message}
@@ -217,14 +222,14 @@ function textGenerationPanel(){
     };
     applyButton.onclick=async()=>{
         if(!active()||!candidate||applying)return;
-        applying=true;applyButton.disabled=true;review.disabled=true;input.disabled=true;close.disabled=true;
+        applying=true;applyButton.disabled=true;review.disabled=true;input.disabled=true;close.disabled=true;if(target)target.disabled=true;
         const next=candidate;candidate=null;
         try{
-            const ok=await commit(next,next.features.at(-1).id);
-            if(ok){input.value='';status('Text-generated native sketch and extrusion applied. Save explicitly to retain the document.')}
+            const ok=await commit(next,editing?target.value:next.features.at(-1).id);
+            if(ok){input.value='';status((editing?'Native dimension edit applied.':'Text-generated native sketch and extrusion applied.')+' Save explicitly to retain the document.')}
             else if(active())marker.textContent='Model was not applied; review again.';
         }catch(e){if(active())marker.textContent=e.message}
-        finally{applying=false;if(active()){review.disabled=false;input.disabled=false;close.disabled=false}}
+        finally{applying=false;if(active()){review.disabled=false;input.disabled=false;close.disabled=false;if(target)target.disabled=false}}
     };
 }
 
