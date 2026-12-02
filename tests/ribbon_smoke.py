@@ -25,6 +25,7 @@ try:
             html=(ROOT/'ezcad'/'index.html').read_text(encoding='utf-8').replace('<script>',bridge+'<script>',1).replace('<script src="/workshop.js"></script>','<script>'+(ROOT/'ezcad'/'workshop.js').read_text(encoding='utf-8')+'</script>')
             page.set_content(html)
         else:page.goto(url)
+        page.evaluate("model.units='mm'")  # Explicit metric regression fixture.
         assert page.locator('[data-cad-tab=solid]').get_attribute('aria-selected')=='true'
         assert page.locator('#new_sketch').is_visible()
         assert page.locator('#new_sketch .cad-title').inner_text()=='Start 2D Sketch'
