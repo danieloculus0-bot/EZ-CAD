@@ -7,6 +7,8 @@ import hashlib
 import io
 import json
 import math
+import os
+import sys
 import secrets
 import tempfile
 import time
@@ -17,6 +19,23 @@ from pathlib import Path
 
 _SESSIONS = OrderedDict()
 _LIMIT = 12_000_000
+_DLL_DIRS = []
+
+
+def _configure_tk_runtime():
+    # Embedded CPython restricts extension dependency lookup on Windows.
+    # Keep DLL directory handles alive for the lifetime of the process.
+    if sys.platform == 'win32' and not _DLL_DIRS:
+        root = Path(sys.executable).resolve().parent
+        if (root / '_tkinter.pyd').is_file():
+            for folder in (root, root / 'DLLs', root / 'Lib' / 'site-packages'):
+                if folder.is_dir():
+                    _DLL_DIRS.append(os.add_dll_directory(str(folder)))
+            for key, name in (('TCL_LIBRARY', 'tcl8.6'), ('TK_LIBRARY', 'tk8.6')):
+                folder = root / 'tcl' / name
+                if folder.is_dir():
+                    os.environ.setdefault(key, str(folder))
+
 
 
 def _bytes(value):
@@ -29,8 +48,9 @@ def _bytes(value):
 
 
 def status():
+    _configure_tk_runtime()
     result = {}
-    for name, modules in (("fair", ("hybrid_extraction", "fai_template_writer", "pymupdf")),
+    for name, modules in (("fair", ("hybrid_extraction", "fai_template_writer", "pymupdf", "ez_fair_enhancements")),
                           ("cam", ("ezcam.core", "ezcam.post"))):
         try:
             for module in modules:
@@ -42,6 +62,7 @@ def status():
 
 
 def fair(data):
+    _configure_tk_runtime()
     from hybrid_extraction import extract_pdf_dimensions_hybrid
     from ez_fair_enhancements import ExtractionSettings
     from extractor_active import add_pdf_balloons
