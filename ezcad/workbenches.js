@@ -92,5 +92,55 @@ function cam(){
     });
     add(dialog,grid,add(el('div',undefined,{class:'wb-row'}),build,json,txt),canvas,add(el('label','Toolpath playback'),slider));
 }
-window.EZWorkbenches={fair,cam};
+
+function parameters(){
+    if(draft){status('Finish or cancel the current feature first.',true);return}
+    const unit=model.units||'in',scale=unit==='in'?25.4:1;
+    const message=panel('Parameters','Named dimensions in '+unit+'. Use =d9, =d9/2 or 25.4 mm. Geometry is always stored in millimetres.');
+    const available={sketch:['x','y','w','h','r','offset'],extrude:['distance'],fillet:['size'],chamfer:['size'],shell:['size'],hole:['x','y','diameter','depth','head_diameter','head_depth'],sheet_metal:['thickness','radius','width','base','flange'],sheet_face:['thickness','width','length'],sheet_flange:['length','radius'],component:['tx','ty','tz']};
+    const existing=model.parameters||{},names=new Set(Object.keys(existing));let counter=0;
+    const table=el('table'),header=el('tr'),rows=[];
+    for(const name of ['Parameter','Feature dimension','Equation / value ('+unit+')','Current ('+unit+')','Bind'])header.append(el('th',name));
+    table.append(header);
+    for(const feature of model.features){
+        let fields=available[feature.type]||[];
+        if(feature.type==='sketch')fields=fields.filter(k=>feature.kind==='circle'? !['w','h'].includes(k):feature.kind==='polygon'?k==='offset':k!=='r');
+        for(const key of fields){
+            if(typeof feature[key]!=='number')continue;
+            let name=Object.keys(existing).find(k=>existing[k].feature===feature.id&&existing[k].field===key);
+            const prior=name?existing[name]:null;
+            if(!name){while(names.has('d'+counter))counter++;name='d'+counter++;names.add(name)}
+            const id=input(name),expr=input(prior?.expression||''),bind=input('','checkbox');bind.checked=true;
+            const tr=el('tr'),value=el('td',String(Number((feature[key]/scale).toFixed(8))));
+            expr.placeholder='Current dimension';
+            tr.append(add(el('td'),id),el('td',(feature.name||feature.type)+' / '+key),add(el('td'),expr),value,add(el('td'),bind));
+            rows.push({feature:feature.id,field:key,id,expr,bind,value});table.append(tr);
+        }
+    }
+    const applyButton=button('Apply equations and rebuild',async()=>{
+        applyButton.disabled=true;
+        try{
+            const next=JSON.parse(JSON.stringify(model));next.units=unit;next.parameters={};
+            for(const row of rows){
+                if(!row.bind.checked)continue;
+                const name=row.id.value.trim();
+                if(!/^[A-Za-z][A-Za-z0-9_]{0,31}$/.test(name)||Object.hasOwn(next.parameters,name))throw Error('Invalid or repeated parameter: '+name);
+                Object.defineProperty(next.parameters,name,{value:{feature:row.feature,field:row.field,expression:row.expr.value.trim()},enumerable:true});
+            }
+            const response=await request('/api/parameters',{model:next});const resolved=await response.json();
+            for(const [name,result] of Object.entries(resolved)){
+                const target=next.parameters[name];
+                if(!target||!Number.isFinite(result.mm))throw Error('Invalid resolved dimension: '+name);
+                next.features.find(f=>f.id===target.feature)[target.field]=result.mm;
+            }
+            if(await commit(next,selected)){
+                for(const row of rows){if(resolved[row.id.value.trim()])row.value.textContent=String(Number(resolved[row.id.value.trim()].value.toFixed(8)))}
+                message.textContent='Equations saved and model regenerated.';
+            }else message.textContent=$('status').textContent||'Rebuild failed; original model retained.';
+        }catch(e){message.textContent=e.message}finally{applyButton.disabled=false}
+    });
+    add(dialog,el('p','Blank equation keeps the current numeric dimension. Uncheck Bind to remove a named reference. Bound equations are edited here.'),applyButton,table);
+}
+
+window.EZWorkbenches={fair,cam,parameters};
 })();
