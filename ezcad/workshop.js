@@ -453,11 +453,11 @@ function multiViewPanel(){
         '<div class="field" id="mv_video_field" hidden><label for="mv_video">Video · 64 MB, up to 3 minutes</label><input id="mv_video" type="file" accept=".mp4,.mov,.avi,.mkv,.webm"></div>'+
         field('Sample frame count','mv_frames',32)+field('Start time (seconds)','mv_start',0)+field('End time (seconds, blank = end)','mv_end','')+
         '<p id="mv_engine">Checking local engine…</p><label><input type="checkbox" id="mv_accept"> Allow estimated 3D surface. Exact likeness, scale and unseen details are not guaranteed.</label>'+
-        '<div class="actions"><button id="mv_inspect">Inspect Views</button><button id="mv_run" class="primary" disabled>Reconstruct</button><button id="mv_close">Close</button></div><div id="mv_receipt" role="status"></div><div id="mv_review"></div><div id="mv_actions" class="actions" hidden><button id="mv_insert">Insert Mesh Body</button><button id="mv_export">Export GLB</button><button id="mv_report">Export Receipt</button></div>';
+        '<div class="actions"><button id="mv_inspect">Inspect Views</button><button id="mv_register" disabled>Check Camera Registration</button><button id="mv_run" class="primary" disabled>Reconstruct</button><button id="mv_close">Close</button></div><div id="mv_receipt" role="status"></div><div id="mv_review"></div><div id="mv_actions" class="actions" hidden><button id="mv_insert">Insert Mesh Body</button><button id="mv_export">Export GLB</button><button id="mv_report">Export Receipt</button></div>';
     const marker=$('mv_receipt');let serial=0,configured=false,busy=false,result=null,assessed=null;
     const active=()=>model===base&&$('mv_receipt')===marker&&!draft;
     const report=m=>{if(active())marker.textContent=m};
-    function buttons(){if(!active())return;$('mv_inspect').disabled=busy;$('mv_run').disabled=busy||!configured||!$('mv_accept').checked;$('mv_close').disabled=busy;for(const id of ['mv_kind','mv_photos','mv_video','mv_frames','mv_start','mv_end','mv_accept'])$(id).disabled=busy}
+    function buttons(){if(!active())return;$('mv_inspect').disabled=busy;$('mv_register').disabled=busy||!configured;for(const check of $('mv_review').querySelectorAll('input'))check.disabled=busy;$('mv_run').disabled=busy||!configured||!$('mv_accept').checked;$('mv_close').disabled=busy;for(const id of ['mv_kind','mv_photos','mv_video','mv_frames','mv_start','mv_end','mv_accept'])$(id).disabled=busy}
     function clear(){serial++;result=null;assessed=null;$('mv_review').replaceChildren();$('mv_actions').hidden=true;report('');buttons()}
     function toggle(){const v=$('mv_kind').value==='video';$('mv_photos_field').hidden=v;$('mv_video_field').hidden=!v;for(const id of ['mv_frames','mv_start','mv_end'])$(id).closest('.field').hidden=!v;clear()}
     $('mv_kind').onchange=toggle;$('mv_photos').onchange=clear;$('mv_video').onchange=clear;$('mv_frames').onchange=clear;$('mv_start').onchange=clear;$('mv_end').onchange=clear;$('mv_accept').onchange=buttons;$('mv_close').onclick=()=>{serial++;renderForm();draw()};toggle();
@@ -467,11 +467,11 @@ function multiViewPanel(){
         try{
             const kind=$('mv_kind').value,body={operation:op,source_kind:kind,allow_estimate:$('mv_accept').checked};
             if(op==='inspect')body.thumbnails=true;
-            if(op==='reconstruct'&&assessed){body.selected_views=[...$('mv_review').querySelectorAll('input:checked')].map(x=>x.value);if(body.selected_views.length<8)throw Error('Retain at least eight assessed views')}
+            if((op==='reconstruct'||op==='register')&&assessed){body.selected_views=[...$('mv_review').querySelectorAll('input:checked')].map(x=>x.value);if(body.selected_views.length<8)throw Error('Retain at least eight assessed views')}
             if(kind==='photos'){const files=[...$('mv_photos').files];if(files.length<8||files.length>48||files.some(f=>f.size>10000000)||files.reduce((a,f)=>a+f.size,0)>48000000)throw Error('Select 8–48 images, max 10 MB each and 48 MB total');body.images=[];for(const f of files)body.images.push(await multiRead(f))}
             else{const file=$('mv_video').files[0];if(!file||file.size>64000000)throw Error('Choose a video under 64 MB');body.extension=file.name.split('.').at(-1).toLowerCase();body.frame_count=Number($('mv_frames').value);body.start_seconds=Number($('mv_start').value);if($('mv_end').value.trim()!=='')body.end_seconds=Number($('mv_end').value);body.video=await multiRead(file)}
             if(!active()||id!==serial)return;
-            report(op==='inspect'?'Extracting and validating views…':'Registering cameras and reconstructing dense surface locally…');
+            report(op==='inspect'?'Extracting and validating views…':op==='register'?'Checking sparse camera registration locally…':'Registering cameras and reconstructing dense surface locally…');
             const d=await multiCall(body);if(!active()||id!==serial)return;
             if(op==='inspect'){
                 assessed=d;const review=$('mv_review');review.replaceChildren();
@@ -483,13 +483,14 @@ function multiViewPanel(){
                 }
                 const o=d.overlap;report(d.count+' distinct views; '+d.flagged_views+' flagged. '+(o?o.links.length+' tentative feature links; '+o.components.length+' connected groups; '+o.isolated_views+' isolated views. ':'')+d.recommendation);return
             }
+            if(op==='register'){report('Registered '+d.registered_views+' / '+d.count+' selected views ('+(100*d.registered_fraction).toFixed(1)+'%). '+(d.dense_ready?'Minimum registration threshold met.':'Capture more overlapping viewpoints before dense reconstruction.')+' Physical coverage remains unverified.');return}
             result=d;report('Registered '+d.registered_views+' / '+d.views.length+' views. '+d.triangles.toLocaleString()+' triangles. '+(d.positive_volume?'Closed positive-volume mesh.':'Surface requires repair before printing.')+' Scale is not calibrated.');
             $('mv_actions').hidden=false;$('mv_insert').disabled=!d.native_import;
             if(!d.native_import)marker.textContent+=' Exceeds native mesh import limits; export GLB.';
         }catch(e){if(active()&&id===serial)report(e.message)}
         finally{busy=false;buttons()}
     }
-    $('mv_inspect').onclick=()=>request('inspect');$('mv_run').onclick=()=>request('reconstruct');
+    $('mv_inspect').onclick=()=>request('inspect');$('mv_register').onclick=()=>request('register');$('mv_run').onclick=()=>request('reconstruct');
     $('mv_export').onclick=()=>{if(result&&active())download(new Blob([Uint8Array.from(atob(result.glb),c=>c.charCodeAt(0))],{type:'model/gltf-binary'}),'multi-view.glb')};
     $('mv_report').onclick=()=>{if(result&&active()){const {glb,...receipt}=result;download(new Blob([JSON.stringify(receipt,null,2)],{type:'application/json'}),'multi-view-receipt.json')}};
     $('mv_insert').onclick=async()=>{if(!result?.native_import||!active())return;const d=result;await insertMeshData(d.glb,'glb','Multi-View Mesh',d.artifact_sha256,d.source_sha256);if(draft?.type==='mesh_body'&&draft.source_sha256===d.artifact_sha256){const {glb,...receipt}=d;draft.reconstruction=receipt}};
