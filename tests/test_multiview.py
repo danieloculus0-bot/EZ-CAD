@@ -22,6 +22,17 @@ class MultiView(unittest.TestCase):
             with self.assertRaises(ValueError):frame_extract(video,out,3)
             result=execute({'operation':'inspect','source_kind':'video','extension':'avi','video':base64.b64encode(video.read_bytes()).decode(),'frame_count':12})
             self.assertEqual(result['count'],12);self.assertEqual(result['source_hashes'],[before])
+            req={'operation':'inspect','source_kind':'video','extension':'avi','video':base64.b64encode(video.read_bytes()).decode(),'frame_count':8,'start_seconds':.5,'end_seconds':1.5}
+            ranged=execute(req)
+            self.assertEqual(ranged['count'],8)
+            self.assertEqual(ranged['views'][0]['frame'],6)
+            self.assertEqual(ranged['views'][-1]['frame'],18)
+            self.assertTrue(all(.5<=v['seconds']<=1.5 for v in ranged['views']))
+            self.assertEqual(ranged['source_hashes'],[before])
+            for start,end in [(-1,1),(1,1),(0,3),(0,.1),(float('nan'),1),(True,1)]:
+                with self.assertRaises(ValueError):
+                    execute({**req,'start_seconds':start,'end_seconds':end})
+
     def test_photos(self):
         data=[];hashes=[]
         for i in range(8):
