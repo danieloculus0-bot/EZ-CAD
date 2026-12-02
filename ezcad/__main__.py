@@ -36,7 +36,7 @@ class Handler(BaseHTTPRequestHandler):
             if self.headers.get('Content-Type','').split(';')[0] != 'application/json':
                 raise ValueError('Expected JSON')
             n = int(self.headers.get('Content-Length','0'))
-            if not 0 < n < (90_000_000 if self.path=='/api/multiview' else 14_000_000 if self.path in ('/api/generation','/api/interchange') else 16_000_000 if self.path in ('/api/rebuild','/api/export','/api/project_geometry') else 4_000_000):
+            if not 0 < n < (90_000_000 if self.path=='/api/multiview' else 30_000_000 if self.path=='/api/workspaces' else 14_000_000 if self.path in ('/api/generation','/api/interchange') else 16_000_000 if self.path in ('/api/rebuild','/api/export','/api/project_geometry','/api/parameters') else 4_000_000):
                 raise ValueError('Invalid request size')
             data = json.loads(self.rfile.read(n))
             if self.path=='/api/multiview':
@@ -46,7 +46,10 @@ class Handler(BaseHTTPRequestHandler):
                 from .generation import execute
                 self.send(200,json.dumps(execute(data)).encode(),'application/json');return
             with LOCK:
-                if self.path == '/api/parameters':
+                if self.path == '/api/workspaces':
+                    from .workspaces import execute
+                    self.send(200,json.dumps(execute(data),allow_nan=False).encode(),'application/json')
+                elif self.path == '/api/parameters':
                     from .parameters import resolve_document
                     doc,values=resolve_document(data['model'])
                     self.send(200,json.dumps({'model':doc,'values':values},allow_nan=False).encode(),'application/json')
