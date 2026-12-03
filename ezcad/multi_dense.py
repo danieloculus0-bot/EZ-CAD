@@ -3,22 +3,29 @@ import numpy as np
 from .dense_fusion import measure
 
 
-def fuse_multi(prior, pairs, max_shift_mm, agreement_mm=.5, min_views=2):
+def consensus(prior, pairs, max_shift_mm, agreement_mm=.5, min_views=2, edges=None):
     if not isinstance(pairs,list) or not 2<=len(pairs)<=6:raise ValueError('Choose 2–6 calibrated stereo pairs')
     if type(min_views) is not int or not 1<=min_views<=len(pairs):raise ValueError('Invalid minimum view support')
     if any(type(x) not in (int,float) or not np.isfinite(x) for x in (max_shift_mm,agreement_mm)) or not 0<agreement_mm<=max_shift_mm<=10:raise ValueError('Invalid consensus tolerances')
     if not prior.is_volume or not 4<=len(prior.faces)<=250000 or len(prior.vertices)>250000 or not np.isfinite(prior.vertices).all():raise ValueError('Require bounded closed prior')
-    v=np.asarray(prior.vertices,dtype=float);f=np.asarray(prior.faces);n=np.asarray(prior.vertex_normals)
+    v=np.asarray(prior.vertices,dtype=float);n=np.asarray(prior.vertex_normals)
+    if edges is not None:
+        v=v[edges].mean(axis=1);n=n[edges].mean(axis=1);n/=np.maximum(np.linalg.norm(n,axis=1),1e-12)[:,None]
     evidence=np.full((len(pairs),len(v)),np.nan);centers=[];reports=[]
     for i,pair in enumerate(pairs):
         W=np.asarray(pair['camera_to_world'],dtype=float)
         if W.shape!=(4,4) or not np.isfinite(W).all() or not np.allclose(W[3],[0,0,0,1]) or not np.allclose(W[:3,:3].T@W[:3,:3],np.eye(3),atol=1e-6) or not np.isclose(np.linalg.det(W[:3,:3]),1,atol=1e-6):raise ValueError('Require proper metric camera transform')
         if any(np.linalg.norm(W[:3,3]-c)<.1 for c in centers):raise ValueError('Duplicate or coincident left camera position')
         centers.append(W[:3,3].copy());local=prior.copy();local.apply_transform(np.linalg.inv(W))
-        ids,depth=measure(local,pair['patch'],pair['focal_px'],pair['cx'],pair['cy'],pair.get('step',2))
+        inv=np.linalg.inv(W);q=v@inv[:3,:3].T+inv[:3,3];normal=n@inv[:3,:3].T
+        ids,depth=measure(local,pair['patch'],pair['focal_px'],pair['cx'],pair['cy'],pair.get('step',2),probe_points=q,probe_normals=normal)
+        if edges is not None:
+            u=local.vertices[edges[ids]];uv=u[:,:,:2]*pair['focal_px']/u[:,:,2,None]
+            keep=np.linalg.norm(uv[:,0]-uv[:,1],axis=1)>4*pair.get('step',2)
+            ids,depth=ids[keep],depth[keep]
         # Fixed-prior ray-to-local-normal projection: exact for parallel planar offsets,
         # an approximation for curvature. Never sum camera ray displacements.
-        p=local.vertices[ids];ray=p*(depth/p[:,2]-1)[:,None];offset=np.einsum('ij,ij->i',ray@W[:3,:3].T,n[ids])
+        p=q[ids];ray=p*(depth/p[:,2]-1)[:,None];offset=np.einsum('ij,ij->i',ray@W[:3,:3].T,n[ids])
         evidence[i,ids]=offset
         reports.append({'visible_vertices':len(ids)})
     valid=np.isfinite(evidence);count=valid.sum(axis=0)
@@ -33,6 +40,13 @@ def fuse_multi(prior, pairs, max_shift_mm, agreement_mm=.5, min_views=2):
             for j in range(i+1,len(pairs)):
                 distinct|=valid[i]&valid[j]&(np.abs(np.einsum('ij,ij->i',rays[i],rays[j]))<np.cos(np.deg2rad(3)))
         eligible&=distinct
+    return evidence,eligible,conflict,over,count,reports
+
+
+def fuse_multi(prior, pairs, max_shift_mm, agreement_mm=.5, min_views=2):
+    evidence,eligible,conflict,over,count,reports=consensus(prior,pairs,max_shift_mm,agreement_mm,min_views)
+    v=np.asarray(prior.vertices,dtype=float);f=np.asarray(prior.faces);n=np.asarray(prior.vertex_normals)
+    valid=np.isfinite(evidence)
     ids=np.flatnonzero(eligible)
     if len(ids)<3:raise ValueError('Insufficient consistent multi-angle depth evidence')
     offsets=np.zeros(len(v));offsets[ids]=np.nanmedian(evidence[:,ids],axis=0)
@@ -75,7 +89,13 @@ def execute(req):
         seen.add(identity)
         prepared.append({'patch':patch,'camera_to_world':world,'focal_px':params['focal_px'],'cx':params['cx'],'cy':params['cy'],'step':params.get('step',2)})
         receipts.append({'source_hashes':hashes,'stereo':report})
-    result,receipt=fuse_multi(body,prepared,req.get('max_shift_mm'),req.get('agreement_mm',.5),req.get('min_views',2))
+    if 'adaptive_detail' in req:
+        from .multi_adaptive import refine
+        opts=req['adaptive_detail']
+        if not isinstance(opts,dict) or set(opts)-{'passes','face_budget','residual_mm'}:raise ValueError('Invalid adaptive detail options')
+        result,receipt=refine(body,prepared,req.get('max_shift_mm'),req.get('agreement_mm',.5),req.get('min_views',2),**opts)
+    else:
+        result,receipt=fuse_multi(body,prepared,req.get('max_shift_mm'),req.get('agreement_mm',.5),req.get('min_views',2))
     bounds=result.bounds.tolist();extent=float(max(result.extents))
     result.apply_transform(trimesh.transformations.rotation_matrix(-np.pi/2,[1,0,0]))
     data=result.export(file_type='glb')

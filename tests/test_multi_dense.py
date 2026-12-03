@@ -48,3 +48,11 @@ class Multi(unittest.TestCase):
         self.assertGreater(result['reconstruction']['moved_vertices'],10)
         self.assertLess(result['reconstruction']['mean_normal_offset_error_after_mm'],result['reconstruction']['mean_normal_offset_error_before_mm'])
         self.assertEqual(len(result['reconstruction']['stereo_pairs']),2)
+        req['adaptive_detail']={'passes':2,'face_budget':4000,'residual_mm':.12}
+        combined=execute(req)
+        self.assertTrue(combined['quality']['watertight'] and combined['native_import'])
+        self.assertLessEqual(combined['quality']['triangles'],4000)
+        self.assertEqual(combined['reconstruction']['adaptive_detail']['method'],'multi_angle_midpoint_consensus')
+        self.assertGreater(combined['reconstruction']['multi_view_vertices'],10)
+        req['min_views']=1
+        with self.assertRaisesRegex(ValueError,'at least two'):execute(req)

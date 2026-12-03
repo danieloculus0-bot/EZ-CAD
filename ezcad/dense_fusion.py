@@ -4,7 +4,7 @@ import trimesh
 from scipy.spatial import cKDTree
 
 
-def measure(prior, patch, focal, cx, cy, step=2, max_depth_error=None):
+def measure(prior, patch, focal, cx, cy, step=2, max_depth_error=None, probe_points=None, probe_normals=None):
     if any(type(x) not in (int,float) or not np.isfinite(x) for x in (focal,cx,cy)) or focal<=0 or type(step) is not int or step not in (1,2,3,4):
         raise ValueError('Invalid calibrated projection')
     if not prior.is_volume or not 4<=len(prior.faces)<=250000 or len(prior.vertices)>250000:
@@ -13,17 +13,20 @@ def measure(prior, patch, focal, cx, cy, step=2, max_depth_error=None):
     if not np.isfinite(v).all() or not np.isfinite(p).all() or np.any(v[:,2]<=1) or np.any(p[:,2]<=1) or len(p)<4:
         raise ValueError('Prior and patch must lie in positive calibrated camera depth')
     def project(a):return a[:,:2]*focal/a[:,2,None]+[cx,cy]
-    uv=project(v);pu=project(p)
+    q=v if probe_points is None else np.asarray(probe_points,dtype=float)
+    normals=prior.vertex_normals if probe_normals is None else np.asarray(probe_normals,dtype=float)
+    if q.ndim!=2 or q.shape[1]!=3 or normals.shape!=q.shape or not np.isfinite(q).all() or not np.isfinite(normals).all() or np.any(q[:,2]<=1) or len(q)>250000:raise ValueError('Invalid surface probes')
+    uv=project(q);pu=project(p)
     # Require four nearby agreeing samples, rather than bridging missing depth or an occlusion edge.
     distance,idx=cKDTree(pu).query(uv,k=4)
     depth=p[idx,2];target=np.median(depth,axis=1)
     support=(distance[:,-1]<=2*step)&(np.ptp(depth,axis=1)<=np.maximum(.5,2.5*step*target/focal))
-    support&=(np.einsum('ij,ij->i',prior.vertex_normals,v)<-.15*np.linalg.norm(v,axis=1))
-    if max_depth_error is not None:support&=(np.abs(target-v[:,2])<=max_depth_error)
+    support&=(np.einsum('ij,ij->i',normals,q)<-.15*np.linalg.norm(q,axis=1))
+    if max_depth_error is not None:support&=(np.abs(target-q[:,2])<=max_depth_error)
     ids=np.flatnonzero(support)
     # Exact perspective depth of all projected prior triangles covering each candidate ray.
     # Spatial bins bound the work; reject pathological projections instead of guessing visibility.
-    tri=uv[f];lo=tri.min(axis=1);hi=tri.max(axis=1);bins={};budget=0
+    tri=project(v)[f];lo=tri.min(axis=1);hi=tri.max(axis=1);bins={};budget=0
     for i in ids:bins.setdefault(tuple(np.floor(uv[i]/16).astype(int)),[]).append(i)
     visible=[]
     for (x,y),group in bins.items():
@@ -34,12 +37,12 @@ def measure(prior, patch, focal, cx, cy, step=2, max_depth_error=None):
         det=ab[:,0]*ac[:,1]-ab[:,1]*ac[:,0];ok=np.abs(det)>1e-10
         faces=faces[ok];a=a[ok];ab=ab[ok];ac=ac[ok];det=det[ok]
         for i in group:
-            q=uv[i]-a;s=(q[:,0]*ac[:,1]-q[:,1]*ac[:,0])/det;t=(ab[:,0]*q[:,1]-ab[:,1]*q[:,0])/det
+            ray2=uv[i]-a;s=(ray2[:,0]*ac[:,1]-ray2[:,1]*ac[:,0])/det;t=(ab[:,0]*ray2[:,1]-ab[:,1]*ray2[:,0])/det
             hit=(s>=-1e-8)&(t>=-1e-8)&(s+t<=1+1e-8)
             if not hit.any():continue
             z=v[f[faces[hit]],2];s=s[hit];t=t[hit]
             front=np.min(1/((1-s-t)/z[:,0]+s/z[:,1]+t/z[:,2]))
-            if abs(front-v[i,2])<=1e-4:visible.append(i)
+            if abs(front-q[i,2])<=1e-4:visible.append(i)
     ids=np.asarray(visible,dtype=int)
     return ids,target[ids]
 
