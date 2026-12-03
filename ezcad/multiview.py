@@ -273,6 +273,11 @@ def reconstruct(req):
 
 def execute(req):
     op=req.get('operation')
+    if op=='calibrate_markers':
+        from .calibration import execute as calibrate
+        if not RUN_LOCK.acquire(blocking=False):raise ValueError('A multi-view job is already running')
+        try:return calibrate(req)
+        finally:RUN_LOCK.release()
     if op in ('calibrated_hull','calibrated_prior'):
         from .visual_hull import execute as hull
         if not RUN_LOCK.acquire(blocking=False):raise ValueError('A multi-view job is already running')
