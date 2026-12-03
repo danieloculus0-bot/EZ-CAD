@@ -31,7 +31,7 @@ HEIGHT = .24
 def _number(v, lo, hi):
     if type(v) not in (float,int) or not math.isfinite(v) or not lo <= v <= hi:
         raise ValueError('Invalid GD&T numeric value')
-    return float(v)
+    return 0.0 if v == 0 else float(v)
 
 
 def _point(v):
@@ -69,7 +69,7 @@ def normalize_annotations(items):
             if set(item)-{'id','kind','at','leader','characteristic','tolerance','precision','diameter','modifier','datums'}:
                 raise ValueError('Invalid feature control frame')
             c=item.get('characteristic')
-            if c not in SYMBOLS:
+            if not isinstance(c, str) or c not in SYMBOLS:
                 raise ValueError('Unsupported geometric characteristic')
             p=item.get('precision',3)
             if type(p) is not int or not 0<=p<=6:
