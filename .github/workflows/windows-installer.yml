@@ -24,6 +24,9 @@ jobs:
       - run: choco install innosetup --no-progress -y
       - shell: pwsh
         run: ./installer/build-windows.ps1
+      - name: Verify split payload staged installation, update and rollback
+        shell: pwsh
+        run: python -m installer.bootstrap_smoke
       - name: Install and exercise packaged CAD runtime
         shell: pwsh
         run: |
