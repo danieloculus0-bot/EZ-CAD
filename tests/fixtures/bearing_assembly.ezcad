@@ -1,0 +1,226 @@
+{
+  "version": 1,
+  "units": "in",
+  "features": [
+    {
+      "id": "housing",
+      "type": "component",
+      "name": "Bearing housing",
+      "document": {
+        "version": 1,
+        "units": "in",
+        "features": [
+          {
+            "id": "Flange profile",
+            "type": "sketch",
+            "name": "Flange profile",
+            "kind": "rectangle",
+            "plane": "XY",
+            "offset": 0,
+            "x": 0,
+            "y": 0,
+            "w": 76.2,
+            "h": 63.5
+          },
+          {
+            "id": "Flange",
+            "type": "extrude",
+            "name": "Flange",
+            "sketch": "Flange profile",
+            "distance": 12.7,
+            "operation": "join"
+          },
+          {
+            "id": "Corner fillets",
+            "type": "fillet",
+            "name": "Corner fillets",
+            "size": 3.175,
+            "edges": "vertical"
+          },
+          {
+            "id": "Boss profile",
+            "type": "sketch",
+            "name": "Boss profile",
+            "kind": "circle",
+            "plane": "XY",
+            "offset": 12.7,
+            "x": 0,
+            "y": 0,
+            "r": 22.225
+          },
+          {
+            "id": "Bearing boss",
+            "type": "extrude",
+            "name": "Bearing boss",
+            "sketch": "Boss profile",
+            "distance": 12.7,
+            "operation": "join"
+          },
+          {
+            "id": "Bore",
+            "type": "hole",
+            "name": "Bore",
+            "plane": "XY",
+            "x": 0,
+            "y": 0,
+            "offset": 25.4,
+            "diameter": 25.4,
+            "depth": 25.4
+          },
+          {
+            "id": "Mount 1",
+            "type": "hole",
+            "name": "Mount 1",
+            "plane": "XY",
+            "x": -27.94,
+            "y": -22.86,
+            "offset": 12.7,
+            "diameter": 6.604,
+            "depth": 12.7,
+            "hole_kind": "counterbore",
+            "head_diameter": 12.7,
+            "head_depth": 5.08
+          },
+          {
+            "id": "Mount 2",
+            "type": "hole",
+            "name": "Mount 2",
+            "plane": "XY",
+            "x": -27.94,
+            "y": 22.86,
+            "offset": 12.7,
+            "diameter": 6.604,
+            "depth": 12.7,
+            "hole_kind": "counterbore",
+            "head_diameter": 12.7,
+            "head_depth": 5.08
+          },
+          {
+            "id": "Mount 3",
+            "type": "hole",
+            "name": "Mount 3",
+            "plane": "XY",
+            "x": 27.94,
+            "y": -22.86,
+            "offset": 12.7,
+            "diameter": 6.604,
+            "depth": 12.7,
+            "hole_kind": "counterbore",
+            "head_diameter": 12.7,
+            "head_depth": 5.08
+          },
+          {
+            "id": "Mount 4",
+            "type": "hole",
+            "name": "Mount 4",
+            "plane": "XY",
+            "x": 27.94,
+            "y": 22.86,
+            "offset": 12.7,
+            "diameter": 6.604,
+            "depth": 12.7,
+            "hole_kind": "counterbore",
+            "head_diameter": 12.7,
+            "head_depth": 5.08
+          }
+        ],
+        "parameters": {
+          "plate_width": {
+            "feature": "Flange profile",
+            "field": "w",
+            "expression": "3 in"
+          },
+          "plate_length": {
+            "feature": "Flange profile",
+            "field": "h",
+            "expression": "2.5 in"
+          }
+        }
+      }
+    },
+    {
+      "id": "shaft",
+      "type": "component",
+      "name": "Stepped shaft",
+      "document": {
+        "version": 1,
+        "units": "in",
+        "features": [
+          {
+            "id": "Journal profile",
+            "type": "sketch",
+            "name": "Journal profile",
+            "kind": "circle",
+            "plane": "XY",
+            "offset": -6.35,
+            "x": 0,
+            "y": 0,
+            "r": 12.446
+          },
+          {
+            "id": "Journal",
+            "type": "extrude",
+            "name": "Journal",
+            "sketch": "Journal profile",
+            "distance": 38.1,
+            "operation": "join"
+          },
+          {
+            "id": "Shoulder profile",
+            "type": "sketch",
+            "name": "Shoulder profile",
+            "kind": "circle",
+            "plane": "XY",
+            "offset": 31.75,
+            "x": 0,
+            "y": 0,
+            "r": 15.875
+          },
+          {
+            "id": "Shoulder",
+            "type": "extrude",
+            "name": "Shoulder",
+            "sketch": "Shoulder profile",
+            "distance": 6.35,
+            "operation": "join"
+          },
+          {
+            "id": "Top chamfer",
+            "type": "chamfer",
+            "name": "Top chamfer",
+            "size": 0.762,
+            "edges": "top"
+          },
+          {
+            "id": "Index hole",
+            "type": "hole",
+            "name": "Index hole",
+            "plane": "XY",
+            "x": 7.62,
+            "y": 0,
+            "offset": 38.1,
+            "diameter": 3.175,
+            "depth": 3.175
+          }
+        ]
+      },
+      "parent": "housing",
+      "joint": {
+        "kind": "revolute",
+        "axis": [
+          0,
+          0,
+          1
+        ],
+        "pivot": [
+          0,
+          0,
+          0
+        ],
+        "min": 0,
+        "max": 360,
+        "value": 0
+      }
+    }
+  ]
+}
