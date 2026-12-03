@@ -286,20 +286,26 @@ function addMeshBase(){
 function combineMeshPanel(){
     if(draft){status('Finish or cancel the current command first',true);return}
     const f=activeMeshBody();if(!f||!mesh.hybrid?.has_cad){status('Select a mesh body in the tree and create a CAD solid first',true);return}
-    if(mesh.hybrid.bodies?.find(b=>b.id===f.id)?.mesh_boolean_available===false){status('Experimental Boolean unavailable for this body; requires one unconsumed native solid and a closed supported mesh',true);return}
-    draft=copy(f);if(draft.mesh_operation==='separate')draft.mesh_operation='union';mode='model';renderForm();draw()
+    const record=mesh.hybrid.bodies?.find(b=>b.id===f.id);
+    if(record?.mesh_boolean_available===false&&!record.native_targets?.length){status('Experimental Boolean unavailable; requires an eligible native solid and a closed supported mesh',true);return}
+    draft=copy(f);if(draft.mesh_operation==='separate')draft.mesh_operation='union';
+    if(record?.native_targets?.length&&!draft.native_target)draft.native_target=record.native_targets[0].id;
+    mode='model';renderForm();draw()
 }
 const meshRender=renderForm;
 renderForm=function(){
     if(draft?.type==='mesh_body'){
         const f=draft;
-        const canCombine=mesh.hybrid?.bodies?.find(b=>b.id===f.id)?.mesh_boolean_available!==false;
+        const record=mesh.hybrid?.bodies?.find(b=>b.id===f.id);
+        const targets=record?.native_targets||[];
+        const canCombine=record?.mesh_boolean_available===true||targets.length>0;
         $('form').innerHTML='<h3>'+escape(f.name)+'</h3><p>Experimental Mesh Body · scale by longest dimension. Centered on XY and grounded on Z before translation. Source mesh stays unchanged.</p>'+
             field('Longest dimension (mm)','m_size_mm',f.size_mm)+['tx','ty','tz','rx','ry','rz'].map(k=>field((k[0]==='t'?'Translate ':'Rotate ')+k[1].toUpperCase()+(k[0]==='t'?' (mm)':' (°)'),'m_'+k,f[k]||0)).join('')+
             select('Mesh Boolean','m_operation',[['separate','Separate bodies'],['union','Union with CAD solid'],['difference','Subtract CAD solid from mesh'],['intersection','Intersect with CAD solid']].filter(([v])=>canCombine||v==='separate'||v===f.mesh_operation),f.mesh_operation||'separate')+
+            (targets.length?select('Native solid target','m_target',targets.map(t=>[t.id,t.name]),f.native_target||targets[0].id):'')+
             '<p>Boolean requires closed meshes; Manifold3D is preferred, with a limited low-poly fallback. CAD solids remain independently editable. Vertex colors are shown when available. Separate GLB exports retain source materials; Boolean exports are geometry-only.</p>'+
             '<div class="actions"><button class="primary" id="apply">Apply</button><button id="cancel">Cancel</button></div><button id="mesh_source">Export Original Mesh</button>';
-        $('apply').onclick=()=>{for(const k of ['size_mm','tx','ty','tz','rx','ry','rz'])f[k]=Number($('m_'+k).value);f.mesh_operation=$('m_operation').value;apply(copy(f))};$('cancel').onclick=cancel;
+        $('apply').onclick=()=>{for(const k of ['size_mm','tx','ty','tz','rx','ry','rz'])f[k]=Number($('m_'+k).value);f.mesh_operation=$('m_operation').value;if(f.mesh_operation==='separate')delete f.native_target;else if($('m_target'))f.native_target=$('m_target').value;apply(copy(f))};$('cancel').onclick=cancel;
         $('mesh_source').onclick=()=>download(new Blob([Uint8Array.from(atob(f.source),v=>v.charCodeAt(0))]),'original.'+f.format);return
     }
     meshRender();
@@ -311,7 +317,7 @@ const meshExport=exportPanel;
 exportPanel=function(drawing=false){
     if(!model.features.some(f=>f.type==='mesh_body'&&!f.suppressed))return meshExport(drawing);
     if(drawing){status('Native drawing projections are not available for mesh bodies',true);return}
-    const multiple=model.features.filter(f=>f.type==='mesh_body'&&!f.suppressed).length>1;
+    const multiple=model.features.filter(f=>f.type==='mesh_body'&&!f.suppressed).length>1||mesh.hybrid?.targeted;
     if(multiple){
         cancel();$('form').innerHTML='<h3>Export Hybrid Model</h3><p>Independent hybrid bodies export as GLB. Save the native document to retain all source geometry and editable features.</p><div class="actions"><button id="hybrid_multi_glb">GLB</button><button id="back">Back</button></div>';
         $('hybrid_multi_glb').onclick=()=>output('GLB');$('back').onclick=renderForm;return;

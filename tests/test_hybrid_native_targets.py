@@ -1,0 +1,74 @@
+import base64
+import copy
+import hashlib
+import json
+import tempfile
+import unittest
+from pathlib import Path
+import numpy as np
+import trimesh
+from ezcad.kernel import preview, export_model
+from ezcad.hybrid import load_body
+from ezcad.hybrid_edits import translate_region
+
+def fixture():
+    raw = trimesh.creation.box(extents=[10,10,10]).export(file_type='stl')
+    return dict(version=1,units='in',features=[
+        dict(id='mesh',type='mesh_body',format='stl',source=base64.b64encode(raw).decode(),
+             source_sha256=hashlib.sha256(raw).hexdigest(),size_mm=10),
+        dict(id='s1',type='sketch',kind='rectangle',plane='XY',x=0,y=0,w=8,h=8,offset=5),
+        dict(id='e1',name='Near extrusion',type='extrude',sketch='s1',distance=10),
+        dict(id='s2',type='sketch',kind='rectangle',plane='XY',x=30,y=0,w=6,h=6,offset=0),
+        dict(id='e2',name='Far extrusion',type='extrude',sketch='s2',distance=4)])
+
+class NativeTargets(unittest.TestCase):
+    def test_target_roundtrip_and_region_edit(self):
+        doc=fixture()
+        before=copy.deepcopy(doc)
+        p=preview(doc)
+        choices=p['hybrid']['bodies'][0]['native_targets']
+        self.assertEqual([x['id'] for x in choices],['e1','e2'])
+        mesh,_=load_body(doc['features'][0])
+        ids=np.flatnonzero(mesh.vertices[:,2]>9).tolist()
+        doc=translate_region(doc,'mesh','vertex',ids,[0,0,1])
+        self.assertEqual(before['features'][0]['source'],doc['features'][0]['source'])
+        doc['features'][0].update(mesh_operation='intersection',native_target='e1')
+        p=preview(doc)
+        self.assertTrue(p['hybrid']['targeted'])
+        self.assertAlmostEqual(p['hybrid']['bodies'][0]['volume'],384,places=3)
+        np.testing.assert_allclose(p['hybrid']['cad_bounds'],[[27,-3,0],[33,3,4]],atol=1e-5)
+        with tempfile.TemporaryDirectory() as tmp:
+            path=Path(tmp)/'part.ezcad'
+            path.write_text(json.dumps(doc),encoding='utf-8')
+            reopened=json.loads(path.read_text(encoding='utf-8'))
+            reopened['features'][4]['distance']=7
+            q=preview(reopened)
+            self.assertAlmostEqual(q['hybrid']['bodies'][0]['volume'],384,places=3)
+            self.assertAlmostEqual(q['hybrid']['cad_bounds'][1][2],7)
+            self.assertEqual(reopened['features'][0]['source'],before['features'][0]['source'])
+            export_model(reopened,Path(tmp)/'part.glb','GLB')
+            self.assertEqual(len(trimesh.load_scene(Path(tmp)/'part.glb').graph.nodes_geometry),2)
+        self.assertEqual(before,fixture())
+
+    def test_target_ambiguity_and_invalid_id(self):
+        doc=fixture()
+        doc['features'][0].update(mesh_operation='intersection',native_target='no-such-feature')
+        before=copy.deepcopy(doc)
+        with self.assertRaises(ValueError):
+            preview(doc)
+        self.assertEqual(doc,before)
+        doc['features'][0]['native_target']='e1'
+        doc['features'][3]['x']=0
+        doc['features'][3]['offset']=5
+        with self.assertRaises(ValueError):
+            preview(doc)
+
+    def test_all_boolean_modes_keep_unrelated_solid(self):
+        for op,volume in [('union',1320),('difference',680),('intersection',320)]:
+            with self.subTest(op=op):
+                doc=fixture()
+                doc['features'][0].update(mesh_operation=op,native_target='e1')
+                p=preview(doc)
+                self.assertAlmostEqual(p['hybrid']['bodies'][0]['volume'],volume,places=3)
+                self.assertTrue(p['hybrid']['bodies'][0]['watertight'])
+                np.testing.assert_allclose(p['hybrid']['cad_bounds'],[[27,-3,0],[33,3,4]],atol=1e-5)

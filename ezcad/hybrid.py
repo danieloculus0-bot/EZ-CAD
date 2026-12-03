@@ -109,6 +109,14 @@ def occt_boolean(mesh,part,operation):
 
 def evaluate(model):
     from .kernel import rebuild
+    from .hybrid_targets import targeted
+    if targeted(model):
+        from .hybrid_bodies import evaluate_bodies
+        results, residual, _ = evaluate_bodies(model)
+        if len(results) != 1:
+            raise ValueError('Use multi-body preview for multiple active meshes')
+        _, mesh, out, digest, _, engine = results[0]
+        return mesh,residual,out,digest,engine
     bodies=[f for f in model['features'] if f.get('type')=='mesh_body' and not f.get('suppressed')]
     if len(bodies)!=1:raise ValueError('Hybrid documents currently support one active mesh body')
     if any(f.get('type')=='component' and not f.get('suppressed') for f in model['features']):raise ValueError('Mesh bodies cannot be used in a motion assembly yet')
@@ -133,13 +141,15 @@ def evaluate(model):
 def preview(model):
     from .hybrid_bodies import active_bodies, preview_bodies
     bodies=active_bodies(model)
-    if len(bodies)>1:return preview_bodies(model)
+    from .hybrid_targets import targeted, options, for_mesh
+    if len(bodies)>1 or targeted(model):return preview_bodies(model)
     m,c,joined,digest,engine=evaluate(model)
     from .hybrid_edits import selection_record
     body=bodies[0]
     record=selection_record(body,m,joined if joined is not None else m)
     record['source_bounds']=m.bounds.tolist()
     record['mesh_boolean_available']=boolean_available(model,m,body['id'])
+    record['native_targets']=for_mesh(model,m,body['id'],options(model))
     visible=joined if joined is not None else trimesh.util.concatenate([m,c]) if c is not None else m
     known=joined is not None or (c is None and m.is_volume)
     # Separate bodies may overlap: never label summed volumes as a fused solid.
@@ -154,7 +164,8 @@ def preview(model):
 
 def export(model,path,fmt):
     from .hybrid_bodies import active_bodies, export_bodies
-    if len(active_bodies(model))>1:return export_bodies(model,path,fmt)
+    from .hybrid_targets import targeted
+    if len(active_bodies(model))>1 or targeted(model):return export_bodies(model,path,fmt)
     from pathlib import Path
     m,c,joined,_,_=evaluate(model)
     if fmt not in ('STL','OBJ','GLB'):raise ValueError('Hybrid models export STL, OBJ or GLB; native STEP cannot represent this mesh')

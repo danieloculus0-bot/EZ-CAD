@@ -17,6 +17,7 @@ def active_bodies(model):
 def evaluate_bodies(model):
     from .hybrid import load_body, native, cad_mesh, occt_boolean, require_single_boolean_operand
     from .kernel import rebuild
+    from .hybrid_targets import targeted, partition
 
     features = active_bodies(model)
     if not features:
@@ -27,20 +28,27 @@ def evaluate_bodies(model):
     modes = [f.get("mesh_operation", "separate") for f in features]
     if any(m not in ("separate", "union", "difference", "intersection") for m in modes):
         raise ValueError("Invalid mesh operation")
-    # The legacy CAD feature graph is one operand. Consuming it twice would
-    # duplicate material; explicit independent CAD targets are future work.
+    # One consuming operation per document for the experimental beta.
     if sum(m != "separate" for m in modes) > 1:
         raise ValueError("Select at most one mesh to combine with the native CAD operand")
     part = rebuild(native(model))
-    cad = cad_mesh(part) if part is not None else None
+    operand = part
+    remainder = part
+    explicit = targeted(model)
+    if explicit:
+        feature = next(f for f, mode in zip(features, modes) if mode != "separate")
+        operand, remainder = partition(model, part, feature.get("native_target"))
+    operand_mesh = cad_mesh(operand) if operand is not None else None
+    cad = cad_mesh(remainder) if explicit and remainder is not None else (None if explicit else operand_mesh)
     results = []
     consumed = False
     for f, mode in zip(features, modes):
         mesh, digest = load_body(f)
         out, engine = mesh, None
         if mode != "separate":
-            require_single_boolean_operand(part)
-            if cad is None:
+            if not explicit:
+                require_single_boolean_operand(part)
+            if operand_mesh is None:
                 raise ValueError("Create a CAD solid before combining")
             if not mesh.is_volume:
                 raise ValueError("Mesh Boolean requires a closed positive volume")
@@ -48,10 +56,10 @@ def evaluate_bodies(model):
                 fn = {"union": trimesh.boolean.union,
                       "difference": trimesh.boolean.difference,
                       "intersection": trimesh.boolean.intersection}[mode]
-                out = fn([mesh, cad], engine="manifold", check_volume=True)
+                out = fn([mesh, operand_mesh], engine="manifold", check_volume=True)
                 engine = "manifold3d"
             else:
-                out = occt_boolean(mesh, part, mode)
+                out = occt_boolean(mesh, operand, mode)
                 engine = "occt_faceted"
             if not isinstance(out, trimesh.Trimesh) or not out.is_volume:
                 raise ValueError("Mesh Boolean did not produce a valid printable volume")
@@ -63,9 +71,13 @@ def evaluate_bodies(model):
 
 
 def preview_bodies(model):
+    from .hybrid_targets import targeted, options, for_mesh
+    explicit = targeted(model)
     results, cad, consumed = evaluate_bodies(model)
+    choices = options(model)
     visible = [r[2] for r in results]
-    if cad is not None and not consumed:
+    native_visible = cad is not None and (not consumed or explicit)
+    if native_visible:
         visible.append(cad)
     merged = trimesh.util.concatenate(visible)
     # Independent bodies may overlap; their summed volume is not a union.
@@ -81,12 +93,14 @@ def preview_bodies(model):
                         "volume": float(out.volume) if out.is_volume else None,
                         "face_start": face_start, "face_count": len(out.faces),
                         "mode": mode, "engine": engine,
-                        "mesh_boolean_available": boolean_available(model, source, f["id"])})
+                        "mesh_boolean_available": boolean_available(model, source, f["id"]),
+                        "native_targets": for_mesh(model, source, f["id"], choices),
+                        "native_target": f.get("native_target") if mode != "separate" else None})
         face_start += len(out.faces)
         vertex_start += len(out.vertices)
         colors.extend(out.visual.face_colors[:, :3].tolist() if out.visual.kind == "vertex"
                       else [[154, 179, 188]] * len(out.faces))
-    if cad is not None and not consumed:
+    if native_visible:
         colors.extend([[154, 179, 188]] * len(cad.faces))
     first = records[0]
     from .hybrid_native_selection import native_selection
@@ -101,7 +115,7 @@ def preview_bodies(model):
                        "mesh_bounds": first["source_bounds"], "mesh_watertight": first["watertight"],
                        "mesh_triangles": first["triangles"], "has_cad": cad is not None,
                        "cad_bounds": cad.bounds.tolist() if cad is not None else None,
-                       "combined": consumed, "mode": "multiple_bodies",
+                       "combined": consumed, "targeted": explicit, "mode": "multiple_bodies",
                        "mesh_boolean_engine": next((r[5] for r in results if r[5]), None),
                        "mesh_boolean_available": any(r["mesh_boolean_available"] for r in records)}}
 
@@ -122,7 +136,8 @@ def export_bodies(model, path, fmt):
         else:
             scene = trimesh.Scene(out)
         scenes.append(scene)
-    if cad is not None and not consumed:
+    from .hybrid_targets import targeted
+    if cad is not None and (not consumed or targeted(model)):
         scenes.append(trimesh.Scene(cad))
     scene = trimesh.scene.scene.append_scenes(scenes)
     scene.apply_scale(.001)
