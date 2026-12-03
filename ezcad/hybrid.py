@@ -58,8 +58,13 @@ def load_body(f,retain_scene=False):
     transform(trimesh.transformations.scale_matrix(size/extent))
     center=m.bounds.mean(axis=0);center[2]=m.bounds[0,2]
     transform(trimesh.transformations.translation_matrix(-center+np.array([number(f.get(k,0)) for k in ('tx','ty','tz')])))
+    if 'mesh_edits' in f:
+        from .hybrid_edits import apply_edits, MAX_EDITS
+        if not isinstance(f['mesh_edits'], list) or len(f['mesh_edits']) > MAX_EDITS:
+            raise ValueError('Invalid mesh edit list')
+        if any(not isinstance(edit, dict) for edit in f['mesh_edits']):
+            raise ValueError('Invalid mesh edit record')
     if f.get('mesh_edits'):
-        from .hybrid_edits import apply_edits
         if fmt=='glb' and any(isinstance(e,dict) and e.get('type') in ('extrude_region','fill_triangle','fill_planar_loop','extract_component','reduce_planar','refine_region','plane_cut','emboss') for e in f['mesh_edits']):
             raise ValueError('Topology-changing edits support STL only; GLB materials are not remapped')
         edited=apply_edits(m,f['mesh_edits'])

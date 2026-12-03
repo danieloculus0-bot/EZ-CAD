@@ -18,6 +18,8 @@ def apply_edits(mesh, edits):
         raise ValueError("Invalid mesh edit list")
     out = mesh.copy()
     for edit in edits:
+        if not isinstance(edit, dict):
+            raise ValueError("Invalid mesh edit record")
         if edit.get("type") not in ("translate_region", "smooth_region", "extrude_region", "fill_triangle", "fill_planar_loop", "extract_component", "reduce_planar", "refine_region", "plane_cut", "emboss") or edit.get("topology") != topology_key(out):
             raise ValueError("Invalid or stale mesh selection")
         kind = edit.get("selection")
@@ -135,6 +137,8 @@ def translate_region(model, body_id, selection, indices, delta_mm):
     if len(matches) != 1:
         raise ValueError("Unknown active mesh body")
     body = matches[0]
+    if body.get("mesh_operation", "separate") != "separate":
+        raise ValueError("Set mesh operation to Separate before editing its source region")
     mesh, _ = load_body(body)
     edits = body.setdefault("mesh_edits", [])
     edits.append({"type":"translate_region", "selection":selection,

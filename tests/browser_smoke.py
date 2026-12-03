@@ -149,6 +149,50 @@ try:
             page.wait_for_function("document.querySelector('#status').classList.contains('err')")
             assert page.evaluate('model')==expected
             assert page.locator('#docname').inner_text()=='split_project.ezcad'
+        # End-to-end mixed mesh/native document: real UI commands, actual
+        # rebuilds and actual explicit download/reopen, then edit both kinds.
+        mixed=dict(version=1,units='mm',features=[
+            dict(body,id='mixed-mesh',name='Mixed mesh'),
+            dict(id='s1',type='sketch',name='Near sketch',kind='rectangle',plane='XY',x=0,y=0,w=8,h=8,offset=5),
+            dict(id='e1',type='extrude',name='Near extrusion',sketch='s1',distance=10,operation='join'),
+            dict(id='s2',type='sketch',name='Far sketch',kind='rectangle',plane='XY',x=30,y=0,w=6,h=6,offset=0),
+            dict(id='e2',type='extrude',name='Far extrusion',sketch='s2',distance=4,operation='join')])
+        assert page.evaluate("(m)=>commit(m,'mixed-mesh')",mixed)
+        page.locator('#region_cut').click()
+        page.locator('#cut_offset').fill('1')
+        page.locator('#cut_keep').select_option('positive')
+        page.locator('#cut_apply').click();ready()
+        assert abs(page.evaluate('mesh.hybrid.bodies[0].volume')-900)<.001
+        page.evaluate("edit(model.features[0])")
+        page.locator('#m_operation').select_option('intersection')
+        page.locator('#m_target').select_option('e1')
+        page.locator('#apply').click();ready()
+        assert abs(page.evaluate('mesh.hybrid.bodies[0].volume')-320)<.001
+        with page.expect_download() as d:page.locator('#save').click()
+        with tempfile.TemporaryDirectory() as tmp:
+            saved=Path(tmp)/'mixed.ezcad'
+            d.value.save_as(saved)
+            expected=json.loads(saved.read_text(encoding='utf-8'))
+            assert expected['features'][0]['source']==body['source']
+            page.locator('#new').click();ready()
+            page.locator('#file').set_input_files(str(saved));ready()
+            assert page.evaluate('model')==expected
+            assert page.evaluate('history.length===0 && future.length===0')
+        page.get_by_text('Far extrusion',exact=True).dblclick()
+        page.locator('#f_distance').fill('7')
+        page.locator('#apply').click();ready()
+        assert abs(page.evaluate('mesh.hybrid.cad_bounds[1][2]')-7)<1e-5
+        assert abs(page.evaluate('mesh.hybrid.bodies[0].volume')-320)<.001
+        page.evaluate("edit(model.features[0])")
+        page.locator('#m_operation').select_option('separate')
+        page.locator('#apply').click();ready()
+        page.locator('#region_cut').click()
+        page.locator('#cut_offset').fill('2')
+        page.locator('#cut_keep').select_option('positive')
+        page.locator('#cut_apply').click();ready()
+        assert abs(page.evaluate('mesh.hybrid.bodies[0].volume')-800)<.001
+        assert page.evaluate('model.features[0].source')==body['source']
+        assert page.evaluate('model.features[4].distance')==7
         assert not errors,errors
         browser.close()
         print('PASS: sketch edits, sample, sweep creation/edit/undo, native save, STEP export, no JS errors')

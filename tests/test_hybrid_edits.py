@@ -36,6 +36,31 @@ class RegionTests(unittest.TestCase):
             translate_region(model,"a","vertex",[999],[0,0,1])
         self.assertEqual(model,original)
 
+    def test_malformed_replay_is_rejected_without_mutation(self):
+        for edits in ({}, None, "", [None], [1], [dict()] * 65):
+            with self.subTest(edits=edits):
+                feature=body("a")
+                feature["mesh_edits"]=edits
+                original=copy.deepcopy(feature)
+                with self.assertRaisesRegex(ValueError, "Invalid mesh edit"):
+                    load_body(feature)
+                self.assertEqual(feature, original)
+        feature=body("a")
+        feature["mesh_edits"]=[]
+        self.assertAlmostEqual(load_body(feature)[0].volume,1000)
+        mesh,_=load_body(feature)
+        with self.assertRaisesRegex(ValueError, "Invalid mesh edit record"):
+            apply_edits(mesh,[None])
+        self.assertAlmostEqual(mesh.volume,1000)
+
+    def test_combined_source_region_is_not_editable(self):
+        model=dict(version=1,features=[body("a")])
+        model["features"][0]["mesh_operation"]="intersection"
+        original=copy.deepcopy(model)
+        with self.assertRaisesRegex(ValueError,"Separate"):
+            translate_region(model,"a","vertex",[0],[0,0,1])
+        self.assertEqual(model,original)
+
     def test_stale_selection(self):
         mesh,_=load_body(body("a"))
         with self.assertRaises(ValueError):
