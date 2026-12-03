@@ -252,16 +252,58 @@ def photo_mesh(raw,allow_estimate=False,resolution=128,device='auto',return_prep
         if p.read_bytes()!=raw:raise ValueError('Inference modified the original source bytes')
         return (data,preparation) if return_preparation else data
 
+def text_flange_plan(prompt):
+    """Dimension-driven turned flange: exact native radial sketch and revolution."""
+    import re
+    from fractions import Fraction
+    from .kernel import rebuild
+    n=r'(\d+\s+\d+/\d+|\d+/\d+|\d+(?:\.\d+)?|\.\d+)'
+    pattern=r'\s*(?:make\s+|create\s+)?(?:a\s+)?(?:stepped\s+)?flange\s+'+r'\s*[x×]\s*'.join([n]*5)+r'\s*(inches|inch|in|mm|")?\s*'
+    m=re.fullmatch(pattern,prompt,re.I)
+    if not m:
+        raise ValueError('Use flange OD x NECK OD x BORE ID x FLANGE THICKNESS x OVERALL HEIGHT in or mm')
+    *values,unit=m.groups()
+    factor=1 if unit and unit.lower()=='mm' else 25.4
+    try:
+        dims=[positive(sum(float(Fraction(p)) for p in v.split())*factor) for v in values]
+    except (ZeroDivisionError,OverflowError,ValueError) as exc:
+        raise ValueError('Invalid flange dimension') from exc
+    od,neck,bore,t,h=dims
+    if not 0<bore<neck<od or not 0<t<h:
+        raise ValueError('Require bore ID < neck OD < flange OD and flange thickness < overall height')
+    ri,rn,ro=bore/2,neck/2,od/2
+    sketch={'id':'text-s1','type':'sketch','name':'Stepped flange radial profile','kind':'polygon',
+            'plane':'XZ','offset':0,'points':[[ri,0],[ro,0],[ro,t],[rn,t],[rn,h],[ri,h]]}
+    revolve={'id':'text-e1','type':'revolve','name':'Stepped flange revolution','sketch':'text-s1',
+             'angle':360,'operation':'join'}
+    model={'version':1,'features':[sketch,revolve]}
+    solid=rebuild(model)
+    expected=math.pi*((ro*ro-ri*ri)*t+(rn*rn-ri*ri)*(h-t))
+    if not solid.isValid() or len(solid.Solids())!=1 or expected<=0 or abs(solid.Volume()-expected)>max(1e-6,expected*1e-7):
+        raise ValueError('Flange did not produce the expected single native solid')
+    bounds=solid.BoundingBox()
+    if any(abs(a-b)>max(1e-6,b*1e-7) for a,b in zip((bounds.xlen,bounds.ylen,bounds.zlen),(od,od,h))):
+        raise ValueError('Flange dimensions do not match the requested envelope')
+    return {'model':model,'volume_mm3':solid.Volume(),'dimensions_mm':dims,
+            'dimension_labels':['Flange OD','Neck OD','Bore ID','Flange thickness','Overall height'],
+            'assumptions':['Concentric through-bore, stepped cylindrical flange, no bolt holes or fillets unless added',
+                           'XZ radial sketch revolved about Z; base at Z=0',
+                           'Inches unless mm specified; five explicit dimensions, no inferred measurements'],
+            'method':'deterministic_text_grammar','review_required':True}
+
+
 def text_plan(prompt):
     """Strict offline grammar: explicit dimensions, no generated code or prompt persistence."""
     import re
     if not isinstance(prompt,str) or len(prompt)>512:
         raise ValueError('Enter a modeling request of at most 512 characters')
+    if re.match(r'\s*(?:make\s+|create\s+)?(?:a\s+)?(?:stepped\s+)?flange\b',prompt,re.I):
+        return text_flange_plan(prompt)
     number=r'(\d+(?:\.\d+)?|\.\d+)'
     pattern=r'\s*(?:make\s+|create\s+)?(?:a\s+)?(box|plate|cylinder)\s+'+number+r'\s*[x×]\s*'+number+r'(?:\s*[x×]\s*'+number+r')?\s*(inches|inch|in|mm|")?\s*'
     m=re.fullmatch(pattern,prompt,re.IGNORECASE)
     if not m:
-        raise ValueError('Use box or plate WIDTH x HEIGHT x THICKNESS, or cylinder DIAMETER x HEIGHT; optional in or mm')
+        raise ValueError('Use box or plate WIDTH x HEIGHT x THICKNESS, cylinder DIAMETER x HEIGHT, or flange OD x NECK OD x BORE ID x THICKNESS x HEIGHT; optional in or mm')
     kind,a,b,c,unit=m.groups()
     kind=kind.lower()
     if (kind=='cylinder') != (c is None):

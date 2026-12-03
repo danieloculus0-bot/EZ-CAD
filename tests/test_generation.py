@@ -157,3 +157,40 @@ class Generation(unittest.TestCase):
         blank=io.BytesIO();Image.new('RGBA',(10,10)).save(blank,format='PNG')
         with self.assertRaisesRegex(ValueError,'no visible foreground'):
             prepare_photo_input(blank.getvalue())
+
+    def test_text_flange_native_revolve(self):
+        result=execute({'operation':'text_plan','prompt':'Create a stepped flange 80 x 50 x 24 x 8 x 30 mm'})
+        model=result['model']
+        self.assertEqual(result['dimensions_mm'],[80,50,24,8,30])
+        self.assertEqual([f['type'] for f in model['features']],['sketch','revolve'])
+        self.assertEqual(model['features'][0]['plane'],'XZ')
+        self.assertEqual(model['features'][1]['angle'],360)
+        expected=math.pi*((40**2-12**2)*8+(25**2-12**2)*22)
+        self.assertAlmostEqual(result['volume_mm3'],expected,places=6)
+        reopened=json.loads(json.dumps(model))
+        shape=rebuild(reopened)
+        self.assertTrue(shape.isValid())
+        self.assertEqual(len(shape.Solids()),1)
+        box=shape.BoundingBox()
+        for actual, target in zip((box.xlen,box.ylen,box.zlen),(80,80,30)):
+            self.assertAlmostEqual(actual,target,places=6)
+        # Change the editable radial sketch, not a tessellated output.
+        for point in reopened['features'][0]['points']:
+            if point[1]==30:point[1]=40
+        edited=rebuild(reopened)
+        self.assertTrue(edited.isValid())
+        self.assertAlmostEqual(edited.Volume()-shape.Volume(),math.pi*(25**2-12**2)*10,places=6)
+        self.assertEqual(model['features'][0]['points'][-1][1],30)
+
+    def test_text_flange_units_and_rejections(self):
+        r=execute({'operation':'text_plan','prompt':'flange 3 x 2 x 1 x 1/4 x 1 1/2'})
+        for actual,target in zip(r['dimensions_mm'],[76.2,50.8,25.4,6.35,38.1]):
+            self.assertAlmostEqual(actual,target)
+        for bad in ('flange 80 x 50 x 50 x 8 x 30 mm',
+                    'flange 80 x 90 x 24 x 8 x 30 mm',
+                    'flange 80 x 50 x 24 x 30 x 30 mm',
+                    'flange 80 x 50 x 0 x 8 x 30 mm',
+                    'flange 80 x 50 x 24 x 1/0 x 30 mm',
+                    'flange 80 x 50 x 24 x 8 mm',
+                    'flange 80 x 50 x 24 x 8 x 30 mm; run code'):
+            with self.assertRaises(ValueError):execute({'operation':'text_plan','prompt':bad})
