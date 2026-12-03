@@ -205,6 +205,9 @@ def photo_mesh(raw,allow_estimate=False,resolution=128,device='auto',return_prep
     if use_removal:
         mask_weights=cfg[2]/'u2net.onnx'
         if not mask_weights.is_file():raise ValueError('Local background-removal weights missing; run the engine setup or disable automatic background removal')
+        with mask_weights.open('rb') as handle:
+            if hashlib.file_digest(handle,lambda:hashlib.md5(usedforsecurity=False)).hexdigest()!='60024c5c889badc19c04ad937298a77b':
+                raise ValueError('Local background-removal weights failed the upstream checksum; reinstall the engine')
     root,py,weights=cfg;actual=probe_device(cfg,device)
     with tempfile.TemporaryDirectory(prefix='ezcad-photo-') as tmp:
         t=Path(tmp);p=t/('source.png' if info['mime']=='image/png' else 'source.jpg');p.write_bytes(raw);inference=p
