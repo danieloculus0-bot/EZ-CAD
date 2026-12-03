@@ -304,6 +304,11 @@ def reconstruct(req):
 
 def execute(req):
     op=req.get('operation')
+    if op=='human_multi_dense_refine':
+        from .multi_dense import execute as multi_dense
+        if not RUN_LOCK.acquire(blocking=False):raise ValueError('A multi-view job is already running')
+        try:return multi_dense(req)
+        finally:RUN_LOCK.release()
     if op in ('human_dense_patch','human_dense_refine'):
         from .dense_surface import execute as dense
         if not RUN_LOCK.acquire(blocking=False):raise ValueError('A multi-view job is already running')

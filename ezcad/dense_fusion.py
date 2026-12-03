@@ -4,9 +4,9 @@ import trimesh
 from scipy.spatial import cKDTree
 
 
-def fuse(prior, patch, focal, cx, cy, max_shift_mm, step=2):
-    if type(max_shift_mm) not in (int,float) or not np.isfinite(max_shift_mm) or not 0<max_shift_mm<=10:
-        raise ValueError('Maximum correction must be in (0, 10] mm')
+def measure(prior, patch, focal, cx, cy, step=2, max_depth_error=None):
+    if any(type(x) not in (int,float) or not np.isfinite(x) for x in (focal,cx,cy)) or focal<=0 or type(step) is not int or step not in (1,2,3,4):
+        raise ValueError('Invalid calibrated projection')
     if not prior.is_volume or not 4<=len(prior.faces)<=250000 or len(prior.vertices)>250000:
         raise ValueError('Require bounded closed positive-volume prior')
     v=np.asarray(prior.vertices,dtype=float);f=np.asarray(prior.faces);p=np.asarray(patch.vertices,dtype=float)
@@ -19,7 +19,7 @@ def fuse(prior, patch, focal, cx, cy, max_shift_mm, step=2):
     depth=p[idx,2];target=np.median(depth,axis=1)
     support=(distance[:,-1]<=2*step)&(np.ptp(depth,axis=1)<=np.maximum(.5,2.5*step*target/focal))
     support&=(np.einsum('ij,ij->i',prior.vertex_normals,v)<-.15*np.linalg.norm(v,axis=1))
-    support&=(np.abs(target-v[:,2])<=max_shift_mm)
+    if max_depth_error is not None:support&=(np.abs(target-v[:,2])<=max_depth_error)
     ids=np.flatnonzero(support)
     # Exact perspective depth of all projected prior triangles covering each candidate ray.
     # Spatial bins bound the work; reject pathological projections instead of guessing visibility.
@@ -41,7 +41,16 @@ def fuse(prior, patch, focal, cx, cy, max_shift_mm, step=2):
             front=np.min(1/((1-s-t)/z[:,0]+s/z[:,1]+t/z[:,2]))
             if abs(front-v[i,2])<=1e-4:visible.append(i)
     ids=np.asarray(visible,dtype=int)
+    return ids,target[ids]
+
+
+def fuse(prior, patch, focal, cx, cy, max_shift_mm, step=2):
+    if type(max_shift_mm) not in (int,float) or not np.isfinite(max_shift_mm) or not 0<max_shift_mm<=10:
+        raise ValueError('Maximum correction must be in (0, 10] mm')
+    ids,depths=measure(prior,patch,focal,cx,cy,step,max_shift_mm)
     if len(ids)<3:raise ValueError('Insufficient visible agreeing stereo evidence')
+    v=np.asarray(prior.vertices,dtype=float);f=np.asarray(prior.faces)
+    target=v[:,2].copy();target[ids]=depths
     delta=np.zeros_like(v);delta[ids]=v[ids]*(target[ids]/v[ids,2]-1)[:,None]
     length=np.linalg.norm(delta,axis=1);delta*=np.minimum(1,max_shift_mm/np.maximum(length,1e-12))[:,None]
     def normals(a):

@@ -38,7 +38,7 @@ def reconstruct(left,right,mask_left,mask_right,focal_px,baseline_mm,cx,cy,dispa
     return mesh,{'method':'rectified_stereo_dense_surface','valid_depth_pixels':int(valid.sum()),'mask_pixels':int(masks[0].sum()),'vertices':len(mesh.vertices),'triangles':len(mesh.faces),'median_depth_mm':float(np.median(mesh.vertices[:,2])),'sampling_step_px':step,'watertight':bool(mesh.is_watertight),'physical_scale_verified':False,'limitations':'Rectified calibrated stereo, static expression and matched masks required. Open visible surface only; no inferred hidden geometry or automatic prior fusion.'}
 
 
-def execute(req):
+def prepare_pair(req):
     import base64,hashlib,io
     from PIL import Image
     if req.get('allow_estimate') is not True:raise ValueError('Confirm estimated geometry')
@@ -73,6 +73,12 @@ def execute(req):
     if world.shape!=(4,4) or not np.isfinite(world).all() or not np.allclose(world[3],[0,0,0,1]) or np.max(abs(world[:3,3]))>1e6:raise ValueError('Supply a calibrated camera-to-world rigid transform')
     R=world[:3,:3]
     if not np.allclose(R.T@R,np.eye(3),atol=1e-6) or not np.isclose(np.linalg.det(R),1,atol=1e-6):raise ValueError('Camera transform must preserve metric scale and handedness')
+    return mesh,report,world,hashes,req
+
+
+def execute(req):
+    import base64,hashlib
+    mesh,report,world,hashes,req=prepare_pair(req)
     if req.get('operation')=='human_dense_refine':
         from .dense_fusion import fuse
         from .hybrid import load_body,MAX_MESH_BYTES
@@ -83,7 +89,16 @@ def execute(req):
         if any(type(prior[k]) not in (int,float) or not np.isfinite(prior[k]) for k in ('size_mm','tx','ty','tz','rx','ry','rz')):
             raise ValueError('Invalid prior placement')
         body,digest=load_body(prior);body.apply_transform(np.linalg.inv(world))
+        adaptive=None
+        if 'adaptive_detail' in req:
+            from .adaptive_detail import adapt
+            opts=req['adaptive_detail']
+            if not isinstance(opts,dict) or set(opts)-{'passes','face_budget','residual_mm'}:raise ValueError('Invalid adaptive detail options')
+            body,adaptive=adapt(body,mesh,req['focal_px'],req['cx'],req['cy'],req.get('max_shift_mm'),req.get('step',2),**opts)
         result,receipt=fuse(body,mesh,req['focal_px'],req['cx'],req['cy'],req.get('max_shift_mm'),req.get('step',2))
+        if adaptive is not None:
+            receipt['adaptive_detail']=adaptive
+            receipt['faces_unchanged_relative_to_input']=adaptive['original_triangles']==adaptive['refined_triangles']
         result.apply_transform(world);bounds=result.bounds.tolist();extent=float(max(result.extents))
         result.apply_transform(trimesh.transformations.rotation_matrix(-np.pi/2,[1,0,0]))
         data=result.export(file_type='glb')
