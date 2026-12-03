@@ -23,6 +23,27 @@ class Modeling(unittest.TestCase):
         with self.assertRaises(ValueError):rebuild(doc(*block(),dict(id='f',type='fillet',size=1,edge_refs=[{**edge,'measure':1}])))
         face=next(x['ref'] for x in p['face_meshes'] if x['ref']['center'][2]>9.99)
         self.assertAlmostEqual(rebuild(doc(*block(),dict(id='f',type='shell',size=1,face_ref=face))).Volume(),80000-98*78*9)
+    def test_feature_input_preview(self):
+        base=doc(*block())
+        before=preview(base)
+        edge=next(x for x in before['edge_refs'] if abs(x['measure']-10)<.001)
+        chamfer=dict(id='c',type='chamfer',size=2,edge_refs=[edge])
+        full=doc(*block(),chamfer,dict(id='scl',type='scale',factor=2))
+        result=preview(full,before_feature='c')
+        self.assertAlmostEqual(result['properties']['volume'],80000)
+        self.assertIn(edge,result['edge_refs'])
+        self.assertNotEqual(preview(full)['properties']['volume'],80000)
+        other=next(x for x in result['edge_refs'] if abs(x['measure']-10)<.001 and x!=edge)
+        edited=doc(*block(),dict(chamfer,edge_refs=[other]))
+        self.assertAlmostEqual(rebuild(edited).Volume(),79980)
+        with self.assertRaisesRegex(ValueError,'Unknown edge'):
+            preview(full,before_feature='scl')
+        # Earlier driving dimensions may reference later dimensions.
+        full['units']='mm'
+        full['parameters']={'d1':dict(feature='s',field='w',expression='=d2*50'),
+                            'd2':dict(feature='c',field='size',expression='')}
+        self.assertAlmostEqual(preview(full,before_feature='c')['properties']['volume'],80000)
+
     def test_sheet(self):
         f=dict(id='s',type='sheet_metal',thickness=2,radius=3,width=40,base=50,flange=20,k_factor=.4)
         self.assertAlmostEqual(rebuild(doc(f)).Volume(),40*(140+4*math.pi))

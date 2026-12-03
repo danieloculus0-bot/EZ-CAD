@@ -69,6 +69,42 @@ try:
         page.locator('#f_path_id').select_option(label='Path 1')
         page.locator('#apply').click();ready()
         assert 770 < volume() < 774
+        # Reselect an existing chamfer on its pre-feature geometry.
+        page.evaluate("""async () => {
+            const s={id:'sel_s',type:'sketch',name:'Base',kind:'rectangle',plane:'XY',offset:0,x:0,y:0,w:40,h:20};
+            const e={id:'sel_e',type:'extrude',name:'Base extrusion',sketch:s.id,distance:10};
+            const base={version:1,units:'mm',features:[s,e]};
+            const data=await build(base);
+            const edge=data.edge_refs.find(r=>r.kind==='LINE'&&Math.abs(r.measure-10)<1e-5);
+            const f={id:'sel_c',type:'chamfer',name:'Picked chamfer',size:1,edges:'vertical',edge_refs:[edge]};
+            await commit({...base,features:[s,e,f]},f.id);
+            edit(model.features[2]);
+        }""")
+        committed_volume=page.evaluate('mesh.properties.volume')
+        page.locator('#reselect_input').click()
+        page.wait_for_function("document.querySelector('#status').textContent==='Feature input displayed; select edges or face'")
+        assert abs(page.evaluate('selectionGeometry().properties.volume')-8000)<1e-6
+        assert page.evaluate('mesh.properties.volume')==committed_volume
+        # Find a visible different edge through the same viewport picking criteria.
+        hit=page.evaluate("""() => {
+            const data=selectionGeometry();
+            for(let i=0;i<data.edges.length;i++){
+                const ref=data.edge_refs[i];
+                if(ref.kind!=='LINE'||Math.abs(ref.measure-10)>1e-5||same(ref,draft.edge_refs[0]))continue;
+                const p=data.edges[i].map(v=>project(v));
+                const a=p[0],b=p.at(-1),x=(a[0]+b[0])/2,y=(a[1]+b[1])/2,z=(a[2]+b[2])/2;
+                if(z>=frontFace(x,y).z-Math.max(.2,1/view.zoom))return [x,y];
+            }
+            return null;
+        }""")
+        assert hit is not None
+        page.locator('#clear_refs').click()
+        page.locator('#canvas').click(position={'x':hit[0],'y':hit[1]})
+        assert page.evaluate('draft.edge_refs.length')==1
+        page.locator('#f_size').fill('2')
+        page.locator('#apply').click();ready()
+        assert abs(page.evaluate('mesh.properties.volume')-7980)<1e-5
+        assert page.evaluate('selectionGeometry()===mesh')
         assert not errors,errors
         browser.close()
         print('PASS: sketch edits, sample, sweep creation/edit/undo, native save, STEP export, no JS errors')

@@ -185,9 +185,17 @@ def rebuild(model):
             raise ValueError(f"Feature {i+1} ({f.get('name', f.get('type', '?'))}): {exc}") from exc
     return shape
 
-def preview(model):
+def preview(model, before_feature=None):
     from .parameters import resolve as resolve_parameters
     model, _ = resolve_parameters(model)
+    if before_feature is not None:
+        # Resolve the complete parameter graph before slicing feature history:
+        # an earlier dimension may depend on a later named dimension.
+        ids = [i for i, f in enumerate(model.get('features', []))
+               if f['id'] == before_feature and f['type'] in ('fillet', 'chamfer', 'shell')]
+        if len(ids) != 1:
+            raise ValueError('Unknown edge or face treatment feature')
+        model = {**model, 'features': model['features'][:ids[0]]}
     from .hybrid import active, preview as hybrid_preview
     if active(model):return hybrid_preview(model)
     from .sheetmetal import active as sheet_active, build as sheet_build, info as sheet_info
