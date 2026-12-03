@@ -178,14 +178,15 @@
         const canExtrude=body?.format==='stl';
         session={model,mesh,record,kind:'face',ids:[],busy:false};
         $('form').innerHTML='<h3>Edit mesh region · Experimental</h3><p>Click visible triangles, vertices or edges to toggle selection. Other bodies occlude picks. Apply validates the edit; Save remains explicit.</p>'+
-            select('Operation','region_op',[['translate','Translate'],['smooth','Protected smoothing'],...(canExtrude?[['extrude','Extrude planar region (STL)'],['repair','Fill planar hole (STL)']]:[])],'translate')+
+            select('Operation','region_op',[['translate','Translate'],['smooth','Protected smoothing'],...(canExtrude?[['extrude','Extrude planar region (STL)'],['repair','Fill planar hole (STL)'],['refine','Subdivide selected triangles (STL)']]:[])],'translate')+
             select('Selection','region_kind',[['face','Faces'],['vertex','Vertices'],['edge','Edges']],'face')+
             ['X','Y','Z'].map(axis=>field('Delta '+axis+' ('+lengthUnit()+')','region_'+axis,'0','text')).join('')+
             '<div id="region_extrude" hidden>'+field('Outward distance ('+lengthUnit()+')','region_depth',String(displayLength(1)),'text')+'<p>Select a connected, planar, outward-facing region on a closed mesh. Original STL remains unchanged.</p></div>'+
             '<div id="region_smooth" hidden>'+field('Strength (0–0.5)','region_strength',0.25)+field('Iterations (1–20)','region_iterations',3)+field('Protect crease angle (°)','region_angle',35)+field('Maximum displacement ('+lengthUnit()+')','region_max',String(displayLength(1)),'text')+'<p>Selection boundary, open edges and sharp creases stay fixed.</p></div>'+
+            '<p id="region_refine" hidden>Subdivide selected faces and split neighboring edges as necessary. Existing shape stays unchanged. Apply again to refine further.</p>'+
             '<p id="region_repair" hidden>Select all 3–128 vertices of one planar boundary opening. Repair must produce a closed positive-volume STL body.</p>'+
             '<p id="region_count">0 selected</p><div class="actions"><button class="primary" id="region_apply" disabled>Apply</button><button id="region_clear">Clear</button><button id="region_cancel">Cancel</button></div>';
-        $('region_op').onchange=()=>{const op=$('region_op').value,smooth=op==='smooth',extrude=op==='extrude',repair=op==='repair';$('region_smooth').hidden=!smooth;$('region_extrude').hidden=!extrude;$('region_repair').hidden=!repair;for(const axis of ['X','Y','Z'])$('region_'+axis).closest('.field').hidden=smooth||extrude||repair;if(repair&&session.kind!=='vertex'){session.kind='vertex';session.ids=[];$('region_kind').value='vertex'}if(extrude&&session.kind!=='face'){session.kind='face';session.ids=[];$('region_kind').value='face'}refresh()};
+        $('region_op').onchange=()=>{const op=$('region_op').value,smooth=op==='smooth',extrude=op==='extrude',repair=op==='repair',refine=op==='refine';$('region_smooth').hidden=!smooth;$('region_extrude').hidden=!extrude;$('region_repair').hidden=!repair;$('region_refine').hidden=!refine;for(const axis of ['X','Y','Z'])$('region_'+axis).closest('.field').hidden=smooth||extrude||repair||refine;if(repair&&session.kind!=='vertex'){session.kind='vertex';session.ids=[];$('region_kind').value='vertex'}if((extrude||refine)&&session.kind!=='face'){session.kind='face';session.ids=[];$('region_kind').value='face'}refresh()};
         $('region_kind').onchange=()=>{session.kind=$('region_kind').value;session.ids=[];refresh()};
         $('region_clear').onclick=()=>{session.ids=[];refresh()};
         $('region_cancel').onclick=()=>{renderForm();draw()};
@@ -193,7 +194,10 @@
             if (!active() || session.busy || !session.ids.length) return;
             const s=session, candidate=copy(model),f=candidate.features.find(x=>x.id===s.record.id);
             const edit={selection:s.kind,indices:copy(s.ids),topology:s.record.topology};
-            if ($('region_op').value==='repair') {
+            if ($('region_op').value==='refine') {
+                if(s.kind!=='face'){status('Select faces to refine',true);return;}
+                Object.assign(edit,{type:'refine_region'});
+            } else if ($('region_op').value==='repair') {
                 if(s.kind!=='vertex'||s.ids.length<3||s.ids.length>128){status('Select all 3–128 vertices around the planar hole',true);return;}
                 Object.assign(edit,{type:'fill_planar_loop'});
             } else if ($('region_op').value==='extrude') {
@@ -220,7 +224,7 @@
         $('region_count').textContent=session.ids.length+' selected';
         $('region_apply').disabled=session.busy||!session.ids.length||($('region_op').value==='repair'&&(session.ids.length<3||session.ids.length>128));
         for (const id of ['region_op','region_kind','region_clear','region_cancel','region_X','region_Y','region_Z','region_strength','region_iterations','region_angle','region_max','region_depth']) $(id).disabled=session.busy;
-        $('region_kind').disabled=session.busy||['extrude','repair'].includes($('region_op').value);
+        $('region_kind').disabled=session.busy||['extrude','repair','refine'].includes($('region_op').value);
         draw();
     }
     c.addEventListener('click',e=>{

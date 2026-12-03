@@ -18,10 +18,16 @@ def apply_edits(mesh, edits):
         raise ValueError("Invalid mesh edit list")
     out = mesh.copy()
     for edit in edits:
-        if edit.get("type") not in ("translate_region", "smooth_region", "extrude_region", "fill_triangle", "fill_planar_loop", "extract_component", "reduce_planar") or edit.get("topology") != topology_key(out):
+        if edit.get("type") not in ("translate_region", "smooth_region", "extrude_region", "fill_triangle", "fill_planar_loop", "extract_component", "reduce_planar", "refine_region") or edit.get("topology") != topology_key(out):
             raise ValueError("Invalid or stale mesh selection")
         kind = edit.get("selection")
         ids = edit.get("indices")
+        if edit["type"] == "refine_region":
+            if kind != "face":
+                raise ValueError("Refinement requires face selection")
+            from .hybrid_refinement import refine_region
+            out = refine_region(out, ids)
+            continue
         if edit["type"] == "reduce_planar":
             from .hybrid_reduction import reduce_planar
             out = reduce_planar(out, edit.get("max_removals"))
