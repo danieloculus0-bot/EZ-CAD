@@ -2,11 +2,12 @@ name: TripoSR real inference acceptance
 on:
   workflow_dispatch:
   push:
-    branches: [main]
+    branches: [main, develop/model-generator]
     paths:
       - '.github/workflows/triposr-acceptance.yml'
       - 'tools/setup_triposr.py'
       - 'tools/accept_triposr.py'
+      - 'ezcad/generation.py'
 permissions:
   contents: read
 concurrency:
@@ -30,6 +31,10 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y build-essential libgl1 libglib2.0-0 libomp-dev
       - name: Install pinned local neural runtime and official checkpoint
         run: python tools/setup_triposr.py --directory "$HOME/.ezcad/triposr"
+      - name: Verify deterministic geometry fidelity measurements
+        run: |
+          mkdir -p inference-results
+          "$HOME/.ezcad/triposr/venv/bin/python" -m tools.accept_triposr --self-test > inference-results/fidelity-self-test.json
       - name: Reconstruct upstream chair image using real weights offline
         run: |
           mkdir -p inference-results
