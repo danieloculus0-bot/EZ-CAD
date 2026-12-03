@@ -163,6 +163,23 @@ try:
         page.locator('#finish_sketch').click()
         page.wait_for_function("document.querySelector('#status').textContent==='Geometry regenerated'")
         assert abs(page.evaluate('mesh.properties.volume')-.875*25.4**3)<1e-4
+        # Opening a native document must not retain another document's undo history.
+        payload=page.evaluate('JSON.stringify(model)').encode()
+        page.locator('#file').set_input_files({'name':'fixture.ezcad','mimeType':'application/json','buffer':payload})
+        page.wait_for_function("document.querySelector('#docname').textContent==='fixture.ezcad'")
+        assert page.evaluate('history.length===0 && future.length===0')
+        with page.expect_download() as saved:
+            page.locator('#save').click()
+        assert saved.value.suggested_filename=='fixture.ezcad'
+        assert json.loads(saved.value.path().read_text())==json.loads(payload)
+        page.locator('#file').set_input_files({'name':'invalid.ezcad','mimeType':'application/json','buffer':b'{"version":1,"features":null}'})
+        page.wait_for_function("document.querySelector('#status').textContent==='Invalid native CAD document'")
+        assert page.locator('#docname').inner_text()=='fixture.ezcad'
+        assert json.loads(page.evaluate('JSON.stringify(model)'))==json.loads(payload)
+        page.locator('#new').click()
+        page.wait_for_function("document.querySelector('#docname').textContent==='Untitled part'")
+        page.locator('#undo').click()
+        assert page.evaluate('model.features.length===0 && history.length===0 && future.length===0')
         browser.close()
 finally:
     server.terminate();server.wait(timeout=10)
