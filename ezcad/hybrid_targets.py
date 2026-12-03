@@ -1,6 +1,6 @@
-"""Stable feature-ID targets for independent native extrusions.
+"""Stable feature-ID targets for independent native solids.
 
-Only unmodified, uniquely matched single-solid extrusions or converted solids are eligible.
+Only unmodified, uniquely matched single-solid extrusions, revolutions or converted solids are eligible.
 Unsupported or ambiguous feature graphs fail closed; no positional solid
 index is persisted. All geometry is rebuilt from the native document.
 """
@@ -31,19 +31,19 @@ def match_targets(model, part=None):
     if not 1 < len(solids) <= 32:
         return {}
     fs = [f for f in doc["features"] if not f.get("suppressed")]
-    extrudes = [f for f in fs if f.get("type") == "extrude"
+    extrudes = [f for f in fs if f.get("type") in ("extrude", "revolve")
                 and f.get("operation", "join") == "join"]
     # Modifiers on unrelated solids are allowed. Each candidate must still
     # match the final rebuilt solid exactly; a modifier that changes the
     # selected extrusion makes it ineligible. Avoid unknown feature graphs.
     converted = [f for f in fs if f.get("type") == "faceted_brep"]
-    allowed = {"sketch", "extrude", "hole", "fillet", "chamfer", "shell", "faceted_brep"}
+    allowed = {"sketch", "extrude", "revolve", "hole", "fillet", "chamfer", "shell", "faceted_brep"}
     if len(extrudes) + len(converted) > 32 or any(f.get("type") not in allowed for f in fs):
         return {}
     sketches = {f["id"]: f for f in fs if f["type"] == "sketch"}
     hits = {}
     for f in extrudes + converted:
-        if f["type"] == "extrude" and f.get("sketch") not in sketches:
+        if f["type"] in ("extrude", "revolve") and f.get("sketch") not in sketches:
             continue
         try:
             features = [sketches[f["sketch"]], f] if f["type"] == "extrude" else [f]
