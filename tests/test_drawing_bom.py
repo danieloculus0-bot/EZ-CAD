@@ -59,3 +59,23 @@ class DrawingBOMTests(unittest.TestCase):
         rows = list(csv.reader(io.StringIO(bom_csv(build_bom(model, pose)['rows']))))
         assert rows[0] == ['ITEM', 'PART NUMBER', 'DESCRIPTION', 'QTY']
         assert any(r[2] == "'=formula" for r in rows[1:])
+
+    def test_vertexless_edge_and_face_fallback(self):
+        model, pose = fixture()
+        class WithoutVertices:
+            def __init__(self, shape, edges):
+                self.shape, self.edges = shape, edges
+            def Vertices(self):
+                return []
+            def Edges(self):
+                return self.shape.Edges() if self.edges else []
+            def Faces(self):
+                return self.shape.Faces()
+        sphere = cq.Workplane('XY').sphere(10).val().translate((40, 20, 30))
+        for edges in (True, False):
+            pose['b'] = WithoutVertices(sphere, edges)
+            first = build_bom(model, pose)
+            second = build_bom(model, pose, first['item_ledger'])
+            self.assertEqual(first, second)
+            p = next(a['point_mm'] for a in first['anchors'] if a['component_id']=='b')
+            self.assertAlmostEqual(sum((v-c)**2 for v,c in zip(p,(40,20,30)))**.5,10,places=5)
