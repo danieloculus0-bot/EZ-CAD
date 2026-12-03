@@ -59,7 +59,15 @@ def execute(req):
                 pixels=pixels==255
             images.append(pixels)
         hashes.append(hashlib.sha256(raw).hexdigest())
+    rectification=None
+    if 'stereo_calibration' in req:
+        from .stereo_rectify import rectify
+        if any(k in req for k in ('focal_px','baseline_mm','cx','cy','camera_to_world')):
+            raise ValueError('Supply either unrectified stereo calibration or existing rectified geometry, not both')
+        images,geometry,rectification=rectify(*images,req['stereo_calibration'])
+        req={**req,**geometry}
     mesh,report=reconstruct(*images,req.get('focal_px'),req.get('baseline_mm'),req.get('cx'),req.get('cy'),req.get('disparities',64),req.get('step',2))
+    if rectification is not None:report['rectification']=rectification
     # Explicit world placement for later fusion; no guessed camera transforms.
     world=np.asarray(req.get('camera_to_world'),dtype=float)
     if world.shape!=(4,4) or not np.isfinite(world).all() or not np.allclose(world[3],[0,0,0,1]) or np.max(abs(world[:3,3]))>1e6:raise ValueError('Supply a calibrated camera-to-world rigid transform')
