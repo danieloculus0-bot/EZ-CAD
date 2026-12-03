@@ -273,6 +273,11 @@ def reconstruct(req):
 
 def execute(req):
     op=req.get('operation')
+    if op=='human_dense_patch':
+        from .dense_surface import execute as dense
+        if not RUN_LOCK.acquire(blocking=False):raise ValueError('A multi-view job is already running')
+        try:return dense(req)
+        finally:RUN_LOCK.release()
     if op=='human_expression':
         from .expression_geometry import execute as expression
         if not RUN_LOCK.acquire(blocking=False):raise ValueError('A multi-view job is already running')
