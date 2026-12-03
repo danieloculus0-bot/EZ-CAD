@@ -35,6 +35,12 @@ jobs:
           if($LASTEXITCODE){throw 'Standalone bootstrap did not start'}
           $hash=(Get-FileHash 'dist/bootstrap/EZ-CAD-Bootstrap.exe' -Algorithm SHA256).Hash.ToLowerInvariant()
           "$hash  EZ-CAD-Bootstrap.exe" | Set-Content -Encoding ascii 'dist/bootstrap/EZ-CAD-Bootstrap.exe.sha256'
+      - name: Verify first-run bootstrap interface on Windows
+        shell: pwsh
+        run: |
+          $root=Join-Path $env:RUNNER_TEMP 'EZ-CAD-bootstrap-gui'
+          & dist/bootstrap/EZ-CAD-Bootstrap.exe --root "$root" gui --smoke
+          if($LASTEXITCODE){throw 'Standalone bootstrap UI failed'}
       - name: Verify standalone bootstrap staged installation, update and rollback
         shell: pwsh
         run: python -m installer.bootstrap_smoke --bootstrap-exe dist/bootstrap/EZ-CAD-Bootstrap.exe
