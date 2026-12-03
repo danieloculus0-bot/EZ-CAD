@@ -137,3 +137,23 @@ class Generation(unittest.TestCase):
         self.assertFalse(q['watertight'])
         self.assertIsNone(q['volume_mm3'])
         self.assertEqual(q['triangles'],11)
+
+    def test_inference_preparation_preserves_alpha_and_source(self):
+        from ezcad.generation import prepare_photo_input
+        im=Image.new('RGBA',(100,80),(255,0,0,0))
+        ImageDraw.Draw(im).rectangle((30,20,69,59),fill=(0,200,0,255))
+        buf=io.BytesIO();im.save(buf,format='PNG');raw=buf.getvalue()
+        prepared,receipt=prepare_photo_input(raw)
+        self.assertEqual(receipt['source_sha256'],sha(raw))
+        self.assertEqual(receipt['inference_sha256'],sha(prepared))
+        self.assertEqual(receipt['method'],'supplied_alpha_on_gray')
+        with Image.open(io.BytesIO(prepared)) as out:
+            self.assertEqual(out.mode,'RGB')
+            self.assertEqual(out.size,(48,48))
+            self.assertEqual(out.getpixel((0,0)),(128,128,128))
+            self.assertEqual(out.getpixel((24,24)),(0,200,0))
+        opaque=raster()
+        self.assertEqual(prepare_photo_input(opaque)[0],opaque)
+        blank=io.BytesIO();Image.new('RGBA',(10,10)).save(blank,format='PNG')
+        with self.assertRaisesRegex(ValueError,'no visible foreground'):
+            prepare_photo_input(blank.getvalue())
