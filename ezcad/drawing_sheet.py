@@ -26,6 +26,8 @@ def project(point, basis):
 
 
 def render_sheet(model, posed_shapes, prior_items=None, scale=None, title='Assembly', revision='', sheet='A', title_block=None, dimensions=None, annotations=None, display_mode='visible', section=None):
+    if scale is not None and (type(scale) not in (int, float) or not math.isfinite(scale) or scale <= 0):
+        raise ValueError('Drawing scale must be a finite positive number or automatic')
     section = validate_section(section)
     if display_mode not in DISPLAY_MODES:
         raise ValueError('Unsupported drawing display mode')
