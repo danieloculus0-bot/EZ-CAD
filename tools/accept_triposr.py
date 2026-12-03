@@ -71,10 +71,10 @@ def topology_self_test():
     assert abs(disconnected['largest_component_area_fraction']-.5)<1e-12
     return {'closed_box':closed,'missing_triangle':hole,'two_boxes':disconnected}
 
-def reconstruct(a,cfg,raw,actual_device,resolution,output):
+def reconstruct(a,cfg,raw,actual_device,resolution,output,foreground_ratio=.85):
     output.mkdir(parents=True,exist_ok=False)
     start=time.monotonic()
-    result=execute({'operation':'photo_mesh','source':base64.b64encode(raw).decode(),'allow_estimate':True,'device':actual_device,'resolution':resolution})
+    result=execute({'operation':'photo_mesh','source':base64.b64encode(raw).decode(),'allow_estimate':True,'device':actual_device,'resolution':resolution,'foreground_ratio':foreground_ratio})
     data=base64.b64decode(result['glb'],validate=True)
     output.mkdir(parents=True,exist_ok=True);path=output/'reconstructed.glb';path.write_bytes(data)
     scene=trimesh.load_scene(path,process=False)
@@ -87,8 +87,15 @@ def reconstruct(a,cfg,raw,actual_device,resolution,output):
     assert result['artifact_sha256']==hashlib.sha256(data).hexdigest()
     receipt={'actual_neural_inference':True,'source_revision':cfg['source_revision'],'checkpoint_sha256':cfg['checkpoint_sha256'],'source_sha256':result['source_sha256'],'output_sha256':result['artifact_sha256'],'vertices':len(mesh.vertices),'triangles':len(mesh.faces),'bounds':mesh.extents.tolist(),'watertight':bool(mesh.is_watertight),'vertex_color':mesh.visual.kind=='vertex','elapsed_seconds':round(time.monotonic()-start,2),'device':actual_device,'resolution':resolution,'estimated_geometry':True,'fits_native_mesh_limits':len(data)<=8_000_000 and len(mesh.faces)<=250_000,'positive_volume':bool(mesh.is_volume),'connected_components':len(mesh.split(only_watertight=False))}
     receipt['native_quality']=result['quality']
+    receipt['input_preparation']=result.get('input_preparation')
+    receipt['foreground_ratio']=foreground_ratio
     candidate,_=load_body({'format':'glb','source':result['glb'],'size_mm':100,'source_sha256':result['artifact_sha256']})
     receipt['topology']=topology_metrics(candidate)
+    # Raw engine axes are meaningful here: identify open edges on extreme planes.
+    edges=mesh.edges_unique[np.bincount(mesh.edges_unique_inverse,minlength=len(mesh.edges_unique))==1]
+    points=mesh.vertices[edges] if len(edges) else np.empty((0,2,3))
+    tolerance=max(mesh.extents)*1e-5
+    receipt['boundary_extreme_planes']={axis+side:int(np.count_nonzero(np.all(np.abs(points[:,:,i]-mesh.bounds[j,i])<=tolerance,axis=1))) for i,axis in enumerate('xyz') for j,side in enumerate(('min','max'))}
     if a.reference:
         if a.reference.suffix.lower() not in ('.stl','.glb') or not 0<a.reference.stat().st_size<=MAX_MESH_BYTES:
             raise ValueError('Reference must be an STL or self-contained GLB within native mesh limits')
@@ -120,7 +127,9 @@ def main():
     p.add_argument('--reference',type=Path,help='Optional matched ground-truth STL/GLB, already aligned in CAD orientation')
     p.add_argument('--samples',type=int,default=2048)
     p.add_argument('--resolutions',type=int,nargs='+',choices=[128,192,256],default=[128,192,256])
+    p.add_argument('--framing-trials',type=float,nargs='*',default=[.70,.60],help='Additional 128-resolution trials with reduced foreground occupancy')
     a=p.parse_args()
+    if len(a.framing_trials)!=len(set(a.framing_trials)) or any(not .55<=v<.85 for v in a.framing_trials):p.error('Use unique framing trials from .55 to below .85')
     if len(a.resolutions)!=len(set(a.resolutions)):p.error('Choose each resolution only once')
     cfg=json.loads(a.engine.read_text())
     for key in ('root','python','weights'):os.environ['EZCAD_TRIPOSR_'+key.upper()]=cfg[key]
@@ -140,6 +149,15 @@ def main():
             # Preserve successful earlier outputs and report failure without logging source contents.
             results.append({'resolution':resolution,'closed_volume_gate':False,'error_type':type(exc).__name__,'error':str(exc) if isinstance(exc,ValueError) else 'Reconstruction or measurement failed'})
         summary={'results':results,'all_requested_passed':len(results)==len(a.resolutions) and all(r['closed_volume_gate'] for r in results),'fidelity_limitation':'Higher resolution and topology alone do not prove reconstruction accuracy.'}
+        (a.output/'comparison.json').write_text(json.dumps(summary,indent=2,allow_nan=False))
+    framing=[]
+    for ratio in a.framing_trials:
+        try:
+            receipt=reconstruct(a,cfg,raw,actual_device,128,a.output/('framing-'+str(round(ratio*100))),foreground_ratio=ratio)
+            framing.append({'foreground_ratio':ratio,'receipt':receipt,'closed_volume_gate':receipt['positive_volume'] and receipt['native_quality']['volume_mm3'] is not None and receipt['fits_native_mesh_limits']})
+        except Exception as exc:
+            framing.append({'foreground_ratio':ratio,'closed_volume_gate':False,'error_type':type(exc).__name__,'error':str(exc) if isinstance(exc,ValueError) else 'Reconstruction or measurement failed'})
+        summary['framing_trials']=framing
         (a.output/'comparison.json').write_text(json.dumps(summary,indent=2,allow_nan=False))
     print(json.dumps(summary,indent=2,allow_nan=False))
     if not summary['all_requested_passed']:raise SystemExit('One or more resolutions failed the existing closed-volume acceptance gate')
