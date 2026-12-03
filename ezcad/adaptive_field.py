@@ -6,7 +6,7 @@ bound on unseen features. It reduces queries, not dense lattice storage.
 import numpy as np
 
 
-def sample_field(resolution, query, threshold, stride=8, margin=1., block_size=65536):
+def sample_field(resolution, query, threshold, stride=8, margin=1., block_size=65536, audit=True):
     """Query accepts Nx3 float32 positions on [0,1]^3, returns N densities."""
     if type(resolution) is not int or not 32 <= resolution <= 384:
         raise ValueError('Adaptive resolution must be 32–384')
@@ -14,6 +14,7 @@ def sample_field(resolution, query, threshold, stride=8, margin=1., block_size=6
         raise ValueError('Invalid adaptive sampling bounds')
     if any(type(x) not in (float,int) or not np.isfinite(x) for x in (threshold,margin)) or not 0<margin<=10:
         raise ValueError('Invalid adaptive density tolerance')
+    if type(audit) is not bool:raise ValueError('Invalid independent probe audit flag')
     n=resolution;axis=np.linspace(0,1,n,dtype=np.float32)
     knots=np.unique(np.r_[np.arange(0,n,stride),n-1]);centers=(knots[:-1]+knots[1:])//2
     queries=0;max_batch=0
@@ -34,16 +35,40 @@ def sample_field(resolution, query, threshold, stride=8, margin=1., block_size=6
     lo=np.minimum.reduce([mid,*corners]);hi=np.maximum.reduce([mid,*corners])
     seed=(lo<=threshold+margin)&(hi>=threshold-margin)
     # One coarse-cell halo around possible crossings. Exact samples on shared boundaries.
-    padded=np.pad(seed,1);m=len(centers);active=np.zeros_like(seed)
-    for i in range(3):
-        for j in range(3):
-            for k in range(3):active|=padded[i:i+m,j:j+m,k:k+m]
+    def halo(seeds):
+        padded=np.pad(seeds,1);m=len(centers);active=np.zeros_like(seeds)
+        for i in range(3):
+            for j in range(3):
+                for k in range(3):active|=padded[i:i+m,j:j+m,k:k+m]
+        return active
+    active=halo(seed);audit_queries=0;discovered=0;audited_cells=0;observed=[]
+    if audit:
+        # Sample eight distinct quarter-cell positions outside the original halo.
+        # Skip short terminal cells; full boundary sampling still applies.
+        widths=np.diff(knots);full=widths>=4
+        cells=np.argwhere(~active & full[:,None,None] & full[None,:,None] & full[None,None,:])
+        audited_cells=len(cells);old_queries=queries
+        for start in range(0,len(cells),block_size):
+            c=cells[start:start+block_size];key=tuple(c.T)
+            low=lo[key].copy();high=hi[key].copy()
+            for a in (1,3):
+                for b in (1,3):
+                    for d in (1,3):
+                        ijk=knots[c]+widths[c]*np.array([a,b,d])//4
+                        values=evaluate(*ijk.T)
+                        low=np.minimum(low,values);high=np.maximum(high,values)
+                        observed.append((ijk,values))
+            found=(low<=threshold+margin)&(high>=threshold-margin)
+            seed[tuple(c[found].T)]=True;discovered+=int(found.sum())
+        audit_queries=queries-old_queries;active=halo(seed)
     # Nearest lower coarse corner gives a same-sign placeholder in inactive cells.
     lower=np.searchsorted(knots,np.arange(n),side='right')-1
     field=coarse[lower[:,None,None],lower[None,:,None],lower[None,None,:]]
     exact=np.zeros((n,n,n),bool);needed=np.zeros_like(exact)
     field[np.ix_(knots,knots,knots)]=coarse;exact[np.ix_(knots,knots,knots)]=True
     field[np.ix_(centers,centers,centers)]=mid;exact[np.ix_(centers,centers,centers)]=True
+    for ijk,values in observed:
+        field[tuple(ijk.T)]=values;exact[tuple(ijk.T)]=True
     for i,j,k in np.argwhere(active):needed[knots[i]:knots[i+1]+1,knots[j]:knots[j+1]+1,knots[k]:knots[k+1]+1]=True
     # Always evaluate all outer lattice faces to detect domain clipping.
     needed[[0,-1],:,:]=True;needed[:,[0,-1],:]=True;needed[:,:,[0,-1]]=True
@@ -72,4 +97,4 @@ def sample_field(resolution, query, threshold, stride=8, margin=1., block_size=6
     fallback=unresolved()
     if fallback:fill(True)
     if unresolved():raise ValueError('Unresolved surface crossing')
-    return field,{'method':'coarse_to_fine_exact_crossing_cells','grid_resolution':n,'uniform_samples':n**3,'query_samples':queries,'exact_lattice_samples':int(exact.sum()),'query_savings_fraction':1-queries/n**3,'seed_cells':int(seed.sum()),'active_cells':int(active.sum()),'coarse_cells':int(active.size),'coarse_stride':stride,'density_margin':margin,'max_query_batch':max_batch,'uniform_fallback':bool(fallback),'represented_crossing_cells_exact':True,'hidden_features_certified':False,'dense_field_bytes':field.nbytes,'limitation':'Unprobed features may be missed; represented crossing cells have exact sampled corners. Not a certified neural-field approximation.'}
+    return field,{'method':'coarse_to_fine_exact_crossing_cells','grid_resolution':n,'uniform_samples':n**3,'query_samples':queries,'exact_lattice_samples':int(exact.sum()),'query_savings_fraction':1-queries/n**3,'seed_cells':int(seed.sum()),'active_cells':int(active.sum()),'coarse_cells':int(active.size),'coarse_stride':stride,'independent_probe_audit':audit,'audited_cells':audited_cells,'audit_queries':audit_queries,'audit_discovered_cells':discovered,'density_margin':margin,'max_query_batch':max_batch,'uniform_fallback':bool(fallback),'represented_crossing_cells_exact':True,'hidden_features_certified':False,'dense_field_bytes':field.nbytes,'limitation':'Unprobed features may be missed; represented crossing cells have exact sampled corners. Not a certified neural-field approximation.'}

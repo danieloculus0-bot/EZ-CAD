@@ -23,3 +23,5 @@ and browser/installer integration still need verification. No UI button yet.
 ## Experimental adaptive density sampling
 
 Add `--adaptive-field` to the explicit export command to reduce density queries near the isosurface. The output grid remains 384³. Coarse cells with threshold-near observations are refined with a halo; every represented crossing cell must use exact samples, or the remaining full lattice is evaluated. The receipt reports actual queries and fallback. The heuristic can miss isolated features that never intersect coarse probes; uniform sampling remains the default and is recommended for maximum evidence coverage. No claim of neural inference speedup or equal real-photo detail until measured.
+
+The adaptive option now independently audits inactive coarse cells at eight quarter-cell locations and expands refinement around newly discovered crossings. This is a heuristic, not a guarantee: features between all probes can still be missed. The receipt records audit queries, audited cells and newly discovered cells. Uniform extraction remains the fidelity-first default.

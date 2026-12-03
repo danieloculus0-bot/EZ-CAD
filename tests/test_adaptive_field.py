@@ -30,7 +30,21 @@ class AdaptiveField(unittest.TestCase):
         def query(p):
             q=2*p-1
             return 25+10*np.maximum(.25**2-((q-[-.4,0,0])**2).sum(1),.018**2-((q-[.53125,.53125,.53125])**2).sum(1))
-        n=129;f,r=sample_field(n,query,25,margin=.00001);a=mesh(f);b=mesh(dense(n,query));print('hidden fixture',a.body_count,b.body_count,r['uniform_fallback']);self.assertEqual(b.body_count,2);self.assertEqual(a.body_count,1);self.assertFalse(r['hidden_features_certified'])
+        n=129;f,r=sample_field(n,query,25,margin=.00001,audit=False);a=mesh(f);b=mesh(dense(n,query));print('hidden fixture',a.body_count,b.body_count,r['uniform_fallback']);self.assertEqual(b.body_count,2);self.assertEqual(a.body_count,1);self.assertFalse(r['hidden_features_certified'])
+    def test_audit_recovers_hidden_component(self):
+        def query(p):
+            q=2*p-1
+            return 25+10*np.maximum(.25**2-((q-[-.4,0,0])**2).sum(1),.018**2-((q-[.53125,.53125,.53125])**2).sum(1))
+        n=129;f,r=sample_field(n,query,25,margin=.00001);a=mesh(f);b=mesh(dense(n,query))
+        self.assertTrue(a.is_volume);self.assertEqual(a.body_count,2)
+        np.testing.assert_array_equal(a.faces,b.faces);np.testing.assert_array_equal(a.vertices,b.vertices)
+        self.assertGreater(r['audit_discovered_cells'],0);self.assertGreater(r['query_savings_fraction'],.5);self.assertFalse(r['hidden_features_certified']);print('audit recovered',r)
+    def test_audit_remaining_blind_spot(self):
+        def query(p):
+            q=2*p-1
+            return 25+10*np.maximum(.25**2-((q-[-.4,0,0])**2).sum(1),.009**2-((q-[.515625,.515625,.515625])**2).sum(1))
+        n=129;f,r=sample_field(n,query,25,margin=.00001);a=mesh(f);b=mesh(dense(n,query))
+        self.assertEqual(a.body_count,1);self.assertEqual(b.body_count,2);self.assertFalse(r['hidden_features_certified'])
     def test_invalid(self):
         with self.assertRaises(ValueError):sample_field(32,lambda p: np.full(len(p),np.nan),25)
         with self.assertRaises(ValueError):sample_field(32,lambda p: np.zeros(len(p)),25,stride=2)
