@@ -91,6 +91,40 @@ class IndependentHybridBodies(unittest.TestCase):
         self.model["features"].pop()
         self.assertFalse(preview(self.model)["hybrid"]["mesh_boolean_available"])
 
+    def test_single_body_metadata_matches_multiple_body_contract(self):
+        single = copy.deepcopy(self.model)
+        single["features"].pop(1)
+        p = preview(single)
+        record = p["hybrid"]["bodies"][0]
+        multi = preview(self.model)["hybrid"]["bodies"][0]
+        self.assertEqual(record, multi)
+        self.assertAlmostEqual(record["volume"], 1000)
+        self.assertIsNone(p["properties"]["volume"])
+        self.assertTrue(record["editable"])
+        self.assertTrue(record["watertight"])
+        single["features"][0]["mesh_operation"] = "intersection"
+        p = preview(single)
+        record = p["hybrid"]["bodies"][0]
+        self.assertAlmostEqual(record["volume"], 320, places=3)
+        self.assertAlmostEqual(p["properties"]["volume"], 320, places=3)
+        self.assertFalse(record["editable"])
+        self.assertEqual(record["mode"], "intersection")
+        self.assertEqual(record["engine"], p["hybrid"]["mesh_boolean_engine"])
+        self.assertEqual(record["source_sha256"], multi["source_sha256"])
+        self.assertEqual(record["source_bounds"], multi["source_bounds"])
+
+    def test_single_open_mesh_reports_unknown_volume(self):
+        raw = trimesh.creation.box()
+        raw.update_faces(list(range(11)))
+        data = raw.export(file_type="stl")
+        feature = {"id": "open", "type": "mesh_body", "format": "stl",
+                   "source": base64.b64encode(data).decode(), "size_mm": 10}
+        p = preview({"version": 1, "features": [feature]})
+        record = p["hybrid"]["bodies"][0]
+        self.assertFalse(record["watertight"])
+        self.assertIsNone(record["volume"])
+        self.assertIsNone(p["properties"]["volume"])
+
     def test_duplicate_ids_rejected(self):
         self.model["features"][1]["id"] = "a"
         with self.assertRaises(ValueError):

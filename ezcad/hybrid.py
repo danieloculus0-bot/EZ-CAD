@@ -153,8 +153,17 @@ def preview(model):
     m,c,joined,digest,engine=evaluate(model)
     from .hybrid_edits import selection_record
     body=bodies[0]
-    record=selection_record(body,m,joined if joined is not None else m)
-    record['source_bounds']=m.bounds.tolist()
+    out=joined if joined is not None else m
+    record={**selection_record(body,m,out),
+            'source_sha256':digest,
+            'bounds':out.bounds.tolist(),
+            'source_bounds':m.bounds.tolist(),
+            'triangles':len(out.faces),
+            'watertight':bool(out.is_watertight),
+            'volume':float(out.volume) if out.is_volume else None,
+            'mode':body.get('mesh_operation','separate'),
+            'engine':engine,
+            'native_target':None}
     record['mesh_boolean_available']=boolean_available(model,m,body['id'])
     record['native_targets']=for_mesh(model,m,body['id'],options(model))
     visible=joined if joined is not None else trimesh.util.concatenate([m,c]) if c is not None else m
