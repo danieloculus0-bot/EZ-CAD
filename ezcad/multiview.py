@@ -314,6 +314,11 @@ def execute(req):
         if not RUN_LOCK.acquire(blocking=False):raise ValueError('A multi-view job is already running')
         try:return dense(req)
         finally:RUN_LOCK.release()
+    if op=='human_anchor_bootstrap':
+        from .anchor_bootstrap import execute as bootstrap
+        if not RUN_LOCK.acquire(blocking=False):raise ValueError('A multi-view job is already running')
+        try:return bootstrap(req)
+        finally:RUN_LOCK.release()
     if op=='human_canonical_fusion':
         from .canonical_photo_fusion import execute as canonical
         if not RUN_LOCK.acquire(blocking=False):raise ValueError('A multi-view job is already running')
