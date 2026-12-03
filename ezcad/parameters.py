@@ -75,7 +75,13 @@ def resolve(model):
                 return "(" + function + "(" + str(int(whole or 0)) + ")+" + function + "(" + str(int(numerator)) + ")/" + str(int(denominator)) + ")"
             raw = FRACTION_LITERAL.sub(fraction_literal, raw)
             raw = LITERAL.sub(lambda m: ("inch" if m[2] == "in" else "millimetre") + "(" + m[1] + ")", raw)
-            expressions[name] = ast.parse(raw, mode="eval").body
+            # Unqualified mixed fractions use the document's length unit.
+            raw = re.sub(r"(?<![\w.])(\d+)\s+(\d+)\s*/\s*(\d+)(?![\w.])",
+                         lambda m: "(" + str(int(m[1])) + "+" + str(int(m[2])) + "/" + str(int(m[3])) + ")", raw)
+            try:
+                expressions[name] = ast.parse(raw, mode="eval").body
+            except SyntaxError as exc:
+                raise ValueError(f"Parameter {name}: Invalid equation syntax") from exc
     values, visiting = {}, set()
 
     def finite(value):

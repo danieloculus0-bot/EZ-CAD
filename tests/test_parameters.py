@@ -75,3 +75,20 @@ class Parameters(unittest.TestCase):
         resolved, receipt = resolve(self.model)
         for name in ("spacing", "mirror_offset", "hole_offset", "pitch", "major"):
             self.assertAlmostEqual(receipt[name]["mm"], 6.35)
+
+    def test_unqualified_mixed_fractions_and_syntax(self):
+        for units, expr, expected in [
+            ("in", "=1 1/2", 38.1),
+            ("mm", "=1 1/2", 1.5),
+            ("in", "=-1 1/2", -38.1),
+            ("in", "=2*(1 1/2)", 76.2),
+            ("in", "=1 1/2 + 1/4 in", 44.45),
+        ]:
+            with self.subTest(units=units, expr=expr):
+                self.model["units"] = units
+                self.model["parameters"]["d9"]["expression"] = expr
+                self.assertAlmostEqual(resolve(self.model)[1]["d9"]["mm"], expected)
+        for expr in ("=1 1/0", "=1+", "=(", "=1 2"):
+            self.model["parameters"]["d9"]["expression"] = expr
+            with self.assertRaisesRegex(ValueError, "Parameter d9"):
+                resolve(self.model)
