@@ -12,7 +12,7 @@ import subprocess
 import sys
 
 from installer.package_cache import acquire
-from installer.release_fetch import fetch_manifest
+from installer.release_fetch import fetch_manifest, discover_release
 from installer.staged_install import activate, active_path, rollback
 
 HEALTH = """
@@ -103,7 +103,20 @@ def launch(root):
         return subprocess.Popen([str(exe)], cwd=path)
 
 
+def default_root():
+    return Path(os.environ.get("LOCALAPPDATA", Path.home() / "AppData" / "Local")) / "Programs" / "EZ-CAD-Bootstrap"
+
+
+def gui(root, *, smoke=False):
+    from installer.bootstrap_gui import run_gui
+    return run_gui(root, discover=discover_release, fetch=fetch_manifest,
+                   update=update, restore=restore, launch=launch,
+                   active=active_path, smoke=smoke)
+
+
 def main():
+    if len(sys.argv) == 1 and os.name == "nt":
+        return gui(default_root())
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--root", type=Path, required=True)
     commands = parser.add_subparsers(dest="command", required=True)
@@ -114,6 +127,8 @@ def main():
     install.add_argument("--offline", action="store_true")
     commands.add_parser("rollback")
     commands.add_parser("launch")
+    interface = commands.add_parser("gui")
+    interface.add_argument("--smoke", action="store_true", help=argparse.SUPPRESS)
     args = parser.parse_args()
     try:
         if args.command == "install":
@@ -124,6 +139,8 @@ def main():
             print(update(args.root, manifest, offline=args.offline))
         elif args.command == "rollback":
             print(restore(args.root))
+        elif args.command == "gui":
+            return gui(args.root, smoke=args.smoke)
         else:
             launch(args.root)
     except (OSError, ValueError, RuntimeError, KeyError, subprocess.SubprocessError) as exc:
