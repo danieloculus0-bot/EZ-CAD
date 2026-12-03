@@ -119,12 +119,8 @@ def export_native_fai(result):
     if not rows:
         raise ValueError('Drawing contains no explicit inspection characteristics')
     characteristics = [Characteristic(**row) for row in rows]
-    with pymupdf.open(stream=result['svg'].encode('utf-8'),filetype='svg') as svg:
-        raw = svg.convert_to_pdf()
-    with pymupdf.open(stream=raw,filetype='pdf') as doc:
-        expected = (792,612) if result['sheet']=='A' else (1224,792)
-        if len(doc)!=1 or any(abs(a-b)>1e-5 for a,b in zip((doc[0].rect.width,doc[0].rect.height),expected)):
-            raise ValueError('Native PDF page does not match drawing sheet size')
+    from .drawing_vector_export import drawing_pdf
+    raw = drawing_pdf(result)
     with tempfile.TemporaryDirectory() as folder:
         root = Path(folder)
         source = root/'drawing.pdf'

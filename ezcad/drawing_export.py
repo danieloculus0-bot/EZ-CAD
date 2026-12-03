@@ -5,7 +5,7 @@ from .drawing_bom import assembly_bom, bom_csv
 
 def execute(data):
     fmt = data.get('format')
-    if fmt not in ('ANSI_A_SVG', 'ANSI_B_SVG', 'BOM_CSV', 'INSPECTION_CSV', 'DRAWING_PREVIEW', 'FAIR_NATIVE_ZIP'):
+    if fmt not in ('ANSI_A_SVG', 'ANSI_B_SVG', 'ANSI_A_PDF', 'ANSI_B_PDF', 'ANSI_A_DXF', 'ANSI_B_DXF', 'BOM_CSV', 'INSPECTION_CSV', 'DRAWING_PREVIEW', 'FAIR_NATIVE_ZIP'):
         raise ValueError('Unsupported drawing format')
     options = data.get('drawing', {})
     if not isinstance(options, dict) or set(options) - {'item_ledger', 'scale', 'title', 'revision', 'sheet', 'title_block', 'dimensions', 'annotations', 'display_mode', 'section', 'detail', 'break_view'}:
@@ -13,7 +13,7 @@ def execute(data):
     options = dict(options)
     if options.get('display_mode', 'visible') not in ('visible', 'hidden', 'wireframe'):
         raise ValueError('Unsupported drawing display mode')
-    if fmt in ('ANSI_A_SVG','ANSI_B_SVG'):
+    if fmt.startswith('ANSI_'):
         sheet = fmt[5]
         if 'sheet' in options and options['sheet'] != sheet:
             raise ValueError('Export format does not match sheet size')
@@ -29,6 +29,12 @@ def execute(data):
         return result
     if fmt in ('ANSI_A_SVG','ANSI_B_SVG'):
         return result['svg'].encode('utf-8'), 'image/svg+xml', f'drawing-ansi-{fmt[5].lower()}.svg'
+    if fmt.endswith('_PDF'):
+        from .drawing_vector_export import drawing_pdf
+        return drawing_pdf(result), 'application/pdf', f'drawing-ansi-{fmt[5].lower()}.pdf'
+    if fmt.endswith('_DXF'):
+        from .drawing_vector_export import drawing_dxf
+        return drawing_dxf(result), 'application/dxf', f'drawing-ansi-{fmt[5].lower()}.dxf'
     if fmt == 'FAIR_NATIVE_ZIP':
         from .drawing_fair import export_native_fai
         return export_native_fai(result), 'application/zip', 'drawing-FAI.zip'
