@@ -91,11 +91,13 @@
         const note=document.createElement('p');
         note.textContent='EXPERIMENTAL · Mesh editing and conversion. Native CAD modeling remains the primary beta workflow.';
         $('form').append(note);
+        const record=mesh.hybrid?.bodies?.find(x=>x.id===body.id);
         const button=document.createElement('button');
         button.textContent='Edit mesh region (Experimental)'; button.id='region_open';
+        button.disabled=!record?.editable||!record.topology||(body.mesh_edits||[]).length>=64;
+        if(button.disabled)button.title='Separate the body and ensure fewer than 64 existing mesh edits';
         button.onclick=()=>open(body.id);
         $('form').append(button);
-        const record=mesh.hybrid?.bodies?.find(x=>x.id===body.id);
         const tools=model.features.filter(f=>f.id!==body.id&&f.type==='mesh_body'&&f.format==='stl'&&!f.suppressed&&!(f.mesh_edits||[]).length&&(f.mesh_operation||'separate')==='separate'&&mesh.hybrid?.bodies?.some(r=>r.id===f.id&&r.editable&&r.face_count<=2000));
         if(body.format==='stl'&&record?.editable&&record.topology&&record.face_count<=2000&&tools.length&&(body.mesh_edits||[]).length<64){
             const embossButton=document.createElement('button');
@@ -233,28 +235,30 @@
             };
             $('form').append(split);
         }
-        const convert=document.createElement('button');
-        convert.textContent='Convert to faceted solid';
-        const convertBody=async(mode)=>{
-            const record=mesh.hybrid?.bodies?.find(x=>x.id===body.id);
-            if(!record?.editable || !record.topology || record.face_count>2000){
-                status('Conversion requires a separate closed mesh of at most 2000 triangles',true);return;
-            }
+        const conversionBase=model, conversionMesh=mesh, conversionButtons=[];
+        const convertBody=async(mode,button)=>{
+            if(model!==conversionBase||mesh!==conversionMesh||draft||selected!==body.id||$(button.id)!==button)return;
+            if(!record?.conversion_available||!record.topology)return;
             const next=copy(model),i=next.features.findIndex(f=>f.id===body.id);
+            if(i<0)return;
             next.features[i]={id:body.id,type:'faceted_brep',name:(body.name||'Mesh')+(mode==='cylinder'?' · Analytic cylinder':mode==='planar'?' · Planar solid':' · Faceted solid'),conversion_mode:mode,
                 mesh_source:copy(body),source_topology:record.topology};
-            await commit(next,body.id);
+            conversionButtons.forEach(b=>b.disabled=true);
+            if(!await commit(next,body.id)&&model===conversionBase&&mesh===conversionMesh)
+                conversionButtons.forEach(b=>b.disabled=!record.conversion_available);
         };
-        convert.onclick=()=>convertBody('faceted');
-        $('form').append(convert);
-        const planar=document.createElement('button');
-        planar.textContent='Convert and consolidate planar faces';
-        planar.onclick=()=>convertBody('planar');
-        $('form').append(planar);
-        const cylinder=document.createElement('button');
-        cylinder.textContent='Fit Z-axis cylinder (0.1 mm tolerance)';
-        cylinder.onclick=()=>convertBody('cylinder');
-        $('form').append(cylinder);
+        for(const [mode,label] of [['faceted','Convert to faceted solid'],['planar','Convert and consolidate planar faces'],['cylinder','Fit cylinder (0.1 mm tolerance)']]){
+            const b=document.createElement('button');
+            b.id='region_convert_'+mode;
+            b.textContent=label+' (Experimental)';
+            b.disabled=!record?.conversion_available;
+            b.onclick=()=>convertBody(mode,b);
+            conversionButtons.push(b);
+            $('form').append(b);
+        }
+        const explanation=document.createElement('p');
+        explanation.textContent=record?.conversion_available?'Conversion validates the resulting solid before replacing the mesh feature. Original source is retained; surface fitting can still fail.':(record?.conversion_error||'Conversion requires a validated separate mesh.');
+        $('form').append(explanation);
     };
     function open(id){
         const record=mesh.hybrid?.bodies?.find(b=>b.id===id);
@@ -263,6 +267,7 @@
             return;
         }
         const body=model.features.find(f=>f.id===id);
+        if(!body||(body.mesh_edits||[]).length>=64){status('Mesh edit limit reached',true);return;}
         const canExtrude=body?.format==='stl';
         session={model,mesh,record,kind:'face',ids:[],busy:false};
         $('form').innerHTML='<h3>Edit mesh region · Experimental</h3><p>Click visible triangles, vertices or edges to toggle selection. Other bodies occlude picks. Apply validates the edit; Save remains explicit.</p>'+

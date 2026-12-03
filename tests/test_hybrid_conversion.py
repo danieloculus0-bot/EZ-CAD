@@ -7,7 +7,7 @@ from pathlib import Path
 import trimesh
 from ezcad.hybrid import load_body
 from ezcad.hybrid_edits import topology_key
-from ezcad.hybrid_conversion import build, faceted_solid
+from ezcad.hybrid_conversion import build, faceted_solid, conversion_error
 from ezcad.kernel import rebuild, preview, export_model
 
 class FacetedConversion(unittest.TestCase):
@@ -62,3 +62,36 @@ class FacetedConversion(unittest.TestCase):
         self.assertEqual(f['mesh_source'],source)
         f['conversion_mode']='unsupported'
         with self.assertRaises(ValueError): build(f)
+
+    def test_conversion_eligibility_matches_backend_and_preview(self):
+        import numpy as np
+        closed=trimesh.creation.box()
+        opened=closed.copy()
+        opened.update_faces(list(range(11)))
+        other=closed.copy()
+        other.apply_translation([3,0,0])
+        disconnected=trimesh.util.concatenate([closed,other])
+        large=trimesh.creation.icosphere(subdivisions=4)
+        for mesh,eligible in [(closed,True),(opened,False),(disconnected,False),(large,False)]:
+            with self.subTest(faces=len(mesh.faces),eligible=eligible):
+                raw=mesh.export(file_type='stl')
+                f=dict(id='mesh',type='mesh_body',format='stl',source=base64.b64encode(raw).decode(),size_mm=10)
+                loaded,_=load_body(f)
+                record=preview(dict(version=1,features=[f]))['hybrid']['bodies'][0]
+                self.assertEqual(record['conversion_available'],eligible)
+                self.assertEqual(record['conversion_error'],conversion_error(loaded))
+                if eligible:
+                    self.assertTrue(faceted_solid(loaded).isValid())
+                else:
+                    with self.assertRaises(ValueError):
+                        faceted_solid(loaded)
+
+    def test_combined_body_conversion_disabled(self):
+        raw=trimesh.creation.box(extents=[10]*3).export(file_type='stl')
+        f=dict(id='mesh',type='mesh_body',format='stl',source=base64.b64encode(raw).decode(),size_mm=10,mesh_operation='intersection')
+        doc=dict(version=1,features=[f,
+            dict(id='s',type='sketch',kind='rectangle',plane='XY',x=0,y=0,w=8,h=8,offset=5),
+            dict(id='e',type='extrude',sketch='s',distance=10)])
+        record=preview(doc)['hybrid']['bodies'][0]
+        self.assertFalse(record['conversion_available'])
+        self.assertIn('Separate',record['conversion_error'])

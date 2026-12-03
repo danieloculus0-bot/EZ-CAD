@@ -202,6 +202,21 @@ try:
         assert abs(page.evaluate('mesh.hybrid.bodies[0].volume')-800)<.001
         assert page.evaluate('model.features[0].source')==body['source']
         assert page.evaluate('model.features[4].distance')==7
+        # Conversion availability follows the same conservative kernel gate.
+        assert page.locator('#region_convert_faceted').is_enabled()
+        assert page.locator('#region_convert_planar').is_enabled()
+        page.locator('#region_convert_planar').click();ready()
+        assert page.evaluate("model.features[0].type")=='faceted_brep'
+        assert page.evaluate("model.features[0].mesh_source.source")==body['source']
+        page.locator('#undo').click();ready()
+        assert page.evaluate("model.features[0].type")=='mesh_body'
+        opened=trimesh.creation.box(extents=[10]*3)
+        opened.update_faces(list(range(11)))
+        open_body=dict(body,id='open-mesh',source=base64.b64encode(opened.export(file_type='stl')).decode())
+        assert page.evaluate("(m)=>commit(m,'open-mesh')",dict(version=1,units='in',features=[open_body]))
+        for mode in ('faceted','planar','cylinder'):
+            assert page.locator('#region_convert_'+mode).is_disabled()
+        assert page.locator('#region_open').is_enabled()
         assert not errors,errors
         browser.close()
         print('PASS: sketch edits, sample, sweep creation/edit/undo, native save, STEP export, no JS errors')

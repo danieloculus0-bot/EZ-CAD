@@ -121,7 +121,11 @@ def selection_record(body, mesh, displayed, face_start=0, vertex_start=0):
     """Only uncombined preview triangles are selectable in source-body space."""
     editable = body.get('mesh_operation', 'separate') == 'separate'
     from .hybrid_components import split_options
+    from .hybrid_conversion import conversion_error
+    reason = conversion_error(mesh) if editable else "Set mesh operation to Separate before converting"
     return {'id': body['id'], 'editable': editable,
+            'conversion_available': reason is None,
+            'conversion_error': reason,
             'split_components': split_options(body, mesh) if editable else [],
             'topology': topology_key(mesh) if editable else None,
             'face_start': face_start, 'face_count': len(displayed.faces),

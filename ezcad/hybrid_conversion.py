@@ -4,14 +4,21 @@ import numpy as np
 
 MAX_CONVERSION_FACES = 2000
 
+def conversion_error(mesh):
+    """Cheap eligibility check; OCCT sewing and deviation checks still run on Apply."""
+    if len(mesh.faces)>MAX_CONVERSION_FACES or not mesh.is_volume:
+        return "Conversion requires a closed positive-volume mesh of at most 2000 triangles"
+    if np.any(mesh.area_faces <= 1e-12):
+        return "Degenerate mesh face"
+    if len(mesh.split(only_watertight=False)) != 1:
+        return "Convert one connected shell at a time"
+    return None
+
 def faceted_solid(mesh):
     import cadquery as cq
-    if not mesh.is_volume or len(mesh.faces)>MAX_CONVERSION_FACES:
-        raise ValueError("Conversion requires a closed positive-volume mesh of at most 2000 triangles")
-    if len(mesh.split(only_watertight=False)) != 1:
-        raise ValueError("Convert one connected shell at a time")
-    if np.any(mesh.area_faces <= 1e-12):
-        raise ValueError("Degenerate mesh face")
+    reason=conversion_error(mesh)
+    if reason:
+        raise ValueError(reason)
     faces=[cq.Face.makeFromWires(cq.Wire.makePolygon([cq.Vector(*v) for v in tri],close=True))
            for tri in mesh.triangles]
     shell=cq.Shell.makeShell(faces)
