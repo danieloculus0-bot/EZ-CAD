@@ -75,6 +75,8 @@ def normalize_annotations(items):
             if type(p) is not int or not 0<=p<=6:
                 raise ValueError('Invalid tolerance precision')
             tol=_number(item.get('tolerance'),0,100)
+            if tol > 0 and float(format(tol, f'.{p}f')) == 0:
+                raise ValueError('Nonzero GD&T tolerance rounds to zero; increase precision')
             diameter=item.get('diameter',False)
             mod=item.get('modifier','')
             if type(diameter) is not bool or mod not in ('','M','L'):
