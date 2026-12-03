@@ -10,6 +10,7 @@ from .drawing_gdt import render_annotations
 from .drawing_bom import build_bom, bom_csv
 from .drawing_projection import project_edges
 from .drawing_detail import validate_detail, draw_detail
+from .drawing_break import validate_break, draw_break
 from .drawing_section import section_geometry, hatch_faces
 from .drawing_section_graphics import CUTS, HATCH_PITCH_IN, validate_section, cutting_plane
 from .drawing_title_block import SIZES, default_block, render as render_title_block
@@ -26,13 +27,14 @@ def project(point, basis):
     return tuple(sum(a*b for a,b in zip(point, axis)) for axis in basis)
 
 
-def render_sheet(model, posed_shapes, prior_items=None, scale=None, title='Assembly', revision='', sheet='A', title_block=None, dimensions=None, annotations=None, display_mode='visible', section=None, detail=None):
+def render_sheet(model, posed_shapes, prior_items=None, scale=None, title='Assembly', revision='', sheet='A', title_block=None, dimensions=None, annotations=None, display_mode='visible', section=None, detail=None, break_view=None):
     if scale is not None and (type(scale) not in (int, float) or not math.isfinite(scale) or scale <= 0):
         raise ValueError('Drawing scale must be a finite positive number or automatic')
     section = validate_section(section)
     detail = validate_detail(detail)
-    if section and detail:
-        raise ValueError('Section and detail share the fourth view slot; choose one')
+    break_view = validate_break(break_view)
+    if sum(v is not None for v in (section, detail, break_view)) > 1:
+        raise ValueError('Section, detail and break share the fourth view slot; choose one')
     if display_mode not in DISPLAY_MODES:
         raise ValueError('Unsupported drawing display mode')
     if sheet not in SIZES:
@@ -72,7 +74,7 @@ def render_sheet(model, posed_shapes, prior_items=None, scale=None, title='Assem
         slots['SECTION A-A'] = slots.pop('ISO')
         offset_mm = section['offset_in'] * 25.4 * CUTS[section['view']][2]
         section_paths, section_faces = section_geometry(posed_shapes.values(), views['SECTION A-A'], offset_mm)
-    if detail:
+    if detail or break_view:
         views.pop('ISO')
     for name,basis in views.items():
         if name == 'SECTION A-A':
@@ -134,6 +136,8 @@ def render_sheet(model, posed_shapes, prior_items=None, scale=None, title='Assem
         cutting_plane(el, text, section, projected, transforms)
     if detail:
         draw_detail(el, text, detail, projected, transforms, slots, scale, display_mode)
+    if break_view:
+        draw_break(el, text, break_view, projected, slots, display_mode)
     resolved_dims = render_dimensions(root, posed_shapes, dimensions if dimensions is not None else [], transforms, slots)
     # Separate leader rail below front view. Anchors are real model vertices;
     # occlusion and leader crossing are not solved by this preview.
@@ -163,7 +167,7 @@ def render_sheet(model, posed_shapes, prior_items=None, scale=None, title='Assem
     gdt = render_annotations(root, annotations if annotations is not None else [], sw, sh)
     return {'svg':ET.tostring(root,encoding='unicode'), 'csv':bom_csv(bom['rows']),
             'item_ledger':bom['item_ledger'], 'scale':scale, 'sheet':sheet, 'title_block':block,
-            'dimensions':resolved_dims, 'annotations':gdt, 'display_mode':display_mode, 'section':section, 'detail':detail,
+            'dimensions':resolved_dims, 'annotations':gdt, 'display_mode':display_mode, 'section':section, 'detail':detail, 'break_view':break_view,
             'projection':'sampled_wireframe_reference' if display_mode == 'wireframe' else 'brep_hidden_line'}
 
 
