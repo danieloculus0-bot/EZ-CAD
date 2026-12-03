@@ -33,10 +33,22 @@ class SelectedMeshExport(unittest.TestCase):
                     self.assertAlmostEqual(out.volume,volume,places=4)
                     expected,_=load_body(next(f for f in children if f['id']==id))
                     np.testing.assert_allclose(out.bounds,expected.bounds)
+            for id,volume in [('a',300),('b',700)]:
+                path=Path(tmp)/('selected-'+id+'.glb')
+                export_model(doc,path,'GLB',body_id=id)
+                scene=trimesh.load_scene(path)
+                self.assertEqual(len(scene.graph.nodes_geometry),1)
+                out=trimesh.util.concatenate(scene.dump())
+                self.assertTrue(out.is_volume)
+                self.assertAlmostEqual(out.volume*1e9,volume,places=3)
+                expected,_=load_body(next(f for f in children if f['id']==id))
+                expected.apply_scale(.001)
+                expected.apply_transform(trimesh.transformations.rotation_matrix(-np.pi/2,[1,0,0]))
+                np.testing.assert_allclose(out.bounds,expected.bounds,atol=1e-8)
             path=Path(tmp)/'whole.glb'
             export_model(doc,path,'GLB')
             self.assertEqual(len(trimesh.load_scene(path).graph.nodes_geometry),2)
-            for id,fmt in [('missing','STL'),('a','STEP'),('','OBJ')]:
+            for id,fmt in [('missing','STL'),('missing','GLB'),('a','STEP'),('','OBJ')]:
                 bad=Path(tmp)/'invalid'
                 with self.assertRaises(ValueError):
                     export_model(doc,bad,fmt,body_id=id)

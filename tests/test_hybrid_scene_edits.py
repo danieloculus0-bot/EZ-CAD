@@ -107,3 +107,31 @@ class GLBEdits(unittest.TestCase):
             export(again, glb, 'GLB')
             result = trimesh.load_scene(glb)
             self.assertTrue(any(g.visual.kind == 'texture' for g in result.geometry.values()))
+
+    def test_selected_glb_retains_edited_texture_and_instances(self):
+        from ezcad.kernel import export_model
+        first=body()
+        second=copy.deepcopy(first)
+        second.update(id='other',tx=200)
+        doc=dict(version=1,units='in',features=[first,second])
+        mesh,_,_=load_body(first,retain_scene=True)
+        ids=np.flatnonzero(np.isclose(mesh.vertices[:,2],mesh.bounds[1,2])).tolist()
+        edited=translate_region(doc,'mesh','vertex',ids,[0,0,1])
+        snapshot=copy.deepcopy(edited)
+        _,_,expected=load_body(edited['features'][0],retain_scene=True)
+        expected.apply_scale(.001)
+        expected.apply_transform(trimesh.transformations.rotation_matrix(-np.pi/2,[1,0,0]))
+        with tempfile.TemporaryDirectory() as d:
+            path=Path(d)/'selected.glb'
+            export_model(edited,path,'GLB',body_id='mesh')
+            result=trimesh.load_scene(path,process=False)
+            self.assertEqual(len(result.graph.nodes_geometry),3)
+            np.testing.assert_allclose(result.bounds,expected.bounds,atol=1e-7)
+            for node in expected.graph.nodes_geometry:
+                _,g=expected.graph[node]
+                _,gg=result.graph[node]
+                self.assertEqual(result.geometry[gg].visual.kind,'texture')
+                np.testing.assert_allclose(result.geometry[gg].visual.uv,expected.geometry[g].visual.uv,atol=1e-6)
+                np.testing.assert_array_equal(texture(result.geometry[gg]),texture(expected.geometry[g]))
+        self.assertEqual(edited,snapshot)
+        self.assertEqual(edited['features'][0]['source'],first['source'])

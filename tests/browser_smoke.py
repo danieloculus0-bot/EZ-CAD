@@ -128,6 +128,15 @@ try:
             result=trimesh.load_mesh(path,process=True)
             assert result.is_volume
             assert abs(result.volume-300)<.001
+        with page.expect_download() as d:page.locator('#hybrid_body_glb').click()
+        with tempfile.TemporaryDirectory() as tmp:
+            path=Path(tmp)/'body.glb'
+            d.value.save_as(path)
+            scene=trimesh.load_scene(path)
+            assert len(scene.graph.nodes_geometry)==1
+            result=trimesh.util.concatenate(scene.dump())
+            assert result.is_volume
+            assert abs(result.volume*1e9-300)<.001
         # Opening a validated project creates a new history scope. A failed
         # open must not discard the current geometry, title or undo stack.
         with page.expect_download() as d:page.locator('#save').click()
