@@ -9,6 +9,8 @@ from .drawing_dimension_graphics import render_dimensions
 from .drawing_gdt import render_annotations
 from .drawing_bom import build_bom, bom_csv
 from .drawing_projection import project_edges
+from .drawing_section import section_geometry, hatch_faces
+from .drawing_section_graphics import CUTS, HATCH_PITCH_IN, validate_section, cutting_plane
 from .drawing_title_block import SIZES, default_block, render as render_title_block
 
 NS = 'http://www.w3.org/2000/svg'
@@ -23,7 +25,8 @@ def project(point, basis):
     return tuple(sum(a*b for a,b in zip(point, axis)) for axis in basis)
 
 
-def render_sheet(model, posed_shapes, prior_items=None, scale=None, title='Assembly', revision='', sheet='A', title_block=None, dimensions=None, annotations=None, display_mode='visible'):
+def render_sheet(model, posed_shapes, prior_items=None, scale=None, title='Assembly', revision='', sheet='A', title_block=None, dimensions=None, annotations=None, display_mode='visible', section=None):
+    section = validate_section(section)
     if display_mode not in DISPLAY_MODES:
         raise ValueError('Unsupported drawing display mode')
     if sheet not in SIZES:
@@ -56,8 +59,17 @@ def render_sheet(model, posed_shapes, prior_items=None, scale=None, title='Assem
              'RIGHT': (.70+leftw,.65+rowh+.55,rightw,rowh), 'ISO': (.70+leftw,.65,rightw,rowh)}
     projected = {}
     limit = math.inf
-    for name,basis in VIEWS.items():
-        if display_mode == 'wireframe':
+    views = dict(VIEWS)
+    if section:
+        views.pop('ISO')
+        views['SECTION A-A'] = VIEWS[section['view']]
+        slots['SECTION A-A'] = slots.pop('ISO')
+        offset_mm = section['offset_in'] * 25.4 * CUTS[section['view']][2]
+        section_paths, section_faces = section_geometry(posed_shapes.values(), views['SECTION A-A'], offset_mm)
+    for name,basis in views.items():
+        if name == 'SECTION A-A':
+            visible, hidden = section_paths['visible'], section_paths['hidden']
+        elif display_mode == 'wireframe':
             visible = [[project(p,basis) for p in line] for line in curves]
             hidden = []
         else:
@@ -94,8 +106,13 @@ def render_sheet(model, posed_shapes, prior_items=None, scale=None, title='Assem
             return (cx+(p[0]-mx)*scale/25.4,cy-(p[1]-my)*scale/25.4)
         transforms[name] = xy
         text(x,y-.12,name)
-        groups = [('wireframe' if display_mode == 'wireframe' else 'visible', visible)]
-        if display_mode == 'hidden':
+        is_section = name == 'SECTION A-A'
+        if is_section:
+            for stroke in hatch_faces(section_faces, views[name], offset_mm, HATCH_PITCH_IN*25.4/scale):
+                a,b = map(xy,stroke)
+                el('line',x1=a[0],y1=a[1],x2=b[0],y2=b[1],stroke='black',stroke_width=.005,data_section_hatch='A-A')
+        groups = [('wireframe' if display_mode == 'wireframe' and not is_section else 'visible', visible)]
+        if display_mode == 'hidden' and not is_section:
             groups.insert(0, ('hidden', hidden))
         for kind, curves2d in groups:
             for curve in curves2d:
@@ -103,8 +120,10 @@ def render_sheet(model, posed_shapes, prior_items=None, scale=None, title='Assem
                 el('polyline',points=' '.join(f'{a:.6f},{b:.6f}' for a,b in map(xy,curve)),
                    fill='none',stroke='black',stroke_width=.008 if kind == 'hidden' else .012,
                    data_view=name,data_edge=kind,**style)
-        if name != 'ISO':
+        if name not in ('ISO', 'SECTION A-A'):
             text(x,y+h+.12,f'{(hi[0]-lo[0])/25.4:.3f} x {(hi[1]-lo[1])/25.4:.3f} in (REF)')
+    if section:
+        cutting_plane(el, text, section, projected, transforms)
     resolved_dims = render_dimensions(root, posed_shapes, dimensions if dimensions is not None else [], transforms, slots)
     # Separate leader rail below front view. Anchors are real model vertices;
     # occlusion and leader crossing are not solved by this preview.
@@ -134,7 +153,7 @@ def render_sheet(model, posed_shapes, prior_items=None, scale=None, title='Assem
     gdt = render_annotations(root, annotations if annotations is not None else [], sw, sh)
     return {'svg':ET.tostring(root,encoding='unicode'), 'csv':bom_csv(bom['rows']),
             'item_ledger':bom['item_ledger'], 'scale':scale, 'sheet':sheet, 'title_block':block,
-            'dimensions':resolved_dims, 'annotations':gdt, 'display_mode':display_mode,
+            'dimensions':resolved_dims, 'annotations':gdt, 'display_mode':display_mode, 'section':section,
             'projection':'sampled_wireframe_reference' if display_mode == 'wireframe' else 'brep_hidden_line'}
 
 

@@ -55,6 +55,11 @@ try:
             mode.select_option('hidden')
         assert event.value.ok
         editor.locator('polyline[data-edge="hidden"][stroke-dasharray]').first.wait_for()
+        answers = iter(['TOP','0.125'])
+        page.on('dialog', lambda d: d.accept(next(answers)))
+        editor.get_by_role('button',name='Section A-A',exact=True).click()
+        editor.locator('[data-section-hatch]').first.wait_for()
+        assert editor.locator('[data-cutting-arrowhead]').count() == 2
         add = editor.get_by_role('button',name='Add dimension',exact=True)
         add.click()
         form = editor.locator('[data-dimension-editor]')
@@ -90,6 +95,7 @@ try:
         data = json.loads(Path(setup.path()).read_text(encoding='utf-8'))
         assert data['scale'] == 1
         assert data['display_mode'] == 'hidden'
+        assert data['section'] == {'view':'TOP','offset_in':.125}
         assert data['dimensions'][0]['plus'] == .003
         assert 'nominal_in' not in data['dimensions'][0]
         dim.locator('text').click(button='right')
@@ -104,6 +110,7 @@ try:
         assert dim.get_attribute('data-dimension') == dim_id
         assert dim.locator('text').text_content() == '1.0000 ±0.0030'
         assert mode.input_value() == 'hidden'
+        assert editor.locator('[data-section-hatch]').count() > 0
         assert page.evaluate('JSON.stringify(model)') == original
         assert not errors, errors
         browser.close()

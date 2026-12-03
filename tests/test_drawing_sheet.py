@@ -63,3 +63,29 @@ class DrawingSheetTests(unittest.TestCase):
         self.assertEqual(results['wireframe']['projection'], 'sampled_wireframe_reference')
         with self.assertRaisesRegex(ValueError, 'display mode'):
             render_sheet(model, pose, display_mode='invalid')
+
+    def test_section_sheet_indicator_and_paper_pitch(self):
+        part = cq.Workplane('XY').box(25.4, 12.7, 6.35).val()
+        model = {'version':1,'features':[]}
+        pose = {'part':part}
+        for view in ('FRONT','RIGHT','TOP'):
+            for scale in (.5,1):
+                with self.subTest(view=view,scale=scale):
+                    spec = {'view':view,'offset_in':0}
+                    result = render_sheet(model,pose,scale=scale,section=spec)
+                    root = ET.fromstring(result['svg'])
+                    self.assertEqual(result['section'],spec)
+                    self.assertEqual({e.get('data-view') for e in root.findall('{'+NS+'}polyline')},
+                                     {'TOP','FRONT','RIGHT','SECTION A-A'})
+                    self.assertEqual(len(root.findall(".//*[@data-cutting-plane='A-A']")),1)
+                    self.assertEqual(len(root.findall(".//*[@data-cutting-arrowhead='A-A']")),2)
+                    hatch = root.findall(".//*[@data-section-hatch='A-A']")
+                    self.assertGreaterEqual(len(hatch),2)
+                    offsets = sorted(set(round((float(e.get('x1'))+float(e.get('y1')))/2**.5,6) for e in hatch))
+                    self.assertAlmostEqual(offsets[1]-offsets[0],.10,places=5)
+                    self.assertEqual(part.Volume(),pose['part'].Volume())
+        with self.assertRaisesRegex(ValueError,'does not cross'):
+            render_sheet(model,pose,section={'view':'TOP','offset_in':20})
+        for spec in ({'view':'ISO','offset_in':0},{'view':'FRONT','offset_in':True},{'view':'TOP','offset_in':float('nan')}):
+            with self.assertRaises(ValueError):
+                render_sheet(model,pose,section=spec)
