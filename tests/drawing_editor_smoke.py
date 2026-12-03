@@ -49,6 +49,12 @@ try:
             const xs=lines.flatMap(l=>l.getAttribute('points').split(' ').map(p=>Number(p.split(',')[0])));
             return xs.length && Math.abs(Math.max(...xs)-Math.min(...xs)-1)<.00001;
         }""")
+        mode = editor.get_by_role('combobox',name='Drawing display mode')
+        assert mode.input_value() == 'visible'
+        with page.expect_response(lambda r: '/api/drawing' in r.url and r.request.method=='POST') as event:
+            mode.select_option('hidden')
+        assert event.value.ok
+        editor.locator('polyline[data-edge="hidden"][stroke-dasharray]').first.wait_for()
         add = editor.get_by_role('button',name='Add dimension',exact=True)
         add.click()
         form = editor.locator('[data-dimension-editor]')
@@ -77,20 +83,27 @@ try:
         root = ET.parse(download.path()).getroot()
         ns = '{http://www.w3.org/2000/svg}'
         assert any(e.get('data-dimension') == dim_id for e in root.findall(ns+'g'))
+        assert any(e.get('data-edge') == 'hidden' and e.get('stroke-dasharray') for e in root.findall(ns+'polyline'))
         with page.expect_download() as event:
             editor.get_by_role('button',name='Save drawing setup',exact=True).click()
         setup = event.value
         data = json.loads(Path(setup.path()).read_text(encoding='utf-8'))
         assert data['scale'] == 1
+        assert data['display_mode'] == 'hidden'
         assert data['dimensions'][0]['plus'] == .003
         assert 'nominal_in' not in data['dimensions'][0]
         dim.locator('text').click(button='right')
         editor.get_by_role('button',name='Delete dimension',exact=True).click()
         dim.wait_for(state='detached')
+        with page.expect_response(lambda r: '/api/drawing' in r.url and r.request.method=='POST') as event:
+            mode.select_option('wireframe')
+        assert event.value.ok
+        editor.locator('polyline[data-edge="wireframe"]').first.wait_for()
         editor.locator('input[type=file][accept=".json,application/json"]').set_input_files(str(setup.path()))
         dim.wait_for()
         assert dim.get_attribute('data-dimension') == dim_id
         assert dim.locator('text').text_content() == '1.0000 ±0.0030'
+        assert mode.input_value() == 'hidden'
         assert page.evaluate('JSON.stringify(model)') == original
         assert not errors, errors
         browser.close()

@@ -1,6 +1,6 @@
 """ANSI A/B drawing preview with common physical scale and linked BOM leaders.
 
-Projected sampled B-rep edges are wireframe references, not hidden-line removal.
+Native B-rep hidden-line projection is used by default; wireframe is optional.
 No files are written; callers explicitly export the returned SVG and save ledger.
 """
 import math
@@ -8,12 +8,14 @@ from xml.etree import ElementTree as ET
 from .drawing_dimension_graphics import render_dimensions
 from .drawing_gdt import render_annotations
 from .drawing_bom import build_bom, bom_csv
+from .drawing_projection import project_edges
 from .drawing_title_block import SIZES, default_block, render as render_title_block
 
 NS = 'http://www.w3.org/2000/svg'
 VIEWS = {'TOP': ((1,0,0),(0,1,0)), 'FRONT': ((1,0,0),(0,0,1)),
          'RIGHT': ((0,1,0),(0,0,1)),
          'ISO': ((2**-.5,2**-.5,0),(-6**-.5,6**-.5,2/6**.5))}
+DISPLAY_MODES = ('visible', 'hidden', 'wireframe')
 SCALES = (10, 5, 2, 1, .5, .25, .2, .1, .05, .02, .01, .005)
 
 
@@ -21,7 +23,9 @@ def project(point, basis):
     return tuple(sum(a*b for a,b in zip(point, axis)) for axis in basis)
 
 
-def render_sheet(model, posed_shapes, prior_items=None, scale=None, title='Assembly', revision='', sheet='A', title_block=None, dimensions=None, annotations=None):
+def render_sheet(model, posed_shapes, prior_items=None, scale=None, title='Assembly', revision='', sheet='A', title_block=None, dimensions=None, annotations=None, display_mode='visible'):
+    if display_mode not in DISPLAY_MODES:
+        raise ValueError('Unsupported drawing display mode')
     if sheet not in SIZES:
         raise ValueError('Unsupported ANSI sheet size')
     sw, sh = SIZES[sheet]
@@ -31,18 +35,19 @@ def render_sheet(model, posed_shapes, prior_items=None, scale=None, title='Assem
         raise ValueError('Part drawings require a single rebuilt part and no BOM ledger')
     if len(bom['rows']) > 19 or len(bom['anchors']) > 20:
         raise ValueError('ANSI B preview supports 19 BOM rows and 20 occurrences; split the drawing')
-    curves = []
-    for shape in posed_shapes.values():
-        for edge in shape.Edges():
-            if len(curves) >= 4000:
-                raise ValueError('Drawing edge budget exceeded')
-            count = 1 if edge.geomType() == 'LINE' else 64
-            points = [edge.positionAt(i/count).toTuple() for i in range(count+1)]
-            if not all(math.isfinite(v) for p in points for v in p):
-                raise ValueError('Nonfinite drawing geometry')
-            curves.append(points)
-    if not curves:
-        raise ValueError('No drawing edges')
+    if display_mode == 'wireframe':
+        curves = []
+        for shape in posed_shapes.values():
+            for edge in shape.Edges():
+                if len(curves) >= 4000:
+                    raise ValueError('Drawing edge budget exceeded')
+                count = 1 if edge.geomType() == 'LINE' else 64
+                points = [edge.positionAt(i/count).toTuple() for i in range(count+1)]
+                if not all(math.isfinite(v) for p in points for v in p):
+                    raise ValueError('Nonfinite drawing geometry')
+                curves.append(points)
+        if not curves:
+            raise ValueError('No drawing edges')
     # Physical sheet inches; footer space is reserved even when suppressed.
     split = sw * .70 if is_assembly else sw-.25
     leftw, rightw = (split-.9)*.65, (split-.9)*.35
@@ -52,14 +57,20 @@ def render_sheet(model, posed_shapes, prior_items=None, scale=None, title='Assem
     projected = {}
     limit = math.inf
     for name,basis in VIEWS.items():
-        lines = [[project(p,basis) for p in line] for line in curves]
-        pts = [p for line in lines for p in line]
+        if display_mode == 'wireframe':
+            visible = [[project(p,basis) for p in line] for line in curves]
+            hidden = []
+        else:
+            paths = project_edges(posed_shapes.values(), basis)
+            visible, hidden = paths['visible'], paths['hidden']
+        # Use the same bounds in both HLR modes, preserving scale and placement.
+        pts = [p for line in visible + hidden for p in line]
         lo = tuple(min(p[i] for p in pts) for i in (0,1))
         hi = tuple(max(p[i] for p in pts) for i in (0,1))
         x,y,w,h = slots[name]
         limit = min(limit, (w-.4)*25.4/max(hi[0]-lo[0],1e-9),
                     (h-.7)*25.4/max(hi[1]-lo[1],1e-9))
-        projected[name] = (lines,lo,hi)
+        projected[name] = (visible,hidden,lo,hi)
     if scale is None:
         scale = next((s for s in SCALES if s <= limit), None)
     if scale is None or not math.isfinite(scale) or scale <= 0 or scale > limit:
@@ -75,7 +86,7 @@ def render_sheet(model, posed_shapes, prior_items=None, scale=None, title='Assem
     el('rect',x=0,y=0,width=sw,height=sh,fill='white')
     el('rect',x=.25,y=.25,width=sw-.5,height=sh-.5,fill='none',stroke='black',stroke_width=.02)
     transforms = {}
-    for name,(lines,lo,hi) in projected.items():
+    for name,(visible,hidden,lo,hi) in projected.items():
         x,y,w,h = slots[name]
         cx,cy = x+w/2,y+h/2
         mx,my = (lo[0]+hi[0])/2,(lo[1]+hi[1])/2
@@ -83,9 +94,15 @@ def render_sheet(model, posed_shapes, prior_items=None, scale=None, title='Assem
             return (cx+(p[0]-mx)*scale/25.4,cy-(p[1]-my)*scale/25.4)
         transforms[name] = xy
         text(x,y-.12,name)
-        for curve in lines:
-            el('polyline',points=' '.join(f'{a:.6f},{b:.6f}' for a,b in map(xy,curve)),
-               fill='none',stroke='black',stroke_width=.012,data_view=name)
+        groups = [('wireframe' if display_mode == 'wireframe' else 'visible', visible)]
+        if display_mode == 'hidden':
+            groups.insert(0, ('hidden', hidden))
+        for kind, curves2d in groups:
+            for curve in curves2d:
+                style = {'stroke_dasharray': '.09 .045'} if kind == 'hidden' else {}
+                el('polyline',points=' '.join(f'{a:.6f},{b:.6f}' for a,b in map(xy,curve)),
+                   fill='none',stroke='black',stroke_width=.008 if kind == 'hidden' else .012,
+                   data_view=name,data_edge=kind,**style)
         if name != 'ISO':
             text(x,y+h+.12,f'{(hi[0]-lo[0])/25.4:.3f} x {(hi[1]-lo[1])/25.4:.3f} in (REF)')
     resolved_dims = render_dimensions(root, posed_shapes, dimensions if dimensions is not None else [], transforms, slots)
@@ -108,16 +125,17 @@ def render_sheet(model, posed_shapes, prior_items=None, scale=None, title='Assem
             if len(label)>limit_chars: label=label[:limit_chars-3]+'...'
             text(split+.12,1.04+i*row_step,f"{row['item']:>4}  {label:<{limit_chars}} {row['quantity']:>3}",.10)
         line(split,.4,split,sh-1.5)
-        text(split+.12,sh-1.85,'WIREFRAME REFERENCE',.10)
-        text(split+.12,sh-1.65,'Occlusion not resolved',.10)
+        text(split+.12,sh-1.85,{'visible':'VISIBLE EDGES','hidden':'HIDDEN EDGES DASHED','wireframe':'WIREFRAME REFERENCE'}[display_mode],.10)
+        text(split+.12,sh-1.65,'Balloon anchors: occlusion not checked',.08)
     else:
-        text(.45,sh-1.65,'WIREFRAME REFERENCE - Occlusion not resolved',.10)
+        text(.45,sh-1.65,{'visible':'VISIBLE EDGES','hidden':'HIDDEN EDGES DASHED','wireframe':'WIREFRAME REFERENCE - Occlusion not resolved'}[display_mode],.10)
     block = render_title_block(root, title_block if title_block is not None else
                                default_block(title,revision,scale,sheet),sw-.5,sh-.25,scale=scale,sheet=sheet)
     gdt = render_annotations(root, annotations if annotations is not None else [], sw, sh)
     return {'svg':ET.tostring(root,encoding='unicode'), 'csv':bom_csv(bom['rows']),
             'item_ledger':bom['item_ledger'], 'scale':scale, 'sheet':sheet, 'title_block':block,
-            'dimensions':resolved_dims, 'annotations':gdt, 'projection':'sampled_wireframe_reference'}
+            'dimensions':resolved_dims, 'annotations':gdt, 'display_mode':display_mode,
+            'projection':'sampled_wireframe_reference' if display_mode == 'wireframe' else 'brep_hidden_line'}
 
 
 def assembly_sheet(model, prior_items=None, **options):

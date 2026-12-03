@@ -8,9 +8,11 @@ def execute(data):
     if fmt not in ('ANSI_A_SVG', 'ANSI_B_SVG', 'BOM_CSV', 'INSPECTION_CSV', 'DRAWING_PREVIEW'):
         raise ValueError('Unsupported drawing format')
     options = data.get('drawing', {})
-    if not isinstance(options, dict) or set(options) - {'item_ledger', 'scale', 'title', 'revision', 'sheet', 'title_block', 'dimensions', 'annotations'}:
+    if not isinstance(options, dict) or set(options) - {'item_ledger', 'scale', 'title', 'revision', 'sheet', 'title_block', 'dimensions', 'annotations', 'display_mode'}:
         raise ValueError('Invalid drawing options')
     options = dict(options)
+    if options.get('display_mode', 'visible') not in ('visible', 'hidden', 'wireframe'):
+        raise ValueError('Unsupported drawing display mode')
     if fmt in ('ANSI_A_SVG','ANSI_B_SVG'):
         sheet = fmt[5]
         if 'sheet' in options and options['sheet'] != sheet:
