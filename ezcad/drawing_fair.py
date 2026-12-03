@@ -53,6 +53,9 @@ def _point_rect(x, y, page_size):
 
 
 def _dimension_rect(group, page_size):
+    label=group.find(".//*[@data-diameter-label='true']")
+    if label is not None:
+        return _point_rect(float(label.get('x')),float(label.get('y')),page_size)
     # The third direct line is the dimension baseline, after its two extensions.
     baseline = group.findall(NS+'line')[2]
     x = (float(baseline.get('x1'))+float(baseline.get('x2')))/2
@@ -78,9 +81,13 @@ def native_rows(result):
             excluded.append({'id':d['id'], 'requirement':d['label'],
                              'reason':'basic or reference dimension; not independently toleranced'})
             continue
-        view = VIEW[d['axis']]
-        reference = view+' '+d['axis']+' '+(d['component_id'] or 'ALL')
-        add('LINEAR',d['id'],reference,float(d['nominal_text']),float(d['lower_text']),
+        kind=d.get('kind','LINEAR')
+        if kind=='DIAMETER':
+            reference=d['view']+' '+d['feature_id']+' '+d['role']
+        else:
+            view = VIEW[d['axis']]
+            reference = view+' '+d['axis']+' '+(d['component_id'] or 'ALL')
+        add(kind,d['id'],reference,float(d['nominal_text']),float(d['lower_text']),
             float(d['upper_text']),d['label'],_dimension_rect(dims[d['id']],page_size),
             {'tolerance_status':'explicit','tolerance_source':'native_drawing',
              'notation':d['notation'],'nominal_text':d['nominal_text'],
@@ -136,7 +143,7 @@ def export_native_fai(result):
         book = load_workbook(books[0])
         try:
             for i, row in enumerate(rows):
-                if row['type'] != 'LINEAR':
+                if row['type'] not in ('LINEAR','DIAMETER'):
                     continue
                 tab, offset = divmod(i,25)
                 sheet = book['FAI FORM' if tab == 0 else f'FAI FORM {tab+1}']

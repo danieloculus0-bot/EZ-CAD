@@ -11,7 +11,7 @@ def execute(data):
     if fmt not in ('ANSI_A_SVG', 'ANSI_B_SVG', 'ANSI_A_PDF', 'ANSI_B_PDF', 'ANSI_A_DXF', 'ANSI_B_DXF', 'BOM_CSV', 'INSPECTION_CSV', 'DRAWING_PREVIEW', 'FAIR_NATIVE_ZIP'):
         raise ValueError('Unsupported drawing format')
     options = data.get('drawing', {})
-    if not isinstance(options, dict) or set(options) - {'item_ledger', 'scale', 'title', 'revision', 'sheet', 'title_block', 'dimensions', 'annotations', 'display_mode', 'section', 'detail', 'break_view'}:
+    if not isinstance(options, dict) or set(options) - {'item_ledger', 'scale', 'title', 'revision', 'sheet', 'title_block', 'dimensions', 'annotations', 'display_mode', 'section', 'detail', 'break_view', 'hole_dimensions'}:
         raise ValueError('Invalid drawing options')
     options = dict(options)
     if options.get('display_mode', 'visible') not in ('visible', 'hidden', 'wireframe'):
