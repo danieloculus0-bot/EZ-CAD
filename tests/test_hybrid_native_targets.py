@@ -119,3 +119,76 @@ class NativeTargets(unittest.TestCase):
         with self.assertRaisesRegex(ValueError,'Native target'):
             preview(doc)
         self.assertEqual(doc,before)
+
+
+    def test_multiple_independent_booleans_roundtrip_and_release(self):
+        doc=fixture()
+        second=copy.deepcopy(doc['features'][0])
+        second.update(id='mesh2',tx=30)
+        doc['features'].append(second)
+        doc['features'][0].update(mesh_operation='intersection',native_target='e1')
+        p=preview(doc)
+        self.assertEqual([x['id'] for x in p['hybrid']['bodies'][1]['native_targets']],['e2'])
+        second.update(mesh_operation='difference',native_target='e2')
+        doc['features'].extend([
+            dict(id='s3',type='sketch',kind='rectangle',plane='XY',x=60,y=0,w=6,h=6,offset=0),
+            dict(id='e3',type='extrude',sketch='s3',distance=4)])
+        before=copy.deepcopy(doc)
+        p=preview(doc)
+        a,b=p['hybrid']['bodies']
+        self.assertAlmostEqual(a['volume'],320,places=3)
+        self.assertAlmostEqual(b['volume'],856,places=3)
+        self.assertTrue(a['watertight'] and b['watertight'])
+        self.assertEqual([x['id'] for x in a['native_targets']],['e1','e3'])
+        self.assertEqual([x['id'] for x in b['native_targets']],['e2','e3'])
+        self.assertTrue(all(r['center'][0]>50 for r in p['edge_refs']))
+        np.testing.assert_allclose(p['hybrid']['cad_bounds'],[[57,-3,0],[63,3,4]],atol=1e-5)
+        self.assertEqual(doc,before)
+        with tempfile.TemporaryDirectory() as tmp:
+            path=Path(tmp)/'multi.ezcad'
+            path.write_text(json.dumps(doc))
+            reopened=json.loads(path.read_text())
+            reopened['features'][4]['distance']=5
+            q=preview(reopened)
+            self.assertAlmostEqual(q['hybrid']['bodies'][0]['volume'],320,places=3)
+            self.assertAlmostEqual(q['hybrid']['bodies'][1]['volume'],820,places=3)
+            self.assertEqual(reopened['features'][5]['source'],second['source'])
+            export_model(reopened,Path(tmp)/'multi.glb','GLB')
+            self.assertEqual(len(trimesh.load_scene(Path(tmp)/'multi.glb').graph.nodes_geometry),3)
+        doc['features'][5]['mesh_operation']='separate'
+        q=preview(doc)
+        self.assertEqual([x['id'] for x in q['hybrid']['bodies'][0]['native_targets']],['e1','e2','e3'])
+        self.assertTrue(q['hybrid']['bodies'][1]['editable'])
+
+    def test_duplicate_and_implicit_targets_rejected_atomically(self):
+        doc=fixture()
+        second=copy.deepcopy(doc['features'][0])
+        second.update(id='mesh2',tx=30,mesh_operation='intersection',native_target='e1')
+        doc['features'].append(second)
+        doc['features'][0].update(mesh_operation='intersection',native_target='e1')
+        original=copy.deepcopy(doc)
+        with self.assertRaisesRegex(ValueError,'already assigned'):
+            preview(doc)
+        self.assertEqual(doc,original)
+        del second['native_target']
+        original=copy.deepcopy(doc)
+        with self.assertRaisesRegex(ValueError,'explicit native target'):
+            preview(doc)
+        self.assertEqual(doc,original)
+
+    def test_all_native_targets_consumed(self):
+        doc=fixture()
+        second=copy.deepcopy(doc['features'][0])
+        second.update(id='mesh2',tx=30,mesh_operation='intersection',native_target='e2')
+        doc['features'].append(second)
+        doc['features'][0].update(mesh_operation='intersection',native_target='e1')
+        p=preview(doc)
+        self.assertTrue(p['hybrid']['has_cad'])
+        self.assertFalse(p['hybrid']['has_residual_cad'])
+        self.assertIsNone(p['hybrid']['cad_bounds'])
+        self.assertEqual(p['edge_refs'],[])
+        self.assertEqual(p['face_meshes'],[])
+        self.assertAlmostEqual(p['hybrid']['bodies'][1]['volume'],144,places=3)
+        with tempfile.TemporaryDirectory() as tmp:
+            export_model(doc,Path(tmp)/'multi.glb','GLB')
+            self.assertEqual(len(trimesh.load_scene(Path(tmp)/'multi.glb').graph.nodes_geometry),2)

@@ -23,15 +23,15 @@ def residual_selection(model):
     the displayed residual compound. Ambiguous references are omitted.
     """
     from .hybrid import native
-    from .hybrid_targets import partition
+    from .hybrid_targets import partition_many
     from .kernel import rebuild
     from .modeling import reference, resolve
     result = {"edges": [], "edge_refs": [], "face_meshes": [], "conversions": []}
-    feature = next(f for f in model["features"]
-                   if f.get("type") == "mesh_body" and not f.get("suppressed")
-                   and f.get("mesh_operation", "separate") != "separate")
+    features = [f for f in model["features"]
+                if f.get("type") == "mesh_body" and not f.get("suppressed")
+                and f.get("mesh_operation", "separate") != "separate"]
     full = rebuild(native(model))
-    _, residual = partition(model, full, feature.get("native_target"))
+    _, residual = partition_many(model, full, features)
     if residual is None:
         return result
     faces, edges = full.Faces(), full.Edges()

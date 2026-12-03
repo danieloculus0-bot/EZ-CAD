@@ -82,11 +82,13 @@ def for_mesh(model, mesh, body_id, choices):
     if not mesh.is_volume or not ("manifold" in trimesh.boolean.engines_available
                                   or len(mesh.faces) <= 2000):
         return []
-    if any(f.get("type") == "mesh_body" and not f.get("suppressed")
-           and f.get("id") != body_id and f.get("mesh_operation", "separate") != "separate"
-           for f in model["features"]):
+    others = [f for f in model["features"]
+              if f.get("type") == "mesh_body" and not f.get("suppressed")
+              and f.get("id") != body_id and f.get("mesh_operation", "separate") != "separate"]
+    if any(not isinstance(f.get("native_target"), str) or not f["native_target"] for f in others):
         return []
-    return choices
+    used = {f["native_target"] for f in others}
+    return [choice for choice in choices if choice["id"] not in used]
 
 
 def partition(model, part, target_id):
@@ -100,3 +102,31 @@ def partition(model, part, target_id):
     rest = [s for i, s in enumerate(part.Solids()) if i != index]
     remainder = cq.Compound.makeCompound(rest) if rest else None
     return target, remainder
+
+
+def partition_many(model, part, features):
+    """Resolve every operand against the same rebuilt native graph.
+
+    Return body-ID -> exact solid and the unconsumed native compound.
+    Reject implicit/explicit mixing and duplicate consumption before any
+    Boolean execution. Never rely on serialized OCCT solid order.
+    """
+    import cadquery as cq
+    features = list(features)
+    ids = [f.get("native_target") for f in features]
+    if any(not isinstance(i, str) or not i for i in ids):
+        raise ValueError("Every simultaneous mesh Boolean requires an explicit native target")
+    if len(set(ids)) != len(ids):
+        raise ValueError("Native target already assigned to another mesh body")
+    hits = match_targets(model, part)
+    operands, used = {}, set()
+    for f, target_id in zip(features, ids):
+        if target_id not in hits:
+            raise ValueError("Native target is missing, modified or ambiguous; select Separate bodies")
+        index, solid = hits[target_id]
+        if index in used:
+            raise ValueError("Native target already assigned to another mesh body")
+        operands[f["id"]] = solid
+        used.add(index)
+    rest = [s for i, s in enumerate(part.Solids()) if i not in used] if part is not None else []
+    return operands, cq.Compound.makeCompound(rest) if rest else None

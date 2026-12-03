@@ -17,7 +17,7 @@ def active_bodies(model):
 def evaluate_bodies(model):
     from .hybrid import load_body, native, cad_mesh, occt_boolean, require_single_boolean_operand
     from .kernel import rebuild
-    from .hybrid_targets import targeted, partition
+    from .hybrid_targets import targeted, partition_many
 
     features = active_bodies(model)
     if not features:
@@ -28,26 +28,29 @@ def evaluate_bodies(model):
     modes = [f.get("mesh_operation", "separate") for f in features]
     if any(m not in ("separate", "union", "difference", "intersection") for m in modes):
         raise ValueError("Invalid mesh operation")
-    # One consuming operation per document for the experimental beta.
-    if sum(m != "separate" for m in modes) > 1:
-        raise ValueError("Select at most one mesh to combine with the native CAD operand")
-    part = rebuild(native(model))
-    operand = part
-    remainder = part
+    consuming = [f for f, mode in zip(features, modes) if mode != "separate"]
     explicit = targeted(model)
+    if not explicit and len(consuming) > 1:
+        raise ValueError("Select at most one mesh to combine with the implicit native CAD operand")
+    part = rebuild(native(model))
+    remainder = part
+    operands = {}
     if explicit:
-        feature = next(f for f, mode in zip(features, modes) if mode != "separate")
-        operand, remainder = partition(model, part, feature.get("native_target"))
-    operand_mesh = cad_mesh(operand) if operand is not None else None
-    cad = cad_mesh(remainder) if explicit and remainder is not None else (None if explicit else operand_mesh)
+        operands, remainder = partition_many(model, part, consuming)
+    elif consuming:
+        require_single_boolean_operand(part)
+        if part is None:
+            raise ValueError("Create a CAD solid before combining")
+        operands[consuming[0]["id"]] = part
+    cad = cad_mesh(remainder) if remainder is not None else None
     results = []
     consumed = False
     for f, mode in zip(features, modes):
         mesh, digest = load_body(f)
         out, engine = mesh, None
         if mode != "separate":
-            if not explicit:
-                require_single_boolean_operand(part)
+            operand = operands[f["id"]]
+            operand_mesh = cad_mesh(operand) if explicit else cad
             if operand_mesh is None:
                 raise ValueError("Create a CAD solid before combining")
             if not mesh.is_volume:
@@ -114,7 +117,7 @@ def preview_bodies(model):
                            "bounds": merged.extents.tolist(), "center": merged.bounds.mean(axis=0).tolist()},
             "hybrid": {"bodies": records, "source_sha256": first["source_sha256"],
                        "mesh_bounds": first["source_bounds"], "mesh_watertight": first["watertight"],
-                       "mesh_triangles": first["triangles"], "has_cad": cad is not None,
+                       "mesh_triangles": first["triangles"], "has_cad": cad is not None or explicit, "has_residual_cad": native_visible,
                        "cad_bounds": cad.bounds.tolist() if cad is not None else None,
                        "combined": consumed, "targeted": explicit, "mode": "multiple_bodies",
                        "mesh_boolean_engine": next((r[5] for r in results if r[5]), None),
