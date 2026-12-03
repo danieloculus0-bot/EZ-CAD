@@ -40,7 +40,7 @@ jobs:
       - name: Reconstruct upstream chair image using real weights offline
         run: |
           mkdir -p inference-results
-          "$HOME/.ezcad/triposr/venv/bin/python" -m tools.accept_triposr --engine "$HOME/.ezcad/triposr/engine.json" --image "$HOME/.ezcad/triposr/source/examples/chair.png" --output inference-results --device cpu --framing-trials --threshold-trials 15 35
+          "$HOME/.ezcad/triposr/venv/bin/python" -m tools.accept_triposr --engine "$HOME/.ezcad/triposr/engine.json" --image "$HOME/.ezcad/triposr/source/examples/chair.png" --output inference-results --device cpu --resolutions 128 192 256 384 --framing-trials --threshold-trials 15 35
       - name: Reconstruct matched synthetic engineering flange
         run: |
           "$HOME/.ezcad/triposr/venv/bin/python" -m tools.engineering_fixture --output inference-results/engineering-fixture --engine "$HOME/.ezcad/triposr/engine.json" --device cpu

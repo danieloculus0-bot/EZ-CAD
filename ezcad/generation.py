@@ -192,8 +192,9 @@ def prepare_photo_input(raw,foreground_ratio=.85):
         out=io.BytesIO();canvas.save(out,format='PNG');data=out.getvalue()
         return data,{'method':'supplied_alpha_on_gray','source_sha256':sha(raw),'inference_sha256':sha(data),'inference_dimensions':list(canvas.size),'original_unchanged':True,'foreground_ratio':foreground_ratio}
 
-def photo_mesh(raw,allow_estimate=False,resolution=128,device='auto',return_preparation=False,remove_background=True,foreground_ratio=.85,density_threshold=25):
-    if type(resolution) is not int or resolution not in (128,192,256):raise ValueError('Choose mesh resolution 128, 192 or 256')
+def photo_mesh(raw,allow_estimate=False,resolution=128,device='auto',return_preparation=False,remove_background=True,foreground_ratio=.85,density_threshold=25,geometry_only=False):
+    if type(resolution) is not int or resolution not in (128,192,256,384):raise ValueError('Choose mesh resolution 128, 192, 256 or 384')
+    if type(geometry_only) is not bool:raise ValueError('Geometry-only mode must be true or false')
     if device not in ('auto','cpu','cuda:0'):raise ValueError('Choose auto, CPU or CUDA')
     info=image_info(raw)
     if allow_estimate is not True:raise ValueError('Estimated geometry requires explicit opt-in. Exact likeness cannot be guaranteed from one image.')
@@ -219,6 +220,7 @@ def photo_mesh(raw,allow_estimate=False,resolution=128,device='auto',return_prep
             inference=t/'inference.png';inference.write_bytes(prepared)
         out=t/'output';(out/'0').mkdir(parents=True)
         cmd=[str(py),str(Path(__file__).with_name('triposr_extract.py').resolve()),'--upstream',str(root/'run.py'),'--receipt',str(t/'extraction.json'),'--density-threshold',str(density_threshold),str(inference),'--output-dir',str(out),'--pretrained-model-name-or-path',str(weights),'--model-save-format','glb','--no-remove-bg','--mc-resolution',str(resolution),'--device',actual,'--chunk-size','4096']
+        if geometry_only:cmd.insert(2,'--geometry-only')
         env=engine_env()
         if use_removal:
             cmd.remove('--no-remove-bg')
@@ -232,7 +234,7 @@ def photo_mesh(raw,allow_estimate=False,resolution=128,device='auto',return_prep
             # Avoid returning arbitrary local filenames or input data to the UI.
             with (t/'engine.log').open('rb') as log:
                 log.seek(max(0,(t/'engine.log').stat().st_size-65536));tail=log.read().decode('utf-8','replace').lower()
-            hints=[('out of memory','Insufficient inference memory; lower resolution or select CPU'),('modulenotfounderror','A local inference dependency is missing'),('localentrynotfounderror','An offline model dependency is missing'),('no surface','No surface reconstructed; try an isolated object photo')]
+            hints=[('out of memory','Insufficient inference memory; lower resolution or select CPU'),('modulenotfounderror','A local inference dependency is missing'),('localentrynotfounderror','An offline model dependency is missing'),('no surface','No surface reconstructed; try an isolated object photo'),('250,000 triangle limit','High-detail mesh exceeds the native triangle budget; select 256 or 192')]
             reason=next((v for k,v in hints if k in tail),'Local neural runtime failed; check its installation')
             raise ValueError(reason+' (exit '+str(proc.returncode)+')')
         mesh=out/'0'/'mesh.glb'
@@ -564,7 +566,7 @@ def execute(req):
     if op=='pdf_inspect':return pdf_profiles(raw,req.get('page',0))
     if op=='pdf_model':return blueprint(raw,req.get('page',0),req['outer_id'],req.get('holes',[]),req['reference_width_mm'],req['thickness_mm'])
     if op=='photo_reference':data=photo_reference(raw,req['width_mm'])
-    elif op=='photo_mesh':data,preparation=photo_mesh(raw,req.get('allow_estimate',False),req.get('resolution',128),req.get('device','auto'),return_preparation=True,remove_background=req.get('remove_background',True),foreground_ratio=req.get('foreground_ratio',.85),density_threshold=req.get('density_threshold',25))
+    elif op=='photo_mesh':data,preparation=photo_mesh(raw,req.get('allow_estimate',False),req.get('resolution',128),req.get('device','auto'),return_preparation=True,remove_background=req.get('remove_background',True),foreground_ratio=req.get('foreground_ratio',.85),density_threshold=req.get('density_threshold',25),geometry_only=req.get('geometry_only',False))
     else:raise ValueError('Unsupported generation operation')
     result={'glb':base64.b64encode(data).decode(),'source_sha256':sha(raw),'artifact_sha256':sha(data),'estimated':op=='photo_mesh','kind':op}
     if op=='photo_mesh':

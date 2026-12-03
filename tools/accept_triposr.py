@@ -145,7 +145,7 @@ def topology_self_test():
 def reconstruct(a,cfg,raw,actual_device,resolution,output,foreground_ratio=.85,density_threshold=25):
     output.mkdir(parents=True,exist_ok=False)
     start=time.monotonic()
-    result=execute({'operation':'photo_mesh','source':base64.b64encode(raw).decode(),'allow_estimate':True,'device':actual_device,'resolution':resolution,'foreground_ratio':foreground_ratio,'density_threshold':density_threshold})
+    result=execute({'operation':'photo_mesh','source':base64.b64encode(raw).decode(),'allow_estimate':True,'device':actual_device,'resolution':resolution,'foreground_ratio':foreground_ratio,'density_threshold':density_threshold,'geometry_only':resolution==384})
     data=base64.b64decode(result['glb'],validate=True)
     output.mkdir(parents=True,exist_ok=True);path=output/'reconstructed.glb';path.write_bytes(data)
     scene=trimesh.load_scene(path,process=False)
@@ -193,6 +193,8 @@ def main():
         result=fidelity_self_test()
         result['orientation']=orientation_self_test()
         result['topology']=topology_self_test()
+        from ezcad.triposr_extract import grid_self_test
+        result['grid']=grid_self_test()
         from ezcad.triposr_extract import boundary_statistics,validate_threshold
         assert boundary_statistics([0.,20.,25.,40.],25)=={'samples':4,'at_or_above_threshold':2,'fraction':.5,'max_density':40.}
         assert boundary_statistics([0.,20.,25.,40.],35)['at_or_above_threshold']==1
@@ -209,7 +211,7 @@ def main():
     p.add_argument('--device',default='cpu')
     p.add_argument('--reference',type=Path,help='Optional matched ground-truth STL/GLB, already aligned in CAD orientation')
     p.add_argument('--samples',type=int,default=2048)
-    p.add_argument('--resolutions',type=int,nargs='+',choices=[128,192,256],default=[128,192,256])
+    p.add_argument('--resolutions',type=int,nargs='+',choices=[128,192,256,384],default=[128,192,256])
     p.add_argument('--threshold-trials',type=float,nargs='*',default=[15,35],help='Additional 128-resolution isovalue trials; baseline 25 is unchanged')
     p.add_argument('--framing-trials',type=float,nargs='*',default=[.70,.60],help='Additional 128-resolution trials with reduced foreground occupancy')
     a=p.parse_args()

@@ -28,6 +28,58 @@ def boundary_statistics(values, threshold):
             "fraction": occupied / len(values), "max_density": max(values)}
 
 
+def density_grid_blocks(resolution, block_size=65536):
+    """Yield flattened XYZ grid blocks in upstream ij order, without Nx3 allocation."""
+    import torch
+    if type(resolution) is not int or not 2<=resolution<=384:
+        raise ValueError("Grid resolution must be 2–384")
+    if type(block_size) is not int or not 1<=block_size<=65536:
+        raise ValueError("Invalid grid block size")
+    axis=torch.linspace(0.,1.,resolution,dtype=torch.float32)
+    plane=resolution*resolution
+    for start in range(0,resolution**3,block_size):
+        ids=torch.arange(start,min(start+block_size,resolution**3),dtype=torch.int64)
+        yield start,torch.stack((axis[ids//plane],axis[(ids//resolution)%resolution],axis[ids%resolution]),dim=1)
+
+
+def evaluate_density_grid(resolution, query):
+    """Store only scalar float32 density; validate every bounded query."""
+    import torch
+    field=torch.empty(resolution**3,dtype=torch.float32,device="cpu")
+    for start,pts in density_grid_blocks(resolution):
+        values=query(pts).detach().to(device="cpu",dtype=torch.float32).reshape(-1)
+        if len(values)!=len(pts) or not torch.isfinite(values).all():
+            raise ValueError("Invalid neural density block")
+        field[start:start+len(values)]=values
+    return field.reshape(resolution,resolution,resolution)
+
+
+def grid_self_test():
+    import torch
+    import numpy as np
+    import trimesh
+    n=17
+    axis=torch.linspace(0.,1.,n)
+    expected=torch.stack(torch.meshgrid(axis,axis,axis,indexing="ij"),dim=-1).reshape(-1,3)
+    actual=torch.cat([pts for _,pts in density_grid_blocks(n,37)])
+    assert torch.equal(expected,actual)
+    field=evaluate_density_grid(n,lambda p:p[:,0]+2*p[:,1]+3*p[:,2])
+    assert torch.equal(field.reshape(-1),expected[:,0]+2*expected[:,1]+3*expected[:,2])
+    # Known scalar field, not a neural-quality claim.
+    errors=[]
+    counts=[]
+    target=4/3*math.pi*.65**3
+    for size in (32,96):
+        f=evaluate_density_grid(size,lambda p:25+10*(.65**2-((2*p-1)**2).sum(dim=1)))
+        v,faces=lewiner_surface(f.numpy(),25,1)
+        mesh=trimesh.Trimesh(vertices=v,faces=faces,process=False)
+        assert mesh.is_volume
+        errors.append(abs(mesh.volume-target))
+        counts.append(len(faces))
+    assert errors[1]<errors[0] and counts[1]>counts[0]
+    return {"grid_order_exact":True,"block_points_max":65536,"sphere_volume_error":errors,"sphere_faces":counts,"actual_neural_inference":False}
+
+
 def lewiner_surface(density, threshold, radius):
     """Extract the same sampled neural field using ambiguity-resolving marching cubes."""
     import numpy as np
@@ -75,6 +127,7 @@ def run():
     parser.add_argument("--upstream", type=Path, required=True)
     parser.add_argument("--receipt", type=Path, required=True)
     parser.add_argument("--density-threshold", type=float, required=True)
+    parser.add_argument("--geometry-only", action="store_true")
     args, upstream_args = parser.parse_known_args()
     threshold = validate_threshold(args.density_threshold)
     upstream = args.upstream.resolve()
@@ -112,18 +165,28 @@ def run():
         # Bound query batches independently of the extraction resolution.
         with torch.no_grad():
             for scene_code in scene_codes:
-                grid_vertices = helper.grid_vertices
-                chunks = []
-                for block in grid_vertices.split(65536):
-                    pts = scale_tensor(block.to(scene_codes.device), helper.points_range, (-radius, radius))
-                    chunks.append(self.renderer.query_triplane(self.decoder, pts, scene_code)["density_act"].detach().cpu().reshape(-1))
-                field = torch.cat(chunks).reshape(resolution, resolution, resolution)
-                if not torch.isfinite(field).all():raise ValueError("Non-finite neural density")
+                def query(block):
+                    pts=scale_tensor(block.to(scene_codes.device),helper.points_range,(-radius,radius))
+                    return self.renderer.query_triplane(self.decoder,pts,scene_code)["density_act"]
+                field=evaluate_density_grid(resolution,query)
                 def colored(vertices, faces):
                     colors = None
-                    if has_vertex_color:
+                    if has_vertex_color and not args.geometry_only:
                         colors = torch.cat([self.renderer.query_triplane(self.decoder, b, scene_code)["color"].detach().cpu() for b in torch.as_tensor(vertices, dtype=torch.float32, device=scene_codes.device).split(65536)]).numpy()
                     return trimesh.Trimesh(vertices=vertices, faces=faces, vertex_colors=colors, process=True)
+                if resolution==384:
+                    # Use the already verified ambiguity-resolving extractor.
+                    # Avoid an unnecessary second high-resolution extraction.
+                    lv,lf=lewiner_surface(field.numpy(),threshold,radius)
+                    if len(lf)>250000:
+                        raise ValueError("High-detail mesh exceeds the native 250,000 triangle limit")
+                    alternative=colored(lv,lf)
+                    metrics=mesh_statistics(alternative)
+                    meshes.append(alternative)
+                    comparisons.append({"selected":"lewiner","lewiner":{"raw":metrics},
+                        "same_density_field":True,"artificial_hole_fill":False,
+                        "upstream_comparison_skipped":"High-resolution resource bound"})
+                    continue
                 uv, uf = helper(-(field.to(scene_codes.device) - threshold))
                 uv = scale_tensor(uv, helper.points_range, (-radius, radius)).cpu().numpy()
                 upstream_mesh = colored(uv, uf.cpu().numpy())
@@ -148,7 +211,11 @@ def run():
                     "same_density_field":True,"artificial_hole_fill":False})
         args.receipt.write_text(json.dumps({"density_threshold": threshold,
             "domain_radius": radius, "boundary_grid_per_axis": 33,
-            "boundary_faces": reports,"extractor_comparison":comparisons}, allow_nan=False), encoding="utf-8")
+            "boundary_faces": reports,"extractor_comparison":comparisons,
+            "grid_resolution":resolution,"grid_samples":resolution**3,
+            "grid_spacing_engine_units":2*radius/(resolution-1),
+            "geometry_only":args.geometry_only,"density_storage_bytes":4*resolution**3,
+            "query_block_points_max":65536}, allow_nan=False), encoding="utf-8")
         return meshes
 
     TSR.extract_mesh = extract
@@ -161,6 +228,6 @@ def run():
 
 if __name__ == "__main__":
     if sys.argv[1:]==["--self-test"]:
-        print(json.dumps(extraction_self_test(),indent=2))
+        print(json.dumps({"extraction":extraction_self_test(),"grid":grid_self_test()},indent=2))
     else:
         run()
