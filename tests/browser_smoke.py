@@ -69,6 +69,40 @@ try:
         page.locator('#f_path_id').select_option(label='Path 1')
         page.locator('#apply').click();ready()
         assert 770 < volume() < 774
+        # A real hybrid workflow must expose fresh geometry controls immediately
+        # after a commit, not only after reselecting the feature in the tree.
+        import base64, json, tempfile
+        import trimesh
+        page.locator('#new').click();ready()
+        raw=trimesh.creation.box(extents=[10]*3).export(file_type='stl')
+        body=dict(id='beta-cut-body',type='mesh_body',name='Beta cut body',format='stl',
+                  source=base64.b64encode(raw).decode(),size_mm=10)
+        fixture=dict(version=1,units='mm',features=[body])
+        assert page.evaluate("(m)=>commit(m,m.features[0].id)",fixture)
+        page.locator('#region_cut').click()
+        page.locator('#cut_offset').fill('3')
+        page.locator('#cut_apply').click();ready()
+        assert page.evaluate("model.features.length")==2
+        assert page.evaluate("mesh.hybrid.bodies.map(b=>Math.round(b.volume))")==[300,700]
+        assert page.locator('#vol').inner_text()=='—'
+        assert page.locator('#solids').inner_text()=='—'
+        # The selected new child must immediately support another edit.
+        page.locator('#region_cut').click()
+        assert page.locator('#cut_apply').is_visible()
+        page.locator('#cut_cancel').click()
+        page.locator('#undo').click();ready()
+        assert page.evaluate("model.features.length")==1
+        page.locator('#redo').click();ready()
+        assert page.evaluate("model.features.length")==2
+        page.locator('#export').click()
+        page.locator('#hybrid_export_body').select_option('beta-cut-body')
+        with page.expect_download() as d:page.locator('#hybrid_body_stl').click()
+        with tempfile.TemporaryDirectory() as tmp:
+            path=Path(tmp)/'body.stl'
+            d.value.save_as(path)
+            result=trimesh.load_mesh(path,process=True)
+            assert result.is_volume
+            assert abs(result.volume-300)<.001
         assert not errors,errors
         browser.close()
         print('PASS: sketch edits, sample, sweep creation/edit/undo, native save, STEP export, no JS errors')
