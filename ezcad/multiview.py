@@ -83,6 +83,24 @@ def assess_views(folder,rows,thumbnails=False):
             if ok:row['thumbnail_jpeg']=base64.b64encode(encoded.tobytes()).decode('ascii')
     return rows
 
+def normalize_geometry_luminance(gray):
+    """Suppress slow illumination changes without moving pixels or retaining color."""
+    import cv2
+    import numpy as np
+    if gray.ndim!=2 or gray.dtype!=np.uint8:
+        raise ValueError('Require grayscale uint8')
+    if min(gray.shape)<32 or np.ptp(gray)<8:
+        return gray.copy()
+    src=gray.astype(np.float32)
+    sigma=max(8,min(gray.shape)/16)
+    base=cv2.GaussianBlur(src,(0,0),sigma)
+    residual=(src+8)/(base+8)
+    lo,hi=np.percentile(residual,[2,98])
+    if hi-lo<.04:
+        return gray.copy()
+    return np.clip((residual-lo)*255/(hi-lo),0,255).astype(np.uint8)
+
+
 def assess_overlap(folder, rows):
     """Measure tentative feature links, not camera poses or surface coverage."""
     import cv2
@@ -97,8 +115,10 @@ def assess_overlap(folder, rows):
         if scale < 1:
             gray = cv2.resize(gray, (max(1, round(gray.shape[1]*scale)), max(1, round(gray.shape[0]*scale))), interpolation=cv2.INTER_AREA)
         kp, desc = orb.detectAndCompute(gray, None)
-        features.append((kp, desc, gray.shape))
+        nk, nd = orb.detectAndCompute(normalize_geometry_luminance(gray), None)
+        features.append(((kp, desc), (nk, nd), gray.shape))
         row['feature_count'] = len(kp)
+        row['illumination_normalized_feature_count'] = len(nk)
         row['linked_views'] = 0
     matcher = cv2.BFMatcher(cv2.NORM_HAMMING, crossCheck=True)
     edges = []
@@ -107,42 +127,51 @@ def assess_overlap(folder, rows):
         while parent[i] != i:
             i = parent[i]
         return i
-    for i, (ka, da, sa) in enumerate(features):
-        if da is None or len(da) < 12:
-            continue
-        for j in range(i+1, len(rows)):
-            kb, db, sb = features[j]
-            if db is None or len(db) < 12:
+    def candidate(a_features,b_features,sa,sb,mode):
+        ka,da=a_features;kb,db=b_features
+        if da is None or db is None or min(len(da),len(db))<12:
+            return None
+        matches=[m for m in matcher.match(da,db) if m.distance<=48]
+        if len(matches)<12:
+            return None
+        a=np.float32([ka[m.queryIdx].pt for m in matches])
+        b=np.float32([kb[m.trainIdx].pt for m in matches])
+        candidates=[]
+        for method in ('homography','fundamental'):
+            try:
+                if method=='homography':
+                    matrix,mask=cv2.findHomography(a,b,cv2.RANSAC,3.0,maxIters=1000)
+                else:
+                    matrix,mask=cv2.findFundamentalMat(a,b,cv2.FM_RANSAC,2.0,.99,1000)
+            except cv2.error:
                 continue
-            matches = [m for m in matcher.match(da, db) if m.distance <= 48]
-            if len(matches) < 12:
+            if matrix is None or mask is None or not np.isfinite(matrix).all():
                 continue
-            a = np.float32([ka[m.queryIdx].pt for m in matches])
-            b = np.float32([kb[m.trainIdx].pt for m in matches])
-            candidates = []
-            for method in ('homography', 'fundamental'):
-                try:
-                    if method == 'homography':
-                        matrix, mask = cv2.findHomography(a, b, cv2.RANSAC, 3.0, maxIters=1000)
-                    else:
-                        matrix, mask = cv2.findFundamentalMat(a, b, cv2.FM_RANSAC, 2.0, .99, 1000)
-                except cv2.error:
-                    continue
-                if matrix is None or mask is None or not np.isfinite(matrix).all():
-                    continue
-                good = mask.ravel().astype(bool)
-                n = int(good.sum())
-                if n < 12 or n / len(matches) < .45:
-                    continue
-                def spread(points, shape):
-                    return float(cv2.contourArea(cv2.convexHull(points))) / (shape[0]*shape[1])
-                area = min(spread(a[good], sa), spread(b[good], sb))
-                if area >= .015:
-                    candidates.append((n, area, method))
+            good=mask.ravel().astype(bool)
+            n=int(good.sum())
+            if n<12 or n/len(matches)<.45:
+                continue
+            def spread(points,shape):
+                return float(cv2.contourArea(cv2.convexHull(points)))/(shape[0]*shape[1])
+            area=min(spread(a[good],sa),spread(b[good],sb))
+            if area>=.015:
+                candidates.append((n,area,method))
+        if not candidates:
+            return None
+        n,area,method=max(candidates)
+        return {'matches':len(matches),'inliers':n,'inlier_fraction':n/len(matches),
+                'image_hull_fraction_min':area,'model':method,'photometric_mode':mode}
+
+    for i,(raw_a,norm_a,sa) in enumerate(features):
+        for j in range(i+1,len(rows)):
+            raw_b,norm_b,sb=features[j]
+            candidates=[candidate(raw_a,raw_b,sa,sb,'raw_luminance'),
+                        candidate(norm_a,norm_b,sa,sb,'local_illumination_normalized')]
+            candidates=[v for v in candidates if v is not None]
             if not candidates:
                 continue
-            n, area, method = max(candidates)
-            edges.append({'a': rows[i]['sha256'], 'b': rows[j]['sha256'], 'matches': len(matches), 'inliers': n, 'inlier_fraction': n/len(matches), 'image_hull_fraction_min': area, 'model': method})
+            best=max(candidates,key=lambda v:(v['inliers'],v['inlier_fraction'],v['image_hull_fraction_min']))
+            edges.append({'a':rows[i]['sha256'],'b':rows[j]['sha256'],**best})
             rows[i]['linked_views'] += 1
             rows[j]['linked_views'] += 1
             parent[find(j)] = find(i)
@@ -151,7 +180,7 @@ def assess_overlap(folder, rows):
         groups.setdefault(find(i), []).append(row['sha256'])
         if row['linked_views'] == 0:
             row['quality_flags'].append('no_verified_feature_link')
-    return {'method': 'ORB mutual Hamming matches and RANSAC geometry', 'pairs_considered': len(rows)*(len(rows)-1)//2, 'links': edges, 'components': list(groups.values()), 'isolated_views': sum(r['linked_views']==0 for r in rows), 'coverage': 'unverified'}
+    return {'method': 'ORB raw/illumination-normalized mutual Hamming matches and RANSAC geometry', 'pairs_considered': len(rows)*(len(rows)-1)//2, 'links': edges, 'components': list(groups.values()), 'isolated_views': sum(r['linked_views']==0 for r in rows), 'coverage': 'unverified'}
 
 def select_views(folder,rows,selected):
     """Select exact assessed source hashes, rejecting stale or ambiguous requests."""
@@ -266,9 +295,11 @@ def reconstruct(req):
             if not surface.is_file() or surface.stat().st_size>200_000_000:raise ValueError('No bounded dense surface produced')
             m=trimesh.load_mesh(surface,process=True)
             if not isinstance(m,trimesh.Trimesh) or len(m.faces)<100 or not np.isfinite(m.vertices).all() or min(m.extents)<=1e-9:raise ValueError('Reconstruction produced no meaningful 3D surface')
+            # CAD reconstruction returns the same geometry without sampled vertex colors.
+            m.visual=trimesh.visual.ColorVisuals(mesh=m)
             data=m.export(file_type='glb')
             if len(data)>32_000_000:raise ValueError('Mesh exceeds 32 MB; reduce capture size or simplify in a separate workflow')
-            return {'kind':'multiview','glb':base64.b64encode(data).decode(),'artifact_sha256':sha(data),'source_sha256':sha(json.dumps(hashes,separators=(',',':')).encode()),'source_hashes':hashes,'views':rows,'registered_views':n,'triangles':len(m.faces),'watertight':bool(m.is_watertight),'positive_volume':bool(m.is_volume),'native_import':len(data)<=8_000_000 and len(m.faces)<=250_000,'estimated':True,'scale_calibrated':False,'engine':'COLMAP dense photogrammetry'}
+            return {'kind':'multiview','glb':base64.b64encode(data).decode(),'artifact_sha256':sha(data),'source_sha256':sha(json.dumps(hashes,separators=(',',':')).encode()),'source_hashes':hashes,'views':rows,'registered_views':n,'triangles':len(m.faces),'watertight':bool(m.is_watertight),'positive_volume':bool(m.is_volume),'native_import':len(data)<=8_000_000 and len(m.faces)<=250_000,'estimated':True,'scale_calibrated':False,'engine':'COLMAP dense photogrammetry','geometry_only':True}
     finally:RUN_LOCK.release()
 
 def execute(req):
