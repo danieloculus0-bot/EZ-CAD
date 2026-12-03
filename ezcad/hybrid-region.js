@@ -119,6 +119,42 @@
             };
             $('form').append(reduce);
         }
+        if(body.format==='stl'&&record?.editable&&record.topology&&record.face_count<=20000&&(body.mesh_edits||[]).length<64){
+            const cut=document.createElement('button');
+            cut.id='region_cut';cut.textContent='Plane cut / split (Experimental)';
+            const base=model,snapshot=mesh;
+            cut.onclick=()=>{
+                if(model!==base||mesh!==snapshot||draft||selected!==body.id)return;
+                const bounds=record.source_bounds||mesh.hybrid.mesh_bounds;
+                const midpoint=axis=>String(displayLength((bounds[0][axis]+bounds[1][axis])/2));
+                $('form').innerHTML='<h3>Plane cut / split · Experimental</h3><p>Cut a closed STL at a coordinate in the current CAD model. Keep one side or both independent solids. Both sides must validate before the document changes.</p>'+
+                    select('Plane normal','cut_axis',[['0','X (YZ plane)'],['1','Y (XZ plane)'],['2','Z (XY plane)']],'2')+
+                    field('Plane coordinate ('+lengthUnit()+')','cut_offset',midpoint(2),'text')+
+                    select('Result','cut_keep',[['both','Keep both bodies'],['negative','Keep negative side'],['positive','Keep positive side']],'both')+
+                    '<div class="actions"><button class="primary" id="cut_apply">Apply</button><button id="cut_cancel">Cancel</button></div>';
+                $('cut_axis').onchange=()=>{$('cut_offset').value=midpoint(Number($('cut_axis').value))};
+                $('cut_cancel').onclick=renderForm;
+                const applyButton=$('cut_apply');
+                applyButton.onclick=async()=>{
+                    if(model!==base||mesh!==snapshot||draft||selected!==body.id||$('cut_apply')!==applyButton)return;
+                    const axis=Number($('cut_axis').value),offset=parseLength($('cut_offset').value),keep=$('cut_keep').value;
+                    if(![0,1,2].includes(axis)||!Number.isFinite(offset)||!['both','negative','positive'].includes(keep)){status('Choose a valid cut plane and result',true);return;}
+                    const next=copy(model),i=next.features.findIndex(f=>f.id===body.id);
+                    const children=(keep==='both'?['negative','positive']:[keep]).map((side,j)=>{
+                        const f=copy(body);
+                        f.id=j===0?body.id:uid();
+                        f.name=(body.name||'Mesh')+' · '+side+' cut';
+                        (f.mesh_edits??=[]).push({type:'plane_cut',axis,offset_mm:offset,side,topology:record.topology});
+                        return f;
+                    });
+                    next.features.splice(i,1,...children);
+                    if(new Blob([JSON.stringify(next)]).size>12000000){status('Cut exceeds the document size budget; simplify the STL first',true);return;}
+                    applyButton.disabled=true;
+                    if(!await commit(next,children[0].id)&&model===base)applyButton.disabled=false;
+                };
+            };
+            $('form').append(cut);
+        }
         const parts=record?.split_components||[];
         if(parts.length>1){
             const split=document.createElement('button');
