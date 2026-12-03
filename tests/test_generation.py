@@ -98,3 +98,41 @@ class Generation(unittest.TestCase):
                        'Add a rectangular cutout 15 x 10 mm at 49, 0 mm',
                        'Add a 10 mm through-hole at 49, 0 mm'):
             with self.assertRaises(ValueError):edit(prompt)
+
+
+    def test_reconstruction_quality_real_glb(self):
+        import trimesh
+        from ezcad.generation import reconstruction_quality
+        raw=trimesh.creation.box(extents=[2,4,8]).export(file_type='glb')
+        before=sha(raw)
+        q=reconstruction_quality(raw)
+        self.assertEqual(q['source_sha256'],before)
+        self.assertEqual(sha(raw),before)
+        self.assertEqual(q['triangles'],12)
+        self.assertEqual(q['vertices'],8)
+        self.assertEqual(q['components'],1)
+        self.assertTrue(q['watertight'])
+        self.assertTrue(q['winding_consistent'])
+        self.assertEqual(q['degenerate_faces'],0)
+        self.assertEqual(q['normalized_bounds_mm'],[25.,100.,50.])
+        self.assertAlmostEqual(q['volume_mm3'],125000.)
+        self.assertFalse(q['physical_scale_verified'])
+
+    def test_reconstruction_quality_rejects_reference_and_budget(self):
+        from ezcad.generation import reconstruction_quality
+        from ezcad.hybrid import MAX_MESH_BYTES
+        with self.assertRaisesRegex(ValueError,'three-dimensional'):
+            reconstruction_quality(photo_reference(raster(),100))
+        with self.assertRaisesRegex(ValueError,'byte budget'):
+            reconstruction_quality(b'0'*(MAX_MESH_BYTES+1))
+
+    def test_reconstruction_quality_open_surface(self):
+        import trimesh
+        from ezcad.generation import reconstruction_quality
+        mesh=trimesh.creation.box()
+        mesh.update_faces(list(range(11)))
+        raw=mesh.export(file_type='glb')
+        q=reconstruction_quality(raw)
+        self.assertFalse(q['watertight'])
+        self.assertIsNone(q['volume_mm3'])
+        self.assertEqual(q['triangles'],11)
