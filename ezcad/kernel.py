@@ -117,12 +117,23 @@ def rebuild(model):
                     if d == 0:
                         raise ValueError('Extrusion distance cannot be zero')
                     extent = f.get('extent', 'one_side')
+                    taper = number(f.get('taper', 0))
+                    if abs(taper) >= 90:
+                        raise ValueError('Extrusion taper must be between -90 and 90 degrees')
                     if extent == 'symmetric':
                         if d < 0:
                             raise ValueError('Symmetric extrusion total distance must be positive')
-                        solid = wp.extrude(d / 2, combine=False, both=True).val()
+                        solid = wp.extrude(d / 2, combine=False, both=True, taper=taper).val()
                     elif extent == 'one_side':
-                        solid = wp.extrude(d, combine=False).val()
+                        solid = wp.extrude(d, combine=False, taper=taper).val()
+                    elif extent == 'two_sides':
+                        if d < 0:
+                            raise ValueError('Two-sided forward distance must be positive')
+                        reverse = positive(f['reverse_distance'])
+                        forward_solid = wp.extrude(d, combine=False, taper=taper).val()
+                        backward_solid = profile(sketches[f['sketch']]).extrude(
+                            -reverse, combine=False, taper=taper).val()
+                        solid = forward_solid.fuse(backward_solid).clean()
                     else:
                         raise ValueError('Unsupported extrusion extent')
                 elif t == 'sweep':

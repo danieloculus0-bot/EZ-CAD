@@ -9,7 +9,7 @@ import re
 # Start with scalar length fields that have unambiguous millimetre semantics.
 FIELDS = {
     "sketch": {"x", "y", "w", "h", "r", "offset"},
-    "extrude": {"distance"},
+    "extrude": {"distance", "reverse_distance"},
     "fillet": {"size"}, "chamfer": {"size"}, "shell": {"size"},
     "hole": {"x", "y", "diameter", "depth", "head_diameter", "head_depth", "offset", "pitch", "major_diameter"},
     "sheet_metal": {"thickness", "radius", "width", "base", "flange"},

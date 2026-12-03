@@ -142,6 +142,27 @@ try:
         assert abs(page.evaluate('mesh.properties.center[2]')-10)<1e-6
         page.locator('#undo').click();ready()
         assert abs(page.evaluate('mesh.properties.center[2]')-5)<1e-6
+        # Independent extent distances use document units and survive feature edits.
+        page.locator('#new').click();ready()
+        page.evaluate("""async () => {
+            const s={id:'two_s',type:'sketch',name:'Two sides profile',kind:'rectangle',plane:'XY',offset:0,x:0,y:0,w:40,h:20};
+            await commit({version:1,units:'in',features:[s]},s.id);
+        }""")
+        page.locator('[data-feature="extrude"]').click()
+        page.locator('#f_extent').select_option('two_sides')
+        page.locator('#f_distance').fill('1/2')
+        page.locator('#f_reverse_distance').fill('1/4')
+        page.locator('#apply').click();ready()
+        assert abs(page.evaluate('mesh.properties.volume')-15240)<1e-5
+        assert abs(page.evaluate('mesh.properties.center[2]')-3.175)<1e-6
+        page.locator('#edit').click()
+        assert page.locator('#f_extent').input_value()=='two_sides'
+        assert abs(float(page.locator('#f_reverse_distance').input_value())-.25)<1e-9
+        page.locator('#f_taper').fill('5')
+        page.locator('#apply').click();ready()
+        assert page.evaluate('mesh.properties.volume')<15240
+        page.locator('#undo').click();ready()
+        assert abs(page.evaluate('mesh.properties.volume')-15240)<1e-5
         assert not errors,errors
         browser.close()
         print('PASS: sketch edits, sample, sweep creation/edit/undo, native save, STEP export, no JS errors')
