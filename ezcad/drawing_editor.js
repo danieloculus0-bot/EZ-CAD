@@ -9,7 +9,7 @@ function openEditor(){
   if(document.getElementById('ez-drawing-editor'))return;
   if(draft){status('Finish or cancel the active CAD command first',true);return;}
   const source=clone(model), sourceTitle=String(documentName||'Drawing').replace(/\.ezcad$/i,'');
-  let scale=null, sheet='A', displayMode='visible', section=null, detail=null, breakView=null, block=null, ledger=null, last=null, request=0, closed=false, busy=false, dimensions=[], annotations=[], holeDimensions=[], holeLocations=[], snapSession=null;
+  let scale=null, sheet='A', displayMode='visible', section=null, detail=null, breakView=null, block=null, ledger=null, last=null, request=0, closed=false, busy=false, dimensions=[], annotations=[], holeDimensions=[], holeLocations=[], pointDimensions=[], snapSession=null;
   const overlay=document.createElement('div');overlay.id='ez-drawing-editor';
   overlay.style.cssText='position:fixed;inset:0;z-index:10000;background:#101417;display:flex;flex-direction:column;padding:12px;gap:8px;color:var(--text)';
   const bar=document.createElement('div');bar.style.cssText='display:flex;gap:7px;flex-wrap:wrap;align-items:center';
@@ -75,16 +75,16 @@ function openEditor(){
   const menu=document.createElement('div');menu.style.cssText='position:fixed;z-index:10001;display:none;background:#171c20;border:1px solid #506746;padding:5px;gap:5px;flex-direction:column';
   const closeMenu=()=>{menu.style.display='none';menu.replaceChildren();};
   function menuAt(e,actions){e.preventDefault();e.stopPropagation();closeMenu();for(const [name,fn] of actions)menu.append(btn(name,()=>{closeMenu();try{fn();}catch(err){note.textContent=err.message;}}));menu.style.display='flex';menu.style.left=Math.min(e.clientX,innerWidth-210)+'px';menu.style.top=Math.min(e.clientY,innerHeight-220)+'px';}
-  function options(){return {sheet,scale:scale??last.scale,display_mode:displayMode,section,detail,break_view:breakView,title:sourceTitle,dimensions:clone(dimensions),hole_dimensions:clone(holeDimensions),hole_locations:clone(holeLocations),annotations:clone(annotations),...(block?{title_block:block}:{}),...(ledger?{item_ledger:ledger}:{})};}
+  function options(){return {sheet,scale:scale??last.scale,display_mode:displayMode,section,detail,break_view:breakView,title:sourceTitle,dimensions:clone(dimensions),hole_dimensions:clone(holeDimensions),hole_locations:clone(holeLocations),point_dimensions:clone(pointDimensions),annotations:clone(annotations),...(block?{title_block:block}:{}),...(ledger?{item_ledger:ledger}:{})};}
   async function call(fmt,opts){const r=await fetch('/api/drawing',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({model:source,format:fmt,drawing:opts})});if(!r.ok)throw Error((await r.json()).error||'Drawing failed');return r;}
-  async function refresh(next=block,nextSheet=sheet,nextDimensions=dimensions,nextLedger=ledger,nextAnnotations=annotations,nextScale=scale,nextMode=displayMode,nextSection=section,nextDetail=detail,nextBreak=breakView,nextHoles=holeDimensions,nextLocations=holeLocations){
+  async function refresh(next=block,nextSheet=sheet,nextDimensions=dimensions,nextLedger=ledger,nextAnnotations=annotations,nextScale=scale,nextMode=displayMode,nextSection=section,nextDetail=detail,nextBreak=breakView,nextHoles=holeDimensions,nextLocations=holeLocations,nextPoints=pointDimensions){
     cancelSnap();
     const seq=++request;busy=true;note.textContent='Regenerating drawing…';
     try{
-      const opts={sheet:nextSheet,scale:nextScale,display_mode:nextMode,section:nextSection,detail:nextDetail,break_view:nextBreak,title:sourceTitle,dimensions:clone(nextDimensions),hole_dimensions:clone(nextHoles),hole_locations:clone(nextLocations),annotations:clone(nextAnnotations),...(next?{title_block:next}:{}),...(nextLedger?{item_ledger:nextLedger}:{})};
+      const opts={sheet:nextSheet,scale:nextScale,display_mode:nextMode,section:nextSection,detail:nextDetail,break_view:nextBreak,title:sourceTitle,dimensions:clone(nextDimensions),hole_dimensions:clone(nextHoles),hole_locations:clone(nextLocations),point_dimensions:clone(nextPoints),annotations:clone(nextAnnotations),...(next?{title_block:next}:{}),...(nextLedger?{item_ledger:nextLedger}:{})};
       const data=await (await call('DRAWING_PREVIEW',opts)).json();
       if(closed||seq!==request)return;
-      section=data.section??null;detail=data.detail??null;breakView=data.break_view??null;removeBreak.disabled=!breakView;breakBtn.textContent=breakView?'Edit break view':'Break view';removeDetail.disabled=!detail;detailBtn.textContent=detail?'Edit detail B':'Detail B';removeSection.disabled=!section;sectionBtn.textContent=section?'Edit section A-A':'Section A-A';displayMode=data.display_mode;modeSelect.value=displayMode;scale=nextScale;scaleSelect.value=scale===null?'auto':String(scale);block=data.title_block;sheet=data.sheet;ledger=data.item_ledger;dimensions=clone(nextDimensions);holeDimensions=clone(nextHoles);holeLocations=clone(nextLocations);annotations=clone(data.annotations||nextAnnotations);last=data;
+      section=data.section??null;detail=data.detail??null;breakView=data.break_view??null;removeBreak.disabled=!breakView;breakBtn.textContent=breakView?'Edit break view':'Break view';removeDetail.disabled=!detail;detailBtn.textContent=detail?'Edit detail B':'Detail B';removeSection.disabled=!section;sectionBtn.textContent=section?'Edit section A-A':'Section A-A';displayMode=data.display_mode;modeSelect.value=displayMode;scale=nextScale;scaleSelect.value=scale===null?'auto':String(scale);block=data.title_block;sheet=data.sheet;ledger=data.item_ledger;dimensions=clone(nextDimensions);holeDimensions=clone(nextHoles);holeLocations=clone(nextLocations);pointDimensions=clone(nextPoints);annotations=clone(data.annotations||nextAnnotations);last=data;
       select.value=sheet;toggle.textContent=block.visible?'Suppress title block':'Show title block';
       const parsed=new DOMParser().parseFromString(data.svg,'image/svg+xml');
       if(parsed.querySelector('parsererror'))throw Error('Invalid SVG preview');
@@ -197,10 +197,69 @@ function openEditor(){
     }
     svg.addEventListener('pointermove',move);
     svg.addEventListener('click',click,true);
-    overlay.addEventListener('keydown',key,true);
-    snapSession={cleanup(){svg.removeEventListener('pointermove',move);svg.removeEventListener('click',click,true);overlay.removeEventListener('keydown',key,true);layer.remove();svg.style.cursor=cursor;}};
+    document.addEventListener('keydown',key,true);
+    snapSession={cleanup(){svg.removeEventListener('pointermove',move);svg.removeEventListener('click',click,true);document.removeEventListener('keydown',key,true);layer.remove();svg.style.cursor=cursor;}};
     note.textContent=diameter?'Snap to a circular rim. Esc cancels.':'Snap to the first hole center or rim. Esc cancels.';
     redraw();
+  }
+  function pointDialog(id=null){
+    if(!last||busy||closed)return;
+    cancelSnap();closeMenu();
+    const old=pointDimensions.find(d=>d.id===id);
+    const choice=prompt('Dimension direction: horizontal, vertical, aligned',old?.direction||'aligned');
+    if(choice===null)return;
+    const direction=choice.trim().toLowerCase();
+    if(!['horizontal','vertical','aligned'].includes(direction)){note.textContent='Invalid dimension direction';return;}
+    const svg=paper.querySelector('svg'),refs=last.point_targets||[];
+    if(!refs.length){note.textContent='No eligible visible straight edges';return;}
+    const layer=document.createElementNS(NS,'g');layer.dataset.snapOverlay='true';svg.append(layer);
+    const cursor=svg.style.cursor;svg.style.cursor='crosshair';
+    let first=null,second=null;
+    const point=e=>{const p=new DOMPoint(e.clientX,e.clientY).matrixTransform(svg.getScreenCTM().inverse());return [p.x,p.y];};
+    const dist=(a,b)=>Math.hypot(a[0]-b[0],a[1]-b[1]);
+    const make=(tag,attrs)=>{const el=document.createElementNS(NS,tag);for(const [k,v] of Object.entries(attrs))el.setAttribute(k,String(v));layer.append(el);};
+    function candidate(p){
+      const tolerance=12/Math.max(.001,Math.hypot(svg.getScreenCTM().a,svg.getScreenCTM().b));
+      const scored=refs.filter(r=>!first||r.view===first.view&&dist(r.point,first.point)>1e-7).map(r=>({r,d:dist(r.point,p)})).sort((a,b)=>a.d-b.d);
+      return scored[0]?.d<=tolerance?scored[0].r:null;
+    }
+    function redraw(p){
+      layer.replaceChildren();
+      const hover=p&&!second?candidate(p):null;
+      for(const r of refs){
+        if(first&&r.view!==first.view)continue;
+        const active=r===hover||r===first||r===second;
+        const [x,y]=r.point,style={stroke:active?'#e09b12':'#2185c5','stroke-width':active?.025:.012,fill:'none','pointer-events':'none'};
+        if(r.kind==='midpoint')make('path',{...style,d:'M'+x+' '+(y-.045)+' L'+(x+.045)+' '+(y+.035)+' L'+(x-.045)+' '+(y+.035)+' Z'});
+        else make('rect',{...style,x:x-.033,y:y-.033,width:.066,height:.066});
+      }
+      if(p&&first&&second){
+        const a=first.point,b=second.point,dx=b[0]-a[0],dy=b[1]-a[1],l=Math.hypot(dx,dy);
+        const [ux,uy]=direction==='horizontal'?[1,0]:direction==='vertical'?[0,1]:[dx/l,dy/l];
+        const nx=-uy,ny=ux,k=p[0]*nx+p[1]*ny;
+        const q=v=>{const d=k-v[0]*nx-v[1]*ny;return [v[0]+d*nx,v[1]+d*ny];};
+        make('polyline',{points:[a,q(a),q(b),b].map(v=>v.join(',')).join(' '),stroke:'#2185c5','stroke-width':.01,fill:'none','pointer-events':'none'});
+      }
+    }
+    function click(e){
+      if(e.button!==0)return;e.preventDefault();e.stopImmediatePropagation();
+      const p=point(e);
+      if(!first){first=candidate(p);if(!first)return;note.textContent='Snap to second endpoint or midpoint';}
+      else if(!second){second=candidate(p);if(!second)return;note.textContent='Click to place point dimension';}
+      else{
+        cancelSnap();
+        try{const tol=toleranceInput(old);if(!tol)return;
+          const ref=r=>({edge:r.edge,t:r.t});
+          const d={id:id||(globalThis.crypto?.randomUUID?.()||'point-'+Date.now()),view:first.view,first:ref(first),second:ref(second),direction,at:p,...tol};
+          refresh(block,sheet,dimensions,ledger,annotations,scale,displayMode,section,detail,breakView,holeDimensions,holeLocations,[...pointDimensions.filter(v=>v.id!==id),d]);
+        }catch(err){note.textContent=err.message;}return;
+      }
+      redraw(p);
+    }
+    const move=e=>redraw(point(e)),key=e=>{if(e.key==='Escape'){e.preventDefault();e.stopImmediatePropagation();cancelSnap();note.textContent='Dimension command cancelled';}};
+    svg.addEventListener('pointermove',move);svg.addEventListener('click',click,true);document.addEventListener('keydown',key,true);
+    snapSession={cleanup(){svg.removeEventListener('pointermove',move);svg.removeEventListener('click',click,true);document.removeEventListener('keydown',key,true);layer.remove();svg.style.cursor=cursor;}};
+    note.textContent='Snap to first endpoint (square) or midpoint (triangle). Esc cancels.';redraw();
   }
   function holeDialog(id=null){beginSnap('diameter',id);}
   function locationDialog(id=null){
@@ -331,7 +390,10 @@ function openEditor(){
     for(const g of svg.querySelectorAll('[data-hole-location]')){
       const id=g.getAttribute('data-hole-location');g.style.cursor='pointer';g.setAttribute('tabindex','0');g.setAttribute('role','button');g.setAttribute('aria-label','Edit hole location');g.ondblclick=()=>locationDialog(id);g.onkeydown=e=>{if(e.key==='Enter'){e.preventDefault();locationDialog(id);}};g.oncontextmenu=e=>menuAt(e,[['Edit hole location',()=>locationDialog(id)],['Delete hole location',()=>{if(!busy)refresh(block,sheet,dimensions,ledger,annotations,scale,displayMode,section,detail,breakView,holeDimensions,holeLocations.filter(d=>d.id!==id));}]]);
     }
-    for(const g of svg.querySelectorAll('[data-dimension]:not([data-hole-dimension]):not([data-hole-location])')){
+    for(const g of svg.querySelectorAll('[data-point-dimension]')){
+      const id=g.getAttribute('data-point-dimension');g.style.cursor='pointer';g.setAttribute('tabindex','0');g.ondblclick=()=>pointDialog(id);g.onkeydown=e=>{if(e.key==='Enter'){e.preventDefault();pointDialog(id);}};g.oncontextmenu=e=>menuAt(e,[['Edit point dimension',()=>pointDialog(id)],['Delete point dimension',()=>{if(!busy)refresh(block,sheet,dimensions,ledger,annotations,scale,displayMode,section,detail,breakView,holeDimensions,holeLocations,pointDimensions.filter(d=>d.id!==id));}]]);
+    }
+    for(const g of svg.querySelectorAll('[data-dimension]:not([data-hole-dimension]):not([data-hole-location]):not([data-point-dimension])')){
       const id=g.getAttribute('data-dimension');g.style.cursor='pointer';g.setAttribute('tabindex','0');
       g.setAttribute('role','button');g.setAttribute('aria-label','Edit drawing dimension');
       g.ondblclick=()=>dimensionDialog(id);
@@ -364,12 +426,12 @@ function openEditor(){
   modeSelect.onchange=()=>{if(busy){modeSelect.value=displayMode;return;}refresh(block,sheet,dimensions,ledger,annotations,scale,modeSelect.value);};
   select.onchange=()=>{if(busy){select.value=sheet;return;}refresh(block,select.value);};
   logoInput.onchange=async()=>{const f=logoInput.files[0];logoInput.value='';if(!f)return;if(f.size>1_000_000){note.textContent='Logo exceeds 1 MB';return;}const reader=new FileReader();reader.onload=()=>change(b=>b.logo=reader.result);reader.onerror=()=>note.textContent='Logo read failed';reader.readAsDataURL(f);};
-  loadInput.onchange=async()=>{const f=loadInput.files[0];loadInput.value='';if(!f)return;try{if(f.size>1_500_000)throw Error('Drawing setup too large');const t=JSON.parse(await f.text());if(t.version!==1||!['A','B'].includes(t.sheet)||!t.title_block)throw Error('Invalid title block template');if(busy)return;if(t.kind==='drawing-setup'){if(!Array.isArray(t.dimensions)||!t.item_ledger||typeof t.item_ledger!=='object'||Array.isArray(t.item_ledger))throw Error('Invalid drawing setup');if(t.annotations!==undefined&&!Array.isArray(t.annotations))throw Error('Invalid annotations');if(t.scale!=null&&(!Number.isFinite(t.scale)||t.scale<=0||![10,5,2,1,.5,.25,.2,.1,.05,.02,.01,.005].includes(t.scale)))throw Error('Invalid drawing scale');if(t.display_mode!==undefined&&!['visible','hidden','wireframe'].includes(t.display_mode))throw Error('Invalid drawing display mode');refresh(t.title_block,t.sheet,t.dimensions,t.item_ledger,t.annotations||[],t.scale??null,t.display_mode??'wireframe',t.section??null,t.detail??null,t.break_view??null,t.hole_dimensions??[],t.hole_locations??[]);}else refresh(t.title_block,t.sheet);}catch(err){note.textContent=err.message;}};
+  loadInput.onchange=async()=>{const f=loadInput.files[0];loadInput.value='';if(!f)return;try{if(f.size>1_500_000)throw Error('Drawing setup too large');const t=JSON.parse(await f.text());if(t.version!==1||!['A','B'].includes(t.sheet)||!t.title_block)throw Error('Invalid title block template');if(busy)return;if(t.kind==='drawing-setup'){if(!Array.isArray(t.dimensions)||!t.item_ledger||typeof t.item_ledger!=='object'||Array.isArray(t.item_ledger))throw Error('Invalid drawing setup');if(t.annotations!==undefined&&!Array.isArray(t.annotations))throw Error('Invalid annotations');if(t.scale!=null&&(!Number.isFinite(t.scale)||t.scale<=0||![10,5,2,1,.5,.25,.2,.1,.05,.02,.01,.005].includes(t.scale)))throw Error('Invalid drawing scale');if(t.display_mode!==undefined&&!['visible','hidden','wireframe'].includes(t.display_mode))throw Error('Invalid drawing display mode');refresh(t.title_block,t.sheet,t.dimensions,t.item_ledger,t.annotations||[],t.scale??null,t.display_mode??'wireframe',t.section??null,t.detail??null,t.break_view??null,t.hole_dimensions??[],t.hole_locations??[],t.point_dimensions??[]);}else refresh(t.title_block,t.sheet);}catch(err){note.textContent=err.message;}};
   function saveTemplate(){if(!last||busy)return;download(new Blob([JSON.stringify({version:1,sheet,title_block:block},null,2)],{type:'application/json'}),'drawing-title-block.json');}
-  function saveSetup(){if(!last||busy)return;download(new Blob([JSON.stringify({version:1,kind:'drawing-setup',sheet,scale,display_mode:displayMode,section,detail,break_view:breakView,title_block:block,dimensions,hole_dimensions:holeDimensions,hole_locations:holeLocations,annotations,item_ledger:ledger},null,2)],{type:'application/json'}),'drawing-setup.json');}
+  function saveSetup(){if(!last||busy)return;download(new Blob([JSON.stringify({version:1,kind:'drawing-setup',sheet,scale,display_mode:displayMode,section,detail,break_view:breakView,title_block:block,dimensions,hole_dimensions:holeDimensions,hole_locations:holeLocations,point_dimensions:pointDimensions,annotations,item_ledger:ledger},null,2)],{type:'application/json'}),'drawing-setup.json');}
   async function exportFile(fmt){if(!last||busy)return;try{const r=await call(fmt,options());download(await r.blob(),fmt==='FAIR_NATIVE_ZIP'?'drawing-FAI.zip':fmt==='INSPECTION_CSV'?'drawing-inspection.csv':fmt==='BOM_CSV'?'drawing-bom.csv':'drawing-ansi-'+sheet.toLowerCase()+'.'+fmt.split('_').pop().toLowerCase());}catch(err){note.textContent=err.message;}}
   const close=()=>{cancelSnap();closed=true;request++;overlay.remove();};
-  bar.append(select,scaleSelect,modeSelect,sectionBtn,removeSection,detailBtn,removeDetail,breakBtn,removeBreak,toggle,btn('Add dimension',()=>dimensionDialog()),btn('Hole diameter',()=>holeDialog()),btn('Hole location / spacing',()=>locationDialog()),btn('GD&T frame',()=>gdtDialog('frame')),btn('Datum',()=>gdtDialog('datum')),btn('Save template',saveTemplate),btn('Save drawing setup',saveSetup),btn('Load template / setup',()=>loadInput.click()),btn('Export SVG',()=>exportFile('ANSI_'+sheet+'_SVG')),btn('Export PDF',()=>exportFile('ANSI_'+sheet+'_PDF')),btn('Export DXF',()=>exportFile('ANSI_'+sheet+'_DXF')),btn('Export BOM CSV',()=>exportFile('BOM_CSV')),btn('Export inspection CSV',()=>exportFile('INSPECTION_CSV')),btn('Export native FAI',()=>exportFile('FAIR_NATIVE_ZIP')),btn('Close',close));
+  bar.append(select,scaleSelect,modeSelect,sectionBtn,removeSection,detailBtn,removeDetail,breakBtn,removeBreak,toggle,btn('Add dimension',()=>dimensionDialog()),btn('Point dimension',()=>pointDialog()),btn('Hole diameter',()=>holeDialog()),btn('Hole location / spacing',()=>locationDialog()),btn('GD&T frame',()=>gdtDialog('frame')),btn('Datum',()=>gdtDialog('datum')),btn('Save template',saveTemplate),btn('Save drawing setup',saveSetup),btn('Load template / setup',()=>loadInput.click()),btn('Export SVG',()=>exportFile('ANSI_'+sheet+'_SVG')),btn('Export PDF',()=>exportFile('ANSI_'+sheet+'_PDF')),btn('Export DXF',()=>exportFile('ANSI_'+sheet+'_DXF')),btn('Export BOM CSV',()=>exportFile('BOM_CSV')),btn('Export inspection CSV',()=>exportFile('INSPECTION_CSV')),btn('Export native FAI',()=>exportFile('FAIR_NATIVE_ZIP')),btn('Close',close));
   overlay.append(bar,paper,note,logoInput,loadInput,menu);overlay.addEventListener('click',e=>{if(!menu.contains(e.target))closeMenu();});
   overlay.addEventListener('keydown',e=>{e.stopPropagation();if(e.key==='Escape'){if(menu.style.display!=='none')closeMenu();else close();}});
   document.body.append(overlay);refresh();

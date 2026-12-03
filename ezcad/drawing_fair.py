@@ -84,7 +84,7 @@ def native_rows(result):
                              'reason':'basic or reference dimension; not independently toleranced'})
             continue
         kind=d.get('kind','LINEAR')
-        if kind.startswith('HOLE_'):
+        if kind.startswith('HOLE_') or kind=='PROJECTED_LINEAR':
             reference=d['reference']
             kind='LINEAR'
         elif kind=='DIAMETER':
