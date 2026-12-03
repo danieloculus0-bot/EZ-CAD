@@ -1,0 +1,95 @@
+"""EZ-CAD calibrated orthographic silhouette reconstruction, CPU only."""
+import numpy as np
+from scipy.ndimage import distance_transform_edt, map_coordinates
+from skimage.measure import marching_cubes
+import trimesh
+
+
+def reconstruct(masks, cameras, bounds, resolution=128):
+    """Intersect silhouette constraints in physical coordinates. Not a learned model.
+
+    Each camera is a 2x4 affine projection to pixel-center (column,row) coordinates.
+    Masks must be calibrated binary arrays, with the full subject in frame.
+    """
+    if type(resolution) is not int or resolution not in (64,128,192,256):
+        raise ValueError('Choose 64, 128, 192 or 256')
+    if not 3 <= len(masks) == len(cameras) <= 12:
+        raise ValueError('Require 3–12 calibrated silhouettes')
+    bounds=np.asarray(bounds,dtype=float)
+    if bounds.shape!=(2,3) or not np.isfinite(bounds).all() or np.max(np.abs(bounds))>1e6 or np.any(bounds[1]<=bounds[0]):
+        raise ValueError('Invalid reconstruction bounds')
+    prepared=[];normals=[]
+    for mask,camera in zip(masks,cameras):
+        mask=np.asarray(mask);camera=np.asarray(camera,dtype=float)
+        if mask.ndim!=2 or min(mask.shape)<16 or max(mask.shape)>2048 or not np.isin(mask,[0,1]).all():
+            raise ValueError('Use binary silhouette masks, 16–2048 pixels per side')
+        mask=mask.astype(bool)
+        if not mask.any() or mask[0].any() or mask[-1].any() or mask[:,0].any() or mask[:,-1].any():
+            raise ValueError('Silhouette empty or clipped at frame boundary')
+        if camera.shape!=(2,4) or not np.isfinite(camera).all():raise ValueError('Invalid camera projection')
+        u,v=camera[:,:3];scale=np.linalg.norm(u)
+        if not 1e-6<=scale<=1e6 or not np.isclose(np.linalg.norm(v),scale,rtol=1e-5,atol=0) or abs(u@v)>scale**2*1e-5:
+            raise ValueError('Camera must be calibrated orthographic with square pixels')
+        normals.append(np.cross(u,v)/scale**2)
+        sdf=(distance_transform_edt(mask)-distance_transform_edt(~mask)).astype(np.float32)/scale
+        prepared.append((camera,sdf))
+    if np.linalg.matrix_rank(np.asarray(normals),tol=.05)<3:
+        raise ValueError('Require three independent camera directions')
+    axes=[np.linspace(lo,hi,resolution) for lo,hi in zip(*bounds)]
+    spacing=(bounds[1]-bounds[0])/(resolution-1)
+    field=np.empty(resolution**3,dtype=np.float32)
+    plane=resolution**2
+    for start in range(0,len(field),65536):
+        ids=np.arange(start,min(start+65536,len(field)))
+        pts=np.stack([axes[0][ids//plane],axes[1][ids//resolution%resolution],axes[2][ids%resolution]],axis=1)
+        values=np.full(len(pts),np.inf,dtype=np.float32)
+        for camera,sdf in prepared:
+            px=pts@camera[:,:3].T+camera[:,3]
+            sample=map_coordinates(sdf,[px[:,1],px[:,0]],order=1,mode='constant',cval=-float(max(bounds[1]-bounds[0])),prefilter=False)
+            np.minimum(values,sample,out=values)
+        field[start:start+len(ids)]=values
+    field=field.reshape((resolution,)*3)
+    if field.max()<=0:raise ValueError('Silhouettes have no common volume')
+    if any(np.max(np.take(field,i,axis=a))>=0 for a in range(3) for i in (0,-1)):
+        raise ValueError('Reconstruction touches bounds; expand calibrated volume')
+    vertices,faces,_,_=marching_cubes(field,level=0,spacing=tuple(spacing),gradient_direction='ascent',allow_degenerate=False)
+    if len(faces)>250000:raise ValueError('Reconstruction exceeds native triangle budget')
+    mesh=trimesh.Trimesh(vertices=vertices+bounds[0],faces=faces,process=False)
+    if not mesh.is_volume:raise ValueError('Silhouette reconstruction is not a closed positive volume')
+    return mesh,{'method':'calibrated_silhouette_intersection','actual_neural_inference':False,'views':len(masks),'resolution':resolution,'samples':resolution**3,'triangles':len(mesh.faces),'bounds_mm':mesh.bounds.tolist(),'volume_mm3':float(mesh.volume),'watertight':bool(mesh.is_watertight),'camera_calibration_assumed':True,'limitations':'Visual hull; hidden concavities cannot be recovered from silhouettes. Calibration accuracy is user-supplied.'}
+
+
+def execute(req):
+    """In-memory API for binary PNG masks and explicit calibrated projections."""
+    import base64,hashlib,io
+    from PIL import Image
+    from .hybrid import MAX_MESH_BYTES
+    from .generation import reconstruction_quality
+    if req.get('allow_estimate') is not True:raise ValueError('Confirm estimated geometry')
+    images=req.get('masks')
+    if not isinstance(images,list) or not 3<=len(images)<=12:raise ValueError('Supply 3–12 binary PNG masks')
+    masks=[];hashes=[];total=0
+    for encoded in images:
+        if not isinstance(encoded,str) or len(encoded)>5_600_000:raise ValueError('Mask exceeds byte limit')
+        raw=base64.b64decode(encoded,validate=True);total+=len(raw)
+        if total>24_000_000:raise ValueError('Masks exceed total byte budget')
+        with Image.open(io.BytesIO(raw)) as im:
+            if im.format!='PNG' or im.mode not in ('1','L') or min(im.size)<16 or max(im.size)>2048:
+                raise ValueError('Use binary grayscale PNG masks')
+            pixels=np.asarray(im.convert('L'))
+            if not np.isin(pixels,[0,255]).all():raise ValueError('Masks must contain only black and white')
+            masks.append(pixels==255)
+        hashes.append(hashlib.sha256(raw).hexdigest())
+    cameras=req.get('cameras')
+    if not isinstance(cameras,list) or len(cameras)!=len(masks):raise ValueError('Supply a calibrated camera for each mask')
+    mesh,receipt=reconstruct(masks,cameras,req.get('bounds_mm'),req.get('resolution',128))
+    size=float(max(mesh.extents))
+    # Existing native importer rotates glTF Y-up into CAD Z-up and normalizes.
+    export=mesh.copy();export.apply_transform(trimesh.transformations.rotation_matrix(-np.pi/2,[1,0,0]))
+    data=export.export(file_type='glb')
+    if len(data)>MAX_MESH_BYTES:raise ValueError('Reconstruction exceeds native byte budget')
+    quality=reconstruction_quality(data)
+    if not quality['watertight'] or quality['volume_mm3'] is None:raise ValueError('Native round-trip failed')
+    return {'kind':'calibrated_hull','glb':base64.b64encode(data).decode(),'artifact_sha256':hashlib.sha256(data).hexdigest(),
+            'source_hashes':hashes,'estimated':True,'calibrated_longest_extent_mm':size,
+            'quality':quality,'reconstruction':receipt}

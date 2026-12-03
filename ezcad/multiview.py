@@ -273,6 +273,11 @@ def reconstruct(req):
 
 def execute(req):
     op=req.get('operation')
+    if op=='calibrated_hull':
+        from .visual_hull import execute as hull
+        if not RUN_LOCK.acquire(blocking=False):raise ValueError('A multi-view job is already running')
+        try:return hull(req)
+        finally:RUN_LOCK.release()
     if op=='status':return {'configured':engine() is not None,'engine':'COLMAP','dense_requires_cuda':True,'inference_verified':False}
     if op=='inspect':
         with tempfile.TemporaryDirectory(prefix='ezcad-frames-') as tmp:
