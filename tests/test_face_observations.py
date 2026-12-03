@@ -30,3 +30,19 @@ class FaceObservations(unittest.TestCase):
                 detect({'images':['a'],'allow_estimate':True})
         with self.assertRaisesRegex(ValueError,'Confirm'):
             detect({'images':['a']})
+
+
+    def test_twenty_view_reviewed_bootstrap_dispatch(self):
+        from ezcad.face_observations import execute
+        c=[{'0':[12,34],'1':[56,78]} for _ in range(20)]
+        selected=[['1']]*20
+        K=[[[800,0,320],[0,800,240],[0,0,1]]]*20
+        self.assertEqual(len(reviewed_observations(c,selected)),20)
+        req={'operation':'human_reviewed_bootstrap','allow_estimate':True,'candidates':c,'selected':selected,'intrinsics':K}
+        with patch('ezcad.anchor_bootstrap.execute',return_value={'estimated':True}) as solve:
+            self.assertTrue(execute(req)['estimated'])
+            views=solve.call_args.args[0]['views']
+            self.assertEqual(len(views),20)
+            self.assertEqual(views[0]['observations'],{'1':[56.,78.]})
+            self.assertEqual(views[-1]['intrinsics'],K[-1])
+        with self.assertRaises(ValueError):execute({**req,'intrinsics':K[:-1]})
