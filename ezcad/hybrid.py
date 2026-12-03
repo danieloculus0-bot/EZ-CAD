@@ -60,8 +60,8 @@ def load_body(f,retain_scene=False):
     transform(trimesh.transformations.translation_matrix(-center+np.array([number(f.get(k,0)) for k in ('tx','ty','tz')])))
     if f.get('mesh_edits'):
         from .hybrid_edits import apply_edits
-        if fmt=='glb' and any(isinstance(e,dict) and e.get('type')=='extrude_region' for e in f['mesh_edits']):
-            raise ValueError('Region extrusion currently supports STL only; GLB materials are not remapped')
+        if fmt=='glb' and any(isinstance(e,dict) and e.get('type') in ('extrude_region','fill_triangle') for e in f['mesh_edits']):
+            raise ValueError('Topology-changing edits support STL only; GLB materials are not remapped')
         edited=apply_edits(m,f['mesh_edits'])
         if fmt=='glb':
             from .hybrid_scene_edits import deform_scene

@@ -18,10 +18,16 @@ def apply_edits(mesh, edits):
         raise ValueError("Invalid mesh edit list")
     out = mesh.copy()
     for edit in edits:
-        if edit.get("type") not in ("translate_region", "smooth_region", "extrude_region") or edit.get("topology") != topology_key(out):
+        if edit.get("type") not in ("translate_region", "smooth_region", "extrude_region", "fill_triangle") or edit.get("topology") != topology_key(out):
             raise ValueError("Invalid or stale mesh selection")
         kind = edit.get("selection")
         ids = edit.get("indices")
+        if edit["type"] == "fill_triangle":
+            if kind != "vertex":
+                raise ValueError("Hole repair requires vertex selection")
+            from .hybrid_repair import fill_triangle
+            out = fill_triangle(out, ids)
+            continue
         if edit["type"] == "extrude_region":
             if kind != "face":
                 raise ValueError("Extrusion requires face selection")
