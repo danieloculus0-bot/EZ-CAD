@@ -194,3 +194,34 @@ class Generation(unittest.TestCase):
                     'flange 80 x 50 x 24 x 8 mm',
                     'flange 80 x 50 x 24 x 8 x 30 mm; run code'):
             with self.assertRaises(ValueError):execute({'operation':'text_plan','prompt':bad})
+
+    def test_text_flange_bolt_circle_native_pattern(self):
+        result=execute({'operation':'text_plan','prompt':'flange 80 x 50 x 24 x 8 x 30 mm with 6 holes diameter 6 mm on 65 mm bolt circle'})
+        features=result['model']['features']
+        self.assertEqual([f['type'] for f in features],['sketch','revolve','hole','circular_pattern'])
+        self.assertEqual(features[3]['source'],features[2]['id'])
+        self.assertEqual(features[3]['count'],6)
+        self.assertEqual(features[3]['axis'],'Z')
+        self.assertEqual(features[2]['depth'],8)
+        self.assertEqual(result['bolt_pattern']['minimum_ligament_mm'],4.5)
+        expected=math.pi*((40**2-12**2)*8+(25**2-12**2)*22)-6*math.pi*3**2*8
+        self.assertAlmostEqual(result['volume_mm3'],expected,places=6)
+        reopened=json.loads(json.dumps(result['model']))
+        reopened['features'][3]['count']=8
+        edited=rebuild(reopened)
+        self.assertTrue(edited.isValid())
+        self.assertAlmostEqual(edited.Volume(),expected-2*math.pi*3**2*8,places=6)
+        self.assertEqual(features[3]['count'],6)
+
+    def test_text_flange_bolt_circle_units_and_validation(self):
+        r=execute({'operation':'text_plan','prompt':'flange 3 x 1 1/2 x 1 x 1/4 x 1 with 4 holes diameter 1/4 on 2 1/4 bolt circle'})
+        self.assertAlmostEqual(r['bolt_pattern']['diameter_mm'],6.35)
+        self.assertAlmostEqual(r['bolt_pattern']['pitch_circle_diameter_mm'],57.15)
+        mixed=execute({'operation':'text_plan','prompt':'flange 80 x 50 x 24 x 8 x 30 mm with 6 holes diameter 1/4 in on 65 bolt circle'})
+        self.assertAlmostEqual(mixed['bolt_pattern']['diameter_mm'],6.35)
+        self.assertAlmostEqual(mixed['bolt_pattern']['pitch_circle_diameter_mm'],65)
+        for bad in ('1 holes diameter 6 on 65 bolt circle','33 holes diameter 6 on 65 bolt circle',
+                    '6 holes diameter 8 on 74 bolt circle','6 holes diameter 8 on 55 bolt circle',
+                    '32 holes diameter 7 on 65 bolt circle','6 holes diameter 1/0 on 65 bolt circle'):
+            with self.assertRaises(ValueError):
+                execute({'operation':'text_plan','prompt':'flange 80 x 50 x 24 x 8 x 30 mm with '+bad})

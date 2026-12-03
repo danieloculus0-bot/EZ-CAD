@@ -258,16 +258,22 @@ def text_flange_plan(prompt):
     from fractions import Fraction
     from .kernel import rebuild
     n=r'(\d+\s+\d+/\d+|\d+/\d+|\d+(?:\.\d+)?|\.\d+)'
-    pattern=r'\s*(?:make\s+|create\s+)?(?:a\s+)?(?:stepped\s+)?flange\s+'+r'\s*[x×]\s*'.join([n]*5)+r'\s*(inches|inch|in|mm|")?\s*'
+    u=r'(inches|inch|in|mm|")?'
+    pattern=(r'\s*(?:make\s+|create\s+)?(?:a\s+)?(?:stepped\s+)?flange\s+'+
+             r'\s*[x×]\s*'.join([n]*5)+r'\s*'+u+
+             r'(?:\s+with\s+(\d{1,2})\s+holes\s+diameter\s+'+n+r'\s*'+u+
+             r'\s+on\s+'+n+r'\s*'+u+r'\s+bolt\s+circle)?\s*')
     m=re.fullmatch(pattern,prompt,re.I)
     if not m:
-        raise ValueError('Use flange OD x NECK OD x BORE ID x FLANGE THICKNESS x OVERALL HEIGHT in or mm')
-    *values,unit=m.groups()
-    factor=1 if unit and unit.lower()=='mm' else 25.4
-    try:
-        dims=[positive(sum(float(Fraction(p)) for p in v.split())*factor) for v in values]
-    except (ZeroDivisionError,OverflowError,ValueError) as exc:
-        raise ValueError('Invalid flange dimension') from exc
+        raise ValueError('Use flange OD x NECK OD x BORE ID x FLANGE THICKNESS x OVERALL HEIGHT in or mm, optionally with 6 holes diameter 6 mm on 65 mm bolt circle')
+    values=m.groups()[:5]
+    unit,count,hole_d,hole_unit,pcd,pcd_unit=m.groups()[5:]
+    def dimension(v,u):
+        try:
+            return positive(sum(float(Fraction(p)) for p in v.split())*(1 if u and u.lower()=='mm' else 25.4))
+        except (ZeroDivisionError,OverflowError,ValueError) as exc:
+            raise ValueError('Invalid flange dimension') from exc
+    dims=[dimension(v,unit) for v in values]
     od,neck,bore,t,h=dims
     if not 0<bore<neck<od or not 0<t<h:
         raise ValueError('Require bore ID < neck OD < flange OD and flange thickness < overall height')
@@ -277,18 +283,43 @@ def text_flange_plan(prompt):
     revolve={'id':'text-e1','type':'revolve','name':'Stepped flange revolution','sketch':'text-s1',
              'angle':360,'operation':'join'}
     model={'version':1,'features':[sketch,revolve]}
-    solid=rebuild(model)
     expected=math.pi*((ro*ro-ri*ri)*t+(rn*rn-ri*ri)*(h-t))
+    assumptions=['Concentric through-bore, stepped cylindrical flange, no fillets unless added',
+                 'XZ radial sketch revolved about Z; base at Z=0',
+                 'Inches unless mm specified; explicit dimensions, no inferred measurements']
+    labels=['Flange OD','Neck OD','Bore ID','Flange thickness','Overall height']
+    bolt_pattern=None
+    if count is not None:
+        count=int(count)
+        if not 2<=count<=32:
+            raise ValueError('Use 2–32 equally spaced bolt holes')
+        diameter=dimension(hole_d,hole_unit or unit)
+        pitch=dimension(pcd,pcd_unit or unit)
+        radius=pitch/2
+        # Reject touching or overlapping edges and holes, including the neck.
+        clearance=min(radius-diameter/2-rn,ro-radius-diameter/2,
+                      (2*radius*math.sin(math.pi/count)-diameter)/2)
+        if clearance<=max(1e-6,od*1e-8):
+            raise ValueError('Bolt holes must fit entirely within the exposed flange ring without touching or overlapping')
+        model['features'].extend([
+            {'id':'text-bolt-hole','type':'hole','name':'Bolt circle seed hole','plane':'XY',
+             'x':radius,'y':0,'offset':t,'diameter':diameter,'depth':t,'hole_kind':'plain'},
+            {'id':'text-bolt-pattern','type':'circular_pattern','name':'Bolt circle',
+             'source':'text-bolt-hole','axis':'Z','angle':360,'count':count}])
+        expected-=count*math.pi*(diameter/2)**2*t
+        bolt_pattern={'count':count,'diameter_mm':diameter,'pitch_circle_diameter_mm':pitch,
+                      'start_angle_deg':0,'minimum_ligament_mm':clearance}
+        dims.extend([diameter,pitch])
+        labels.extend(['Bolt hole diameter','Bolt circle diameter'])
+        assumptions.append(f'{count} equally spaced through-holes in flange only; first at positive X; native circular pattern')
+    solid=rebuild(model)
     if not solid.isValid() or len(solid.Solids())!=1 or expected<=0 or abs(solid.Volume()-expected)>max(1e-6,expected*1e-7):
         raise ValueError('Flange did not produce the expected single native solid')
     bounds=solid.BoundingBox()
     if any(abs(a-b)>max(1e-6,b*1e-7) for a,b in zip((bounds.xlen,bounds.ylen,bounds.zlen),(od,od,h))):
         raise ValueError('Flange dimensions do not match the requested envelope')
     return {'model':model,'volume_mm3':solid.Volume(),'dimensions_mm':dims,
-            'dimension_labels':['Flange OD','Neck OD','Bore ID','Flange thickness','Overall height'],
-            'assumptions':['Concentric through-bore, stepped cylindrical flange, no bolt holes or fillets unless added',
-                           'XZ radial sketch revolved about Z; base at Z=0',
-                           'Inches unless mm specified; five explicit dimensions, no inferred measurements'],
+            'dimension_labels':labels,'bolt_pattern':bolt_pattern,'assumptions':assumptions,
             'method':'deterministic_text_grammar','review_required':True}
 
 
