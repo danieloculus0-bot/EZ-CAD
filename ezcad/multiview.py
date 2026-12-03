@@ -314,6 +314,11 @@ def execute(req):
         if not RUN_LOCK.acquire(blocking=False):raise ValueError('A multi-view job is already running')
         try:return dense(req)
         finally:RUN_LOCK.release()
+    if op=='human_generate':
+        from .human_generate import execute as generate
+        if not RUN_LOCK.acquire(blocking=False):raise ValueError('A multi-view job is already running')
+        try:return generate(req)
+        finally:RUN_LOCK.release()
     if op=='human_auto_camera':
         from .auto_camera import execute as auto
         if not RUN_LOCK.acquire(blocking=False):raise ValueError('A multi-view job is already running')
