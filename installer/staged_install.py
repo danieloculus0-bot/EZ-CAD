@@ -110,7 +110,7 @@ def activate(manifest, packages, root, *, health_check):
     are modified.
     """
     records = validate_manifest(manifest)
-    root = Path(root)
+    root = Path(root).resolve()
     versions = root / "versions"
     versions.mkdir(parents=True, exist_ok=True)
     old = _state(root)
@@ -144,7 +144,7 @@ def activate(manifest, packages, root, *, health_check):
 
 def rollback(root, *, health_check):
     """Check the previous version before atomically restoring its selection."""
-    root = Path(root)
+    root = Path(root).resolve()
     state = _state(root)
     target = _installed(root, state["previous"])
     if target is None:
