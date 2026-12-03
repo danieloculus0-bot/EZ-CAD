@@ -12,6 +12,7 @@ import subprocess
 import sys
 
 from installer.package_cache import acquire
+from installer.release_fetch import fetch_manifest
 from installer.staged_install import activate, active_path, rollback
 
 HEALTH = """
@@ -107,14 +108,19 @@ def main():
     parser.add_argument("--root", type=Path, required=True)
     commands = parser.add_subparsers(dest="command", required=True)
     install = commands.add_parser("install")
-    install.add_argument("manifest", type=Path)
+    source = install.add_mutually_exclusive_group(required=True)
+    source.add_argument("--manifest", type=Path)
+    source.add_argument("--release", help="Exact published GitHub release tag")
     install.add_argument("--offline", action="store_true")
     commands.add_parser("rollback")
     commands.add_parser("launch")
     args = parser.parse_args()
     try:
         if args.command == "install":
-            manifest = json.loads(args.manifest.read_text(encoding="utf-8"))
+            if args.offline and args.release:
+                raise ValueError("Offline install requires a local manifest")
+            manifest = (fetch_manifest(args.release) if args.release else
+                        json.loads(args.manifest.read_text(encoding="utf-8")))
             print(update(args.root, manifest, offline=args.offline))
         elif args.command == "rollback":
             print(restore(args.root))
