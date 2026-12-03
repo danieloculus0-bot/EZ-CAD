@@ -180,6 +180,33 @@ try:
         page.wait_for_function("document.querySelector('#docname').textContent==='Untitled part'")
         page.locator('#undo').click()
         assert page.evaluate('model.features.length===0 && history.length===0 && future.length===0')
+        # A parameter-table round trip must preserve direct field bindings,
+        # and unbinding must retain the evaluated physical dimension.
+        page.evaluate("""async () => {
+            const s={id:'ps',type:'sketch',kind:'rectangle',name:'Plate',x:0,y:0,w:25.4,h:25.4};
+            const e={id:'pe',type:'extrude',name:'Base',sketch:'ps',distance:6.35};
+            const p={id:'pp',type:'linear_pattern',name:'Pattern',source:'pe',axis:'X',count:2,spacing:50.8};
+            await commit({version:1,units:'in',features:[s,e,p],parameters:{
+                d9:{feature:'ps',field:'w',expression:'=2'},
+                pitch:{feature:'pp',field:'spacing',expression:'=d9*2'}
+            }},null);
+            EZWorkbenches.parameters();
+        }""")
+        dialog=page.locator('#ez_workbench_dialog')
+        assert dialog.locator('tr').filter(has_text='Pattern / spacing').locator('input').nth(0).input_value()=='pitch'
+        assert dialog.locator('tr').filter(has_text='Pattern / spacing').locator('input').nth(1).input_value()=='=d9*2'
+        dialog.get_by_role('button',name='Apply equations and rebuild').click()
+        page.wait_for_function("document.querySelector('#ez_workbench_dialog').textContent.includes('Equations saved')")
+        assert page.evaluate('Object.keys(model.parameters).sort()')==['d9','pitch']
+        assert abs(page.evaluate('model.features[2].spacing')-101.6)<1e-8
+        dialog.get_by_role('button',name='Reopen Parameters to edit again').click()
+        row=dialog.locator('tr').filter(has_text='Pattern / spacing')
+        row.locator('input[type=checkbox]').uncheck()
+        dialog.get_by_role('button',name='Apply equations and rebuild').click()
+        page.wait_for_function("document.querySelector('#ez_workbench_dialog').textContent.includes('Equations saved')")
+        assert page.evaluate('Object.keys(model.parameters)')==['d9']
+        assert abs(page.evaluate('model.features[2].spacing')-101.6)<1e-8
+        dialog.get_by_role('button',name='Close',exact=True).click()
         browser.close()
 finally:
     server.terminate();server.wait(timeout=10)

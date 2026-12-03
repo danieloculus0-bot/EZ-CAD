@@ -97,30 +97,49 @@ function parameters(){
     if(draft){status('Finish or cancel the current feature first.',true);return}
     const unit=model.units||'in',scale=unit==='in'?25.4:1;
     const message=panel('Parameters','Named dimensions in '+unit+'. Use =d9, =d9/2 or 25.4 mm. Geometry is always stored in millimetres.');
-    const available={sketch:['x','y','w','h','r','offset'],extrude:['distance'],fillet:['size'],chamfer:['size'],shell:['size'],hole:['x','y','diameter','depth','head_diameter','head_depth'],sheet_metal:['thickness','radius','width','base','flange'],sheet_face:['thickness','width','length'],sheet_flange:['length','radius'],component:['tx','ty','tz']};
-    const existing=model.parameters||{},names=new Set(Object.keys(existing));let counter=0;
+    // Share supported fields with direct feature equations; opening this
+    // editor must not silently discard bindings created elsewhere.
+    const available=directEquationFields;
+    const base=model,revision=requestId;
+    const existing=base.parameters||{},names=new Set(Object.keys(existing));let counter=0;
     const table=el('table'),header=el('tr'),rows=[];
     for(const name of ['Parameter','Feature dimension','Equation / value ('+unit+')','Current ('+unit+')','Bind'])header.append(el('th',name));
     table.append(header);
     for(const feature of model.features){
         let fields=available[feature.type]||[];
-        if(feature.type==='sketch')fields=fields.filter(k=>feature.kind==='circle'? !['w','h'].includes(k):feature.kind==='polygon'?k==='offset':k!=='r');
+        if(feature.type==='sketch')fields=fields.filter(k=>
+            Object.values(existing).some(row=>row.feature===feature.id&&row.field===k) ||
+            (feature.kind==='circle'? !['w','h'].includes(k):feature.kind==='polygon'?k==='offset':k!=='r'));
         for(const key of fields){
             if(typeof feature[key]!=='number')continue;
             let name=Object.keys(existing).find(k=>existing[k].feature===feature.id&&existing[k].field===key);
             const prior=name?existing[name]:null;
             if(!name){while(names.has('d'+counter))counter++;name='d'+counter++;names.add(name)}
-            const id=input(name),expr=input(prior?.expression||''),bind=input('','checkbox');bind.checked=true;
+            const id=input(name),expr=input(prior?.expression||''),bind=input('','checkbox');bind.checked=!!prior;
             const tr=el('tr'),value=el('td',String(Number((feature[key]/scale).toFixed(8))));
             expr.placeholder='Current dimension';
             tr.append(add(el('td'),id),el('td',(feature.name||feature.type)+' / '+key),add(el('td'),expr),value,add(el('td'),bind));
             rows.push({feature:feature.id,field:key,id,expr,bind,value});table.append(tr);
+            expr.addEventListener('input',()=>{if(expr.value.trim())bind.checked=true});
         }
     }
     const applyButton=button('Apply equations and rebuild',async()=>{
+        if(model!==base){parameters();return}
         applyButton.disabled=true;
         try{
-            const next=JSON.parse(JSON.stringify(model));next.units=unit;next.parameters={};
+            if(model!==base||requestId!==revision)throw Error('Document changed; reopen Parameters');
+            const next=JSON.parse(JSON.stringify(base));next.units=unit;next.parameters={};
+            // Bake current evaluated values before replacing bindings so
+            // removing an equation does not revert to its old raw dimension.
+            if(Object.keys(existing).length){
+                const oldResponse=await request('/api/parameters',{model:base});
+                const oldValues=await oldResponse.json();
+                for(const [name,result] of Object.entries(oldValues)){
+                    const target=existing[name];
+                    if(!target||!Number.isFinite(result.mm))throw Error('Invalid current dimension: '+name);
+                    next.features.find(f=>f.id===target.feature)[target.field]=result.mm;
+                }
+            }
             for(const row of rows){
                 if(!row.bind.checked)continue;
                 const name=row.id.value.trim();
@@ -133,8 +152,12 @@ function parameters(){
                 if(!target||!Number.isFinite(result.mm))throw Error('Invalid resolved dimension: '+name);
                 next.features.find(f=>f.id===target.feature)[target.field]=result.mm;
             }
+            if(model!==base||requestId!==revision)throw Error('Document changed; reopen Parameters');
             if(await commit(next,selected)){
                 for(const row of rows){if(resolved[row.id.value.trim()])row.value.textContent=String(Number(resolved[row.id.value.trim()].value.toFixed(8)))}
+                // Reopen against the new model on the next edit rather than
+                // applying stale table rows to a different model revision.
+                applyButton.textContent='Reopen Parameters to edit again';
                 message.textContent='Equations saved and model regenerated.';
             }else message.textContent=$('status').textContent||'Rebuild failed; original model retained.';
         }catch(e){message.textContent=e.message}finally{applyButton.disabled=false}
