@@ -84,7 +84,7 @@ try:
         page.locator('#cut_apply').click();ready()
         assert page.evaluate("model.features.length")==2
         assert page.evaluate("mesh.hybrid.bodies.map(b=>Math.round(b.volume))")==[300,700]
-        assert page.locator('#vol').inner_text()=='—'
+        assert page.locator('#vol').inner_text()=='Not combined'
         assert page.locator('#solids').inner_text()=='—'
         # The selected new child must immediately support another edit.
         page.locator('#region_cut').click()
