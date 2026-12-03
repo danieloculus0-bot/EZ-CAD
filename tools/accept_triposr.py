@@ -71,10 +71,10 @@ def topology_self_test():
     assert abs(disconnected['largest_component_area_fraction']-.5)<1e-12
     return {'closed_box':closed,'missing_triangle':hole,'two_boxes':disconnected}
 
-def reconstruct(a,cfg,raw,actual_device,resolution,output,foreground_ratio=.85):
+def reconstruct(a,cfg,raw,actual_device,resolution,output,foreground_ratio=.85,density_threshold=25):
     output.mkdir(parents=True,exist_ok=False)
     start=time.monotonic()
-    result=execute({'operation':'photo_mesh','source':base64.b64encode(raw).decode(),'allow_estimate':True,'device':actual_device,'resolution':resolution,'foreground_ratio':foreground_ratio})
+    result=execute({'operation':'photo_mesh','source':base64.b64encode(raw).decode(),'allow_estimate':True,'device':actual_device,'resolution':resolution,'foreground_ratio':foreground_ratio,'density_threshold':density_threshold})
     data=base64.b64decode(result['glb'],validate=True)
     output.mkdir(parents=True,exist_ok=True);path=output/'reconstructed.glb';path.write_bytes(data)
     scene=trimesh.load_scene(path,process=False)
@@ -89,6 +89,8 @@ def reconstruct(a,cfg,raw,actual_device,resolution,output,foreground_ratio=.85):
     receipt['native_quality']=result['quality']
     receipt['input_preparation']=result.get('input_preparation')
     receipt['foreground_ratio']=foreground_ratio
+    receipt['density_threshold']=density_threshold
+    receipt['extraction']=result['input_preparation']['extraction']
     candidate,_=load_body({'format':'glb','source':result['glb'],'size_mm':100,'source_sha256':result['artifact_sha256']})
     receipt['topology']=topology_metrics(candidate)
     # Raw engine axes are meaningful here: identify open edges on extreme planes.
@@ -118,6 +120,14 @@ def main():
     if sys.argv[1:]==['--self-test']:
         result=fidelity_self_test()
         result['topology']=topology_self_test()
+        from ezcad.triposr_extract import boundary_statistics,validate_threshold
+        assert boundary_statistics([0.,20.,25.,40.],25)=={'samples':4,'at_or_above_threshold':2,'fraction':.5,'max_density':40.}
+        assert boundary_statistics([0.,20.,25.,40.],35)['at_or_above_threshold']==1
+        for bad in (True,0,61,float('nan'),float('inf')):
+            try:validate_threshold(bad)
+            except ValueError:pass
+            else:raise AssertionError('Invalid extraction threshold accepted')
+        result['boundary_statistics_self_test']='passed'
         print(json.dumps(result,indent=2));return
     p=argparse.ArgumentParser()
     p.add_argument('--engine',type=Path,required=True)
@@ -127,10 +137,14 @@ def main():
     p.add_argument('--reference',type=Path,help='Optional matched ground-truth STL/GLB, already aligned in CAD orientation')
     p.add_argument('--samples',type=int,default=2048)
     p.add_argument('--resolutions',type=int,nargs='+',choices=[128,192,256],default=[128,192,256])
+    p.add_argument('--threshold-trials',type=float,nargs='*',default=[15,35],help='Additional 128-resolution isovalue trials; baseline 25 is unchanged')
     p.add_argument('--framing-trials',type=float,nargs='*',default=[.70,.60],help='Additional 128-resolution trials with reduced foreground occupancy')
     a=p.parse_args()
     if len(a.framing_trials)!=len(set(a.framing_trials)) or any(not .55<=v<.85 for v in a.framing_trials):p.error('Use unique framing trials from .55 to below .85')
     if len(a.resolutions)!=len(set(a.resolutions)):p.error('Choose each resolution only once')
+    from ezcad.triposr_extract import validate_threshold
+    if len(a.threshold_trials)!=len(set(a.threshold_trials)) or 25 in a.threshold_trials:p.error('Choose unique nonbaseline thresholds')
+    for threshold in a.threshold_trials:validate_threshold(threshold)
     cfg=json.loads(a.engine.read_text())
     for key in ('root','python','weights'):os.environ['EZCAD_TRIPOSR_'+key.upper()]=cfg[key]
     raw=a.image.read_bytes()
@@ -158,6 +172,15 @@ def main():
         except Exception as exc:
             framing.append({'foreground_ratio':ratio,'closed_volume_gate':False,'error_type':type(exc).__name__,'error':str(exc) if isinstance(exc,ValueError) else 'Reconstruction or measurement failed'})
         summary['framing_trials']=framing
+        (a.output/'comparison.json').write_text(json.dumps(summary,indent=2,allow_nan=False))
+    trials=[]
+    for threshold in a.threshold_trials:
+        try:
+            receipt=reconstruct(a,cfg,raw,actual_device,128,a.output/('threshold-'+str(threshold)),density_threshold=threshold)
+            trials.append({'density_threshold':threshold,'receipt':receipt,'closed_volume_gate':receipt['positive_volume'] and receipt['native_quality']['volume_mm3'] is not None and receipt['fits_native_mesh_limits']})
+        except Exception as exc:
+            trials.append({'density_threshold':threshold,'closed_volume_gate':False,'error_type':type(exc).__name__})
+        summary['threshold_trials']=trials
         (a.output/'comparison.json').write_text(json.dumps(summary,indent=2,allow_nan=False))
     print(json.dumps(summary,indent=2,allow_nan=False))
     if not summary['all_requested_passed']:raise SystemExit('One or more resolutions failed the existing closed-volume acceptance gate')

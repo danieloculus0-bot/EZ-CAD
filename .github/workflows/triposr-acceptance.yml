@@ -8,6 +8,7 @@ on:
       - 'tools/setup_triposr.py'
       - 'tools/accept_triposr.py'
       - 'ezcad/generation.py'
+      - 'ezcad/triposr_extract.py'
 permissions:
   contents: read
 concurrency:
@@ -38,7 +39,7 @@ jobs:
       - name: Reconstruct upstream chair image using real weights offline
         run: |
           mkdir -p inference-results
-          "$HOME/.ezcad/triposr/venv/bin/python" -m tools.accept_triposr --engine "$HOME/.ezcad/triposr/engine.json" --image "$HOME/.ezcad/triposr/source/examples/chair.png" --output inference-results --device cpu
+          "$HOME/.ezcad/triposr/venv/bin/python" -m tools.accept_triposr --engine "$HOME/.ezcad/triposr/engine.json" --image "$HOME/.ezcad/triposr/source/examples/chair.png" --output inference-results --device cpu --framing-trials --threshold-trials 15 35
       - name: Publish generated mesh and acceptance receipt
         if: always()
         uses: actions/upload-artifact@v4
