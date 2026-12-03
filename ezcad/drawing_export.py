@@ -5,6 +5,9 @@ from .drawing_bom import assembly_bom, bom_csv
 
 def execute(data):
     fmt = data.get('format')
+    if fmt == 'HOLE_DIMENSION_REFERENCES':
+        from .drawing_hole_references import references
+        return references(data['model'])
     if fmt not in ('ANSI_A_SVG', 'ANSI_B_SVG', 'ANSI_A_PDF', 'ANSI_B_PDF', 'ANSI_A_DXF', 'ANSI_B_DXF', 'BOM_CSV', 'INSPECTION_CSV', 'DRAWING_PREVIEW', 'FAIR_NATIVE_ZIP'):
         raise ValueError('Unsupported drawing format')
     options = data.get('drawing', {})
