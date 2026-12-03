@@ -27,7 +27,7 @@ def inspection_csv(dimensions, annotations):
                 high = str(nominal + Decimal(d['plus_text']))
             review = 'REVIEW REQUIRED'
         kind=d.get('kind','ENVELOPE')
-        reference=(d['view']+' '+d['feature_id']+' '+d['role']) if kind=='DIAMETER' else ((d['component_id'] or 'ALL')+' '+d['axis'])
+        reference=d.get('reference') or ((d['view']+' '+d['feature_id']+' '+d['role']) if kind=='DIAMETER' else ((d['component_id'] or 'ALL')+' '+d['axis']))
         writer.writerow([safe(d['id']),kind,safe(reference),
                          safe(d['label']),low,high,review,'',''])
     for a in annotations:

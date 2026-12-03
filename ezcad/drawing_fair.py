@@ -54,6 +54,8 @@ def _point_rect(x, y, page_size):
 
 def _dimension_rect(group, page_size):
     label=group.find(".//*[@data-diameter-label='true']")
+    if label is None:
+        label=group.find(".//*[@data-location-label='true']")
     if label is not None:
         return _point_rect(float(label.get('x')),float(label.get('y')),page_size)
     # The third direct line is the dimension baseline, after its two extensions.
@@ -82,7 +84,10 @@ def native_rows(result):
                              'reason':'basic or reference dimension; not independently toleranced'})
             continue
         kind=d.get('kind','LINEAR')
-        if kind=='DIAMETER':
+        if kind.startswith('HOLE_'):
+            reference=d['reference']
+            kind='LINEAR'
+        elif kind=='DIAMETER':
             reference=d['view']+' '+d['feature_id']+' '+d['role']
         else:
             view = VIEW[d['axis']]

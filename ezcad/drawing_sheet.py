@@ -7,6 +7,7 @@ import math
 from xml.etree import ElementTree as ET
 from .drawing_dimension_graphics import render_dimensions
 from .drawing_hole_dimensions import render_holes
+from .drawing_hole_locations import render_locations
 from .drawing_gdt import render_annotations
 from .drawing_bom import build_bom, bom_csv
 from .drawing_projection import project_edges
@@ -28,7 +29,7 @@ def project(point, basis):
     return tuple(sum(a*b for a,b in zip(point, axis)) for axis in basis)
 
 
-def render_sheet(model, posed_shapes, prior_items=None, scale=None, title='Assembly', revision='', sheet='A', title_block=None, dimensions=None, annotations=None, display_mode='visible', section=None, detail=None, break_view=None, hole_dimensions=None):
+def render_sheet(model, posed_shapes, prior_items=None, scale=None, title='Assembly', revision='', sheet='A', title_block=None, dimensions=None, annotations=None, display_mode='visible', section=None, detail=None, break_view=None, hole_dimensions=None, hole_locations=None):
     if scale is not None and (type(scale) not in (int, float) or not math.isfinite(scale) or scale <= 0):
         raise ValueError('Drawing scale must be a finite positive number or automatic')
     section = validate_section(section)
@@ -142,6 +143,8 @@ def render_sheet(model, posed_shapes, prior_items=None, scale=None, title='Assem
     resolved_dims = render_dimensions(root, posed_shapes, dimensions if dimensions is not None else [], transforms, slots)
     resolved_dims += render_holes(root,model,posed_shapes,hole_dimensions if hole_dimensions is not None else [],
                                   projected,transforms,slots,scale,{d['id'] for d in resolved_dims})
+    resolved_dims += render_locations(root,model,posed_shapes,hole_locations if hole_locations is not None else [],
+                                      projected,transforms,slots,{d['id'] for d in resolved_dims})
     # Separate leader rail below front view. Anchors are real model vertices;
     # occlusion and leader crossing are not solved by this preview.
     anchors = sorted(bom['anchors'],key=lambda a:(a['point_mm'][0],a['component_id']))
