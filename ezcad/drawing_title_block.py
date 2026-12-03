@@ -15,7 +15,8 @@ def default_block(title='Assembly', revision='', scale=1, sheet='A'):
     return {'visible': True, 'logo': None, 'rows': [
         {'height': .34, 'cells': [
             {'weight': 2, 'kind': 'logo', 'text': 'EZ-CAD'},
-            {'weight': 5, 'label': 'TITLE', 'text': str(title)},
+            {'weight': 3, 'label': 'TITLE', 'text': str(title)},
+            {'weight': 2, 'label': 'PART NO.', 'text': ''},
             {'weight': 2, 'label': 'DRAWING NO.', 'text': ''},
             {'weight': 1, 'label': 'REV', 'text': str(revision)}]},
         {'height': .31, 'cells': [
