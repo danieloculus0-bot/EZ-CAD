@@ -7,11 +7,41 @@ the cache at a time; installation and activation are separate concerns.
 import hashlib
 import re
 from pathlib import Path
-from urllib.request import Request, urlopen
+from urllib.parse import urlsplit
+from urllib.request import Request, build_opener, HTTPRedirectHandler
 
 ORIGIN = "https://github.com/danieloculus0-bot/EZ-CAD/releases/download/"
 TOKEN = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*\Z")
 SHA = re.compile(r"[0-9a-f]{64}\Z")
+
+
+ASSET_HOSTS = {"github.com", "release-assets.githubusercontent.com",
+               "objects.githubusercontent.com"}
+
+
+def _asset_url(url):
+    parsed = urlsplit(url)
+    if (parsed.scheme != "https" or parsed.hostname not in ASSET_HOSTS
+            or parsed.username is not None or parsed.password is not None
+            or parsed.port not in (None, 443)):
+        raise ValueError("Unapproved package redirect")
+
+
+class AssetRedirect(HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        _asset_url(newurl)
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
+def open_asset(request, *, timeout):
+    _asset_url(request.full_url)
+    response = build_opener(AssetRedirect()).open(request, timeout=timeout)
+    try:
+        _asset_url(response.geturl())
+    except BaseException:
+        response.close()
+        raise
+    return response
 
 
 def validate_manifest(manifest):
@@ -53,7 +83,7 @@ def verified(path, package):
     return h.hexdigest() == package["sha256"]
 
 
-def acquire(manifest, cache, *, offline=False, opener=urlopen):
+def acquire(manifest, cache, *, offline=False, opener=open_asset):
     """Return group-to-verified-file map. Preserve partial bytes on interruption.
 
     A server ignoring Range causes a clean restart, not an appended full file.
