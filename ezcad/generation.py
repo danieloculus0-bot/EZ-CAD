@@ -151,6 +151,26 @@ def probe_device(cfg,requested):
     if requested=='cuda:0' and not gpu:raise ValueError('CUDA requested but unavailable; select CPU or Automatic')
     return 'cuda:0' if gpu and requested!='cpu' else 'cpu'
 
+def reconstruction_quality(data):
+    """Validate against the actual CAD insertion contract without changing source bytes."""
+    import numpy as np
+    from .hybrid import load_body, MAX_MESH_BYTES
+    if len(data)>MAX_MESH_BYTES:
+        raise ValueError('Reconstruction exceeds the CAD mesh byte budget; choose a lower resolution')
+    mesh,digest=load_body({'format':'glb','source':base64.b64encode(data).decode(),'size_mm':100})
+    areas=mesh.area_faces
+    if not np.isfinite(areas).all() or not np.isfinite(mesh.extents).all():
+        raise ValueError('Reconstruction contains non-finite geometry')
+    if min(mesh.extents)<=1e-8 or not np.any(areas>1e-12):
+        raise ValueError('Reconstruction has no usable three-dimensional surface')
+    return {'source_sha256':digest,'bytes':len(data),'triangles':len(mesh.faces),
+            'vertices':len(mesh.vertices),'components':int(mesh.body_count),
+            'watertight':bool(mesh.is_watertight),'winding_consistent':bool(mesh.is_winding_consistent),
+            'degenerate_faces':int(np.count_nonzero(areas<=1e-12)),
+            'normalized_bounds_mm':mesh.extents.tolist(),
+            'normalization_mm':100,'volume_mm3':float(mesh.volume) if mesh.is_volume else None,
+            'physical_scale_verified':False}
+
 def photo_mesh(raw,allow_estimate=False,resolution=128,device='auto'):
     if type(resolution) is not int or resolution not in (128,192,256):raise ValueError('Choose mesh resolution 128, 192 or 256')
     if device not in ('auto','cpu','cuda:0'):raise ValueError('Choose auto, CPU or CUDA')
@@ -174,7 +194,9 @@ def photo_mesh(raw,allow_estimate=False,resolution=128,device='auto'):
             reason=next((v for k,v in hints if k in tail),'Local neural runtime failed; check its installation')
             raise ValueError(reason+' (exit '+str(proc.returncode)+')')
         mesh=out/'0'/'mesh.glb'
-        if not mesh.is_file() or not 12<mesh.stat().st_size<=32_000_000:raise ValueError('Engine returned no supported GLB or mesh exceeds 32 MB')
+        from .hybrid import MAX_MESH_BYTES
+        if not mesh.is_file() or mesh.stat().st_size<=12:raise ValueError('Engine returned no supported GLB')
+        if mesh.stat().st_size>MAX_MESH_BYTES:raise ValueError('Reconstruction exceeds the CAD mesh byte budget; choose a lower resolution')
         data=mesh.read_bytes()
         if data[:4]!=b'glTF' or struct.unpack_from('<II',data,4)!=(2,len(data)):raise ValueError('Invalid GLB output')
         if p.read_bytes()!=raw:raise ValueError('Inference modified the original source bytes')
@@ -421,4 +443,6 @@ def execute(req):
     if op=='photo_reference':data=photo_reference(raw,req['width_mm'])
     elif op=='photo_mesh':data=photo_mesh(raw,req.get('allow_estimate',False),req.get('resolution',128),req.get('device','auto'))
     else:raise ValueError('Unsupported generation operation')
-    return {'glb':base64.b64encode(data).decode(),'source_sha256':sha(raw),'artifact_sha256':sha(data),'estimated':op=='photo_mesh','kind':op}
+    result={'glb':base64.b64encode(data).decode(),'source_sha256':sha(raw),'artifact_sha256':sha(data),'estimated':op=='photo_mesh','kind':op}
+    if op=='photo_mesh':result['quality']=reconstruction_quality(data)
+    return result
