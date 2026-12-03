@@ -1,0 +1,46 @@
+name: Native drawing FAIR verification
+on:
+  push:
+    branches: [develop/drawings-manufacturing]
+    paths:
+      - 'ezcad/drawing_*.py'
+      - 'tests/test_drawing_native_fair.py'
+      - '.github/workflows/drawing-native-fair.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  native-fair:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      EZCAD_FAI_TEST_ARTIFACTS: native-fai-fixture
+      FAIR_REV: 51208687be42b91c9ffed75fc5ae8f108b330e8f
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Prepare unchanged installer-pinned FAIR engine
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl -fsSL --retry 3 "https://codeload.github.com/danieloculus0-bot/EZ-FAIR/zip/$FAIR_REV" -o "$RUNNER_TEMP/fair.zip"
+          unzip -q "$RUNNER_TEMP/fair.zip" -d "$RUNNER_TEMP/fair"
+          src="$RUNNER_TEMP/fair/EZ-FAIR-$FAIR_REV"
+          python -m pip install . -r "$src/requirements.txt"
+          mkdir "$RUNNER_TEMP/fair-engine"
+          for module in dimension_tolerance extractor_active extractor_engine extractor_fraction_weld_patch extractor_precision_patch ez_fai_builder ez_fair_enhancements fai_template_writer hybrid_extraction default_fai_template ocr_support; do
+            cp "$src/$module.py" "$RUNNER_TEMP/fair-engine/"
+          done
+          python installer/prepare-fair-engine.py "$RUNNER_TEMP/fair-engine/ez_fai_builder.py"
+          echo "PYTHONPATH=$RUNNER_TEMP/fair-engine:$GITHUB_WORKSPACE" >> "$GITHUB_ENV"
+      - name: Verify real engine imports and native mock drawing output
+        run: |
+          python -c "from ez_fai_builder import Characteristic; from extractor_active import add_pdf_balloons; from fai_template_writer import fill_fai_template_pages; from default_fai_template import create_neutral_fai_template"
+          python -m unittest discover -s tests -p test_drawing_native_fair.py -v
+      - uses: actions/upload-artifact@v4
+        with:
+          name: synthetic-native-drawing-and-verified-FAI
+          path: native-fai-fixture/
+          if-no-files-found: error
