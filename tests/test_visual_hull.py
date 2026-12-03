@@ -42,7 +42,11 @@ class VisualHull(unittest.TestCase):
         from itertools import product
         vertices=np.asarray(list(product((-10.,10.),(-6.,6.),(-4.,4.))))
         cameras=[];masks=[]
-        for pos in ([0,0,60],[0,60,0],[60,0,0],[40,35,50],[-40,-35,-50],[35,-45,40]):
+        # Six original views followed by opposing and near-tangent views.
+        # Near-tangent camera placements use known synthetic fixture dimensions;
+        # this is a controlled capture comparison, not automatic pose recovery.
+        for pos in ([0,0,60],[0,60,0],[60,0,0],[40,35,50],[-40,-35,-50],[35,-45,40],
+                    [0,0,-60],[0,-60,0],[-60,0,0],[10,0,60],[0,6,60],[60,0,4]):
             eye=np.asarray(pos,dtype=float)
             forward=-eye/np.linalg.norm(eye)
             up=np.array([0.,0.,1.]) if abs(forward[2])<.95 else np.array([0.,1.,0.])
@@ -56,9 +60,13 @@ class VisualHull(unittest.TestCase):
             cv2.fillConvexPoly(mask,hull,1,shift=8)
             masks.append(mask);cameras.append(P)
         bounds=[[-13,-9,-7],[13,9,7]]
+        sparse,_=reconstruct(masks[:6],cameras[:6],bounds,64)
         mesh,receipt=reconstruct(masks,cameras,bounds,64)
-        self.assertTrue(mesh.is_volume)
-        self.assertEqual(receipt['camera_types'],['perspective']*6)
+        self.assertTrue(sparse.is_volume and mesh.is_volume)
+        self.assertEqual(receipt['camera_types'],['perspective']*12)
+        self.assertGreater(max(abs(sparse.extents-[20,12,8])),1.25)
+        self.assertLess(max(abs(mesh.extents-[20,12,8])),max(abs(sparse.extents-[20,12,8]))*.5)
+        self.assertLess(abs(mesh.volume-1920),abs(sparse.volume-1920)*.5)
         self.assertLess(max(abs(mesh.extents-[20,12,8])),1.25)
         self.assertLess(abs(mesh.volume-1920)/1920,.15)
         bad=cameras.copy();bad[0]=-bad[0]
