@@ -89,3 +89,23 @@ class DrawingSheetTests(unittest.TestCase):
         for spec in ({'view':'ISO','offset_in':0},{'view':'FRONT','offset_in':True},{'view':'TOP','offset_in':float('nan')}):
             with self.assertRaises(ValueError):
                 render_sheet(model,pose,section=spec)
+
+    def test_break_view_native_solid_and_true_reference(self):
+        part = cq.Workplane('XY').box(254,12.7,6.35).val()
+        model = {'version':1,'features':[]}
+        pose = {'part':part}
+        spec = {'view':'TOP','start_in':-4,'end_in':4,'scale':1}
+        result = render_sheet(model,pose,scale=.2,break_view=spec)
+        root = ET.fromstring(result['svg'])
+        self.assertEqual(result['break_view'],spec)
+        self.assertEqual(len(root.findall(".//*[@data-break-mark='true']")),2)
+        self.assertEqual(root.find(".//*[@data-break-full='true']").text,'10.000 in FULL (REF)')
+        self.assertFalse(root.findall(".//*[@data-view='ISO']"))
+        edges = root.findall(".//*[@data-view='BREAK']")
+        self.assertTrue(edges)
+        points = [tuple(map(float,p.split(','))) for e in edges for p in e.get('points').split()]
+        self.assertAlmostEqual(max(p[0] for p in points)-min(p[0] for p in points),2.16,places=5)
+        self.assertAlmostEqual(max(p[1] for p in points)-min(p[1] for p in points),.5,places=5)
+        self.assertAlmostEqual(part.Volume(),254*12.7*6.35)
+        with self.assertRaisesRegex(ValueError,'share the fourth view slot'):
+            render_sheet(model,pose,scale=.2,break_view=spec,section={'view':'TOP','offset_in':0})
