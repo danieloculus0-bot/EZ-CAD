@@ -207,6 +207,22 @@ try:
         assert page.evaluate('Object.keys(model.parameters)')==['d9']
         assert abs(page.evaluate('model.features[2].spacing')-101.6)<1e-8
         dialog.get_by_role('button',name='Close',exact=True).click()
+        # Legacy and table-entered equations may omit the equals prefix.
+        page.evaluate("""async () => {
+            const next=copy(model);
+            next.parameters.d9.expression='1 1/2';
+            next.parameters.d8={feature:'ps',field:'h',expression:'d9/2'};
+            await commit(next,null);
+            edit(model.features[0]);
+        }""")
+        assert page.locator('#f_w').input_value()=='=1 1/2'
+        assert page.locator('#f_h').input_value()=='=d9/2'
+        page.locator('#f_x').fill('1/8')
+        page.locator('#finish_sketch').click()
+        page.wait_for_function("document.querySelector('#status').textContent==='Geometry regenerated'")
+        assert page.evaluate('model.parameters.d9.expression')=='=1 1/2'
+        assert page.evaluate('model.parameters.d8.expression')=='=d9/2'
+        assert abs(page.evaluate('mesh.properties.volume')-.5625*25.4**3)<1e-4
         browser.close()
 finally:
     server.terminate();server.wait(timeout=10)

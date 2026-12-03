@@ -60,6 +60,24 @@ class Parameters(unittest.TestCase):
         with self.assertRaises(ValueError):
             resolve(self.model)
 
+    def test_bare_mixed_fraction_and_syntax(self):
+        for expression, expected in [
+            ("=1 1/2", 38.1),
+            ("=-1 1/2", -38.1),
+            ("=2*(1 1/2)", 76.2),
+            ("=1 1/2 in + 1/4 in", 44.45),
+        ]:
+            with self.subTest(expression=expression):
+                self.model["parameters"]["d9"]["expression"] = expression
+                self.assertAlmostEqual(resolve(self.model)[1]["d9"]["mm"], expected)
+        self.model["units"] = "mm"
+        self.model["parameters"]["d9"]["expression"] = "=1 1/2"
+        self.assertAlmostEqual(resolve(self.model)[1]["d9"]["mm"], 1.5)
+        for expression in ("=d8+", "=1 1/0", "=1 2/"):
+            self.model["parameters"]["d9"]["expression"] = expression
+            with self.subTest(expression=expression), self.assertRaisesRegex(ValueError, "Parameter d9"):
+                resolve(self.model)
+
     def test_pattern_and_hole_length_targets(self):
         self.model["features"].extend([
             {"id": "p", "type": "linear_pattern", "spacing": 10},

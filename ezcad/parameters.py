@@ -24,6 +24,7 @@ OPS = {ast.Add: operator.add, ast.Sub: operator.sub, ast.Mult: operator.mul,
 NAME = re.compile(r"[A-Za-z][A-Za-z0-9_]{0,31}\Z")
 FRACTION_LITERAL = re.compile(r"(?<![\w.])(?:(\d+)\s+)?(\d+)\s*/\s*(\d+)\s*(mm|in)\b")
 LITERAL = re.compile(r"(?<![\w.])((?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?)\s*(mm|in)\b")
+MIXED_LITERAL = re.compile(r"(?<![\w.])(\d+)\s+(\d+)\s*/\s*(\d+)(?![\w.])")
 
 
 def resolve(model):
@@ -75,7 +76,12 @@ def resolve(model):
                 return "(" + function + "(" + str(int(whole or 0)) + ")+" + function + "(" + str(int(numerator)) + ")/" + str(int(denominator)) + ")"
             raw = FRACTION_LITERAL.sub(fraction_literal, raw)
             raw = LITERAL.sub(lambda m: ("inch" if m[2] == "in" else "millimetre") + "(" + m[1] + ")", raw)
-            expressions[name] = ast.parse(raw, mode="eval").body
+            # Bare mixed fractions are in document units, just like scalar input.
+            raw = MIXED_LITERAL.sub(lambda m: "(" + str(int(m[1])) + "+" + str(int(m[2])) + "/" + str(int(m[3])) + ")", raw)
+            try:
+                expressions[name] = ast.parse(raw, mode="eval").body
+            except SyntaxError as exc:
+                raise ValueError(f"Parameter {name}: invalid equation syntax") from exc
     values, visiting = {}, set()
 
     def finite(value):
