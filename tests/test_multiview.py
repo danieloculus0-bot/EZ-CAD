@@ -164,3 +164,27 @@ class MultiView(unittest.TestCase):
                 f.write_bytes(invalid)
                 with self.assertRaises(ValueError):registration_details(p,rows)
             self.assertEqual(registration_details(None,rows)['registered_views'],0)
+
+
+    def test_geometry_matching_under_changed_lighting(self):
+        from ezcad.multiview import assess_overlap,normalize_geometry_luminance
+        rng=np.random.default_rng(12)
+        a=rng.integers(0,256,(480,640),dtype=np.uint8)
+        shifted=cv2.warpAffine(a,np.float32([[1,0,20],[0,1,12]]),(640,480))
+        gain=np.linspace(.15,1.1,640)[None,:]
+        b=np.clip(shifted.astype(float)*gain+18,0,255).astype(np.uint8)
+        blank=np.zeros_like(a)
+        self.assertTrue(np.array_equal(normalize_geometry_luminance(blank),blank))
+        self.assertEqual(normalize_geometry_luminance(a).shape,a.shape)
+        with tempfile.TemporaryDirectory() as tmp:
+            p=Path(tmp);rows=[]
+            for i,img in enumerate([a,b,blank]):
+                name=f'{i}.png';self.assertTrue(cv2.imwrite(str(p/name),img))
+                rows.append({'name':name,'sha256':sha((p/name).read_bytes()),'quality_flags':[]})
+            before=[sha((p/r['name']).read_bytes()) for r in rows]
+            result=assess_overlap(p,rows)
+            self.assertEqual(len(result['links']),1)
+            self.assertEqual(result['links'][0]['photometric_mode'],'local_illumination_normalized')
+            self.assertGreaterEqual(result['links'][0]['inliers'],30)
+            self.assertEqual(result['isolated_views'],1)
+            self.assertEqual(before,[sha((p/r['name']).read_bytes()) for r in rows])
