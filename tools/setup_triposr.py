@@ -36,6 +36,11 @@ def main():
     run(py,'-c',"from huggingface_hub import hf_hub_download; import sys; [hf_hub_download('stabilityai/TripoSR', filename=f, revision=sys.argv[1], local_dir=sys.argv[2]) for f in ('config.yaml','model.ckpt')]; hf_hub_download('facebook/dino-vitb16', filename='config.json')",WEIGHTS,weights)
     if digest(weights/'model.ckpt')!=WEIGHT_SHA:raise SystemExit('Official checkpoint SHA256 mismatch')
     e={**os.environ,'HF_HUB_OFFLINE':'1','TRANSFORMERS_OFFLINE':'1','TORCH_FORCE_WEIGHTS_ONLY_LOAD':'1'}
+    # Provision the upstream checksum-verified segmentation weight at setup,
+    # not when a private image is being reconstructed.
+    run(py,'-c',"from rembg.sessions.u2net import U2netSession; U2netSession.download_models()",env={**e,'U2NET_HOME':str(weights)})
+    with (weights/'u2net.onnx').open('rb') as handle:
+        if hashlib.file_digest(handle,lambda:hashlib.md5(usedforsecurity=False)).hexdigest()!='60024c5c889badc19c04ad937298a77b':raise SystemExit('Background-removal checkpoint checksum mismatch')
     run(py,src/'run.py','--help',cwd=src,env=e)
     import json
     config={'root':str(src),'python':str(py),'weights':str(weights),'source_revision':SOURCE,'checkpoint_sha256':WEIGHT_SHA}
