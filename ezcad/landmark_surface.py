@@ -72,10 +72,23 @@ def execute(req):
         raise ValueError('Explicit prior scale and placement required')
     if any(type(prior[k]) not in (int,float) or not np.isfinite(prior[k]) for k in ('size_mm','tx','ty','tz','rx','ry','rz')):
         raise ValueError('Invalid prior placement')
-    points=triangulate(req.get('cameras'),req.get('observations'),req.get('max_error_px',2.))
+    expression=None
+    if req.get('operation')=='human_expression_refine':
+        from .expression_geometry import execute as separate
+        expression=separate(req)
+        points=expression
+    else:
+        points=triangulate(req.get('cameras'),req.get('observations'),req.get('max_error_px',2.))
     source=req.get('source_landmarks')
     if not isinstance(source,dict) or not 3<=len(source)<=64 or not set(source)<=set(points['landmarks']):
         raise ValueError('Supply 3–64 prior landmarks with consistent triangulated correspondences')
+    if expression is not None:
+        # The existing prior must be explicitly prealigned to the first reviewed
+        # neutral capture. Stable points protect anatomy from nearby deformation.
+        if req.get('prior_reference_capture')!=expression['neutral_reference'] or type(req.get('prior_reference_capture')) is not int:
+            raise ValueError('Prior must be aligned to the reviewed neutral reference capture')
+        if not set(req['stable_labels'])<=set(source):
+            raise ValueError('Include all stable landmarks as prior deformation anchors')
     anchors=[{'label':label,'source_mm':p,'target_mm':points['landmarks'][label]['xyz_mm']} for label,p in source.items()]
     mesh,digest=load_body(prior)
     result,receipt=refine(mesh,anchors,req.get('radius_mm'),req.get('max_shift_mm'),req.get('snap_mm'))
@@ -84,8 +97,17 @@ def execute(req):
     if len(data)>MAX_MESH_BYTES:raise ValueError('Refined geometry exceeds native byte budget')
     quality=reconstruction_quality(data)
     if not quality['watertight'] or quality['volume_mm3'] is None:raise ValueError('Refinement failed native round trip')
-    receipt.update(prior_source_sha256=digest,actual_neural_inference=False,
-                   max_observed_rms_px=max(points['landmarks'][k]['rms_px'] for k in source))
-    return {'kind':'human_refine','glb':base64.b64encode(data).decode(),'artifact_sha256':hashlib.sha256(data).hexdigest(),
+    receipt.update(prior_source_sha256=digest,actual_neural_inference=False)
+    if expression is None:
+        receipt['max_observed_rms_px']=max(points['landmarks'][k]['rms_px'] for k in source)
+    else:
+        receipt.update(expression_method=expression['method'],neutral_reference=expression['neutral_reference'],
+                       neutral_indices=expression['neutral_indices'],
+                       accepted_captures=sum(c['accepted'] for c in expression['captures']),
+                       max_observed_expression_displacement_mm=max(points['landmarks'][k]['max_expression_displacement_mm'] for k in source),
+                       expression_variable_anchors=sum(points['landmarks'][k]['expression_variable'] for k in source),
+                       excluded_landmark_count=len(expression['excluded']),
+                       prior_alignment_user_confirmed=True)
+    return {'kind':'human_expression_refine' if expression is not None else 'human_refine','glb':base64.b64encode(data).decode(),'artifact_sha256':hashlib.sha256(data).hexdigest(),
             'estimated':True,'native_import':True,'calibrated_longest_extent_mm':float(max(result.extents)),
             'calibrated_bounds_mm':result.bounds.tolist(),'quality':quality,'reconstruction':receipt}

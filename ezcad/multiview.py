@@ -283,7 +283,7 @@ def execute(req):
         if not RUN_LOCK.acquire(blocking=False):raise ValueError('A multi-view job is already running')
         try:return face(req)
         finally:RUN_LOCK.release()
-    if op=='human_refine':
+    if op in ('human_refine','human_expression_refine'):
         from .landmark_surface import execute as deform
         if not RUN_LOCK.acquire(blocking=False):raise ValueError('A multi-view job is already running')
         try:return deform(req)
