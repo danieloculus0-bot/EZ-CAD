@@ -65,6 +65,27 @@ def execute(req):
     if world.shape!=(4,4) or not np.isfinite(world).all() or not np.allclose(world[3],[0,0,0,1]) or np.max(abs(world[:3,3]))>1e6:raise ValueError('Supply a calibrated camera-to-world rigid transform')
     R=world[:3,:3]
     if not np.allclose(R.T@R,np.eye(3),atol=1e-6) or not np.isclose(np.linalg.det(R),1,atol=1e-6):raise ValueError('Camera transform must preserve metric scale and handedness')
+    if req.get('operation')=='human_dense_refine':
+        from .dense_fusion import fuse
+        from .hybrid import load_body,MAX_MESH_BYTES
+        from .generation import reconstruction_quality
+        prior=req.get('prior')
+        if req.get('prior_alignment_confirmed') is not True or not isinstance(prior,dict) or any(k not in prior for k in ('source','format','size_mm','tx','ty','tz','rx','ry','rz')):
+            raise ValueError('Confirm prior alignment and explicit metric placement')
+        if any(type(prior[k]) not in (int,float) or not np.isfinite(prior[k]) for k in ('size_mm','tx','ty','tz','rx','ry','rz')):
+            raise ValueError('Invalid prior placement')
+        body,digest=load_body(prior);body.apply_transform(np.linalg.inv(world))
+        result,receipt=fuse(body,mesh,req['focal_px'],req['cx'],req['cy'],req.get('max_shift_mm'),req.get('step',2))
+        result.apply_transform(world);bounds=result.bounds.tolist();extent=float(max(result.extents))
+        result.apply_transform(trimesh.transformations.rotation_matrix(-np.pi/2,[1,0,0]))
+        data=result.export(file_type='glb')
+        if len(data)>MAX_MESH_BYTES:raise ValueError('Refined geometry exceeds native byte budget')
+        quality=reconstruction_quality(data)
+        if not quality['watertight'] or quality['volume_mm3'] is None:raise ValueError('Refinement failed native round trip')
+        receipt.update(prior_source_sha256=digest,actual_neural_inference=False,stereo=report)
+        return {'kind':'human_dense_refine','glb':base64.b64encode(data).decode(),'artifact_sha256':hashlib.sha256(data).hexdigest(),
+                'source_hashes':hashes,'estimated':True,'native_import':True,'calibrated_longest_extent_mm':extent,
+                'calibrated_bounds_mm':bounds,'quality':quality,'reconstruction':receipt}
     mesh.apply_transform(world)
     bounds=mesh.bounds.tolist()
     # GLB is Y-up; CAD works Z-up. Export patch only, do not label as solid.
