@@ -3,8 +3,9 @@ The local TripoSR path has an explicit geometry-only export mode at 384³ grid
 resolution, with a one-million-triangle ceiling and 32 MB intermediate GLB
 budget. This is a ceiling, not a guaranteed generated resolution. It does not
 change the 250,000-triangle/8 MB native CAD editing contract. For meshes above
-the editing limit, the Lewiner isosurface is exported without decimation or
-the existing subvoxel refinement pass. Closed positive-volume output is
+the editing limit, the Lewiner isosurface receives bounded-batch subvoxel
+refinement, with the original closed mesh retained if topology/volume gates fail.
+No decimation is applied. Closed positive-volume output is
 required. No claim that the higher triangle ceiling improves neural fidelity.
 
 With the existing local runtime and weights installed/configured, run from the

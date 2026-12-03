@@ -199,11 +199,18 @@ def run():
                     if len(lf)>(1_000_000 if args.export_only else 250000):
                         raise ValueError("High-detail mesh exceeds the selected triangle budget")
                     if args.export_only and len(lf)>250000:
-                        # Preserve the full indexed isosurface without the native
-                        # subvoxel refinement memory cost or any decimation.
-                        alternative=trimesh.Trimesh(vertices=lv,faces=lf,process=False)
-                        if not alternative.is_volume:raise ValueError("High-detail export requires a closed positive-volume isosurface")
-                        refinement={'selected':False,'skipped':'Above native subvoxel refinement budget','moved_vertices':0}
+                        from large_refine import refine_large
+                        baseline=trimesh.Trimesh(vertices=lv,faces=lf,process=False)
+                        if not baseline.is_volume:raise ValueError("High-detail export requires a closed positive-volume isosurface")
+                        rv,refinement=refine_large(lv,lf,query_world,radius,resolution,threshold)
+                        candidate=trimesh.Trimesh(vertices=rv,faces=lf,process=False)
+                        if candidate.is_volume and candidate.body_count==baseline.body_count and candidate.euler_number==baseline.euler_number and .85<=candidate.volume/baseline.volume<=1.15:
+                            alternative=candidate
+                            refinement['selected']=refinement['moved_vertices']>0
+                        else:
+                            alternative=baseline
+                            refinement['selected']=False
+                            refinement['rejection']='Large refinement topology or volume gate failed'
                     else:
                         original_vertices=lv.copy()
                         lv,refinement=refine(lv,lf)
