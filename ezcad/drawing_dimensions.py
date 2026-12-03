@@ -13,7 +13,7 @@ AXES = {'X': 'x', 'Y': 'y', 'Z': 'z'}
 def _finite(value):
     if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
         raise ValueError('Expected finite numeric tolerance')
-    return float(value)
+    return 0.0 if value == 0 else float(value)
 
 
 def resolve_dimensions(pose, specs):
@@ -59,6 +59,8 @@ def resolve_dimensions(pose, specs):
         if notation == 'basic' and explicit:
             raise ValueError('Basic dimensions cannot carry direct plus/minus tolerances')
         nominal_text = f'{nominal:.{precision}f}'
+        if Decimal(nominal_text) == 0:
+            raise ValueError('Positive dimension rounds to zero; increase dimension precision')
         label = nominal_text
         if 'plus' in spec or 'minus' in spec:
             label += (f' ±{plus:.{precision}f}' if plus == minus else
