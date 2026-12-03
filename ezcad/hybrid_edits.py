@@ -24,7 +24,14 @@ def apply_edits(mesh, edits):
         ids = edit.get("indices")
         if edit["type"] == "plane_cut":
             from .hybrid_cut import cut_side
-            out = cut_side(out, edit.get("axis"), edit.get("offset_mm"), edit.get("side"))
+            if "connectors" in edit:
+                from .hybrid_connectors import connected_cut
+                if edit.get("side") not in ("negative", "positive"):
+                    raise ValueError("Invalid connector side")
+                out = connected_cut(out, edit.get("axis"), edit.get("offset_mm"),
+                                    edit["connectors"])[int(edit["side"] == "positive")]
+            else:
+                out = cut_side(out, edit.get("axis"), edit.get("offset_mm"), edit.get("side"))
             continue
         if edit["type"] == "refine_region":
             if kind != "face":

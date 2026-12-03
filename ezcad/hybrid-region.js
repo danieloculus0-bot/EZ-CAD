@@ -131,20 +131,34 @@
                     select('Plane normal','cut_axis',[['0','X (YZ plane)'],['1','Y (XZ plane)'],['2','Z (XY plane)']],'2')+
                     field('Plane coordinate ('+lengthUnit()+')','cut_offset',midpoint(2),'text')+
                     select('Result','cut_keep',[['both','Keep both bodies'],['negative','Keep negative side'],['positive','Keep positive side']],'both')+
+                    select('Connectors','cut_connector',[['none','None'],['plug','Integral plug + socket']],'none')+
+                    '<div id="cut_plug" hidden><p>Enter up to eight coordinate pairs in the cut plane, separated by semicolons. Plug extends from negative side; socket is on positive side. Clearance is per side and at the socket bottom. Connector cuts currently require at most 2,000 triangles per cut half.</p>'+
+                    field('Positions ('+lengthUnit()+')','cut_positions',midpoint(0)+','+midpoint(1),'text')+
+                    field('Plug diameter ('+lengthUnit()+')','cut_diameter',String(displayLength(4)),'text')+
+                    field('Plug depth ('+lengthUnit()+')','cut_depth',String(displayLength(3)),'text')+
+                    field('Clearance per side ('+lengthUnit()+')','cut_clearance',String(displayLength(.2)),'text')+'</div>'+
                     '<div class="actions"><button class="primary" id="cut_apply">Apply</button><button id="cut_cancel">Cancel</button></div>';
-                $('cut_axis').onchange=()=>{$('cut_offset').value=midpoint(Number($('cut_axis').value))};
+                $('cut_axis').onchange=()=>{const axis=Number($('cut_axis').value);$('cut_offset').value=midpoint(axis);$('cut_positions').value=[0,1,2].filter(i=>i!==axis).map(midpoint).join(',')};
+                $('cut_connector').onchange=()=>{const plug=$('cut_connector').value==='plug';$('cut_plug').hidden=!plug;if(plug)$('cut_keep').value='both';$('cut_keep').disabled=plug};
                 $('cut_cancel').onclick=renderForm;
                 const applyButton=$('cut_apply');
                 applyButton.onclick=async()=>{
                     if(model!==base||mesh!==snapshot||draft||selected!==body.id||$('cut_apply')!==applyButton)return;
                     const axis=Number($('cut_axis').value),offset=parseLength($('cut_offset').value),keep=$('cut_keep').value;
                     if(![0,1,2].includes(axis)||!Number.isFinite(offset)||!['both','negative','positive'].includes(keep)){status('Choose a valid cut plane and result',true);return;}
+                    let connectors;
+                    if($('cut_connector').value==='plug'){
+                        const diameter=parseLength($('cut_diameter').value),depth=parseLength($('cut_depth').value),clearance=parseLength($('cut_clearance').value);
+                        const positions=$('cut_positions').value.split(';').map(p=>p.split(',').map(s=>s.trim()?parseLength(s):NaN));
+                        if(keep!=='both'||positions.length>8||positions.some(p=>p.length!==2||!p.every(Number.isFinite))||![diameter,depth,clearance].every(Number.isFinite)||diameter<=0||depth<=0||clearance<0||clearance>diameter/2){status('Enter valid connector positions, diameter, depth and clearance',true);return;}
+                        connectors=positions.map(center=>({center_mm:center,diameter_mm:diameter,depth_mm:depth,clearance_mm:clearance}));
+                    }
                     const next=copy(model),i=next.features.findIndex(f=>f.id===body.id);
                     const children=(keep==='both'?['negative','positive']:[keep]).map((side,j)=>{
                         const f=copy(body);
                         f.id=j===0?body.id:uid();
                         f.name=(body.name||'Mesh')+' · '+side+' cut';
-                        (f.mesh_edits??=[]).push({type:'plane_cut',axis,offset_mm:offset,side,topology:record.topology});
+                        (f.mesh_edits??=[]).push({type:'plane_cut',axis,offset_mm:offset,side,topology:record.topology,...(connectors?{connectors}: {})});
                         return f;
                     });
                     next.features.splice(i,1,...children);
