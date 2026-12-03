@@ -1,0 +1,248 @@
+"""Local geometry-only photo-to-mesh orchestration.
+
+The initial subject is reconstructed from full, expression-compatible silhouettes.
+Dense stereo refines only supported surface regions. All image processing is transient.
+"""
+import base64
+import hashlib
+import io
+from itertools import combinations
+import cv2
+import numpy as np
+from PIL import Image
+import trimesh
+
+
+def _digest(data):
+    return hashlib.sha256(data).hexdigest()
+
+
+def _load(photos, masks):
+    if not isinstance(photos,list) or not 3<=len(photos)<=48:
+        raise ValueError('Choose 3–48 photographs')
+    if masks is not None and (not isinstance(masks,list) or len(masks)!=len(photos)):
+        raise ValueError('Supply one optional mask entry per photograph')
+    rows=[];total=0;pixels=0;seen=set()
+    for i,encoded in enumerate(photos):
+        if not isinstance(encoded,str) or len(encoded)>13_333_336:
+            raise ValueError('Photo exceeds input budget')
+        raw=base64.b64decode(encoded,validate=True);total+=len(raw)
+        digest=_digest(raw)
+        if digest in seen:raise ValueError('Duplicate photographs')
+        seen.add(digest)
+        with Image.open(io.BytesIO(raw)) as im:
+            if im.format not in ('PNG','JPEG') or min(im.size)<64 or max(im.size)>4096 or im.getexif().get(274,1)!=1:
+                raise ValueError('Use bounded orientation-normalized photos')
+            w,h=im.size;pixels+=w*h
+            if total>48_000_000 or pixels>64_000_000:raise ValueError('Capture exceeds input budget')
+            rgba=np.asarray(im.convert('RGBA'))
+            from .auto_camera import camera_hint
+            hint=camera_hint(im)
+        supplied=None if masks is None else masks[i]
+        if supplied is not None:
+            if not isinstance(supplied,str) or len(supplied)>5_600_000:raise ValueError('Mask exceeds input budget')
+            mask_raw=base64.b64decode(supplied,validate=True);total+=len(mask_raw)
+            if total>48_000_000:raise ValueError('Capture exceeds input budget')
+            with Image.open(io.BytesIO(mask_raw)) as mask:
+                if mask.format!='PNG' or mask.mode not in ('1','L') or mask.size!=(w,h):
+                    raise ValueError('Mask must be a matching binary PNG')
+                a=np.asarray(mask.convert('L'))
+            if not np.isin(a,[0,255]).all():raise ValueError('Mask must be binary')
+            fg=a==255;method='supplied_mask';mask_hash=_digest(mask_raw)
+        elif np.any(rgba[:,:,3]<255):
+            fg=rgba[:,:,3]>=128;method='source_alpha';mask_hash=None
+        else:
+            # Optional locally provisioned segmentation, no downloads.
+            fg=None;method='missing';mask_hash=None
+        if fg is not None and (not fg.any() or fg.all()):
+            raise ValueError('Empty or all-foreground subject mask')
+        gray=cv2.cvtColor(rgba[:,:,:3],cv2.COLOR_RGB2GRAY)
+        rows.append({'sha256':digest,'gray':gray,'mask':fg,'mask_source':method,
+                     'mask_sha256':mask_hash,'hint':hint})
+    return rows
+
+
+def _segment(rows,photos,needed):
+    missing=[i for i in needed if rows[i]['mask'] is None]
+    if not missing:return
+    import os
+    from pathlib import Path
+    from .generation import engine_config
+    cfg=engine_config()
+    weights=Path(cfg[2])/'u2net.onnx' if cfg is not None else None
+    if weights is None or not weights.is_file():
+        raise ValueError('Local foreground model unavailable; supply subject masks or transparent PNGs')
+    with weights.open('rb') as h:
+        if hashlib.file_digest(h,lambda:hashlib.md5(usedforsecurity=False)).hexdigest()!='60024c5c889badc19c04ad937298a77b':
+            raise ValueError('Local foreground model checksum mismatch')
+    # rembg is optional in the current interpreter; do not install on demand.
+    try:from rembg import new_session,remove
+    except ImportError as exc:raise ValueError('Local foreground runtime unavailable; supply masks or transparent PNGs') from exc
+    old=os.environ.get('U2NET_HOME')
+    os.environ['U2NET_HOME']=str(weights.parent)
+    try:
+        session=new_session('u2net',providers=['CPUExecutionProvider'])
+        for i in missing:
+            with Image.open(io.BytesIO(base64.b64decode(photos[i],validate=True))) as image:
+                alpha=remove(image.convert('RGB'),session=session,only_mask=True)
+            fg=np.asarray(alpha.convert('L'))>=128
+            if fg.shape!=rows[i]['gray'].shape or not fg.any() or fg.all():raise ValueError('Foreground segmentation failed')
+            rows[i].update(mask=fg,mask_source='local_u2net')
+    finally:
+        if old is None:os.environ.pop('U2NET_HOME',None)
+        else:os.environ['U2NET_HOME']=old
+
+
+def _camera(P,K):
+    P=np.asarray(P,dtype=float);K=np.asarray(K,dtype=float)
+    E=np.linalg.solve(K,P);R=E[:,:3];t=E[:,3]
+    if not np.allclose(R.T@R,np.eye(3),atol=1e-5) or not np.isclose(np.linalg.det(R),1,atol=1e-5):
+        raise ValueError('Invalid reconstructed camera pose')
+    W=np.eye(4);W[:3,:3]=R.T;W[:3,3]=-R.T@t
+    return W
+
+
+def _spread(ids,cameras,center,limit=12):
+    rays={i:cameras[i][:3,3]-center for i in ids}
+    rays={i:v/np.linalg.norm(v) for i,v in rays.items()}
+    chosen=[ids[0]]
+    while len(chosen)<min(limit,len(ids)):
+        best=max((i for i in ids if i not in chosen),key=lambda i:(min(1-float(rays[i]@rays[j]) for j in chosen),-i))
+        chosen.append(best)
+    return chosen
+
+
+def _downsample(row,P,limit=1024):
+    h,w=row['gray'].shape;s=min(1.,limit/max(h,w))
+    if s==1:return row['mask'],P
+    nw,nh=max(1,round(w*s)),max(1,round(h*s));sx,sy=nw/w,nh/h
+    # Pixel center transform matching OpenCV resize.
+    A=np.array([[sx,0,(sx-1)/2],[0,sy,(sy-1)/2],[0,0,1.]])
+    # The hull solver requires square pixels. Pad to a square before resizing
+    # if integer rounding introduced unequal scales.
+    if not np.isclose(sx,sy,rtol=1e-5):
+        side=max(h,w);canvas=np.zeros((side,side),np.uint8);canvas[:h,:w]=row['mask']
+        mask=cv2.resize(canvas,(limit,limit),interpolation=cv2.INTER_NEAREST)>0
+        A=np.array([[s,0,(s-1)/2],[0,s,(s-1)/2],[0,0,1.]])
+    else:mask=cv2.resize(row['mask'].astype(np.uint8),(nw,nh),interpolation=cv2.INTER_NEAREST)>0
+    return mask,A@P
+
+
+def build_surface(rows,report,neutral_indices,resolution=128,detail=True):
+    from .visual_hull import reconstruct
+    from .dense_surface import reconstruct as stereo
+    from .stereo_rectify import rectify
+    from .multi_adaptive import refine
+    estimates={v['view']:v for v in report['camera_estimates'] if v['accepted']}
+    projections={v['view']:np.asarray(v['projection'],dtype=float) for v in report['views'] if v['accepted'] and v['view'] in estimates}
+    cameras={i:_camera(P,estimates[i]['intrinsics']) for i,P in projections.items()}
+    points=np.array(list(report['fixed_anchors'].values()),dtype=float)
+    center=points.mean(0);radius=float(np.max(np.linalg.norm(points-center,axis=1)))
+    if not np.isfinite(radius) or radius<=1:raise ValueError('Degenerate reconstruction anchors')
+    ids=[i for i in sorted(neutral_indices) if i in projections and rows[i]['mask'] is not None]
+    # Require full, unclipped silhouettes. Expressive views may establish rigid
+    # camera pose but cannot carve a neutral surface.
+    ids=[i for i in ids if not any((rows[i]['mask'][0].any(),rows[i]['mask'][-1].any(),
+                                  rows[i]['mask'][:,0].any(),rows[i]['mask'][:,-1].any()))]
+    if len(ids)<3:raise ValueError('Need three accepted unclipped static-expression silhouettes')
+    selected=_spread(ids,cameras,center)
+    prepared=[_downsample(rows[i],projections[i]) for i in selected]
+    masks,matrices=zip(*prepared)
+    result=None
+    # Infer working volume from sparse subject anchors, expanding only if a
+    # silhouette intersection actually reaches a boundary.
+    for multiplier in (1.6,2.4,3.5,5.0):
+        bounds=np.array([center-multiplier*radius,center+multiplier*radius])
+        try:
+            result,hull=reconstruct(masks,matrices,bounds,resolution)
+            break
+        except ValueError as exc:
+            if 'touches bounds' not in str(exc):raise
+    if result is None:raise ValueError('Could not bound the full subject from silhouettes')
+    stage={'hull':hull,'hull_views':selected,'dense_pairs':[],'dense_status':'disabled' if not detail else 'insufficient_evidence'}
+    # Preserve the original hull as a valid, explicitly labeled lower-detail
+    # result if the supplied capture cannot support dense stereo.
+    if detail:
+        options=[]
+        for i,j in combinations(ids,2):
+            if rows[i]['gray'].shape!=rows[j]['gray'].shape or max(rows[i]['gray'].shape)>2048:continue
+            x=cameras[i][:3,3]-center;y=cameras[j][:3,3]-center
+            angle=np.degrees(np.arccos(np.clip(x@y/(np.linalg.norm(x)*np.linalg.norm(y)),-1,1)))
+            if 4<=angle<=25:options.append((abs(angle-12),i,j))
+        used=set();pairs=[]
+        for _,i,j in sorted(options)[:24]:
+            if len(pairs)>=4:break
+            if i in used and j in used:continue
+            for left,right in ((i,j),(j,i)):
+                W=cameras[left];relative=np.linalg.inv(cameras[right])@W
+                calibration={'left_intrinsic':estimates[left]['intrinsics'],'right_intrinsic':estimates[right]['intrinsics'],
+                    'left_distortion':[0.]*5,'right_distortion':[0.]*5,'right_from_left_rotation':relative[:3,:3].tolist(),
+                    'right_from_left_translation_mm':relative[:3,3].tolist(),'left_camera_to_world':W.tolist()}
+                try:
+                    images,geo,_=rectify(rows[left]['gray'],rows[right]['gray'],rows[left]['mask'],rows[right]['mask'],calibration)
+                    world=np.asarray(geo['camera_to_world']);local=(result.vertices-world[:3,3])@world[:3,:3]
+                    near=float(local[:,2].min())
+                    if near<=1:continue
+                    maxdisp=geo['focal_px']*geo['baseline_mm']/near
+                    w=images[0].shape[1]
+                    disparity=next((d for d in (16,32,64,96,128,192,256) if d>maxdisp*1.1 and w>2*d+16),None)
+                    if disparity is None:continue
+                    patch,receipt=stereo(*images,geo['focal_px'],geo['baseline_mm'],geo['cx'],geo['cy'],disparity,2)
+                    pairs.append({'patch':patch,'camera_to_world':world,'focal_px':geo['focal_px'],'cx':geo['cx'],'cy':geo['cy'],'step':2})
+                    stage['dense_pairs'].append({'views':[left,right],'depth_samples':receipt['valid_depth_pixels']})
+                    used.add(left);break
+                except (ValueError,cv2.error):continue
+        if len(pairs)>=2:
+            try:
+                improved,receipt=refine(result,pairs,8.,3.,2,passes=1,face_budget=250000,residual_mm=1.)
+                if receipt['accepted_step']>0 and improved.is_volume:
+                    result=improved;stage.update(dense_status='accepted',dense_refinement=receipt)
+                else:stage['dense_status']='no_accepted_improvement'
+            except ValueError as exc:stage.update(dense_status='rejected',dense_reason=str(exc))
+    return result,stage
+
+
+def execute(req):
+    if req.get('allow_estimate') is not True:raise ValueError('Confirm estimated reconstruction')
+    photos=req.get('images');rows=_load(photos,req.get('masks'))
+    neutral=req.get('neutral_indices')
+    if not isinstance(neutral,list) or len(neutral)<3 or any(type(i) is not int or not 0<=i<len(rows) for i in neutral) or len(set(neutral))!=len(neutral):
+        raise ValueError('Select at least three same-expression, static-shape views')
+    stable=req.get('stable_labels')
+    if not isinstance(stable,list) or not 12<=len(stable)<=64 or any(not isinstance(k,str) or not k for k in stable) or len(set(stable))!=len(stable):
+        raise ValueError('Supply 12–64 stable anatomical landmark labels')
+    _segment(rows,photos,neutral)
+    observations=req.get('observations')
+    if observations is None:
+        from .face_observations import detect
+        detected=detect({'images':photos,'allow_estimate':True})['views']
+        observations=[{k:p for k,p in v['candidates'].items() if k in stable} for v in detected]
+        origin='automatic_local_landmark_candidates'
+    else:origin='supplied_observations'
+    if not isinstance(observations,list) or len(observations)!=len(rows) or any(not isinstance(o,dict) for o in observations):
+        raise ValueError('Supply one landmark dictionary per image')
+    eligible=[i for i,o in enumerate(observations) if len(set(o)&set(stable))>=12]
+    if len(eligible)<3:raise ValueError('Fewer than three views have adequate stable landmark evidence')
+    views=[{**rows[i]['hint'],'observations':observations[i]} for i in eligible]
+    from .auto_camera import auto_bootstrap
+    report=auto_bootstrap(views,stable,[j for j,i in enumerate(eligible) if i in neutral],[],req.get('max_error_px',2.))
+    for v in report['views']:v['view']=eligible[v['view']]
+    for v in report['camera_estimates']:v['view']=eligible[v['view']]
+    mesh,stage=build_surface(rows,report,neutral,req.get('resolution',128),req.get('dense_detail',True) is True)
+    if not mesh.is_volume:raise ValueError('No closed positive-volume model generated')
+    from .generation import reconstruction_quality
+    from .hybrid import MAX_MESH_BYTES
+    extent=float(max(mesh.extents));bounds=mesh.bounds.tolist()
+    mesh.visual=trimesh.visual.ColorVisuals(mesh=mesh)
+    mesh.apply_transform(trimesh.transformations.rotation_matrix(-np.pi/2,[1,0,0]))
+    data=mesh.export(file_type='glb')
+    if len(data)>MAX_MESH_BYTES:raise ValueError('Generated mesh exceeds native CAD byte budget')
+    quality=reconstruction_quality(data)
+    if not quality['watertight'] or quality['volume_mm3'] is None:raise ValueError('Generated model failed native CAD reload')
+    return {'kind':'human_generate','glb':base64.b64encode(data).decode(),'artifact_sha256':_digest(data),
+        'source_hashes':[row['sha256'] for row in rows],'estimated':True,'native_import':True,'geometry_only':True,
+        'scale_calibrated':False,'relative_longest_extent':extent,'relative_bounds':bounds,'quality':quality,
+        'reconstruction':{'method':'local_photo_camera_hull_dense_pipeline','observation_origin':origin,
+            'camera_estimates':report['camera_estimates'],'accepted_pose_views':[v['view'] for v in report['views'] if v['accepted']],
+            'mask_sources':[row['mask_source'] for row in rows],**stage,
+            'limitations':'Same static shape and expression for surface views; estimated intrinsics, no physical scale, no verified exact likeness. Silhouette-only unless dense evidence is accepted.'}}
