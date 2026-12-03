@@ -96,6 +96,35 @@
         button.onclick=()=>open(body.id);
         $('form').append(button);
         const record=mesh.hybrid?.bodies?.find(x=>x.id===body.id);
+        const tools=model.features.filter(f=>f.id!==body.id&&f.type==='mesh_body'&&f.format==='stl'&&!f.suppressed&&!(f.mesh_edits||[]).length&&(f.mesh_operation||'separate')==='separate'&&mesh.hybrid?.bodies?.some(r=>r.id===f.id&&r.editable&&r.face_count<=2000));
+        if(body.format==='stl'&&record?.editable&&record.topology&&record.face_count<=2000&&tools.length&&(body.mesh_edits||[]).length<64){
+            const embossButton=document.createElement('button');
+            embossButton.id='region_emboss';embossButton.textContent='Emboss (Experimental)';
+            const base=model,snapshot=mesh;
+            embossButton.onclick=()=>{
+                if(model!==base||mesh!==snapshot||draft||selected!==body.id)return;
+                $('form').innerHTML='<h3>Emboss · Experimental</h3><p>Position the separate STL tool so it overlaps the target before applying. Raised adds material; recessed subtracts it. Both source bodies are retained, and the tool position is captured in the feature.</p>'+
+                    select('Mode','emboss_mode',[['raised','Raised'],['recessed','Recessed']],'recessed')+
+                    '<div class="field"><label for="emboss_tool">Tool body</label><select id="emboss_tool"></select></div>'+
+                    select('Tool after operation','emboss_keep',[['hide','Suppress tool'],['keep','Keep visible']],'hide')+
+                    '<div class="actions"><button class="primary" id="emboss_apply">Apply</button><button id="emboss_cancel">Cancel</button></div>';
+                for(const f of tools){const option=document.createElement('option');option.value=f.id;option.textContent=f.name||f.id;$('emboss_tool').append(option)}
+                $('emboss_cancel').onclick=renderForm;
+                const applyButton=$('emboss_apply');
+                applyButton.onclick=async()=>{
+                    if(model!==base||mesh!==snapshot||draft||selected!==body.id||$('emboss_apply')!==applyButton)return;
+                    const tool=tools.find(f=>f.id===$('emboss_tool').value),kind=$('emboss_mode').value;
+                    if(!tool||!['raised','recessed'].includes(kind)){status('Choose a valid Emboss tool and mode',true);return;}
+                    const next=copy(model),f=next.features.find(x=>x.id===body.id);
+                    (f.mesh_edits??=[]).push({type:'emboss',mode:kind,tool:copy(tool),topology:record.topology});
+                    if($('emboss_keep').value==='hide')next.features.find(x=>x.id===tool.id).suppressed=true;
+                    if(new Blob([JSON.stringify(next)]).size>12000000){status('Emboss exceeds document size budget; simplify the STL first',true);return;}
+                    applyButton.disabled=true;
+                    if(!await commit(next,f.id)&&model===base)applyButton.disabled=false;
+                };
+            };
+            $('form').append(embossButton);
+        }
         if(body.format==='stl'&&record?.editable&&record.topology&&record.face_count<=5000&&(body.mesh_edits||[]).length<64){
             const reduce=document.createElement('button');
             reduce.id='region_reduce';reduce.textContent='Reduce planar triangles (Experimental)';
