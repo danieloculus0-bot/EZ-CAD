@@ -60,3 +60,30 @@ class NativeDrawingExportTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, 'scale'):
                     execute({'model': part, 'format': 'DRAWING_PREVIEW',
                              'drawing': {'scale': value}})
+
+    def test_detail_preview_and_export_preserve_native_model(self):
+        part = model()
+        original = copy.deepcopy(part)
+        detail = dict(view='TOP',center_in=[0,0],radius_in=.15,scale=3)
+        request = {'model':part,'drawing':{'sheet':'A','scale':1,'detail':detail}}
+        preview = execute(dict(request,format='DRAWING_PREVIEW'))
+        payload, _, _ = execute(dict(request,format='ANSI_A_SVG'))
+        self.assertEqual(payload,preview['svg'].encode('utf-8'))
+        self.assertEqual(preview['detail'],detail)
+        root = ET.fromstring(payload)
+        callout = root.find(".//*[@data-detail-callout='B']")
+        boundary = root.find(".//*[@data-detail-boundary='B']")
+        self.assertAlmostEqual(float(callout.get('r')),.15)
+        self.assertAlmostEqual(float(boundary.get('r')),.45)
+        self.assertFalse(root.findall(".//*[@data-view='ISO']"))
+        edges = root.findall(".//*[@data-view='DETAIL B']")
+        self.assertTrue(edges)
+        cx,cy = float(boundary.get('cx')),float(boundary.get('cy'))
+        for edge in edges:
+            for point in edge.get('points').split():
+                x,y = map(float,point.split(','))
+                self.assertLessEqual(((x-cx)**2+(y-cy)**2)**.5,.450002)
+        self.assertEqual(part,original)
+        with self.assertRaisesRegex(ValueError,'share the fourth view slot'):
+            execute(dict(request,format='DRAWING_PREVIEW',
+                         drawing=dict(request['drawing'],section={'view':'TOP','offset_in':.125})))
