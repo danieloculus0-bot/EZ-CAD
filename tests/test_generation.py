@@ -251,3 +251,18 @@ class Generation(unittest.TestCase):
         self.assertEqual(receipt['inference_dimensions'],[320,320])
         for bad in (0,float('nan'),True):
             with self.assertRaises(ValueError):prepare_photo_input(raw,bad)
+
+
+    def test_geometry_only_default_api_and_python(self):
+        from unittest.mock import patch
+        import inspect
+        import trimesh
+        from ezcad.generation import photo_mesh
+        self.assertIs(inspect.signature(photo_mesh).parameters['geometry_only'].default,True)
+        req={'operation':'photo_mesh','source':base64.b64encode(raster()).decode(),'allow_estimate':True}
+        data=trimesh.creation.box().export(file_type='glb')
+        with patch('ezcad.generation.photo_mesh',return_value=(data,{})) as infer:
+            execute(req)
+            self.assertIs(infer.call_args.kwargs['geometry_only'],True)
+            execute({**req,'geometry_only':False})
+            self.assertIs(infer.call_args.kwargs['geometry_only'],False)
