@@ -119,6 +119,7 @@ def activate(manifest, packages, root, *, health_check):
     stage = Path(tempfile.mkdtemp(prefix=".stage-", dir=versions))
     destination = versions / identity
     moved = False
+    switching = False
     try:
         seen = {}
         for record in records:
@@ -130,9 +131,13 @@ def activate(manifest, packages, root, *, health_check):
         moved = True
         if health_check(destination) is not True:
             raise RuntimeError("Staged application failed health check")
+        switching = True
         _write_state(root, {"schema": 1, "current": identity, "previous": old["current"]})
     except BaseException:
-        shutil.rmtree(destination if moved else stage, ignore_errors=True)
+        # Once pointer publication begins, keep the candidate even if interrupted.
+        # Deleting it could invalidate an already-published pointer.
+        if not switching:
+            shutil.rmtree(destination if moved else stage, ignore_errors=True)
         raise
     return destination
 
