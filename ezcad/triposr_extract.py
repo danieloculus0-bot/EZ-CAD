@@ -1,7 +1,7 @@
 """Bounded extraction controls for the pinned local TripoSR CLI.
 
 Run only in the isolated inference subprocess. No user data is retained.
-The upstream mesh extraction is unchanged except for the requested isovalue.
+Compare upstream and Lewiner extraction from one unchanged neural density field.
 """
 import argparse
 import json
@@ -26,6 +26,48 @@ def boundary_statistics(values, threshold):
     occupied = sum(v >= threshold for v in values)
     return {"samples": len(values), "at_or_above_threshold": occupied,
             "fraction": occupied / len(values), "max_density": max(values)}
+
+
+def lewiner_surface(density, threshold, radius):
+    """Extract the same sampled neural field using ambiguity-resolving marching cubes."""
+    import numpy as np
+    from skimage.measure import marching_cubes
+    field = np.asarray(density, dtype=np.float32)
+    if field.ndim != 3 or len(set(field.shape)) != 1 or not np.isfinite(field).all():
+        raise ValueError("Invalid cubic density field")
+    if not float(field.min()) < threshold < float(field.max()):
+        raise ValueError("No surface crosses the requested density threshold")
+    step = 2 * radius / (field.shape[0] - 1)
+    vertices, faces, _, _ = marching_cubes(field, level=threshold, spacing=(step,)*3,
+        gradient_direction="ascent", method="lewiner", allow_degenerate=False)
+    return vertices - radius, faces
+
+
+def mesh_statistics(mesh):
+    import numpy as np
+    counts = np.bincount(mesh.edges_unique_inverse, minlength=len(mesh.edges_unique))
+    return {"vertices": len(mesh.vertices), "triangles": len(mesh.faces),
+        "boundary_edges": int(np.count_nonzero(counts == 1)),
+        "nonmanifold_edges": int(np.count_nonzero(counts > 2)),
+        "watertight": bool(mesh.is_watertight), "positive_volume": bool(mesh.is_volume),
+        "winding_consistent": bool(mesh.is_winding_consistent),
+        "components": int(mesh.body_count), "bounds": mesh.bounds.tolist()}
+
+
+def extraction_self_test():
+    import numpy as np
+    import trimesh
+    axis = np.linspace(-1, 1, 32)
+    x, y, z = np.meshgrid(axis, axis, axis, indexing="ij")
+    field = 25 + 10 * (.65**2 - x*x - y*y - z*z)
+    v, f = lewiner_surface(field, 25, 1)
+    m = trimesh.Trimesh(vertices=v, faces=f, process=False)
+    result = mesh_statistics(m)
+    assert result["positive_volume"] and result["boundary_edges"] == 0
+    assert result["nonmanifold_edges"] == 0 and result["components"] == 1
+    assert abs(m.volume - 4/3*math.pi*.65**3) < .03
+    assert np.max(np.abs(m.bounds - np.array([[-.65]*3,[.65]*3]))) < .01
+    return result
 
 
 def run():
@@ -59,10 +101,54 @@ def run():
                         density = self.renderer.query_triplane(self.decoder, pts, scene_code)["density_act"]
                         faces[name + side] = boundary_statistics(density.detach().cpu().reshape(-1).tolist(), threshold)
                 reports.append(faces)
-        meshes = original(self, scene_codes, has_vertex_color, resolution=resolution, threshold=threshold)
+        import numpy as np
+        import io
+        import trimesh
+        from tsr.utils import scale_tensor
+        self.set_marching_cubes_resolution(resolution)
+        helper = self.isosurface_helper
+        meshes, comparisons = [], []
+        # Evaluate once, using the pinned engine grid and unchanged density.
+        # Bound query batches independently of the extraction resolution.
+        with torch.no_grad():
+            for scene_code in scene_codes:
+                grid_vertices = helper.grid_vertices
+                chunks = []
+                for block in grid_vertices.split(65536):
+                    pts = scale_tensor(block.to(scene_codes.device), helper.points_range, (-radius, radius))
+                    chunks.append(self.renderer.query_triplane(self.decoder, pts, scene_code)["density_act"].detach().cpu().reshape(-1))
+                field = torch.cat(chunks).reshape(resolution, resolution, resolution)
+                if not torch.isfinite(field).all():raise ValueError("Non-finite neural density")
+                def colored(vertices, faces):
+                    colors = None
+                    if has_vertex_color:
+                        colors = torch.cat([self.renderer.query_triplane(self.decoder, b, scene_code)["color"].detach().cpu() for b in torch.as_tensor(vertices, dtype=torch.float32, device=scene_codes.device).split(65536)]).numpy()
+                    return trimesh.Trimesh(vertices=vertices, faces=faces, vertex_colors=colors, process=True)
+                uv, uf = helper(-(field.to(scene_codes.device) - threshold))
+                uv = scale_tensor(uv, helper.points_range, (-radius, radius)).cpu().numpy()
+                upstream_mesh = colored(uv, uf.cpu().numpy())
+                lv, lf = lewiner_surface(field.numpy(), threshold, radius)
+                alternative = colored(lv, lf)
+                def measure(mesh):
+                    raw = mesh_statistics(mesh)
+                    restored = trimesh.load_scene(io.BytesIO(mesh.export(file_type="glb")), file_type="glb", process=False)
+                    joined = trimesh.util.concatenate(restored.dump())
+                    joined = trimesh.Trimesh(vertices=joined.vertices, faces=joined.faces, vertex_colors=joined.visual.vertex_colors if joined.visual.kind=="vertex" else None, process=True)
+                    return {"raw":raw,"glb_roundtrip":mesh_statistics(joined)}
+                old, new = measure(upstream_mesh), measure(alternative)
+                # Only prefer the alternate extraction when the topology improves
+                # without significant extent change or a native mesh-budget breach.
+                extent_delta = float(np.max(np.abs(alternative.bounds-upstream_mesh.bounds)))
+                within_domain = extent_delta <= 2*radius/(resolution-1)*2
+                choose = (not old["glb_roundtrip"]["positive_volume"] and new["glb_roundtrip"]["positive_volume"]
+                    and new["raw"]["positive_volume"] and len(alternative.faces)<=250000 and within_domain)
+                meshes.append(alternative if choose else upstream_mesh)
+                comparisons.append({"upstream":old,"lewiner":new,"selected":"lewiner" if choose else "upstream",
+                    "max_bound_delta":extent_delta,"within_two_grid_steps":bool(within_domain),
+                    "same_density_field":True,"artificial_hole_fill":False})
         args.receipt.write_text(json.dumps({"density_threshold": threshold,
             "domain_radius": radius, "boundary_grid_per_axis": 33,
-            "boundary_faces": reports}, allow_nan=False), encoding="utf-8")
+            "boundary_faces": reports,"extractor_comparison":comparisons}, allow_nan=False), encoding="utf-8")
         return meshes
 
     TSR.extract_mesh = extract
@@ -74,4 +160,7 @@ def run():
 
 
 if __name__ == "__main__":
-    run()
+    if sys.argv[1:]==["--self-test"]:
+        print(json.dumps(extraction_self_test(),indent=2))
+    else:
+        run()
