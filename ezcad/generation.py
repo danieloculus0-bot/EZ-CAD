@@ -557,6 +557,13 @@ def execute(req):
         if not p.is_valid or p.area<=0:raise ValueError('Relations produce an invalid outline or cutout')
         return {'points':solved,'constraints':constraints}
     raw=decode_source(req['source'])
+    if op=='mechanical_scale_inference':
+        info=image_info(raw)
+        from PIL import Image
+        with Image.open(io.BytesIO(raw)) as im:
+            if im.getexif().get(274,1)!=1:raise ValueError('Use orientation-normalized image coordinates')
+        from .engineering_scale import infer
+        return infer(req,info['width'],info['height'],sha(raw))
     if op=='mechanical_dimensions':
         image_info(raw)
         from .dimension_ocr import inspect
