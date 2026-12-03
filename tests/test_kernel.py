@@ -12,6 +12,25 @@ class Geometry(unittest.TestCase):
     def test_cut(self):
         s=dict(type='sketch',id='c',kind='circle',x=0,y=0,r=4)
         self.assertAlmostEqual(rebuild(model(rect(),ext(),s,ext('cut','c',operation='cut'))).Volume(),8000-math.pi*16*10)
+    def test_intersect(self):
+        tool=rect('t',x=15,w=30,h=20,offset=5)
+        feature=ext('i','t',distance=10,operation='intersect')
+        m=model(rect(),ext(),tool,feature)
+        solid=rebuild(m)
+        self.assertTrue(solid.isValid())
+        self.assertAlmostEqual(solid.Volume(),2000)
+        self.assertEqual(len(solid.Solids()),1)
+        self.assertAlmostEqual(rebuild(model(rect(),ext(),tool,dict(feature,suppressed=True))).Volume(),8000)
+        self.assertAlmostEqual(rebuild(model(rect(),ext(),dict(tool,x=5),feature)).Volume(),3000)
+        for invalid in (
+            model(tool,feature),
+            model(rect(),ext(),dict(tool,x=100),feature),
+            model(rect(),ext(),dict(tool,offset=10),feature),
+            model(rect(),ext(),tool,feature,dict(id='p',type='linear_pattern',source='i',axis='X',count=2,spacing=1)),
+        ):
+            with self.subTest(invalid=invalid),self.assertRaises(ValueError):
+                rebuild(invalid)
+
     def test_revolve(self):
         a=rect(x=20,w=10,h=20)
         b=dict(type='revolve',id='r',sketch='s',angle=360)

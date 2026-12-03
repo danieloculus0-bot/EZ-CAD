@@ -105,6 +105,25 @@ try:
         page.locator('#apply').click();ready()
         assert abs(page.evaluate('mesh.properties.volume')-7980)<1e-5
         assert page.evaluate('selectionGeometry()===mesh')
+        # Solid intersection is a persistent, editable feature operation.
+        page.evaluate("""async () => {
+            const s={id:'is',type:'sketch',name:'Base',kind:'rectangle',plane:'XY',offset:0,x:0,y:0,w:40,h:20};
+            const e={id:'ie',type:'extrude',name:'Base extrusion',sketch:'is',distance:10};
+            const t={id:'it',type:'sketch',name:'Intersection profile',kind:'rectangle',plane:'XY',offset:5,x:15,y:0,w:30,h:20};
+            await commit({version:1,units:'mm',features:[s,e,t]},t.id);
+        }""")
+        page.locator('[data-feature="extrude"]').click()
+        page.locator('#f_operation').select_option('intersect')
+        page.locator('#f_distance').fill('10')
+        page.locator('#apply').click();ready()
+        assert abs(volume()-2000)<.02
+        page.locator('#edit').click()
+        assert page.locator('#f_operation').input_value()=='intersect'
+        page.locator('#f_distance').fill('2')
+        page.locator('#apply').click();ready()
+        assert abs(volume()-800)<.02
+        page.locator('#undo').click();ready()
+        assert abs(volume()-2000)<.02
         assert not errors,errors
         browser.close()
         print('PASS: sketch edits, sample, sweep creation/edit/undo, native save, STEP export, no JS errors')

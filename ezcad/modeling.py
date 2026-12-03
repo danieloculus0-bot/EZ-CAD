@@ -56,6 +56,13 @@ def copies(f,tool):
     return [tool.rotate((0,0,0),a,step*i) for i in range(1,n)]
 
 def combine(shape,tool,operation):
+    if operation=='intersect':
+        if shape is None:
+            raise ValueError('Intersect requires an existing solid')
+        result=shape.intersect(tool).clean()
+        if not result.isValid() or not result.Solids() or result.Volume()<=1e-9:
+            raise ValueError('Intersect requires positive-volume overlap')
+        return result
     if operation=='cut':
         if shape is None: raise ValueError('Cut requires existing solid')
         result=shape.cut(tool).clean()

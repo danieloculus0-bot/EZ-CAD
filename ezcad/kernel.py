@@ -141,6 +141,8 @@ def rebuild(model):
                 tools[fid] = (solid, 'cut')
             elif t in ('linear_pattern','circular_pattern','mirror'):
                 tool, op = tools[f['source']]
+                if op == 'intersect':
+                    raise ValueError('Intersection features cannot be patterned or mirrored yet')
                 for solid in copies(f, tool):
                     shape = combine(shape, solid, op)
             elif t == 'sheet_metal':
