@@ -314,6 +314,11 @@ def execute(req):
         if not RUN_LOCK.acquire(blocking=False):raise ValueError('A multi-view job is already running')
         try:return dense(req)
         finally:RUN_LOCK.release()
+    if op=='human_auto_camera':
+        from .auto_camera import execute as auto
+        if not RUN_LOCK.acquire(blocking=False):raise ValueError('A multi-view job is already running')
+        try:return auto(req)
+        finally:RUN_LOCK.release()
     if op=='human_anchor_bootstrap':
         from .anchor_bootstrap import execute as bootstrap
         if not RUN_LOCK.acquire(blocking=False):raise ValueError('A multi-view job is already running')
@@ -329,7 +334,7 @@ def execute(req):
         if not RUN_LOCK.acquire(blocking=False):raise ValueError('A multi-view job is already running')
         try:return expression(req)
         finally:RUN_LOCK.release()
-    if op in ('human_detect','human_reviewed_landmarks','human_reviewed_bootstrap'):
+    if op in ('human_detect','human_reviewed_landmarks','human_reviewed_bootstrap','human_reviewed_auto_camera'):
         from .face_observations import execute as face
         if not RUN_LOCK.acquire(blocking=False):raise ValueError('A multi-view job is already running')
         try:return face(req)
