@@ -629,7 +629,14 @@ function multiViewPanel(){
                 }
                 const o=d.overlap;report(d.count+' distinct views; '+d.flagged_views+' flagged. '+(o?o.links.length+' tentative feature links; '+o.components.length+' connected groups; '+o.isolated_views+' isolated views. ':'')+d.recommendation);return
             }
-            if(op==='register'){report('Registered '+d.registered_views+' / '+d.count+' selected views ('+(100*d.registered_fraction).toFixed(1)+'%). '+(d.dense_ready?'Minimum registration threshold met.':'Capture more overlapping viewpoints before dense reconstruction.')+' Physical coverage remains unverified.');return}
+            if(op==='register'){
+                const registered=new Map(d.views.map(v=>[v.sha256,v]));
+                for(const check of $('mv_review').querySelectorAll('input[type=checkbox]')){
+                    const label=check.parentElement;label.querySelector('[data-registration]')?.remove();
+                    const evidence=registered.get(check.value);if(!evidence)continue;
+                    const tag=document.createElement('span');tag.dataset.registration='true';tag.textContent=evidence.registered?'Registered · '+evidence.triangulated_observations+' observations':'Not registered';label.append(tag);
+                }
+                report('Registered '+d.registered_views+' / '+d.count+' selected views ('+(100*d.registered_fraction).toFixed(1)+'%). '+d.triangulated_observations+' triangulated image observations. '+(d.max_optical_axis_separation_deg===null?'':'Maximum optical-axis separation '+d.max_optical_axis_separation_deg.toFixed(1)+'°. ')+(d.dense_ready?'Minimum registration threshold met.':'Capture more overlapping viewpoints before dense reconstruction.')+' Direction spread is not physical surface coverage.');return}
             result=d;report('Registered '+d.registered_views+' / '+d.views.length+' views. '+d.triangles.toLocaleString()+' triangles. '+(d.positive_volume?'Closed positive-volume mesh.':'Surface requires repair before printing.')+' Scale is not calibrated.');
             $('mv_actions').hidden=false;$('mv_insert').disabled=!d.native_import;
             if(!d.native_import)marker.textContent+=' Exceeds native mesh import limits; export GLB.';

@@ -239,9 +239,10 @@ def registration_assessment(req):
         with tempfile.TemporaryDirectory(prefix='ezcad-registration-') as tmp:
             root=Path(tmp);folder,rows,hashes=prepare(req,root)
             best=sparse_register(exe,root,folder,req)
-            n=registered(best) if best is not None else 0
-            if not 0<=n<=len(rows):raise ValueError('Invalid registered view count')
-            return {'registered_views':n,'count':len(rows),'registered_fraction':n/len(rows),'coverage':'unverified','dense_ready':n>=max(6,math.ceil(.6*len(rows))),'engine':'COLMAP sparse registration','source_hashes':hashes}
+            from .registration import registration_details
+            details=registration_details(best,rows)
+            n=details['registered_views']
+            return {**details,'count':len(rows),'registered_fraction':n/len(rows),'dense_ready':n>=max(6,math.ceil(.6*len(rows))),'engine':'COLMAP sparse registration','source_hashes':hashes}
     finally:RUN_LOCK.release()
 
 def reconstruct(req):

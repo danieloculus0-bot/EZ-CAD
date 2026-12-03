@@ -117,12 +117,18 @@ class MultiView(unittest.TestCase):
                 for index,count in enumerate((3,6)):
                     p=root/'sparse'/str(index)
                     p.mkdir()
-                    (p/'images.bin').write_bytes(struct.pack('<Q',count))
+                    records=[]
+                    for i,image in enumerate(sorted((root/'images').iterdir())[:count]):
+                        records.append(struct.pack('<i7di',i+1,1.,0.,0.,0.,0.,0.,0.,1)+image.name.encode()+b'\0'+struct.pack('<Q',1)+struct.pack('<ddq',0.,0.,i))
+                    (p/'images.bin').write_bytes(struct.pack('<Q',count)+b''.join(records))
         with patch('ezcad.multiview.engine',return_value='colmap'), patch('ezcad.multiview.option',side_effect=lambda exe,stage,old,new:new), patch('ezcad.multiview.run',side_effect=stage):
             result=execute(req)
         self.assertEqual(stages,['feature_extractor','exhaustive_matcher','mapper'])
         self.assertEqual(result['registered_views'],6)
         self.assertEqual(result['registered_fraction'],.75)
+        self.assertEqual([v['registered'] for v in result['views']],[True]*6+[False]*2)
+        self.assertEqual(result['triangulated_observations'],6)
+        self.assertAlmostEqual(result['max_optical_axis_separation_deg'],0.)
         self.assertTrue(result['dense_ready'])
         self.assertEqual(result['coverage'],'unverified')
         self.assertTrue(all(not p.exists() for p in roots))
@@ -138,3 +144,23 @@ class MultiView(unittest.TestCase):
             with self.assertRaisesRegex(ValueError,'COLMAP'):
                 execute(req)
         self.assertFalse(RUN_LOCK.locked())
+
+    def test_sparse_registration_binary_evidence(self):
+        import math,struct
+        from ezcad.registration import registration_details
+        rows=[{'name':f'view-{i:03}.png','sha256':str(i)} for i in range(8)]
+        with tempfile.TemporaryDirectory() as tmp:
+            p=Path(tmp);f=p/'images.bin'
+            def record(i,q):
+                return struct.pack('<i7di',i+1,*q,0.,0.,0.,1)+rows[i]['name'].encode()+b'\0'+struct.pack('<Q',2)+struct.pack('<ddqddq',1.,2.,5,3.,4.,-1)
+            raw=struct.pack('<Q',2)+record(0,(1,0,0,0))+record(3,(math.sqrt(.5),0,math.sqrt(.5),0))
+            f.write_bytes(raw);result=registration_details(p,rows)
+            self.assertEqual(result['registered_views'],2)
+            self.assertEqual(result['triangulated_observations'],2)
+            self.assertAlmostEqual(result['max_optical_axis_separation_deg'],90.)
+            self.assertEqual([r['sha256'] for r in result['views'] if r['registered']],['0','3'])
+            self.assertEqual(result['coverage'],'unverified')
+            for invalid in (raw[:-1],raw+b'junk',struct.pack('<Q',2)+record(0,(1,0,0,0))*2,struct.pack('<Q',1)+record(0,(2,0,0,0))):
+                f.write_bytes(invalid)
+                with self.assertRaises(ValueError):registration_details(p,rows)
+            self.assertEqual(registration_details(None,rows)['registered_views'],0)
