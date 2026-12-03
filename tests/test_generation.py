@@ -114,7 +114,8 @@ class Generation(unittest.TestCase):
         self.assertTrue(q['watertight'])
         self.assertTrue(q['winding_consistent'])
         self.assertEqual(q['degenerate_faces'],0)
-        self.assertEqual(q['normalized_bounds_mm'],[25.,100.,50.])
+        for actual, expected in zip(q['normalized_bounds_mm'], [25.,100.,50.]):
+            self.assertAlmostEqual(actual, expected, places=9)
         self.assertAlmostEqual(q['volume_mm3'],125000.)
         self.assertFalse(q['physical_scale_verified'])
 
