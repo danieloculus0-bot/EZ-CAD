@@ -34,6 +34,77 @@ def surface_fidelity(candidate, reference, samples=2048):
             'alignment':'CAD axes, centered XY, grounded Z, independent longest extent 100 mm; no fitted rotation',
             'physical_scale_verified':False}
 
+def axis_orientation_fidelity(candidate, reference, samples=2048):
+    """Separate coarse rigid orientation error from shape error.
+
+    Search the 24 proper signed-axis rotations with bounding-box-center
+    translation only. No reflection, deformation, anisotropic scaling or ICP.
+    Rank on one deterministic sample set and evaluate on independent samples.
+    This is diagnostic reference-assisted alignment, not a predicted pose.
+    """
+    from itertools import permutations, product
+    from scipy.spatial import cKDTree
+    if type(samples) is not int or not 256 <= samples <= 4096:
+        raise ValueError('Sample count must be 256–4096')
+    for mesh in (candidate, reference):
+        if not len(mesh.faces) or not np.isfinite(mesh.vertices).all() or not np.isfinite(mesh.area) or mesh.area <= 0:
+            raise ValueError('Benchmark requires finite, nonempty surfaces')
+    cc, rc = candidate.bounds.mean(axis=0), reference.bounds.mean(axis=0)
+    a = trimesh.sample.sample_surface(candidate,samples,seed=41)[0]-cc
+    b = trimesh.sample.sample_surface(reference,samples,seed=43)[0]-rc
+    tree = cKDTree(b)
+    rotations = [np.eye(3)]
+    for perm in permutations(range(3)):
+        for signs in product((-1,1),repeat=3):
+            m = np.eye(3)[list(perm)] * np.array(signs)[:,None]
+            if np.linalg.det(m)>0 and not np.array_equal(m,np.eye(3)):
+                rotations.append(m)
+    assert len(rotations)==24
+    scores=[]
+    for m in rotations:
+        q=a@m.T
+        score=(tree.query(q)[0].mean()+cKDTree(q).query(b)[0].mean())/2
+        scores.append(float(score))
+    winner=int(np.argmin(scores))
+    m=rotations[winner]
+    transform=np.eye(4)
+    transform[:3,:3]=m
+    transform[:3,3]=rc-m@cc
+    aligned=candidate.copy()
+    aligned.apply_transform(transform)
+    # The fixed-axis report is retained separately; no fitted dimensions.
+    measured=surface_fidelity(aligned,reference,samples)
+    measured['alignment']='reference-assisted 24 proper axis rotations; bounding-box center translation only; independent evaluation samples'
+    return {'method':'proper_signed_axis_rotation_search','trials':24,
+            'rotation_matrix':m.tolist(),'translation_mm':transform[:3,3].tolist(),
+            'determinant':float(np.linalg.det(m)),
+            'search_mean_mm':scores[winner],'identity_search_mean_mm':scores[0],
+            'independent_evaluation':measured,
+            'limitations':'No arbitrary-angle pose fitting; reference-assisted diagnostic, not automatic reconstruction accuracy or pose estimation.'}
+
+
+def orientation_self_test():
+    reference=trimesh.creation.box(extents=[100,60,20])
+    reference.apply_translation([0,0,10])
+    rotated=reference.copy()
+    rotated.apply_transform(trimesh.transformations.rotation_matrix(np.pi/2,[1,0,0]))
+    rotated.apply_translation([20,30,-7])
+    original=rotated.vertices.copy()
+    fixed=surface_fidelity(rotated,reference)
+    report=axis_orientation_fidelity(rotated,reference)
+    assert report['trials']==24 and report['determinant']==1
+    fit=report['independent_evaluation']
+    assert np.allclose(fit['extent_error_mm'],[0,0,0],atol=1e-8)
+    assert fit['symmetric_mean_mm'] < fixed['symmetric_mean_mm']/2
+    assert np.array_equal(original,rotated.vertices)
+    assert report==axis_orientation_fidelity(rotated,reference)
+    altered=trimesh.creation.box(extents=[100,60,10])
+    altered_report=axis_orientation_fidelity(altered,reference)
+    assert altered_report['independent_evaluation']['volume_error_mm3'] < -59000
+    assert max(abs(x) for x in altered_report['independent_evaluation']['extent_error_mm']) >= 9.99
+    return {'rotated_box_fixed':fixed,'rotated_box_aligned':report,'wrong_thickness_aligned':altered_report}
+
+
 def fidelity_self_test():
     reference=trimesh.creation.box(extents=[100,60,40])
     reference.apply_translation([0,0,20])
@@ -108,6 +179,7 @@ def reconstruct(a,cfg,raw,actual_device,resolution,output,foreground_ratio=.85,d
         receipt['fidelity']['reference_sha256']=reference_hash
         receipt['fidelity']['candidate_sha256']=candidate_hash
         receipt['fidelity']['reference_sampling_baseline_mm']=surface_fidelity(reference,reference,a.samples)['symmetric_mean_mm']
+        receipt['orientation_diagnostic']=axis_orientation_fidelity(candidate,reference,a.samples)
     else:
         receipt['fidelity']=None
         receipt['fidelity_limitation']='No matched ground truth supplied; topology is not reconstruction accuracy.'
@@ -119,6 +191,7 @@ def reconstruct(a,cfg,raw,actual_device,resolution,output,foreground_ratio=.85,d
 def main():
     if sys.argv[1:]==['--self-test']:
         result=fidelity_self_test()
+        result['orientation']=orientation_self_test()
         result['topology']=topology_self_test()
         from ezcad.triposr_extract import boundary_statistics,validate_threshold
         assert boundary_statistics([0.,20.,25.,40.],25)=={'samples':4,'at_or_above_threshold':2,'fraction':.5,'max_density':40.}
