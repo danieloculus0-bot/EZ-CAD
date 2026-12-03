@@ -129,9 +129,11 @@ def run():
     parser.add_argument("--density-threshold", type=float, required=True)
     parser.add_argument("--geometry-only", action="store_true")
     parser.add_argument("--export-only", action="store_true")
+    parser.add_argument("--adaptive-field", action="store_true")
     args, upstream_args = parser.parse_known_args()
     threshold = validate_threshold(args.density_threshold)
     if args.export_only and not args.geometry_only:raise ValueError("High-detail export requires geometry-only mode")
+    if args.adaptive_field and not args.export_only:raise ValueError("Adaptive field requires explicit export-only mode")
     upstream = args.upstream.resolve()
     sys.path.insert(0, str(upstream.parent))
     import torch
@@ -163,7 +165,8 @@ def run():
         from tsr.utils import scale_tensor
         self.set_marching_cubes_resolution(resolution)
         helper = self.isosurface_helper
-        meshes, comparisons = [], []
+        meshes, comparisons, sampling_reports = [], [], []
+        if args.adaptive_field and resolution!=384:raise ValueError('Adaptive export requires resolution 384')
         # Evaluate once, using the pinned engine grid and unchanged density.
         # Bound query batches independently of the extraction resolution.
         with torch.no_grad():
@@ -171,7 +174,14 @@ def run():
                 def query(block):
                     pts=scale_tensor(block.to(scene_codes.device),helper.points_range,(-radius,radius))
                     return self.renderer.query_triplane(self.decoder,pts,scene_code)["density_act"]
-                field=evaluate_density_grid(resolution,query)
+                if args.adaptive_field:
+                    from adaptive_field import sample_field
+                    adaptive, sampling = sample_field(resolution, lambda points:query(torch.from_numpy(points)).detach().cpu().numpy(), threshold)
+                    field=torch.from_numpy(adaptive)
+                    sampling_reports.append(sampling)
+                else:
+                    field=evaluate_density_grid(resolution,query)
+                    sampling_reports.append({'method':'uniform_grid','grid_resolution':resolution,'query_samples':resolution**3,'uniform_samples':resolution**3})
                 def query_world(points):
                     pts=torch.as_tensor(points,dtype=torch.float32,device=scene_codes.device)
                     return self.renderer.query_triplane(self.decoder,pts,scene_code)['density_act'].detach().cpu().numpy()
@@ -208,7 +218,7 @@ def run():
                     metrics=mesh_statistics(alternative)
                     meshes.append(alternative)
                     comparisons.append({"selected":"lewiner","lewiner":{"raw":metrics},
-                        "same_density_field":True,"artificial_hole_fill":False,
+                        "same_density_field":not args.adaptive_field,"artificial_hole_fill":False,
                         "upstream_comparison_skipped":"High-resolution resource bound","refinement":refinement})
                     continue
                 uv, uf = helper(-(field.to(scene_codes.device) - threshold))
@@ -248,7 +258,8 @@ def run():
             "boundary_faces": reports,"extractor_comparison":comparisons,
             "grid_resolution":resolution,"grid_samples":resolution**3,
             "grid_spacing_engine_units":2*radius/(resolution-1),
-            "geometry_only":args.geometry_only,"export_only":args.export_only,"density_storage_bytes":4*resolution**3,
+            "geometry_only":args.geometry_only,"export_only":args.export_only,"adaptive_field_requested":args.adaptive_field,
+            "density_sampling":sampling_reports,"density_storage_bytes":4*resolution**3,
             "query_block_points_max":65536}, allow_nan=False), encoding="utf-8")
         return meshes
 

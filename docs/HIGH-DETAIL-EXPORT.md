@@ -19,3 +19,7 @@ and refuses overwrite. The only persistent user-content output is the named
 STL. Geometry is scaled to the specified extent and oriented Z-up with its base
 at zero. The receipt goes to stdout. Actual above-native-limit neural inference
 and browser/installer integration still need verification. No UI button yet.
+
+## Experimental adaptive density sampling
+
+Add `--adaptive-field` to the explicit export command to reduce density queries near the isosurface. The output grid remains 384³. Coarse cells with threshold-near observations are refined with a halo; every represented crossing cell must use exact samples, or the remaining full lattice is evaluated. The receipt reports actual queries and fallback. The heuristic can miss isolated features that never intersect coarse probes; uniform sampling remains the default and is recommended for maximum evidence coverage. No claim of neural inference speedup or equal real-photo detail until measured.

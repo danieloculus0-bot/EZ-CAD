@@ -26,6 +26,8 @@ class HighDetail(unittest.TestCase):
         with self.assertRaises(ValueError):export_stl(b'invalid',0.)
     def test_export_mode_validation(self):
         from ezcad.generation import photo_mesh
+        with self.assertRaisesRegex(ValueError,'explicit export-only'):
+            photo_mesh(b'invalid',True,adaptive_field=True)
         with self.assertRaisesRegex(ValueError,'384'):
             photo_mesh(b'invalid',True,resolution=256,export_only=True)
         with self.assertRaisesRegex(ValueError,'geometry-only'):

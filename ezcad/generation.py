@@ -173,7 +173,8 @@ def reconstruction_quality(data):
 
 from .photo_conditioning import prepare_photo_input
 
-def photo_mesh(raw,allow_estimate=False,resolution=128,device='auto',return_preparation=False,remove_background=True,foreground_ratio=.85,density_threshold=25,geometry_only=True,export_only=False):
+def photo_mesh(raw,allow_estimate=False,resolution=128,device='auto',return_preparation=False,remove_background=True,foreground_ratio=.85,density_threshold=25,geometry_only=True,export_only=False,adaptive_field=False):
+    if type(adaptive_field) is not bool or (adaptive_field and export_only is not True):raise ValueError('Adaptive field sampling requires explicit export-only mode')
     if type(export_only) is not bool:raise ValueError('Export-only must be boolean')
     if export_only and resolution!=384:raise ValueError('High-detail export requires 384 grid resolution')
     if export_only and geometry_only is not True:raise ValueError('High-detail export requires geometry-only mode')
@@ -206,6 +207,7 @@ def photo_mesh(raw,allow_estimate=False,resolution=128,device='auto',return_prep
         cmd=[str(py),str(Path(__file__).with_name('triposr_extract.py').resolve()),'--upstream',str(root/'run.py'),'--receipt',str(t/'extraction.json'),'--density-threshold',str(density_threshold),str(inference),'--output-dir',str(out),'--pretrained-model-name-or-path',str(weights),'--model-save-format','glb','--no-remove-bg','--mc-resolution',str(resolution),'--device',actual,'--chunk-size','4096']
         if geometry_only:cmd.insert(2,'--geometry-only')
         if export_only:cmd.insert(2,'--export-only')
+        if adaptive_field:cmd.insert(2,'--adaptive-field')
         env=engine_env()
         if use_removal:
             cmd.remove('--no-remove-bg')
@@ -219,7 +221,7 @@ def photo_mesh(raw,allow_estimate=False,resolution=128,device='auto',return_prep
             # Avoid returning arbitrary local filenames or input data to the UI.
             with (t/'engine.log').open('rb') as log:
                 log.seek(max(0,(t/'engine.log').stat().st_size-65536));tail=log.read().decode('utf-8','replace').lower()
-            hints=[('out of memory','Insufficient inference memory; lower resolution or select CPU'),('modulenotfounderror','A local inference dependency is missing'),('localentrynotfounderror','An offline model dependency is missing'),('no surface','No surface reconstructed; try an isolated object photo'),('250,000 triangle limit','High-detail mesh exceeds the native triangle budget; select 256 or 192')]
+            hints=[('out of memory','Insufficient inference memory; lower resolution or select CPU'),('modulenotfounderror','A local inference dependency is missing'),('localentrynotfounderror','An offline model dependency is missing'),('no surface','No surface reconstructed; try an isolated object photo'),('selected triangle budget','High-detail mesh exceeds the selected triangle budget; select a lower resolution'),('250,000 triangle limit','High-detail mesh exceeds the native triangle budget; select 256 or 192')]
             reason=next((v for k,v in hints if k in tail),'Local neural runtime failed; check its installation')
             raise ValueError(reason+' (exit '+str(proc.returncode)+')')
         mesh=out/'0'/'mesh.glb'
