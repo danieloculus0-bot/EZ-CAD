@@ -54,5 +54,14 @@ class Multi(unittest.TestCase):
         self.assertLessEqual(combined['quality']['triangles'],4000)
         self.assertEqual(combined['reconstruction']['adaptive_detail']['method'],'multi_angle_midpoint_consensus')
         self.assertGreater(combined['reconstruction']['multi_view_vertices'],10)
+        req['iterations']=2
+        iterative=execute(req)
+        self.assertTrue(iterative['quality']['watertight'])
+        verification=iterative['reconstruction']
+        self.assertEqual(verification['method'],'iterative_fixed_ray_multi_angle_refinement')
+        self.assertGreater(verification['accepted_iterations'],0)
+        self.assertEqual(verification['final_validation']['missing'],0)
+        self.assertLess(verification['final_validation']['mean_mm'],verification['initial_validation']['mean_mm'])
+        del req['iterations']
         req['min_views']=1
         with self.assertRaisesRegex(ValueError,'at least two'):execute(req)

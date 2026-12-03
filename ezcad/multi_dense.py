@@ -89,10 +89,13 @@ def execute(req):
         seen.add(identity)
         prepared.append({'patch':patch,'camera_to_world':world,'focal_px':params['focal_px'],'cx':params['cx'],'cy':params['cy'],'step':params.get('step',2)})
         receipts.append({'source_hashes':hashes,'stereo':report})
-    if 'adaptive_detail' in req:
+    opts=req.get('adaptive_detail')
+    if 'adaptive_detail' in req and (not isinstance(opts,dict) or set(opts)-{'passes','face_budget','residual_mm'}):raise ValueError('Invalid adaptive detail options')
+    if 'iterations' in req:
+        from .iterative_dense import refine_iterative
+        result,receipt=refine_iterative(body,prepared,req.get('max_shift_mm'),req.get('agreement_mm',.5),req.get('min_views',2),req['iterations'],opts)
+    elif opts is not None:
         from .multi_adaptive import refine
-        opts=req['adaptive_detail']
-        if not isinstance(opts,dict) or set(opts)-{'passes','face_budget','residual_mm'}:raise ValueError('Invalid adaptive detail options')
         result,receipt=refine(body,prepared,req.get('max_shift_mm'),req.get('agreement_mm',.5),req.get('min_views',2),**opts)
     else:
         result,receipt=fuse_multi(body,prepared,req.get('max_shift_mm'),req.get('agreement_mm',.5),req.get('min_views',2))
