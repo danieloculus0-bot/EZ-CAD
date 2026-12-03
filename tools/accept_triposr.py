@@ -47,19 +47,36 @@ def fidelity_self_test():
     assert abs(different['volume_error_mm3']+120000)<1e-6
     return {'actual_neural_inference':False,'same_geometry':same,'reduced_height_geometry':different}
 
-def main():
-    if sys.argv[1:]==['--self-test']:
-        print(json.dumps(fidelity_self_test(),indent=2));return
-    p=argparse.ArgumentParser();p.add_argument('--engine',type=Path,required=True);p.add_argument('--image',type=Path,required=True);p.add_argument('--output',type=Path,required=True);p.add_argument('--device',default='cpu');p.add_argument('--reference',type=Path,help='Optional matched ground-truth STL/GLB, already aligned in CAD orientation');p.add_argument('--samples',type=int,default=2048);a=p.parse_args()
-    cfg=json.loads(a.engine.read_text())
-    for key in ('root','python','weights'):os.environ['EZCAD_TRIPOSR_'+key.upper()]=cfg[key]
-    raw=a.image.read_bytes();start=time.monotonic()
-    with (Path(cfg['weights'])/'model.ckpt').open('rb') as f:actual_sha=hashlib.file_digest(f,'sha256').hexdigest()
-    if actual_sha!=cfg['checkpoint_sha256']:raise ValueError('Checkpoint digest mismatch')
-    actual_device=probe_device(engine_config(),a.device)
-    result=execute({'operation':'photo_mesh','source':base64.b64encode(raw).decode(),'allow_estimate':True,'device':actual_device,'resolution':128})
+def topology_metrics(mesh):
+    """Measure edge incidence and component area without repairing geometry."""
+    counts=np.bincount(mesh.edges_unique_inverse,minlength=len(mesh.edges_unique))
+    areas=[float(part.area) for part in mesh.split(only_watertight=False,repair=False)]
+    total=float(mesh.area)
+    return {'boundary_edges':int(np.count_nonzero(counts==1)),
+            'nonmanifold_edges':int(np.count_nonzero(counts>2)),
+            'largest_component_area_fraction':max(areas,default=0)/total if total>0 else None,
+            'face_connected_components':len(areas)}
+
+def topology_self_test():
+    box=trimesh.creation.box()
+    closed=topology_metrics(box)
+    assert closed['boundary_edges']==0 and closed['nonmanifold_edges']==0
+    assert closed['face_connected_components']==1
+    opened=box.copy();opened.update_faces(np.arange(len(opened.faces)-1))
+    hole=topology_metrics(opened)
+    assert hole['boundary_edges']==3 and hole['nonmanifold_edges']==0
+    two=trimesh.util.concatenate([box,box.copy().apply_translation([4,0,0])])
+    disconnected=topology_metrics(two)
+    assert disconnected['face_connected_components']==2
+    assert abs(disconnected['largest_component_area_fraction']-.5)<1e-12
+    return {'closed_box':closed,'missing_triangle':hole,'two_boxes':disconnected}
+
+def reconstruct(a,cfg,raw,actual_device,resolution,output):
+    output.mkdir(parents=True,exist_ok=False)
+    start=time.monotonic()
+    result=execute({'operation':'photo_mesh','source':base64.b64encode(raw).decode(),'allow_estimate':True,'device':actual_device,'resolution':resolution})
     data=base64.b64decode(result['glb'],validate=True)
-    a.output.mkdir(parents=True,exist_ok=True);path=a.output/'reconstructed.glb';path.write_bytes(data)
+    output.mkdir(parents=True,exist_ok=True);path=output/'reconstructed.glb';path.write_bytes(data)
     scene=trimesh.load_scene(path,process=False)
     parts=scene.dump()
     if not len(parts) or any(not isinstance(m,trimesh.Trimesh) for m in parts):raise ValueError('Invalid mesh output')
@@ -68,8 +85,10 @@ def main():
     if len(mesh.faces)<100 or not np.isfinite(mesh.vertices).all() or min(mesh.extents)<=1e-6:raise ValueError('No meaningful 3D mesh')
     assert result['source_sha256']==hashlib.sha256(raw).hexdigest()
     assert result['artifact_sha256']==hashlib.sha256(data).hexdigest()
-    receipt={'actual_neural_inference':True,'source_revision':cfg['source_revision'],'checkpoint_sha256':cfg['checkpoint_sha256'],'source_sha256':result['source_sha256'],'output_sha256':result['artifact_sha256'],'vertices':len(mesh.vertices),'triangles':len(mesh.faces),'bounds':mesh.extents.tolist(),'watertight':bool(mesh.is_watertight),'vertex_color':mesh.visual.kind=='vertex','elapsed_seconds':round(time.monotonic()-start,2),'device':a.device,'resolution':128,'estimated_geometry':True,'fits_native_mesh_limits':len(data)<=8_000_000 and len(mesh.faces)<=250_000,'positive_volume':bool(mesh.is_volume),'connected_components':len(mesh.split(only_watertight=False))}
+    receipt={'actual_neural_inference':True,'source_revision':cfg['source_revision'],'checkpoint_sha256':cfg['checkpoint_sha256'],'source_sha256':result['source_sha256'],'output_sha256':result['artifact_sha256'],'vertices':len(mesh.vertices),'triangles':len(mesh.faces),'bounds':mesh.extents.tolist(),'watertight':bool(mesh.is_watertight),'vertex_color':mesh.visual.kind=='vertex','elapsed_seconds':round(time.monotonic()-start,2),'device':actual_device,'resolution':resolution,'estimated_geometry':True,'fits_native_mesh_limits':len(data)<=8_000_000 and len(mesh.faces)<=250_000,'positive_volume':bool(mesh.is_volume),'connected_components':len(mesh.split(only_watertight=False))}
     receipt['native_quality']=result['quality']
+    candidate,_=load_body({'format':'glb','source':result['glb'],'size_mm':100,'source_sha256':result['artifact_sha256']})
+    receipt['topology']=topology_metrics(candidate)
     if a.reference:
         if a.reference.suffix.lower() not in ('.stl','.glb') or not 0<a.reference.stat().st_size<=MAX_MESH_BYTES:
             raise ValueError('Reference must be an STL or self-contained GLB within native mesh limits')
@@ -83,9 +102,45 @@ def main():
     else:
         receipt['fidelity']=None
         receipt['fidelity_limitation']='No matched ground truth supplied; topology is not reconstruction accuracy.'
-    (a.output/'receipt.json').write_text(json.dumps(receipt,indent=2,allow_nan=False));print(json.dumps(receipt,indent=2,allow_nan=False))
+    (output/'receipt.json').write_text(json.dumps(receipt,indent=2,allow_nan=False));print(json.dumps(receipt,indent=2,allow_nan=False))
     # Export real inferred geometry, not a substitute mesh. STL is geometry-only.
-    mesh.export(a.output/'reconstructed.stl')
-    if not receipt['fits_native_mesh_limits']:raise ValueError('Reconstruction exceeds native EZ-CAD mesh import limits')
-    if not mesh.is_volume:raise ValueError('Neural inference succeeded but output is not a closed positive volume; repair required before printing')
+    mesh.export(output/'reconstructed.stl')
+    return receipt
+
+def main():
+    if sys.argv[1:]==['--self-test']:
+        result=fidelity_self_test()
+        result['topology']=topology_self_test()
+        print(json.dumps(result,indent=2));return
+    p=argparse.ArgumentParser()
+    p.add_argument('--engine',type=Path,required=True)
+    p.add_argument('--image',type=Path,required=True)
+    p.add_argument('--output',type=Path,required=True)
+    p.add_argument('--device',default='cpu')
+    p.add_argument('--reference',type=Path,help='Optional matched ground-truth STL/GLB, already aligned in CAD orientation')
+    p.add_argument('--samples',type=int,default=2048)
+    p.add_argument('--resolutions',type=int,nargs='+',choices=[128,192,256],default=[128,192,256])
+    a=p.parse_args()
+    if len(a.resolutions)!=len(set(a.resolutions)):p.error('Choose each resolution only once')
+    cfg=json.loads(a.engine.read_text())
+    for key in ('root','python','weights'):os.environ['EZCAD_TRIPOSR_'+key.upper()]=cfg[key]
+    raw=a.image.read_bytes()
+    with (Path(cfg['weights'])/'model.ckpt').open('rb') as f:actual_sha=hashlib.file_digest(f,'sha256').hexdigest()
+    if actual_sha!=cfg['checkpoint_sha256']:raise ValueError('Checkpoint digest mismatch')
+    actual_device=probe_device(engine_config(),a.device)
+    a.output.mkdir(parents=True,exist_ok=True)
+    if (a.output/'comparison.json').exists() or any((a.output/str(r)).exists() for r in a.resolutions):
+        raise ValueError('Choose an unused benchmark output directory')
+    results=[]
+    for resolution in a.resolutions:
+        try:
+            receipt=reconstruct(a,cfg,raw,actual_device,resolution,a.output/str(resolution))
+            results.append({'resolution':resolution,'receipt':receipt,'closed_volume_gate':receipt['positive_volume'] and receipt['native_quality']['volume_mm3'] is not None and receipt['fits_native_mesh_limits']})
+        except Exception as exc:
+            # Preserve successful earlier outputs and report failure without logging source contents.
+            results.append({'resolution':resolution,'closed_volume_gate':False,'error_type':type(exc).__name__,'error':str(exc) if isinstance(exc,ValueError) else 'Reconstruction or measurement failed'})
+        summary={'results':results,'all_requested_passed':len(results)==len(a.resolutions) and all(r['closed_volume_gate'] for r in results),'fidelity_limitation':'Higher resolution and topology alone do not prove reconstruction accuracy.'}
+        (a.output/'comparison.json').write_text(json.dumps(summary,indent=2,allow_nan=False))
+    print(json.dumps(summary,indent=2,allow_nan=False))
+    if not summary['all_requested_passed']:raise SystemExit('One or more resolutions failed the existing closed-volume acceptance gate')
 if __name__=='__main__':main()
