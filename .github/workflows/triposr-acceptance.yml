@@ -10,6 +10,7 @@ on:
       - 'tools/engineering_fixture.py'
       - 'ezcad/generation.py'
       - 'ezcad/triposr_extract.py'
+      - 'ezcad/refine_surface.py'
 permissions:
   contents: read
 concurrency:

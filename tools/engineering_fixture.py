@@ -92,7 +92,7 @@ def main():
     if a.engine:
         subprocess.run([sys.executable,'-m','tools.accept_triposr','--engine',str(a.engine),
             '--image',str(a.output/'input.png'),'--reference',str(a.output/'reference.stl'),
-            '--output',str(a.output/'inference'),'--device',a.device,'--resolutions','128',
+            '--output',str(a.output/'inference'),'--device',a.device,'--resolutions','128','256',
             '--framing-trials','--threshold-trials'],check=True)
 
 

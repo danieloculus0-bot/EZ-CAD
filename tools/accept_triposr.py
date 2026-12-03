@@ -145,7 +145,7 @@ def topology_self_test():
 def reconstruct(a,cfg,raw,actual_device,resolution,output,foreground_ratio=.85,density_threshold=25):
     output.mkdir(parents=True,exist_ok=False)
     start=time.monotonic()
-    result=execute({'operation':'photo_mesh','source':base64.b64encode(raw).decode(),'allow_estimate':True,'device':actual_device,'resolution':resolution,'foreground_ratio':foreground_ratio,'density_threshold':density_threshold,'geometry_only':resolution==384})
+    result=execute({'operation':'photo_mesh','source':base64.b64encode(raw).decode(),'allow_estimate':True,'device':actual_device,'resolution':resolution,'foreground_ratio':foreground_ratio,'density_threshold':density_threshold,'geometry_only':resolution>=256})
     data=base64.b64decode(result['glb'],validate=True)
     output.mkdir(parents=True,exist_ok=True);path=output/'reconstructed.glb';path.write_bytes(data)
     scene=trimesh.load_scene(path,process=False)
@@ -195,6 +195,8 @@ def main():
         result['topology']=topology_self_test()
         from ezcad.triposr_extract import grid_self_test
         result['grid']=grid_self_test()
+        from ezcad.refine_surface import refinement_self_test
+        result['subvoxel_refinement']=refinement_self_test()
         from ezcad.triposr_extract import boundary_statistics,validate_threshold
         assert boundary_statistics([0.,20.,25.,40.],25)=={'samples':4,'at_or_above_threshold':2,'fraction':.5,'max_density':40.}
         assert boundary_statistics([0.,20.,25.,40.],35)['at_or_above_threshold']==1

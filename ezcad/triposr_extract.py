@@ -133,6 +133,7 @@ def run():
     upstream = args.upstream.resolve()
     sys.path.insert(0, str(upstream.parent))
     import torch
+    from refine_surface import refine_surface
     from tsr.system import TSR
     original = TSR.extract_mesh
 
@@ -169,6 +170,11 @@ def run():
                     pts=scale_tensor(block.to(scene_codes.device),helper.points_range,(-radius,radius))
                     return self.renderer.query_triplane(self.decoder,pts,scene_code)["density_act"]
                 field=evaluate_density_grid(resolution,query)
+                def query_world(points):
+                    pts=torch.as_tensor(points,dtype=torch.float32,device=scene_codes.device)
+                    return self.renderer.query_triplane(self.decoder,pts,scene_code)['density_act'].detach().cpu().numpy()
+                def refine(vertices, faces):
+                    return refine_surface(vertices,faces,query_world,radius,resolution,threshold)
                 def colored(vertices, faces):
                     colors = None
                     if has_vertex_color and not args.geometry_only:
@@ -180,12 +186,21 @@ def run():
                     lv,lf=lewiner_surface(field.numpy(),threshold,radius)
                     if len(lf)>250000:
                         raise ValueError("High-detail mesh exceeds the native 250,000 triangle limit")
+                    original_vertices=lv.copy()
+                    lv,refinement=refine(lv,lf)
                     alternative=colored(lv,lf)
+                    baseline=colored(original_vertices,lf)
+                    if baseline.is_volume and not alternative.is_volume or len(alternative.faces)!=len(baseline.faces) or alternative.body_count!=baseline.body_count:
+                        alternative=baseline
+                        refinement['selected']=False
+                        refinement['rejection']='Topology or positive volume changed during mesh construction'
+                    else:
+                        refinement['selected']=refinement['moved_vertices']>0
                     metrics=mesh_statistics(alternative)
                     meshes.append(alternative)
                     comparisons.append({"selected":"lewiner","lewiner":{"raw":metrics},
                         "same_density_field":True,"artificial_hole_fill":False,
-                        "upstream_comparison_skipped":"High-resolution resource bound"})
+                        "upstream_comparison_skipped":"High-resolution resource bound","refinement":refinement})
                     continue
                 uv, uf = helper(-(field.to(scene_codes.device) - threshold))
                 uv = scale_tensor(uv, helper.points_range, (-radius, radius)).cpu().numpy()
@@ -205,10 +220,20 @@ def run():
                 within_domain = extent_delta <= 2*radius/(resolution-1)*2
                 choose = (not old["glb_roundtrip"]["positive_volume"] and new["glb_roundtrip"]["positive_volume"]
                     and new["raw"]["positive_volume"] and len(alternative.faces)<=250000 and within_domain)
+                refinement=None
+                if choose and resolution==256 and args.geometry_only:
+                    rv,refinement=refine(lv,lf)
+                    refined=colored(rv,lf)
+                    if refined.is_volume and len(refined.faces)==len(alternative.faces) and refined.body_count==alternative.body_count:
+                        alternative=refined
+                        refinement['selected']=refinement['moved_vertices']>0
+                    else:
+                        refinement['selected']=False
+                        refinement['rejection']='Topology or positive volume changed during mesh construction'
                 meshes.append(alternative if choose else upstream_mesh)
                 comparisons.append({"upstream":old,"lewiner":new,"selected":"lewiner" if choose else "upstream",
                     "max_bound_delta":extent_delta,"within_two_grid_steps":bool(within_domain),
-                    "same_density_field":True,"artificial_hole_fill":False})
+                    "same_density_field":True,"artificial_hole_fill":False,"refinement":refinement})
         args.receipt.write_text(json.dumps({"density_threshold": threshold,
             "domain_radius": radius, "boundary_grid_per_axis": 33,
             "boundary_faces": reports,"extractor_comparison":comparisons,
