@@ -52,6 +52,12 @@ def fit_focal(anchors, observations, dimensions, prior=None, tolerance=2.):
             seed=np.r_[rv.ravel(),tv.ravel(),np.log(f)]
             bounds=(np.r_[[-np.inf]*6,np.log(low)],np.r_[[np.inf]*6,np.log(high)])
             fit=least_squares(residual,seed,args=(train,),bounds=bounds,loss='soft_l1',f_scale=tolerance,max_nfev=100)
+            z=fit.x
+            # Refit only consistent training points; never fit the held-out points.
+            training_errors=np.linalg.norm(residual(z,train).reshape(-1,2),axis=1)
+            clean=train.copy();clean[train]=training_errors<=tolerance
+            if clean.sum()<max(6,int(np.ceil(.75*train.sum()))):continue
+            fit=least_squares(residual,z,args=(clean,),bounds=bounds,loss='soft_l1',f_scale=tolerance,max_nfev=100)
             z=fit.x;f=float(np.exp(z[6]))
             if not low*1.01<f<high*.99:continue
             depths=(xyz@cv2.Rodrigues(z[:3])[0].T+z[3:6])[:,2]
