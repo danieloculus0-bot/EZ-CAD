@@ -21,7 +21,15 @@ class DrawingPrecisionTests(unittest.TestCase):
     def test_asymmetric_rounding_boundary(self):
         shape = SimpleNamespace(BoundingBox=lambda: SimpleNamespace(xmin=0,xmax=1.2346*25.4))
         for notation in ('inline','stacked','limits'):
-            d = resolve_dimensions({'part':shape},[dict(id='d',axis='X',notation=notation,
-                plus=.0016,minus=.0004)])[0]
-            row = next(csv.DictReader(io.StringIO(inspection_csv([d],[]))))
-            self.assertEqual((row['LOWER IN'],row['UPPER IN']),('1.235','1.237'))
+            for plus, minus, expected in (
+                (.0016, .0004, ('1.2342','1.2362')),
+                (.0004, .0016, ('1.2330','1.2350')),
+            ):
+                with self.subTest(notation=notation, plus=plus, minus=minus):
+                    spec = dict(id='d',axis='X',notation=notation,plus=plus,minus=minus)
+                    with self.assertRaisesRegex(ValueError, 'Nonzero tolerance rounds to zero'):
+                        resolve_dimensions({'part':shape},[dict(spec,precision=3)])
+                    d = resolve_dimensions({'part':shape},[dict(spec,precision=4)])[0]
+                    row = next(csv.DictReader(io.StringIO(inspection_csv([d],[]))))
+                    self.assertEqual((d['lower_text'],d['upper_text']),expected)
+                    self.assertEqual((row['LOWER IN'],row['UPPER IN']),expected)
