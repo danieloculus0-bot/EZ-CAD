@@ -27,6 +27,11 @@ class StagedInstallTests(unittest.TestCase):
         path = self.base / (version + "-" + group + ".zip")
         with zipfile.ZipFile(path, "w") as z:
             for name, data in entries:
+                # Explicit ZipInfo preserves raw backslashes on Windows;
+                # writestr(str, ...) otherwise normalizes them to forward slashes.
+                if isinstance(name, str):
+                    name = zipfile.ZipInfo(name)
+                    name.filename = name.orig_filename
                 z.writestr(name, data)
         data = path.read_bytes()
         record = {"group": group, "name": path.name, "size": len(data),
