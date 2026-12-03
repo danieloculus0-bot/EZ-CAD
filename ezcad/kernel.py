@@ -116,7 +116,15 @@ def rebuild(model):
                     d = number(f['distance'])
                     if d == 0:
                         raise ValueError('Extrusion distance cannot be zero')
-                    solid = wp.extrude(d, combine=False).val()
+                    extent = f.get('extent', 'one_side')
+                    if extent == 'symmetric':
+                        if d < 0:
+                            raise ValueError('Symmetric extrusion total distance must be positive')
+                        solid = wp.extrude(d / 2, combine=False, both=True).val()
+                    elif extent == 'one_side':
+                        solid = wp.extrude(d, combine=False).val()
+                    else:
+                        raise ValueError('Unsupported extrusion extent')
                 elif t == 'sweep':
                     solid = sweep_profile(wp, {**f, **({k: paths[f['path_id']][k] for k in ('path', 'curve') if k in paths[f['path_id']]} if f.get('path_id') else {})})
                 else:

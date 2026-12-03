@@ -124,6 +124,24 @@ try:
         assert abs(volume()-800)<.02
         page.locator('#undo').click();ready()
         assert abs(volume()-2000)<.02
+        # A symmetric extrusion is centered on its sketch plane, and editable.
+        page.evaluate("""async () => {
+            const s={id:'sym_s',type:'sketch',name:'Midplane',kind:'rectangle',plane:'XY',offset:5,x:0,y:0,w:40,h:20};
+            await commit({version:1,units:'mm',features:[s]},s.id);
+        }""")
+        page.locator('[data-feature="extrude"]').click()
+        page.locator('#f_extent').select_option('symmetric')
+        page.locator('#f_distance').fill('10')
+        page.locator('#apply').click();ready()
+        assert abs(volume()-8000)<.02
+        assert abs(page.evaluate('mesh.properties.center[2]')-5)<1e-6
+        page.locator('#edit').click()
+        assert page.locator('#f_extent').input_value()=='symmetric'
+        page.locator('#f_extent').select_option('one_side')
+        page.locator('#apply').click();ready()
+        assert abs(page.evaluate('mesh.properties.center[2]')-10)<1e-6
+        page.locator('#undo').click();ready()
+        assert abs(page.evaluate('mesh.properties.center[2]')-5)<1e-6
         assert not errors,errors
         browser.close()
         print('PASS: sketch edits, sample, sweep creation/edit/undo, native save, STEP export, no JS errors')

@@ -8,6 +8,27 @@ def rect(id='s',**kw): return dict(type='sketch',id=id,kind='rectangle',x=0,y=0,
 def ext(id='e',sketch='s',**kw): return dict(type='extrude',id=id,sketch=sketch,distance=10)|kw
 class Geometry(unittest.TestCase):
     def test_extrude(self): self.assertAlmostEqual(rebuild(model(rect(),ext())).Volume(),8000)
+    def test_symmetric_extrusion(self):
+        for plane, coordinate, normal in [('XY', 2, 5), ('XZ', 1, -5), ('YZ', 0, 5)]:
+            with self.subTest(plane=plane):
+                s = rebuild(model(rect(plane=plane, offset=5), ext(extent='symmetric')))
+                self.assertTrue(s.isValid())
+                self.assertEqual(len(s.Solids()), 1)
+                self.assertAlmostEqual(s.Volume(), 8000)
+                self.assertAlmostEqual(s.Center().toTuple()[coordinate], normal)
+                bb = s.BoundingBox()
+                self.assertAlmostEqual((bb.xlen, bb.ylen, bb.zlen)[coordinate], 10)
+        self.assertAlmostEqual(rebuild(model(rect(), ext(distance=-10))).Center().z, -5)
+        for extent, distance in [('symmetric', -10), ('symmetric', 0), ('unknown', 10)]:
+            with self.subTest(extent=extent, distance=distance), self.assertRaises(ValueError):
+                rebuild(model(rect(), ext(extent=extent, distance=distance)))
+        bore = dict(type='sketch', id='bore', kind='circle', x=0, y=0, r=4, offset=5)
+        part = rebuild(model(rect(), ext(), bore, ext('cut', 'bore', extent='symmetric', operation='cut')))
+        self.assertAlmostEqual(part.Volume(), 8000 - math.pi * 16 * 10)
+        m = model(rect(), ext(extent='symmetric'))
+        m['units'] = 'in'
+        m['parameters'] = {'d1': dict(feature='e', field='distance', expression='1/2 in')}
+        self.assertAlmostEqual(rebuild(m).Volume(), 40 * 20 * 12.7)
     def test_edit_rebuild(self): self.assertAlmostEqual(rebuild(model(rect(w=50),ext())).Volume(),10000)
     def test_cut(self):
         s=dict(type='sketch',id='c',kind='circle',x=0,y=0,r=4)
