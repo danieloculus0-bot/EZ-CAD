@@ -5,6 +5,7 @@ import numpy as np
 
 def connected_cut(mesh, axis, offset, connectors):
     import cadquery as cq
+    from .hybrid_connector_profiles import profile, section_tool
     from .hybrid_cut import cut_parts
     from .hybrid_conversion import faceted_solid
     from .hybrid import cad_mesh
@@ -24,24 +25,19 @@ def connected_cut(mesh, axis, offset, connectors):
                 or not 0.01 <= diameter <= 1e5 or not 0.01 <= depth <= 1e5
                 or not 0 <= clearance <= diameter/2):
             raise ValueError('Invalid connector dimensions or position')
-        sections = 32
+        sections, rotation, slope = profile(spec, allow_taper=True)
         radius = diameter/2
         socket_radius = radius + clearance/math.cos(math.pi/sections)
-        if any(np.linalg.norm(center-c) <= socket_radius+r for c,r in used):
-            raise ValueError('Connector sockets overlap')
-        used.append((center,socket_radius))
         embed = depth/4
-        # Extend both tools through the seam by a finite overlap.
+        if radius-slope*(depth+clearance) < .005:
+            raise ValueError('Taper collapses connector tip; reduce taper or depth')
+        envelope = socket_radius + slope*embed
+        if any(np.linalg.norm(center-c) <= envelope+r for c,r in used):
+            raise ValueError('Connector sockets overlap')
+        used.append((center,envelope))
         def prism(r, lo, hi):
-            pts=[]
-            for j in range(sections):
-                theta=2*math.pi*j/sections
-                p=np.zeros(3)
-                p[axis]=lo
-                p[axes]=center+r*np.array([math.cos(theta),math.sin(theta)])
-                pts.append(cq.Vector(*p))
-            wire=cq.Wire.makePolygon(pts,close=True)
-            return cq.Solid.extrudeLinear(wire, [], cq.Vector(*(direction*(hi-lo))))
+            return section_tool(axis, center, sections, rotation, r, lo, hi,
+                                slope=slope, seam=offset)
         anchor=prism(radius,offset-embed,offset)
         recess=prism(socket_radius,offset,offset+depth+clearance)
         for solid, tool in ((a,anchor),(b,recess)):

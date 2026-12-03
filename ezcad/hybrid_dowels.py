@@ -5,6 +5,7 @@ import numpy as np
 
 def dowel_cut(mesh, axis, offset, connectors):
     import cadquery as cq
+    from .hybrid_connector_profiles import profile, section_tool
     from .hybrid_cut import cut_parts
     from .hybrid_conversion import faceted_solid
     from .hybrid import cad_mesh
@@ -24,21 +25,14 @@ def dowel_cut(mesh, axis, offset, connectors):
                 or not 0.01 <= diameter <= 1e5 or not 0.01 <= depth <= 1e5
                 or not 0 <= clearance <= diameter/2):
             raise ValueError('Invalid dowel dimensions or position')
+        sections, rotation, _ = profile(spec, allow_taper=False)
         radius = diameter/2
-        socket_radius = radius + clearance/math.cos(math.pi/32)
+        socket_radius = radius + clearance/math.cos(math.pi/sections)
         if any(np.linalg.norm(center-c) <= socket_radius+r for c,r in used):
             raise ValueError('Dowel sockets overlap')
         used.append((center,socket_radius))
         def prism(r, lo, hi):
-            points = []
-            for j in range(32):
-                theta = 2*math.pi*j/32
-                p = np.zeros(3)
-                p[axis] = lo
-                p[axes] = center+r*np.array([math.cos(theta),math.sin(theta)])
-                points.append(cq.Vector(*p))
-            wire = cq.Wire.makePolygon(points,close=True)
-            return cq.Solid.extrudeLinear(wire,[],cq.Vector(*(direction*(hi-lo))))
+            return section_tool(axis, center, sections, rotation, r, lo, hi)
         recess = depth+clearance
         epsilon = min(depth/4, .1)
         for i, (lo, hi, tool_lo, tool_hi) in enumerate([

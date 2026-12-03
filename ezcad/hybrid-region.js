@@ -134,12 +134,16 @@
                     select('Connectors','cut_connector',[['none','None'],['plug','Integral plug + socket'],['dowel','Loose dowel + two sockets']],'none')+
                     '<div id="cut_plug" hidden><p>Enter up to eight coordinate pairs in the cut plane, separated by semicolons. Integral plugs extend from the negative side. Loose dowels have sockets on both sides, with the entered depth per side and a separate pin twice that length, placed alongside the model. Clearance is per side and at each socket bottom. Connector cuts currently require at most 2,000 triangles per cut half.</p>'+
                     field('Positions ('+lengthUnit()+')','cut_positions',midpoint(0)+','+midpoint(1),'text')+
-                    field('Connector diameter ('+lengthUnit()+')','cut_diameter',String(displayLength(4)),'text')+
+                    select('Profile','cut_profile',[['round','Round (32 sides)'],['triangle','Triangle'],['square','Square'],['hexagon','Hexagon']],'round')+
+                    field('Outside circumscribed diameter ('+lengthUnit()+')','cut_diameter',String(displayLength(4)),'text')+
+                    field('Profile rotation (degrees)','cut_rotation',0)+
+                    '<div id="cut_taper_field">'+field('Plug radial taper (degrees, 0–30)','cut_taper',0)+'</div>'+
+                    '<p>Clearance is measured normal to profile edges in the cut plane. Rotation is around the cut-plane normal.</p>'+
                     field('Depth per mating side ('+lengthUnit()+')','cut_depth',String(displayLength(3)),'text')+
                     field('Clearance per side ('+lengthUnit()+')','cut_clearance',String(displayLength(.2)),'text')+'</div>'+
                     '<div class="actions"><button class="primary" id="cut_apply">Apply</button><button id="cut_cancel">Cancel</button></div>';
                 $('cut_axis').onchange=()=>{const axis=Number($('cut_axis').value);$('cut_offset').value=midpoint(axis);$('cut_positions').value=[0,1,2].filter(i=>i!==axis).map(midpoint).join(',')};
-                $('cut_connector').onchange=()=>{const connected=$('cut_connector').value!=='none';$('cut_plug').hidden=!connected;if(connected)$('cut_keep').value='both';$('cut_keep').disabled=connected};
+                $('cut_connector').onchange=()=>{const connected=$('cut_connector').value!=='none';$('cut_plug').hidden=!connected;if(connected)$('cut_keep').value='both';$('cut_keep').disabled=connected;$('cut_taper_field').hidden=$('cut_connector').value!=='plug';if($('cut_connector').value!=='plug')$('cut_taper').value=0};
                 $('cut_cancel').onclick=renderForm;
                 const applyButton=$('cut_apply');
                 applyButton.onclick=async()=>{
@@ -152,7 +156,9 @@
                         const diameter=parseLength($('cut_diameter').value),depth=parseLength($('cut_depth').value),clearance=parseLength($('cut_clearance').value);
                         const positions=$('cut_positions').value.split(';').map(p=>p.split(',').map(s=>s.trim()?parseLength(s):NaN));
                         if(keep!=='both'||positions.length>8||positions.some(p=>p.length!==2||!p.every(Number.isFinite))||![diameter,depth,clearance].every(Number.isFinite)||diameter<=0||depth<=0||clearance<0||clearance>diameter/2){status('Enter valid connector positions, diameter, depth and clearance',true);return;}
-                        connectors=positions.map(center=>({center_mm:center,diameter_mm:diameter,depth_mm:depth,clearance_mm:clearance}));
+                        const profile=$('cut_profile').value,rotation=Number($('cut_rotation').value),taper=connectorType==='plug'?Number($('cut_taper').value):0;
+                        if(!['round','triangle','square','hexagon'].includes(profile)||!Number.isFinite(rotation)||Math.abs(rotation)>360||!Number.isFinite(taper)||taper<0||taper>30){status('Choose a valid connector profile, rotation and taper',true);return;}
+                        connectors=positions.map(center=>({center_mm:center,diameter_mm:diameter,depth_mm:depth,clearance_mm:clearance,profile,rotation_deg:rotation,taper_deg:taper}));
                     }
                     const next=copy(model),i=next.features.findIndex(f=>f.id===body.id);
                     const sides=(keep==='both'?['negative','positive']:[keep]).map(side=>({side}));
