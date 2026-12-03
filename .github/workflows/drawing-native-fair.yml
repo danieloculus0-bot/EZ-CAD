@@ -15,29 +15,42 @@ jobs:
     timeout-minutes: 15
     env:
       EZCAD_FAI_TEST_ARTIFACTS: native-fai-fixture
-      FAIR_REV: 51208687be42b91c9ffed75fc5ae8f108b330e8f
+      # Verifier-owned approved EZ-CAD baseline, not moving upstream FAIR main.
+      APPROVED_CAD_REV: c0fbd59fc6cb323d643e2aa3aff2bacee41fda63
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.APPROVED_CAD_REV }}
+          path: .fair-baseline
+          persist-credentials: false
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - name: Prepare unchanged installer-pinned FAIR engine
+      - name: Stage owner-approved source with installer hash verification
         shell: bash
         run: |
           set -euo pipefail
-          curl -fsSL --retry 3 "https://codeload.github.com/danieloculus0-bot/EZ-FAIR/zip/$FAIR_REV" -o "$RUNNER_TEMP/fair.zip"
+          revision="$(python -c 'import json; print(json.load(open(".fair-baseline/ezcad/fair-source-lock.json"))["revision"])')"
+          curl -fsSL --retry 3 "https://codeload.github.com/danieloculus0-bot/EZ-FAIR/zip/$revision" -o "$RUNNER_TEMP/fair.zip"
           unzip -q "$RUNNER_TEMP/fair.zip" -d "$RUNNER_TEMP/fair"
-          src="$RUNNER_TEMP/fair/EZ-FAIR-$FAIR_REV"
-          python -m pip install . -r "$src/requirements.txt"
+          src="$RUNNER_TEMP/fair/EZ-FAIR-$revision"
+          # Install the approved CAD dependency baseline; import drawing lane
+          # modules from the current checkout via PYTHONPATH below.
+          python -m pip install ./.fair-baseline -r "$src/requirements.txt"
+          python -c 'import json; print("\n".join(f"{k}=={v}" for k,v in json.load(open(".fair-baseline/ezcad/fair-source-lock.json"))["dependencies"].items()))' > "$RUNNER_TEMP/fair-constraints.txt"
+          python -m pip install -r "$RUNNER_TEMP/fair-constraints.txt"
           mkdir "$RUNNER_TEMP/fair-engine"
-          for module in dimension_tolerance extractor_active extractor_engine extractor_fraction_weld_patch extractor_precision_patch ez_fai_builder ez_fair_enhancements fai_template_writer hybrid_extraction default_fai_template ocr_support; do
-            cp "$src/$module.py" "$RUNNER_TEMP/fair-engine/"
+          python .fair-baseline/installer/stage-fair-engine.py "$src" "$RUNNER_TEMP/fair-engine"
+          # Temporary CI overlay only: the verifier will merge the actual
+          # baseline into this lane. Never overwrite a differing checked-in lock.
+          for f in fair_engine.py fair-source-lock.json; do
+            if test -e "ezcad/$f"; then cmp "ezcad/$f" ".fair-baseline/ezcad/$f"; else cp ".fair-baseline/ezcad/$f" "ezcad/$f"; fi
           done
-          python installer/prepare-fair-engine.py "$RUNNER_TEMP/fair-engine/ez_fai_builder.py"
           echo "PYTHONPATH=$RUNNER_TEMP/fair-engine:$GITHUB_WORKSPACE" >> "$GITHUB_ENV"
-      - name: Verify real engine imports and native mock drawing output
+      - name: Verify approved engine and native mock drawing output
         run: |
-          python -c "from ez_fai_builder import Characteristic; from extractor_active import add_pdf_balloons; from fai_template_writer import fill_fai_template_pages; from default_fai_template import create_neutral_fai_template"
+          python -c "from ezcad.fair_engine import verify_fair_engine; print(verify_fair_engine())"
           python -m unittest discover -s tests -p test_drawing_native_fair.py -v
       - uses: actions/upload-artifact@v4
         with:

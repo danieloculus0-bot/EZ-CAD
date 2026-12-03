@@ -7,11 +7,12 @@ import json
 import os
 import tempfile
 import unittest
+from unittest.mock import patch
 import zipfile
 from pathlib import Path
 
 from ezcad.drawing_export import execute
-from ezcad.drawing_fair import native_rows, title_metadata
+from ezcad.drawing_fair import native_rows, title_metadata, export_native_fai
 from ezcad.drawing_title_block import default_block
 
 
@@ -43,6 +44,12 @@ def fixture():
 
 
 class NativeFairMappingTests(unittest.TestCase):
+    def test_unverified_engine_fails_closed(self):
+        # Refuse export before touching a PDF or workbook, even with writer modules installed.
+        with patch.dict('sys.modules', {'ezcad.fair_engine': None}):
+            with self.assertRaisesRegex(ValueError,'verified owner-approved FAIR engine'):
+                export_native_fai({})
+
     def test_mapping(self):
         request = fixture()
         original = copy.deepcopy(request)
@@ -98,6 +105,10 @@ class NativeFairWorkbookTests(unittest.TestCase):
             self.assertIsNone(archive.testzip())
             self.assertEqual(set(archive.namelist()),{'drawing.pdf','drawing_BALLOONED.pdf','drawing_FAI.xlsx','review.json'})
             receipt=json.loads(archive.read('review.json'))
+            from ezcad.fair_engine import source_lock, verify_fair_engine
+            self.assertEqual(receipt['fair_engine'],verify_fair_engine())
+            self.assertEqual(receipt['fair_engine']['revision'],source_lock()['revision'])
+            self.assertTrue(receipt['fair_engine']['source_verified'])
             self.assertEqual(receipt['source_sha256'],hashlib.sha256(archive.read('drawing.pdf')).hexdigest())
             book=load_workbook(io.BytesIO(archive.read('drawing_FAI.xlsx')),data_only=False)
             try:

@@ -103,6 +103,11 @@ def native_rows(result):
 def export_native_fai(result):
     """Use the actual pinned FAIR engine and neutral template, not another writer."""
     try:
+        from .fair_engine import verify_fair_engine
+        engine = verify_fair_engine()
+    except (ImportError, OSError, ValueError, KeyError, TypeError) as exc:
+        raise ValueError('Native FAI requires the verified owner-approved FAIR engine: '+str(exc)) from exc
+    try:
         import pymupdf
         from ez_fai_builder import Characteristic
         from extractor_active import add_pdf_balloons
@@ -148,7 +153,7 @@ def export_native_fai(result):
         finally:
             book.close()
         receipt = {'schema':'ezcad-native-fai-v1','source_sha256':hashlib.sha256(raw).hexdigest(),
-                   'units':'in','title_block':title_metadata(result['title_block']),
+                   'units':'in','fair_engine':engine,'title_block':title_metadata(result['title_block']),
                    'rows':rows,'excluded':excluded,
                    'status':'drawing requirements only; inspection actuals not generated'}
         output = io.BytesIO()
