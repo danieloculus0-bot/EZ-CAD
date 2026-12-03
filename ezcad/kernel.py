@@ -212,9 +212,21 @@ def rebuild(model):
             raise ValueError(f"Feature {i+1} ({f.get('name', f.get('type', '?'))}): {exc}") from exc
     return shape
 
-def preview(model, before_feature=None):
+def preview(model, before_feature=None, timeline_count=None):
     from .parameters import resolve as resolve_parameters
     model, _ = resolve_parameters(model)
+    if timeline_count is not None:
+        if before_feature is not None:
+            raise ValueError('Choose one history preview mode')
+        features = model.get('features', [])
+        native_types = {'sketch', 'path', 'extrude', 'revolve', 'sweep', 'loft',
+                        'gear', 'hole', 'linear_pattern', 'circular_pattern',
+                        'mirror', 'scale', 'fillet', 'chamfer', 'shell'}
+        if any(f.get('type') not in native_types for f in features):
+            raise ValueError('Timeline preview currently supports native solid part history')
+        if type(timeline_count) is not int or not 0 <= timeline_count <= len(features):
+            raise ValueError('Invalid timeline position')
+        model = {**model, 'features': features[:timeline_count]}
     if before_feature is not None:
         # Resolve the complete parameter graph before slicing feature history:
         # an earlier dimension may depend on a later named dimension.

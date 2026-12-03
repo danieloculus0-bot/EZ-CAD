@@ -188,6 +188,33 @@ try:
         assert abs(volume()-7980)<.02
         page.locator('#undo').click();ready()
         assert abs(volume()-7960)<.02
+        # Timeline rollback is a view only, and invalid reorder preserves history.
+        page.evaluate("""async () => {
+            const s={id:'ts',type:'sketch',name:'Timeline base',kind:'rectangle',plane:'XY',offset:0,x:0,y:0,w:40,h:20};
+            const e={id:'te',type:'extrude',name:'Timeline extrude',sketch:'ts',distance:10};
+            const c={id:'tc',type:'sketch',name:'Timeline bore',kind:'circle',plane:'XY',offset:0,x:0,y:0,r:2};
+            const cut={id:'td',type:'extrude',name:'Timeline cut',sketch:'tc',distance:10,operation:'cut'};
+            await commit({version:1,units:'mm',features:[s,e,c,cut]},e.id);
+        }""")
+        original=page.evaluate('JSON.stringify(model)')
+        final_volume=page.evaluate('mesh.properties.volume')
+        page.locator('#timeline_position').select_option('2')
+        page.locator('#timeline_preview').click()
+        page.wait_for_function("document.querySelector('#status').textContent==='History preview active'")
+        assert abs(volume()-8000)<.02
+        assert page.evaluate('JSON.stringify(model)')==original
+        assert page.evaluate('mesh.properties.volume')==final_volume
+        page.locator('#timeline_end').click()
+        assert abs(volume()-final_volume)<.02
+        page.locator('#timeline_up').click()
+        assert 'must follow' in page.locator('#status').inner_text()
+        assert page.evaluate('JSON.stringify(model)')==original
+        page.get_by_text('Timeline bore',exact=True).click()
+        page.locator('#timeline_up').click();ready()
+        assert page.evaluate("model.features.map(f=>f.id)")==['ts','tc','te','td']
+        assert abs(volume()-final_volume)<.02
+        page.locator('#undo').click();ready()
+        assert page.evaluate('JSON.stringify(model)')==original
         assert not errors,errors
         browser.close()
         print('PASS: sketch edits, sample, sweep creation/edit/undo, native save, STEP export, no JS errors')

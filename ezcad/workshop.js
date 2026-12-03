@@ -642,3 +642,117 @@ function multiViewPanel(){
     $('mv_insert').onclick=async()=>{if(!result?.native_import||!active())return;const d=result;await insertMeshData(d.glb,'glb','Multi-View Mesh',d.artifact_sha256,d.source_sha256);if(draft?.type==='mesh_body'&&draft.source_sha256===d.artifact_sha256){const {glb,...receipt}=d;draft.reconstruction=receipt}};
 }
 renderForm();draw();
+
+/* Native part timeline: rollback is a temporary view, never a truncated document. */
+const timelineTypes = new Set(['sketch','path','extrude','revolve','sweep','loft','gear','hole','linear_pattern','circular_pattern','mirror','scale','fillet','chamfer','shell']);
+let timelineView=null, timelineSerial=0;
+function timelineSupported(){
+    return model.features.length>0 && model.features.every(f=>timelineTypes.has(f.type));
+}
+function timelineDependencies(f){
+    if(f.type==='loft')return f.sections||[];
+    if(['extrude','revolve','sweep'].includes(f.type))return [f.sketch,...(f.type==='sweep'&&f.path_id?[f.path_id]:[])];
+    if(['linear_pattern','circular_pattern','mirror'].includes(f.type))return [f.source];
+    return [];
+}
+function timelineCheckOrder(features){
+    const seen=new Set();
+    for(const f of features){
+        if(seen.has(f.id))throw Error('Duplicate feature ID');
+        for(const id of timelineDependencies(f)){
+            if(!seen.has(id))throw Error((f.name||f.type)+' must follow its referenced feature');
+        }
+        seen.add(f.id);
+    }
+}
+function timelineRefresh(){
+    const host=$('timeline_controls');if(!host)return;
+    host.hidden=!timelineSupported();
+    if(host.hidden)return;
+    const active=timelineView?.model===model;
+    const position=active?timelineView.count:model.features.length;
+    const index=model.features.findIndex(f=>f.id===selected);
+    host.innerHTML='<h3 style="font-size:13px;margin:8px 0">Feature timeline</h3>'+
+        select('History position','timeline_position',[['0','Start of history'],...model.features.map((f,i)=>[String(i+1),(i+1)+' · '+(f.name||f.type)])],String(position))+
+        '<div class="actions"><button id="timeline_preview">Roll back view</button><button id="timeline_end">Return to end</button></div>'+
+        '<p id="timeline_note" style="font-size:11px;color:var(--muted)">'+(active?'Historical view only. Downstream features retained.':'Select a feature in the browser to reorder it.')+'</p>'+
+        '<div class="actions"><button id="timeline_up">Move earlier</button><button id="timeline_down">Move later</button></div>';
+    $('timeline_preview').disabled=!!draft;
+    $('timeline_end').disabled=!active;
+    $('timeline_up').disabled=active||!!draft||index<=0;
+    $('timeline_down').disabled=active||!!draft||index<0||index>=model.features.length-1;
+    $('timeline_preview').onclick=()=>timelineRollback(Number($('timeline_position').value));
+    $('timeline_end').onclick=timelineRestore;
+    $('timeline_up').onclick=()=>timelineMove(-1);
+    $('timeline_down').onclick=()=>timelineMove(1);
+    $('tree').querySelectorAll('.node').forEach((node,i)=>node.classList.toggle('muted',!!model.features[i].suppressed||(active&&i>=position)));
+}
+function timelineRestore(){
+    timelineSerial++;
+    if(!timelineView)return;
+    timelineView=null;
+    showMesh(mesh,true);
+    timelineRefresh();
+    $('vlabel').textContent='MODEL SPACE · ORTHOGRAPHIC';
+    status('Returned to end of feature history');
+}
+const timelineDraw=draw;
+draw=function(){
+    const original=mesh;
+    if(timelineView?.model===model&&timelineView.data)mesh=timelineView.data;
+    try{timelineDraw()}finally{mesh=original}
+};
+async function timelineRollback(count){
+    if(draft||!timelineSupported()){status('Finish the current edit before rolling back',true);return}
+    if(count===model.features.length){timelineRestore();return}
+    const base=model,revision=requestId,serial=++timelineSerial;
+    status('Rebuilding historical geometry…');
+    try{
+        const response=await fetch('/api/rebuild',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({model:base,timeline_count:count})});
+        const data=await response.json();
+        if(model!==base||draft||requestId!==revision||serial!==timelineSerial)return;
+        if(!response.ok)throw Error(data.error||'Cannot roll back history');
+        const original=mesh;
+        timelineView={model:base,count,data};
+        try{showMesh(data,true)}finally{mesh=original}
+        timelineRefresh();
+        $('vlabel').textContent='HISTORY PREVIEW · '+count+' / '+base.features.length;
+        status('History preview active');
+    }catch(e){if(serial===timelineSerial&&model===base)status(e.message,true)}
+}
+async function timelineMove(direction){
+    if(draft||timelineView||!timelineSupported())return;
+    const next=copy(model),i=next.features.findIndex(f=>f.id===selected),j=i+direction;
+    if(i<0||j<0||j>=next.features.length)return;
+    [next.features[i],next.features[j]]=[next.features[j],next.features[i]];
+    try{timelineCheckOrder(next.features)}catch(e){status(e.message,true);return}
+    await commit(next,selected);
+}
+const timelineTree=renderTree;
+renderTree=function(){timelineTree();timelineRefresh()};
+const timelineForm=renderForm;
+renderForm=function(){timelineForm();timelineRefresh()};
+const timelineCommit=commit;
+commit=async function(next,id,record=true){
+    if(timelineView){status('Return to end of history before modifying the document',true);return false}
+    timelineSerial++;
+    return timelineCommit(next,id,record);
+};
+// Lock model-changing UI and keyboard commands during historical viewing.
+// Orbit, pan, zoom and timeline controls remain available.
+window.addEventListener('click',e=>{
+    if(!timelineView)return;
+    if(e.target.closest('#timeline_controls,.viewport'))return;
+    e.preventDefault();e.stopImmediatePropagation();
+    status('Return to end of history before editing or exporting',true);
+},true);
+window.addEventListener('keydown',e=>{
+    if(!timelineView)return;
+    if(e.key==='Escape'){e.preventDefault();e.stopImmediatePropagation();timelineRestore();return}
+    if(['F2','F3','F4'].includes(e.key)||e.target.closest('#timeline_controls'))return;
+    e.stopImmediatePropagation();
+    if(e.ctrlKey||e.metaKey)e.preventDefault();
+},true);
+const timelineHost=document.createElement('section');timelineHost.id='timeline_controls';
+timelineHost.style.cssText='padding:8px;border-top:1px solid var(--border);margin-top:8px';
+$('tree').after(timelineHost);timelineRefresh();

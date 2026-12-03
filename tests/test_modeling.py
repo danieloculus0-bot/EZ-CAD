@@ -73,6 +73,26 @@ class Modeling(unittest.TestCase):
                             'd2':dict(feature='c',field='size',expression='')}
         self.assertAlmostEqual(preview(full,before_feature='c')['properties']['volume'],80000)
 
+    def test_timeline_prefix(self):
+        m=doc(*block(),hole())
+        m['units']='mm'
+        m['parameters']={'d1':dict(feature='s',field='w',expression='=d2*100/6'),
+                         'd2':dict(feature='h',field='diameter',expression='')}
+        import copy
+        original=copy.deepcopy(m)
+        self.assertIsNone(preview(m,timeline_count=0)['properties'])
+        self.assertIsNone(preview(m,timeline_count=1)['properties'])
+        self.assertAlmostEqual(preview(m,timeline_count=2)['properties']['volume'],80000)
+        self.assertAlmostEqual(preview(m,timeline_count=3)['properties']['volume'],80000-90*math.pi)
+        self.assertEqual(m,original)
+        for bad in (-1,4,1.5,True):
+            with self.assertRaisesRegex(ValueError,'timeline position'):
+                preview(m,timeline_count=bad)
+        with self.assertRaisesRegex(ValueError,'one history preview mode'):
+            preview(m,before_feature='h',timeline_count=2)
+        with self.assertRaisesRegex(ValueError,'native solid part history'):
+            preview(doc(dict(type='component',id='a',document=doc(*block()))),timeline_count=0)
+
     def test_sheet(self):
         f=dict(id='s',type='sheet_metal',thickness=2,radius=3,width=40,base=50,flange=20,k_factor=.4)
         self.assertAlmostEqual(rebuild(doc(f)).Volume(),40*(140+4*math.pi))
