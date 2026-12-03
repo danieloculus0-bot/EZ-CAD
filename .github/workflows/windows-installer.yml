@@ -24,9 +24,27 @@ jobs:
       - run: choco install innosetup --no-progress -y
       - shell: pwsh
         run: ./installer/build-windows.ps1
-      - name: Verify split payload staged installation, update and rollback
+      - name: Build standalone Windows bootstrap
         shell: pwsh
-        run: python -m installer.bootstrap_smoke
+        run: |
+          python -m pip install 'PyInstaller==6.11.1'
+          if($LASTEXITCODE){throw 'Bootstrap freezer installation failed'}
+          python -m PyInstaller --noconfirm --clean --onefile --name EZ-CAD-Bootstrap --paths . --distpath dist/bootstrap --workpath build/bootstrap-freeze --specpath build installer/bootstrap.py
+          if($LASTEXITCODE){throw 'Bootstrap compilation failed'}
+          & dist/bootstrap/EZ-CAD-Bootstrap.exe --help
+          if($LASTEXITCODE){throw 'Standalone bootstrap did not start'}
+          $hash=(Get-FileHash 'dist/bootstrap/EZ-CAD-Bootstrap.exe' -Algorithm SHA256).Hash.ToLowerInvariant()
+          "$hash  EZ-CAD-Bootstrap.exe" | Set-Content -Encoding ascii 'dist/bootstrap/EZ-CAD-Bootstrap.exe.sha256'
+      - name: Verify standalone bootstrap staged installation, update and rollback
+        shell: pwsh
+        run: python -m installer.bootstrap_smoke --bootstrap-exe dist/bootstrap/EZ-CAD-Bootstrap.exe
+      - uses: actions/upload-artifact@v4
+        with:
+          name: EZ-CAD-Bootstrap-candidate
+          path: |
+            dist/bootstrap/EZ-CAD-Bootstrap.exe
+            dist/bootstrap/EZ-CAD-Bootstrap.exe.sha256
+          if-no-files-found: error
       - name: Install and exercise packaged CAD runtime
         shell: pwsh
         run: |
