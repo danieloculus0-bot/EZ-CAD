@@ -175,7 +175,8 @@ def preview(model):
         colors=m.visual.face_colors[:,:3].tolist()+([[154,179,188]]*len(c.faces) if c is not None else [])
     from .hybrid_native_selection import native_selection
     native_refs=native_selection(model,visible=c is not None and joined is None)
-    return {**native_refs,'face_colors':colors,'vertices':visible.vertices.tolist(),'triangles':visible.faces.tolist(),'properties':props,
+    from .hybrid_conversion import conversion_receipts
+    return {**native_refs,'conversions':conversion_receipts(model),'face_colors':colors,'vertices':visible.vertices.tolist(),'triangles':visible.faces.tolist(),'properties':props,
             'hybrid':{'bodies':[record],'source_sha256':digest,'mesh_bounds':m.bounds.tolist(),'mesh_watertight':bool(m.is_watertight),'mesh_triangles':len(m.faces),'has_cad':c is not None,'cad_bounds':c.bounds.tolist() if c is not None else None,'combined':joined is not None,'mode':'mesh_boolean' if joined is not None else 'separate','mesh_boolean_engine':engine,'mesh_boolean_available':record['mesh_boolean_available']}}
 
 def export(model,path,fmt):

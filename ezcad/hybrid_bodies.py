@@ -109,7 +109,8 @@ def preview_bodies(model):
     from .hybrid_native_selection import native_selection, residual_selection
     native_refs = residual_selection(model) if explicit else native_selection(
         model, visible=cad is not None and not consumed)
-    return {**native_refs, "vertices": merged.vertices.tolist(), "triangles": merged.faces.tolist(),
+    from .hybrid_conversion import conversion_receipts
+    return {**native_refs, "conversions": conversion_receipts(model), "vertices": merged.vertices.tolist(), "triangles": merged.faces.tolist(),
             "face_colors": colors,
             "properties": {"volume": float(merged.volume) if known else None,
                            "area": float(merged.area),

@@ -95,3 +95,37 @@ class FacetedConversion(unittest.TestCase):
         record=preview(doc)['hybrid']['bodies'][0]
         self.assertFalse(record['conversion_available'])
         self.assertIn('Separate',record['conversion_error'])
+
+    def test_converted_solid_target_and_receipts_in_mixed_document(self):
+        from ezcad.hybrid_targets import options
+        raw=trimesh.creation.box(extents=[10]*3).export(file_type='stl')
+        source=dict(id='converted',type='mesh_body',format='stl',source=base64.b64encode(raw).decode(),size_mm=10)
+        m,_=load_body(source)
+        converted=dict(id='converted',type='faceted_brep',mesh_source=source,
+                       source_topology=topology_key(m),conversion_mode='planar')
+        tool=dict(source,id='tool',tx=3)
+        doc=dict(version=1,units='in',features=[converted,
+            dict(id='s',type='sketch',kind='rectangle',plane='XY',x=40,y=0,w=6,h=6,offset=0),
+            dict(id='e',type='extrude',sketch='s',distance=4),tool])
+        before=copy.deepcopy(doc)
+        p=preview(doc)
+        self.assertEqual(p['conversions'][0]['native_faces'],6)
+        self.assertEqual({x['id'] for x in options(doc)},{'converted','e'})
+        self.assertEqual({x['id'] for x in p['hybrid']['bodies'][0]['native_targets']},{'converted','e'})
+        self.assertEqual(doc,before)
+        tool.update(mesh_operation='intersection',native_target='converted')
+        reopened=json.loads(json.dumps(doc))
+        p=preview(reopened)
+        self.assertAlmostEqual(p['hybrid']['bodies'][0]['volume'],700,places=3)
+        self.assertTrue(p['hybrid']['has_residual_cad'])
+        self.assertEqual(p['conversions'][0]['representation'],'planar_brep')
+        reopened['features'][2]['distance']=7
+        p=preview(reopened)
+        self.assertAlmostEqual(p['hybrid']['bodies'][0]['volume'],700,places=3)
+        self.assertAlmostEqual(p['hybrid']['cad_bounds'][1][2],7,places=5)
+        self.assertEqual(reopened['features'][0]['mesh_source'],source)
+        with tempfile.TemporaryDirectory() as tmp:
+            path=Path(tmp)/'mixed.step'
+            with self.assertRaises(ValueError):
+                export_model(reopened,path,'STEP')
+            self.assertFalse(path.exists())

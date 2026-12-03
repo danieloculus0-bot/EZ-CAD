@@ -1,6 +1,6 @@
 """Stable feature-ID targets for independent native extrusions.
 
-Only unmodified, uniquely matched single-solid extrusions are eligible.
+Only unmodified, uniquely matched single-solid extrusions or converted solids are eligible.
 Unsupported or ambiguous feature graphs fail closed; no positional solid
 index is persisted. All geometry is rebuilt from the native document.
 """
@@ -36,17 +36,19 @@ def match_targets(model, part=None):
     # Modifiers on unrelated solids are allowed. Each candidate must still
     # match the final rebuilt solid exactly; a modifier that changes the
     # selected extrusion makes it ineligible. Avoid unknown feature graphs.
-    allowed = {"sketch", "extrude", "hole", "fillet", "chamfer", "shell"}
-    if len(extrudes) > 32 or any(f.get("type") not in allowed for f in fs):
+    converted = [f for f in fs if f.get("type") == "faceted_brep"]
+    allowed = {"sketch", "extrude", "hole", "fillet", "chamfer", "shell", "faceted_brep"}
+    if len(extrudes) + len(converted) > 32 or any(f.get("type") not in allowed for f in fs):
         return {}
     sketches = {f["id"]: f for f in fs if f["type"] == "sketch"}
     hits = {}
-    for f in extrudes:
-        if f.get("sketch") not in sketches:
+    for f in extrudes + converted:
+        if f["type"] == "extrude" and f.get("sketch") not in sketches:
             continue
         try:
+            features = [sketches[f["sketch"]], f] if f["type"] == "extrude" else [f]
             single = rebuild({"version": 1, "units": doc.get("units", "in"),
-                              "features": [sketches[f["sketch"]], f]})
+                              "features": features})
             if single is None or len(single.Solids()) != 1:
                 continue
             v = single.Volume()
@@ -94,7 +96,7 @@ def for_mesh(model, mesh, body_id, choices):
 def partition(model, part, target_id):
     import cadquery as cq
     if not isinstance(target_id, str) or not target_id:
-        raise ValueError("Select a stable native extrusion target")
+        raise ValueError("Select a stable native solid target")
     hits = match_targets(model, part)
     if target_id not in hits:
         raise ValueError("Native target is missing, modified or ambiguous; select Separate bodies")

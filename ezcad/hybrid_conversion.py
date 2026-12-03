@@ -88,3 +88,9 @@ def build(feature):
                    "max_bounds_deviation_mm":deviation,
                    **(fit if mode=="cylinder" else {}),
                    "source_surface":("analytic circular cylinder" if mode=="cylinder" else "coplanar same-domain faces unified; no curved fit" if mode=="planar" else "one planar face per source triangle; no analytic fit")}
+
+
+def conversion_receipts(model):
+    """Report retained conversion features, not the final Boolean geometry."""
+    return [{"id": f["id"], **build(f)[1]} for f in model.get("features", [])
+            if f.get("type") == "faceted_brep" and not f.get("suppressed")]
