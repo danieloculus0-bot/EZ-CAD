@@ -215,6 +215,8 @@ try:
             await commit(next,null);
             edit(model.features[0]);
         }""")
+        assert page.locator('#f_offset').input_value()=='0'
+        assert page.locator('#f_plane').input_value()=='XY'
         assert page.locator('#f_w').input_value()=='=1 1/2'
         assert page.locator('#f_h').input_value()=='=d9/2'
         page.locator('#f_x').fill('1/8')
