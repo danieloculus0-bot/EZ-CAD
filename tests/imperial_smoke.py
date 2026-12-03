@@ -134,6 +134,35 @@ try:
         assert abs(page.evaluate('mesh.properties.volume')-.5*25.4**3)<1e-5
         page.evaluate("model.units='mm'")
         assert page.evaluate('(p)=>parseSketchPoints(displayPath(p))',expected)==expected
+        # Edit an existing driving length without deleting its sketch relation.
+        page.evaluate("""async () => {
+            const pts=[[0,0],[50.8,0],[50.8,25.4],[0,25.4]];
+            const constraints=[
+                {type:'fixed',i:0,x:0,y:0},
+                {type:'horizontal',i:0},{type:'vertical',i:1},
+                {type:'horizontal',i:2},{type:'vertical',i:3},
+                {type:'length',i:0,value:50.8},{type:'length',i:1,value:25.4}
+            ];
+            await commit({version:1,units:'in',features:[
+                {id:'driven',type:'sketch',name:'Driving dimensions',kind:'polygon',plane:'XY',offset:0,points:pts,constraints},
+                {id:'solid',type:'extrude',name:'Extrude',sketch:'driven',distance:6.35}
+            ]},null);
+            edit(model.features[0]);
+        }""")
+        assert page.locator('#rel_value_5').input_value()=='2'
+        page.locator('#rel_value_5').fill('-1')
+        page.locator('#rel_update_5').click()
+        assert not page.locator('#rel_value_5').evaluate('(el)=>el.checkValidity()')
+        assert page.evaluate('draft.constraints[5].value')==50.8
+        page.locator('#rel_value_5').fill('3 1/2')
+        page.locator('#rel_update_5').click()
+        page.wait_for_function("document.querySelector('#status').textContent==='Sketch relations solved'")
+        assert abs(page.evaluate('draft.constraints[5].value')-88.9)<1e-9
+        assert page.evaluate('draft.constraints.length')==7
+        assert page.evaluate('model.features[0].constraints[5].value')==50.8
+        page.locator('#finish_sketch').click()
+        page.wait_for_function("document.querySelector('#status').textContent==='Geometry regenerated'")
+        assert abs(page.evaluate('mesh.properties.volume')-.875*25.4**3)<1e-4
         browser.close()
 finally:
     server.terminate();server.wait(timeout=10)

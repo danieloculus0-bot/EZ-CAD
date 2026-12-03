@@ -368,9 +368,42 @@ renderForm=function(){
     if(f.curve_loops?.[0]){host.insertAdjacentHTML('beforeend','<p>Line relations require a polyline outer loop. Convert the fitted curves to line segments first if needed.</p>');return}
     const edges=f.points.map((p,i)=>[String(i),'Edge '+(i+1)+' · vertices '+(i+1)+' / '+((i+1)%f.points.length+1)]);
     host.insertAdjacentHTML('beforeend','<h3>Sketch Relations</h3>'+select('Relation','rel_type',[['horizontal','Horizontal'],['vertical','Vertical'],['parallel','Parallel'],['perpendicular','Perpendicular'],['equal','Equal Length'],['length','Dimension Length'],['fixed','Fix Vertex']],'horizontal')+select('Edge / start vertex','rel_i',edges,'0')+select('Second edge','rel_j',edges,'1')+field('Length (mm)','rel_length',Math.hypot(f.points[1][0]-f.points[0][0],f.points[1][1]-f.points[0][1]))+'<button id="rel_add" class="primary">Add Relation</button><div id="rel_list" style="margin-top:10px"></div>');
-    const list=$('rel_list');(f.constraints||[]).forEach((r,i)=>{const row=document.createElement('div');row.className='actions';const label=document.createElement('span');label.textContent=r.type+' · '+(r.i+1)+(r.j!==undefined?' / '+(r.j+1):'');const del=document.createElement('button');del.textContent='Remove';del.onclick=()=>solveDraftRelations(f,(f.constraints||[]).filter((_,j)=>j!==i));row.append(label,del);list.append(row)});
+    const list=$('rel_list');
+    (f.constraints||[]).forEach((r,i)=>{
+        const row=document.createElement('div');
+        row.className='actions';
+        const label=document.createElement('span');
+        label.textContent=r.type+' · '+(r.i+1)+(r.j!==undefined?' / '+(r.j+1):'');
+        row.append(label);
+        if(r.type==='length'){
+            const input=document.createElement('input');
+            input.type='text';input.id='rel_value_'+i;
+            input.value=String(displayLength(r.value));
+            input.setAttribute('aria-label','Edge '+(r.i+1)+' length ('+lengthUnit()+')');
+            input.title='Length in '+lengthUnit()+'; accepts fractions and explicit units';
+            input.style.minWidth='0';input.style.width='100%';
+            const update=document.createElement('button');
+            update.id='rel_update_'+i;update.textContent='Update';
+            update.onclick=()=>{
+                const value=parseLength(input.value);
+                if(!Number.isFinite(value)||value<=0||value>1e6){
+                    input.setCustomValidity('Enter a positive, finite length');
+                    status(input.validationMessage,true);input.reportValidity();return;
+                }
+                input.setCustomValidity('');
+                const next=copy(f.constraints);
+                next[i]={...next[i],value};
+                solveDraftRelations(f,next);
+            };
+            input.oninput=()=>input.setCustomValidity('');
+            row.append(input,update);
+        }
+        const del=document.createElement('button');del.textContent='Remove';
+        del.onclick=()=>solveDraftRelations(f,(f.constraints||[]).filter((_,j)=>j!==i));
+        row.append(del);list.append(row);
+    });
     const type=$('rel_type');function toggle(){ $('rel_j').closest('.field').hidden=!['parallel','perpendicular','equal'].includes(type.value);$('rel_length').closest('.field').hidden=type.value!=='length'}type.onchange=toggle;toggle();
-    $('rel_add').onclick=()=>{const t=type.value,i=Number($('rel_i').value),r={type:t,i};if(['parallel','perpendicular','equal'].includes(t)){r.j=Number($('rel_j').value);if(i===r.j){status('Select two different edges',true);return}}if(t==='length')r.value=readNumeric('rel_length');if(t==='fixed'){r.x=f.points[i][0];r.y=f.points[i][1]}solveDraftRelations(f,[...(f.constraints||[]),r])};
+    $('rel_add').onclick=()=>{const t=type.value,i=Number($('rel_i').value),r={type:t,i};if(['parallel','perpendicular','equal'].includes(t)){r.j=Number($('rel_j').value);if(i===r.j){status('Select two different edges',true);return}}if(t==='length'){r.value=readNumeric('rel_length');if(!Number.isFinite(r.value)||r.value<=0||r.value>1e6){status('Enter a positive, finite length',true);return}}if(t==='fixed'){r.x=f.points[i][0];r.y=f.points[i][1]}solveDraftRelations(f,[...(f.constraints||[]),r])};
 };
 renderForm();draw();
 
