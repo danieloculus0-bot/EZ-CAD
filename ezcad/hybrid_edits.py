@@ -18,10 +18,16 @@ def apply_edits(mesh, edits):
         raise ValueError("Invalid mesh edit list")
     out = mesh.copy()
     for edit in edits:
-        if edit.get("type") not in ("translate_region", "smooth_region", "extrude_region", "fill_triangle") or edit.get("topology") != topology_key(out):
+        if edit.get("type") not in ("translate_region", "smooth_region", "extrude_region", "fill_triangle", "fill_planar_loop") or edit.get("topology") != topology_key(out):
             raise ValueError("Invalid or stale mesh selection")
         kind = edit.get("selection")
         ids = edit.get("indices")
+        if edit["type"] == "fill_planar_loop":
+            if kind != "vertex":
+                raise ValueError("Hole repair requires vertex selection")
+            from .hybrid_planar_repair import fill_planar_loop
+            out = fill_planar_loop(out, ids)
+            continue
         if edit["type"] == "fill_triangle":
             if kind != "vertex":
                 raise ValueError("Hole repair requires vertex selection")
