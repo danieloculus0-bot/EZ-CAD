@@ -173,7 +173,7 @@ def reconstruction_quality(data):
 
 from .photo_conditioning import prepare_photo_input
 
-def photo_mesh(raw,allow_estimate=False,resolution=128,device='auto',return_preparation=False,remove_background=True,foreground_ratio=.85,density_threshold=25,geometry_only=False):
+def photo_mesh(raw,allow_estimate=False,resolution=128,device='auto',return_preparation=False,remove_background=True,foreground_ratio=.85,density_threshold=25,geometry_only=True):
     if type(resolution) is not int or resolution not in (128,192,256,384):raise ValueError('Choose mesh resolution 128, 192, 256 or 384')
     if type(geometry_only) is not bool:raise ValueError('Geometry-only mode must be true or false')
     if device not in ('auto','cpu','cuda:0'):raise ValueError('Choose auto, CPU or CUDA')
@@ -555,7 +555,7 @@ def execute(req):
     elif op=='photo_mesh' and req.get('engine')=='triposg':
         from .triposg_adapter import run
         data,preparation=run(raw,allow_estimate=req.get('allow_estimate',False),steps=req.get('steps',50),seed=req.get('seed',42),device=req.get('device','auto'),remove_background=req.get('remove_background',True),foreground_ratio=req.get('foreground_ratio',.85))
-    elif op=='photo_mesh' and req.get('engine','triposr')=='triposr':data,preparation=photo_mesh(raw,req.get('allow_estimate',False),req.get('resolution',128),req.get('device','auto'),return_preparation=True,remove_background=req.get('remove_background',True),foreground_ratio=req.get('foreground_ratio',.85),density_threshold=req.get('density_threshold',25),geometry_only=req.get('geometry_only',False))
+    elif op=='photo_mesh' and req.get('engine','triposr')=='triposr':data,preparation=photo_mesh(raw,req.get('allow_estimate',False),req.get('resolution',128),req.get('device','auto'),return_preparation=True,remove_background=req.get('remove_background',True),foreground_ratio=req.get('foreground_ratio',.85),density_threshold=req.get('density_threshold',25),geometry_only=req.get('geometry_only',True))
     else:raise ValueError('Unsupported generation operation')
     result={'glb':base64.b64encode(data).decode(),'source_sha256':sha(raw),'artifact_sha256':sha(data),'estimated':op=='photo_mesh','kind':op}
     if op=='photo_mesh':
