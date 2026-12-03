@@ -95,6 +95,33 @@
         button.textContent='Edit mesh region (Experimental)'; button.id='region_open';
         button.onclick=()=>open(body.id);
         $('form').append(button);
+        const record=mesh.hybrid?.bodies?.find(x=>x.id===body.id);
+        const parts=record?.split_components||[];
+        if(parts.length>1){
+            const split=document.createElement('button');
+            split.id='region_split';split.textContent='Separate '+parts.length+' disconnected STL shells (Experimental)';
+            const base=model, snapshot=mesh;
+            split.onclick=async()=>{
+                if(model!==base||mesh!==snapshot||draft||selected!==body.id)return;
+                const next=copy(model),i=next.features.findIndex(f=>f.id===body.id);
+                const children=parts.map((part,j)=>{
+                    const f=copy(body);
+                    f.id=j===0?body.id:uid();
+                    f.name=(body.name||'Mesh')+' · Shell '+(j+1);
+                    (f.mesh_edits??=[]).push({type:'extract_component',seed:part.seed,topology:record.topology});
+                    return f;
+                });
+                next.features.splice(i,1,...children);
+                // Retained source bytes are duplicated per child. Bound the
+                // request below the native rebuild/export transport limit.
+                if(new Blob([JSON.stringify(next)]).size>12000000){
+                    status('Separation exceeds the document size budget; simplify the original STL first',true);return;
+                }
+                split.disabled=true;
+                if(!await commit(next,children[0].id)&&model===base)split.disabled=false;
+            };
+            $('form').append(split);
+        }
         const convert=document.createElement('button');
         convert.textContent='Convert to faceted solid';
         const convertBody=async(mode)=>{

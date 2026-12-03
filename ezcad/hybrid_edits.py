@@ -18,10 +18,14 @@ def apply_edits(mesh, edits):
         raise ValueError("Invalid mesh edit list")
     out = mesh.copy()
     for edit in edits:
-        if edit.get("type") not in ("translate_region", "smooth_region", "extrude_region", "fill_triangle", "fill_planar_loop") or edit.get("topology") != topology_key(out):
+        if edit.get("type") not in ("translate_region", "smooth_region", "extrude_region", "fill_triangle", "fill_planar_loop", "extract_component") or edit.get("topology") != topology_key(out):
             raise ValueError("Invalid or stale mesh selection")
         kind = edit.get("selection")
         ids = edit.get("indices")
+        if edit["type"] == "extract_component":
+            from .hybrid_components import extract_component
+            out = extract_component(out, edit.get("seed"))
+            continue
         if edit["type"] == "fill_planar_loop":
             if kind != "vertex":
                 raise ValueError("Hole repair requires vertex selection")
@@ -83,7 +87,9 @@ def apply_edits(mesh, edits):
 def selection_record(body, mesh, displayed, face_start=0, vertex_start=0):
     """Only uncombined preview triangles are selectable in source-body space."""
     editable = body.get('mesh_operation', 'separate') == 'separate'
+    from .hybrid_components import split_options
     return {'id': body['id'], 'editable': editable,
+            'split_components': split_options(body, mesh) if editable else [],
             'topology': topology_key(mesh) if editable else None,
             'face_start': face_start, 'face_count': len(displayed.faces),
             'vertex_start': vertex_start, 'vertex_count': len(displayed.vertices)}
