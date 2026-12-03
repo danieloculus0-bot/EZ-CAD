@@ -9,6 +9,7 @@ on:
       - 'tools/accept_triposr.py'
       - 'tools/engineering_fixture.py'
       - 'ezcad/generation.py'
+      - 'ezcad/photo_conditioning.py'
       - 'ezcad/triposr_extract.py'
       - 'ezcad/refine_surface.py'
 permissions:

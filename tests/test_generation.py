@@ -225,3 +225,29 @@ class Generation(unittest.TestCase):
                     '32 holes diameter 7 on 65 bolt circle','6 holes diameter 1/0 on 65 bolt circle'):
             with self.assertRaises(ValueError):
                 execute({'operation':'text_plan','prompt':'flange 80 x 50 x 24 x 8 x 30 mm with '+bad})
+
+    def test_opaque_photo_preserves_aspect_and_exif(self):
+        from ezcad.photo_conditioning import prepare_photo_input
+        im=Image.new('RGB',(320,80),(12,34,56))
+        b=io.BytesIO();im.save(b,format='PNG');raw=b.getvalue()
+        self.assertEqual(prepare_photo_input(raw)[0],raw)
+        data,receipt=prepare_photo_input(raw,remove_background=False)
+        self.assertEqual(receipt['source_sha256'],sha(raw))
+        self.assertEqual(receipt['content_dimensions'],[320,80])
+        self.assertFalse(receipt['requires_background_removal'])
+        with Image.open(io.BytesIO(data)) as output:
+            self.assertEqual(output.size,(320,320))
+            self.assertEqual(output.getpixel((0,0)),(128,128,128))
+            self.assertEqual(output.getpixel((160,160)),(12,34,56))
+        exif=Image.Exif();exif[274]=6
+        b=io.BytesIO();im.save(b,format='JPEG',exif=exif);raw=b.getvalue()
+        data,receipt=prepare_photo_input(raw)
+        self.assertTrue(receipt['exif_orientation_applied'])
+        self.assertTrue(receipt['requires_background_removal'])
+        self.assertEqual(receipt['source_sha256'],sha(raw))
+        self.assertEqual(receipt['inference_dimensions'],[80,320])
+        data,receipt=prepare_photo_input(raw,remove_background=False)
+        self.assertEqual(receipt['content_dimensions'],[80,320])
+        self.assertEqual(receipt['inference_dimensions'],[320,320])
+        for bad in (0,float('nan'),True):
+            with self.assertRaises(ValueError):prepare_photo_input(raw,bad)

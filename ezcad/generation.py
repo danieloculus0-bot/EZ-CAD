@@ -171,26 +171,7 @@ def reconstruction_quality(data):
             'normalization_mm':100,'volume_mm3':float(mesh.volume) if mesh.is_volume else None,
             'physical_scale_verified':False}
 
-def prepare_photo_input(raw,foreground_ratio=.85):
-    """Prepare only the explicitly supplied alpha mask, never segment a person or object."""
-    from PIL import Image
-    with Image.open(io.BytesIO(raw)) as im:
-        rgba=im.convert('RGBA')
-        alpha=rgba.getchannel('A')
-        if alpha.getextrema()==(255,255):
-            return raw,{'method':'original_rgb','source_sha256':sha(raw),'inference_sha256':sha(raw)}
-        bounds=alpha.getbbox()
-        if bounds is None:raise ValueError('Transparent image has no visible foreground')
-        # TripoSR's no-remove-bg mode expects a centered, gray-background object.
-        # The supplied alpha channel is authoritative; no learned masking or
-        # synthesis. Only this temporary inference copy is resized/composited.
-        foreground=rgba.crop(bounds)
-        foreground.thumbnail((870,870),Image.Resampling.LANCZOS)
-        side=max(1,math.ceil(max(foreground.size)/foreground_ratio))
-        canvas=Image.new('RGB',(side,side),(128,128,128))
-        canvas.paste(foreground,((side-foreground.width)//2,(side-foreground.height)//2),foreground.getchannel('A'))
-        out=io.BytesIO();canvas.save(out,format='PNG');data=out.getvalue()
-        return data,{'method':'supplied_alpha_on_gray','source_sha256':sha(raw),'inference_sha256':sha(data),'inference_dimensions':list(canvas.size),'original_unchanged':True,'foreground_ratio':foreground_ratio}
+from .photo_conditioning import prepare_photo_input
 
 def photo_mesh(raw,allow_estimate=False,resolution=128,device='auto',return_preparation=False,remove_background=True,foreground_ratio=.85,density_threshold=25,geometry_only=False):
     if type(resolution) is not int or resolution not in (128,192,256,384):raise ValueError('Choose mesh resolution 128, 192, 256 or 384')
@@ -205,8 +186,8 @@ def photo_mesh(raw,allow_estimate=False,resolution=128,device='auto',return_prep
         raise ValueError('Foreground framing must be between 55 and 85 percent')
     from .triposr_extract import validate_threshold
     density_threshold=validate_threshold(density_threshold)
-    prepared,preparation=prepare_photo_input(raw,foreground_ratio)
-    use_removal=remove_background and preparation['method']=='original_rgb'
+    prepared,preparation=prepare_photo_input(raw,foreground_ratio,remove_background)
+    use_removal=preparation['requires_background_removal']
     if use_removal:
         mask_weights=cfg[2]/'u2net.onnx'
         if not mask_weights.is_file():raise ValueError('Local background-removal weights missing; run the engine setup or disable automatic background removal')
@@ -247,7 +228,10 @@ def photo_mesh(raw,allow_estimate=False,resolution=128,device='auto',return_prep
             normalized=out/'0'/'input.png'
             if not normalized.is_file():raise ValueError('Background removal did not produce its inference image')
             with normalized.open('rb') as handle:
-                preparation={'method':'automatic_local_background_removal','source_sha256':sha(raw),'inference_sha256':hashlib.file_digest(handle,'sha256').hexdigest(),'original_unchanged':True,'foreground_ratio':foreground_ratio}
+                preparation.update(method='automatic_local_background_removal',inference_sha256=hashlib.file_digest(handle,'sha256').hexdigest(),foreground_ratio=foreground_ratio)
+            from PIL import Image
+            with Image.open(normalized) as image:
+                preparation['inference_dimensions']=list(image.size)
         extraction=t/'extraction.json'
         if not extraction.is_file():raise ValueError('Local engine returned no extraction diagnostics')
         preparation['extraction']=json.loads(extraction.read_text(encoding='utf-8'))
