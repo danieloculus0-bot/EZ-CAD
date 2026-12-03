@@ -38,13 +38,6 @@ jobs:
       - name: Verify standalone bootstrap staged installation, update and rollback
         shell: pwsh
         run: python -m installer.bootstrap_smoke --bootstrap-exe dist/bootstrap/EZ-CAD-Bootstrap.exe
-      - uses: actions/upload-artifact@v4
-        with:
-          name: EZ-CAD-Bootstrap-candidate
-          path: |
-            dist/bootstrap/EZ-CAD-Bootstrap.exe
-            dist/bootstrap/EZ-CAD-Bootstrap.exe.sha256
-          if-no-files-found: error
       - name: Install and exercise packaged CAD runtime
         shell: pwsh
         run: |
@@ -85,6 +78,33 @@ jobs:
         run: |
           $hash=(Get-FileHash 'dist/EZ-CAD-Setup-x64.exe' -Algorithm SHA256).Hash.ToLowerInvariant()
           "$hash  EZ-CAD-Setup-x64.exe" | Set-Content -Encoding ascii 'dist/EZ-CAD-Setup-x64.exe.sha256'
+      - name: Assemble release candidate assets
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          $sha=$env:GITHUB_SHA
+          $tag="windows-preview-$($sha.Substring(0,12))"
+          python -m installer.split_payloads --build build --license LICENSE --output dist/bootstrap --version $sha --tag $tag
+          if($LASTEXITCODE){throw 'Split payload packaging failed'}
+          $manifest=Get-Content -Raw dist/bootstrap/EZ-CAD-manifest.json | ConvertFrom-Json
+          foreach($p in $manifest.packages){
+            $file=Get-Item (Join-Path dist/bootstrap $p.name)
+            if($file.Length -ne $p.size){throw "Package size mismatch: $($p.name)"}
+            if((Get-FileHash $file.FullName -Algorithm SHA256).Hash.ToLowerInvariant() -ne $p.sha256){throw "Package digest mismatch: $($p.name)"}
+          }
+          $hash=(Get-FileHash 'dist/bootstrap/EZ-CAD-manifest.json' -Algorithm SHA256).Hash.ToLowerInvariant()
+          "$hash  EZ-CAD-manifest.json" | Set-Content -Encoding ascii 'dist/bootstrap/EZ-CAD-manifest.json.sha256'
+      - uses: actions/upload-artifact@v4
+        with:
+          name: EZ-CAD-Bootstrap-candidate
+          path: |
+            dist/bootstrap/EZ-CAD-Bootstrap.exe
+            dist/bootstrap/EZ-CAD-Bootstrap.exe.sha256
+            dist/bootstrap/EZ-CAD-manifest.json
+            dist/bootstrap/EZ-CAD-manifest.json.sha256
+            dist/bootstrap/EZ-CAD-application.zip
+            dist/bootstrap/EZ-CAD-runtime.zip
+          if-no-files-found: error
       - uses: actions/upload-artifact@v4
         with:
           name: EZ-CAD-Windows-x64
