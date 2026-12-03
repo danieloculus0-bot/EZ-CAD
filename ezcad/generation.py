@@ -171,17 +171,42 @@ def reconstruction_quality(data):
             'normalization_mm':100,'volume_mm3':float(mesh.volume) if mesh.is_volume else None,
             'physical_scale_verified':False}
 
-def photo_mesh(raw,allow_estimate=False,resolution=128,device='auto'):
+def prepare_photo_input(raw):
+    """Prepare only the explicitly supplied alpha mask, never segment a person or object."""
+    from PIL import Image
+    with Image.open(io.BytesIO(raw)) as im:
+        rgba=im.convert('RGBA')
+        alpha=rgba.getchannel('A')
+        if alpha.getextrema()==(255,255):
+            return raw,{'method':'original_rgb','source_sha256':sha(raw),'inference_sha256':sha(raw)}
+        bounds=alpha.getbbox()
+        if bounds is None:raise ValueError('Transparent image has no visible foreground')
+        # TripoSR's no-remove-bg mode expects a centered, gray-background object.
+        # The supplied alpha channel is authoritative; no learned masking or
+        # synthesis. Only this temporary inference copy is resized/composited.
+        foreground=rgba.crop(bounds)
+        foreground.thumbnail((870,870),Image.Resampling.LANCZOS)
+        side=max(1,math.ceil(max(foreground.size)/.85))
+        canvas=Image.new('RGB',(side,side),(128,128,128))
+        canvas.paste(foreground,((side-foreground.width)//2,(side-foreground.height)//2),foreground.getchannel('A'))
+        out=io.BytesIO();canvas.save(out,format='PNG');data=out.getvalue()
+        return data,{'method':'supplied_alpha_on_gray','source_sha256':sha(raw),'inference_sha256':sha(data),'inference_dimensions':list(canvas.size),'original_unchanged':True}
+
+def photo_mesh(raw,allow_estimate=False,resolution=128,device='auto',return_preparation=False):
     if type(resolution) is not int or resolution not in (128,192,256):raise ValueError('Choose mesh resolution 128, 192 or 256')
     if device not in ('auto','cpu','cuda:0'):raise ValueError('Choose auto, CPU or CUDA')
     info=image_info(raw)
     if allow_estimate is not True:raise ValueError('Estimated geometry requires explicit opt-in. Exact likeness cannot be guaranteed from one image.')
     cfg=engine_config()
     if cfg is None:raise ValueError('Local TripoSR runtime and weights are not configured')
+    prepared,preparation=prepare_photo_input(raw)
     root,py,weights=cfg;actual=probe_device(cfg,device)
     with tempfile.TemporaryDirectory(prefix='ezcad-photo-') as tmp:
-        t=Path(tmp);p=t/('source.png' if info['mime']=='image/png' else 'source.jpg');p.write_bytes(raw);out=t/'output';(out/'0').mkdir(parents=True)
-        cmd=[str(py),str(root/'run.py'),str(p),'--output-dir',str(out),'--pretrained-model-name-or-path',str(weights),'--model-save-format','glb','--no-remove-bg','--mc-resolution',str(resolution),'--device',actual,'--chunk-size','4096']
+        t=Path(tmp);p=t/('source.png' if info['mime']=='image/png' else 'source.jpg');p.write_bytes(raw);inference=p
+        if prepared!=raw:
+            inference=t/'inference.png';inference.write_bytes(prepared)
+        out=t/'output';(out/'0').mkdir(parents=True)
+        cmd=[str(py),str(root/'run.py'),str(inference),'--output-dir',str(out),'--pretrained-model-name-or-path',str(weights),'--model-save-format','glb','--no-remove-bg','--mc-resolution',str(resolution),'--device',actual,'--chunk-size','4096']
         with open(t/'engine.log','wb') as log:
             try:
                 proc=subprocess.run(cmd,cwd=root,env=engine_env(),stdin=subprocess.DEVNULL,stdout=log,stderr=subprocess.STDOUT,timeout=1800,check=False)
@@ -200,7 +225,7 @@ def photo_mesh(raw,allow_estimate=False,resolution=128,device='auto'):
         data=mesh.read_bytes()
         if data[:4]!=b'glTF' or struct.unpack_from('<II',data,4)!=(2,len(data)):raise ValueError('Invalid GLB output')
         if p.read_bytes()!=raw:raise ValueError('Inference modified the original source bytes')
-        return data
+        return (data,preparation) if return_preparation else data
 
 def text_plan(prompt):
     """Strict offline grammar: explicit dimensions, no generated code or prompt persistence."""
@@ -441,8 +466,10 @@ def execute(req):
     if op=='pdf_inspect':return pdf_profiles(raw,req.get('page',0))
     if op=='pdf_model':return blueprint(raw,req.get('page',0),req['outer_id'],req.get('holes',[]),req['reference_width_mm'],req['thickness_mm'])
     if op=='photo_reference':data=photo_reference(raw,req['width_mm'])
-    elif op=='photo_mesh':data=photo_mesh(raw,req.get('allow_estimate',False),req.get('resolution',128),req.get('device','auto'))
+    elif op=='photo_mesh':data,preparation=photo_mesh(raw,req.get('allow_estimate',False),req.get('resolution',128),req.get('device','auto'),return_preparation=True)
     else:raise ValueError('Unsupported generation operation')
     result={'glb':base64.b64encode(data).decode(),'source_sha256':sha(raw),'artifact_sha256':sha(data),'estimated':op=='photo_mesh','kind':op}
-    if op=='photo_mesh':result['quality']=reconstruction_quality(data)
+    if op=='photo_mesh':
+        result['quality']=reconstruction_quality(data)
+        result['input_preparation']=preparation
     return result
