@@ -38,8 +38,8 @@ vm.createContext(context);vm.runInContext(js.slice(start,end),context);
  let saved, filename, committed;
  const file={files:[],value:'picked'}, docname={};
  const c2={model:fixture,Blob,download(b,n){saved=b;filename=n},status(){},
-    documentName:'Untitled', $:id=>id==='file'?file:docname,
-    async commit(next){committed=next;return true}};
+    documentName:'Untitled',requestId:0,confirm:()=>true,$:id=>id==='file'?file:docname,
+    async commit(next,id,record,replacementName){committed=next;assert.equal(record,false);docname.textContent=replacementName;return true}};
  vm.createContext(c2);
  vm.runInContext(save[0].replace('async function output',''),c2);
  vm.runInContext(open[0].replace(/;\$\('export'\)$/,''),c2);

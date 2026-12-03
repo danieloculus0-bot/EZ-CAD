@@ -103,6 +103,27 @@ try:
             result=trimesh.load_mesh(path,process=True)
             assert result.is_volume
             assert abs(result.volume-300)<.001
+        # Opening a validated project creates a new history scope. A failed
+        # open must not discard the current geometry, title or undo stack.
+        with page.expect_download() as d:page.locator('#save').click()
+        with tempfile.TemporaryDirectory() as tmp:
+            saved=Path(tmp)/'split_project.ezcad'
+            d.value.save_as(saved)
+            expected=json.loads(saved.read_text(encoding='utf-8'))
+            assert expected['features'][0]['source']==body['source']
+            page.locator('#new').click();ready()
+            assert page.locator('#docname').inner_text()=='Untitled part'
+            assert page.evaluate('history.length===0 && future.length===0')
+            page.locator('#file').set_input_files(str(saved));ready()
+            assert page.locator('#docname').inner_text()=='split_project.ezcad'
+            assert page.evaluate('model')==expected
+            assert page.evaluate('history.length===0 && future.length===0')
+            page.locator('#undo').click()
+            assert page.evaluate('model')==expected
+            page.locator('#file').set_input_files({'name':'invalid.ezcad','mimeType':'application/json','buffer':b'{"version":999,"features":[]}'})
+            page.wait_for_function("document.querySelector('#status').classList.contains('err')")
+            assert page.evaluate('model')==expected
+            assert page.locator('#docname').inner_text()=='split_project.ezcad'
         assert not errors,errors
         browser.close()
         print('PASS: sketch edits, sample, sweep creation/edit/undo, native save, STEP export, no JS errors')
