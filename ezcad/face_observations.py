@@ -82,11 +82,13 @@ def detect(req):
                     raise ValueError('Use bounded orientation-normalized photos')
                 w,h=im.size;pixel_total+=w*h
                 if pixel_total>64_000_000:raise ValueError('Capture exceeds pixel budget')
+                from .auto_camera import camera_hint
+                hint=camera_hint(im)
                 rgb=np.ascontiguousarray(im.convert('RGB'))
             result=detector.detect(mp.Image(image_format=mp.ImageFormat.SRGB,data=rgb))
             points,state=candidate_points(result.face_landmarks,w,h)
             views.append({'source_sha256':hashlib.sha256(raw).hexdigest(),'dimensions':[w,h],
-                'candidates':points,'status':state,'detected_faces':len(result.face_landmarks)})
+                'candidates':points,'status':state,'detected_faces':len(result.face_landmarks),'camera_hint':hint})
     return {'method':'local_face_landmark_candidates','model_sha256':digest,'views':views,
         'estimated':True,'requires_visibility_review':True,'physical_scale_verified':False,
         'limitations':'Predicted 2D observations only. Occluded landmarks may be inferred by the detector. Review actual visibility and consistent expression before triangulation; no identity matching or metric depth prediction.'}
@@ -94,6 +96,14 @@ def detect(req):
 
 def execute(req):
     if req.get('operation')=='human_detect':return detect(req)
+    if req.get('operation')=='human_reviewed_auto_camera':
+        from .auto_camera import execute as auto
+        observations=reviewed_observations(req.get('candidates'),req.get('selected'))
+        hints=req.get('camera_hints')
+        if not isinstance(hints,list) or len(hints)!=len(observations) or any(not isinstance(h,dict) for h in hints):
+            raise ValueError('Supply one detector camera hint per reviewed view')
+        views=[{'dimensions':h.get('dimensions'),'focal_px_prior':h.get('focal_px_prior'),'observations':obs} for h,obs in zip(hints,observations)]
+        return auto({**req,'views':views})
     if req.get('operation')=='human_reviewed_bootstrap':
         from .anchor_bootstrap import execute as bootstrap
         observations=reviewed_observations(req.get('candidates'),req.get('selected'))
