@@ -5,6 +5,7 @@ No cached measurement is persisted; tolerances are explicit inch values.
 These are envelope dimensions, not arbitrary topology-linked dimensions.
 """
 import math
+from decimal import Decimal
 
 AXES = {'X': 'x', 'Y': 'y', 'Z': 'z'}
 
@@ -64,12 +65,16 @@ def resolve_dimensions(pose, specs):
                       f' +{plus:.{precision}f}/-{minus:.{precision}f}')
         elif notation != 'basic':
             label += ' (REF)'
-        upper = f'{nominal+plus:.{precision}f}'
-        lower = f'{nominal-minus:.{precision}f}'
+        # Derive acceptance limits from the same displayed decimal values
+        # used by bilateral notation and inspection export.
+        plus_text = f'+{plus:.{precision}f}'
+        minus_text = f'-{minus:.{precision}f}'
+        upper = format(Decimal(nominal_text) + Decimal(plus_text), f'.{precision}f')
+        lower = format(Decimal(nominal_text) + Decimal(minus_text), f'.{precision}f')
         if notation=='limits': label = upper+' / '+lower
         result.append({'id': fid, 'component_id': component, 'axis': axis.upper(),
                        'nominal_in': nominal, 'plus_in': plus, 'minus_in': minus,
                        'label': label, 'bounds_mm': [lo, hi], 'notation':notation,
                        'nominal_text':nominal_text, 'upper_text':upper, 'lower_text':lower,
-                       'plus_text':f'+{plus:.{precision}f}', 'minus_text':f'-{minus:.{precision}f}'})
+                       'plus_text':plus_text, 'minus_text':minus_text})
     return result
