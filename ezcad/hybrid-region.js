@@ -96,6 +96,29 @@
         button.onclick=()=>open(body.id);
         $('form').append(button);
         const record=mesh.hybrid?.bodies?.find(x=>x.id===body.id);
+        if(body.format==='stl'&&record?.editable&&record.topology&&record.face_count<=5000&&(body.mesh_edits||[]).length<64){
+            const reduce=document.createElement('button');
+            reduce.id='region_reduce';reduce.textContent='Reduce planar triangles (Experimental)';
+            const base=model,snapshot=mesh;
+            reduce.onclick=()=>{
+                if(model!==base||mesh!==snapshot||draft||selected!==body.id)return;
+                $('form').innerHTML='<h3>Reduce planar triangles · Experimental</h3><p>Remove redundant vertices only from planar interiors. Sharp edges and curved regions stay unchanged. Closed-volume, area and bounds checks reject unsafe changes. Original STL is retained.</p>'+
+                    field('Maximum vertices to remove (1–32)','reduce_limit',32)+
+                    '<div class="actions"><button class="primary" id="reduce_apply">Apply</button><button id="reduce_cancel">Cancel</button></div>';
+                const applyButton=$('reduce_apply');
+                $('reduce_cancel').onclick=renderForm;
+                applyButton.onclick=async()=>{
+                    if(model!==base||mesh!==snapshot||draft||selected!==body.id||$('reduce_apply')!==applyButton)return;
+                    const count=Number($('reduce_limit').value);
+                    if(!Number.isInteger(count)||count<1||count>32){status('Choose 1–32 vertex removals',true);return;}
+                    const next=copy(model),f=next.features.find(x=>x.id===body.id);
+                    (f.mesh_edits??=[]).push({type:'reduce_planar',max_removals:count,topology:record.topology});
+                    applyButton.disabled=true;
+                    if(!await commit(next,f.id)&&model===base)applyButton.disabled=false;
+                };
+            };
+            $('form').append(reduce);
+        }
         const parts=record?.split_components||[];
         if(parts.length>1){
             const split=document.createElement('button');
