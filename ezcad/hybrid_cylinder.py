@@ -57,10 +57,26 @@ def fit_cylinder(mesh, tolerance):
         raise ValueError("Cylinder requires one closed positive-volume shell")
     # Caps have parallel normals and typically dominate individual triangle area.
     # Bound candidate count; this is recognition, not unrestricted surface fitting.
-    order = np.argsort(mesh.area_faces)[::-1]
+    # Rank parallel normal groups by total area, not individual triangle area.
+    # This keeps heavily triangulated caps eligible on long cylinders.
+    groups = {}
+    for normal, area in zip(mesh.face_normals, mesh.area_faces):
+        axis = np.asarray(normal, dtype=float)
+        if not np.isfinite(axis).all() or np.linalg.norm(axis) < .99:
+            continue
+        axis = axis / np.linalg.norm(axis)
+        if axis[np.argmax(abs(axis))] < 0:
+            axis = -axis
+        key = tuple(np.round(axis, 7))
+        total, _ = groups.get(key, (0., axis))
+        groups[key] = (total + float(area), axis)
+    ranked = sorted(groups.values(), key=lambda item: item[0], reverse=True)
     axes = [np.array([0., 0., 1.])]
-    for i in order:
-        axis = np.asarray(mesh.face_normals[i], dtype=float)
+    # A long cylinder's principal vertex axis is a useful independent candidate.
+    centered = np.asarray(mesh.vertices) - np.asarray(mesh.vertices).mean(axis=0)
+    _, _, principal = np.linalg.svd(centered, full_matrices=False)
+    axes.extend(principal)
+    for _, axis in ranked:
         if not np.isfinite(axis).all() or np.linalg.norm(axis) < .99:
             continue
         if any(abs(np.dot(axis, old)) > 1 - 1e-9 for old in axes):

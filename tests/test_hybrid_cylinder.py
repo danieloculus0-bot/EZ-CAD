@@ -37,3 +37,13 @@ class CylinderFit(unittest.TestCase):
         b.apply_translation([0,0,30])
         with self.assertRaises(ValueError):
             fit_cylinder(trimesh.util.concatenate([a,b]),.1)
+
+    def test_long_rotated_cylinder_with_small_cap_triangles(self):
+        import numpy as np
+        m=trimesh.creation.cylinder(radius=10,height=500,sections=128)
+        rotation=trimesh.transformations.rotation_matrix(.81,[2,1,3])
+        m.apply_transform(rotation)
+        f=fit_cylinder(m,.1)
+        self.assertAlmostEqual(f["height_mm"],500,places=6)
+        self.assertAlmostEqual(f["radius_mm"],10,places=6)
+        self.assertAlmostEqual(abs(np.dot(f["axis"],rotation[:3,2])),1)
