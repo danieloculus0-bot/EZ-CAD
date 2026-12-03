@@ -58,7 +58,7 @@ def _installed(root, identity):
 
 
 def active_path(root):
-    root = Path(root)
+    root = Path(root).resolve()
     return _installed(root, _state(root)["current"])
 
 
