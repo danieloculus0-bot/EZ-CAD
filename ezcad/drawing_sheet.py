@@ -8,6 +8,7 @@ from xml.etree import ElementTree as ET
 from .drawing_dimension_graphics import render_dimensions
 from .drawing_hole_dimensions import render_holes
 from .drawing_hole_locations import render_locations
+from .drawing_snap import snap_targets
 from .drawing_gdt import render_annotations
 from .drawing_bom import build_bom, bom_csv
 from .drawing_projection import project_edges
@@ -173,6 +174,7 @@ def render_sheet(model, posed_shapes, prior_items=None, scale=None, title='Assem
     gdt = render_annotations(root, annotations if annotations is not None else [], sw, sh)
     return {'svg':ET.tostring(root,encoding='unicode'), 'csv':bom_csv(bom['rows']),
             'item_ledger':bom['item_ledger'], 'scale':scale, 'sheet':sheet, 'title_block':block,
+            'snap_targets':snap_targets(model,posed_shapes,projected,transforms,scale,display_mode),
             'dimensions':resolved_dims, 'annotations':gdt, 'display_mode':display_mode, 'section':section, 'detail':detail, 'break_view':break_view,
             'projection':'sampled_wireframe_reference' if display_mode == 'wireframe' else 'brep_hidden_line'}
 
