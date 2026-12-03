@@ -529,7 +529,9 @@ def execute(req):
     op=req['operation']
     if op=='text_plan':return text_plan(req.get('prompt'))
     if op=='text_edit_plan':return text_edit_plan(req.get('prompt'),req.get('model'),req.get('feature_id'))
-    if op=='status':return {'photo_engine_configured':engine_config() is not None,'photo_engine':'TripoSR','exact_photo_mode':'reference plane only'}
+    if op=='status':
+        from .triposg_adapter import config
+        return {'photo_engine_configured':engine_config() is not None,'photo_engine':'TripoSR','triposg_configured':config() is not None,'triposg_verified':False,'exact_photo_mode':'reference plane only'}
     if op=='sketch_relations':
         from .drafting import constrained_polygon
         from shapely.geometry import Polygon
@@ -550,7 +552,10 @@ def execute(req):
     if op=='pdf_inspect':return pdf_profiles(raw,req.get('page',0))
     if op=='pdf_model':return blueprint(raw,req.get('page',0),req['outer_id'],req.get('holes',[]),req['reference_width_mm'],req['thickness_mm'])
     if op=='photo_reference':data=photo_reference(raw,req['width_mm'])
-    elif op=='photo_mesh':data,preparation=photo_mesh(raw,req.get('allow_estimate',False),req.get('resolution',128),req.get('device','auto'),return_preparation=True,remove_background=req.get('remove_background',True),foreground_ratio=req.get('foreground_ratio',.85),density_threshold=req.get('density_threshold',25),geometry_only=req.get('geometry_only',False))
+    elif op=='photo_mesh' and req.get('engine')=='triposg':
+        from .triposg_adapter import run
+        data,preparation=run(raw,allow_estimate=req.get('allow_estimate',False),steps=req.get('steps',50),seed=req.get('seed',42),device=req.get('device','auto'),remove_background=req.get('remove_background',True),foreground_ratio=req.get('foreground_ratio',.85))
+    elif op=='photo_mesh' and req.get('engine','triposr')=='triposr':data,preparation=photo_mesh(raw,req.get('allow_estimate',False),req.get('resolution',128),req.get('device','auto'),return_preparation=True,remove_background=req.get('remove_background',True),foreground_ratio=req.get('foreground_ratio',.85),density_threshold=req.get('density_threshold',25),geometry_only=req.get('geometry_only',False))
     else:raise ValueError('Unsupported generation operation')
     result={'glb':base64.b64encode(data).decode(),'source_sha256':sha(raw),'artifact_sha256':sha(data),'estimated':op=='photo_mesh','kind':op}
     if op=='photo_mesh':
