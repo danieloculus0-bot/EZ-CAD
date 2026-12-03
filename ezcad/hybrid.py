@@ -81,6 +81,18 @@ def cad_mesh(shape):
     if not isinstance(m,trimesh.Trimesh) or not m.is_volume:raise ValueError('CAD tessellation is not a closed positive volume')
     return m
 
+def boolean_available(model, mesh, body_id):
+    """Report eligibility for a selected body, not just engine presence."""
+    from .kernel import rebuild
+    if any(f.get('type') == 'mesh_body' and not f.get('suppressed')
+           and f.get('id') != body_id and f.get('mesh_operation', 'separate') != 'separate'
+           for f in model['features']):
+        return False
+    part = rebuild(native(model))
+    return bool(part is not None and len(part.Solids()) == 1 and mesh.is_volume
+                and ('manifold' in trimesh.boolean.engines_available or len(mesh.faces) <= 2000))
+
+
 def require_single_boolean_operand(part):
     """Reject ambiguous native operands until stable body targeting exists."""
     if part is not None and len(part.Solids()) != 1:
@@ -127,6 +139,7 @@ def preview(model):
     body=bodies[0]
     record=selection_record(body,m,joined if joined is not None else m)
     record['source_bounds']=m.bounds.tolist()
+    record['mesh_boolean_available']=boolean_available(model,m,body['id'])
     visible=joined if joined is not None else trimesh.util.concatenate([m,c]) if c is not None else m
     known=joined is not None or (c is None and m.is_volume)
     # Separate bodies may overlap: never label summed volumes as a fused solid.
@@ -137,7 +150,7 @@ def preview(model):
     from .hybrid_native_selection import native_selection
     native_refs=native_selection(model,visible=c is not None and joined is None)
     return {**native_refs,'face_colors':colors,'vertices':visible.vertices.tolist(),'triangles':visible.faces.tolist(),'properties':props,
-            'hybrid':{'bodies':[record],'source_sha256':digest,'mesh_bounds':m.bounds.tolist(),'mesh_watertight':bool(m.is_watertight),'mesh_triangles':len(m.faces),'has_cad':c is not None,'cad_bounds':c.bounds.tolist() if c is not None else None,'combined':joined is not None,'mode':'mesh_boolean' if joined is not None else 'separate','mesh_boolean_engine':engine,'mesh_boolean_available':'manifold' in trimesh.boolean.engines_available or (m.is_volume and len(m.faces)<=2000)}}
+            'hybrid':{'bodies':[record],'source_sha256':digest,'mesh_bounds':m.bounds.tolist(),'mesh_watertight':bool(m.is_watertight),'mesh_triangles':len(m.faces),'has_cad':c is not None,'cad_bounds':c.bounds.tolist() if c is not None else None,'combined':joined is not None,'mode':'mesh_boolean' if joined is not None else 'separate','mesh_boolean_engine':engine,'mesh_boolean_available':record['mesh_boolean_available']}}
 
 def export(model,path,fmt):
     from .hybrid_bodies import active_bodies, export_bodies

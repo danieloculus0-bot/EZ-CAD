@@ -76,6 +76,21 @@ class IndependentHybridBodies(unittest.TestCase):
             preview(self.model)
         self.assertEqual(self.model, before)
 
+    def test_boolean_availability_tracks_selected_operand(self):
+        p = preview(self.model)
+        self.assertTrue(all(r["mesh_boolean_available"] for r in p["hybrid"]["bodies"]))
+        self.model["features"][0]["mesh_operation"] = "intersection"
+        p = preview(self.model)
+        self.assertTrue(p["hybrid"]["bodies"][0]["mesh_boolean_available"])
+        self.assertFalse(p["hybrid"]["bodies"][1]["mesh_boolean_available"])
+        self.model["features"][0]["mesh_operation"] = "separate"
+        self.model["features"] = self.model["features"][:2]
+        p = preview(self.model)
+        self.assertFalse(p["hybrid"]["mesh_boolean_available"])
+        self.assertFalse(any(r["mesh_boolean_available"] for r in p["hybrid"]["bodies"]))
+        self.model["features"].pop()
+        self.assertFalse(preview(self.model)["hybrid"]["mesh_boolean_available"])
+
     def test_duplicate_ids_rejected(self):
         self.model["features"][1]["id"] = "a"
         with self.assertRaises(ValueError):

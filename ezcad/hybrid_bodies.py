@@ -72,6 +72,7 @@ def preview_bodies(model):
     known = len(visible) == 1 and merged.is_volume
     records, colors = [], []
     from .hybrid_edits import selection_record
+    from .hybrid import boolean_available
     face_start = vertex_start = 0
     for f, source, out, digest, mode, engine in results:
         records.append({**selection_record(f, source, out, face_start, vertex_start), "source_sha256": digest,
@@ -79,7 +80,8 @@ def preview_bodies(model):
                         "triangles": len(out.faces), "watertight": bool(out.is_watertight),
                         "volume": float(out.volume) if out.is_volume else None,
                         "face_start": face_start, "face_count": len(out.faces),
-                        "mode": mode, "engine": engine})
+                        "mode": mode, "engine": engine,
+                        "mesh_boolean_available": boolean_available(model, source, f["id"])})
         face_start += len(out.faces)
         vertex_start += len(out.vertices)
         colors.extend(out.visual.face_colors[:, :3].tolist() if out.visual.kind == "vertex"
@@ -101,9 +103,7 @@ def preview_bodies(model):
                        "cad_bounds": cad.bounds.tolist() if cad is not None else None,
                        "combined": consumed, "mode": "multiple_bodies",
                        "mesh_boolean_engine": next((r[5] for r in results if r[5]), None),
-                       "mesh_boolean_available": all(r[1].is_volume and
-                           ("manifold" in trimesh.boolean.engines_available or len(r[1].faces) <= 2000)
-                           for r in results)}}
+                       "mesh_boolean_available": any(r["mesh_boolean_available"] for r in records)}}
 
 
 def export_bodies(model, path, fmt):

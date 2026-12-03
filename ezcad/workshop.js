@@ -286,15 +286,17 @@ function addMeshBase(){
 function combineMeshPanel(){
     if(draft){status('Finish or cancel the current command first',true);return}
     const f=activeMeshBody();if(!f||!mesh.hybrid?.has_cad){status('Select a mesh body in the tree and create a CAD solid first',true);return}
+    if(mesh.hybrid.bodies?.find(b=>b.id===f.id)?.mesh_boolean_available===false){status('Experimental Boolean unavailable for this body; requires one unconsumed native solid and a closed supported mesh',true);return}
     draft=copy(f);if(draft.mesh_operation==='separate')draft.mesh_operation='union';mode='model';renderForm();draw()
 }
 const meshRender=renderForm;
 renderForm=function(){
     if(draft?.type==='mesh_body'){
         const f=draft;
-        $('form').innerHTML='<h3>'+escape(f.name)+'</h3><p>Mesh Body · scale by longest dimension. Centered on XY and grounded on Z before translation. Source mesh stays unchanged.</p>'+
+        const canCombine=mesh.hybrid?.bodies?.find(b=>b.id===f.id)?.mesh_boolean_available!==false;
+        $('form').innerHTML='<h3>'+escape(f.name)+'</h3><p>Experimental Mesh Body · scale by longest dimension. Centered on XY and grounded on Z before translation. Source mesh stays unchanged.</p>'+
             field('Longest dimension (mm)','m_size_mm',f.size_mm)+['tx','ty','tz','rx','ry','rz'].map(k=>field((k[0]==='t'?'Translate ':'Rotate ')+k[1].toUpperCase()+(k[0]==='t'?' (mm)':' (°)'),'m_'+k,f[k]||0)).join('')+
-            select('Mesh Boolean','m_operation',[['separate','Separate bodies'],['union','Union with CAD solid'],['difference','Subtract CAD solid from mesh'],['intersection','Intersect with CAD solid']],f.mesh_operation||'separate')+
+            select('Mesh Boolean','m_operation',[['separate','Separate bodies'],['union','Union with CAD solid'],['difference','Subtract CAD solid from mesh'],['intersection','Intersect with CAD solid']].filter(([v])=>canCombine||v==='separate'||v===f.mesh_operation),f.mesh_operation||'separate')+
             '<p>Boolean requires closed meshes; Manifold3D is preferred, with a limited low-poly fallback. CAD solids remain independently editable. Vertex colors are shown when available. Separate GLB exports retain source materials; Boolean exports are geometry-only.</p>'+
             '<div class="actions"><button class="primary" id="apply">Apply</button><button id="cancel">Cancel</button></div><button id="mesh_source">Export Original Mesh</button>';
         $('apply').onclick=()=>{for(const k of ['size_mm','tx','ty','tz','rx','ry','rz'])f[k]=Number($('m_'+k).value);f.mesh_operation=$('m_operation').value;apply(copy(f))};$('cancel').onclick=cancel;
