@@ -250,6 +250,8 @@ renderForm=function(){
 renderForm();draw();
 
 /* Hybrid mesh body tools: parametric CAD remains separate until an explicit Boolean. */
+// Model coordinates stay in mm; all dimensional controls use document units.
+for(const id of ['m_size_mm','m_tx','m_ty','m_tz','base_diameter','base_width','base_length','base_depth','base_overlap','base_x','base_y'])lengthFieldIds.add(id);
 function activeMeshBody(){
     const bodies=model.features.filter(f=>f.type==='mesh_body'&&!f.suppressed);
     return bodies.find(f=>f.id===selected)||(bodies.length===1?bodies[0]:null);
@@ -281,7 +283,7 @@ function addMeshBase(){
     const base=model,marker=$('base_apply');
     function update(){const circle=$('base_shape').value==='circle';$('base_diameter').closest('.field').hidden=!circle;$('base_width').closest('.field').hidden=circle;$('base_length').closest('.field').hidden=circle}
     $('base_shape').onchange=update;update();$('base_cancel').onclick=renderForm;
-    marker.onclick=()=>{try{if(model!==base)return;const n=k=>Number($(k).value),depth=n('base_depth'),overlap=n('base_overlap'),kind=$('base_shape').value;const values=[depth,overlap,n('base_x'),n('base_y'),n('base_diameter'),n('base_width'),n('base_length')];if(values.some(x=>!Number.isFinite(x))||depth<=0||overlap<0||overlap>=depth||Math.min(...values.slice(4))<=0)throw Error('Positive dimensions required; overlap must be less than thickness');const sid=uid(),eid=uid(),next=copy(model);next.features.push({id:sid,type:'sketch',kind,name:'Base Sketch',plane:'XY',offset:b[0][2]+overlap-depth,x:n('base_x'),y:n('base_y'),r:n('base_diameter')/2,w:n('base_width'),h:n('base_length')},{id:eid,type:'extrude',name:'Base Extrusion',sketch:sid,distance:depth,operation:'join'});commit(next,eid)}catch(e){status(e.message,true)}};
+    marker.onclick=()=>{try{if(model!==base)return;const n=k=>readNumeric(k),depth=n('base_depth'),overlap=n('base_overlap'),kind=$('base_shape').value;const values=[depth,overlap,n('base_x'),n('base_y'),n('base_diameter'),n('base_width'),n('base_length')];if(values.some(x=>!Number.isFinite(x))||depth<=0||overlap<0||overlap>=depth||Math.min(...values.slice(4))<=0)throw Error('Positive dimensions required; overlap must be less than thickness');const sid=uid(),eid=uid(),next=copy(model);next.features.push({id:sid,type:'sketch',kind,name:'Base Sketch',plane:'XY',offset:b[0][2]+overlap-depth,x:n('base_x'),y:n('base_y'),r:n('base_diameter')/2,w:n('base_width'),h:n('base_length')},{id:eid,type:'extrude',name:'Base Extrusion',sketch:sid,distance:depth,operation:'join'});commit(next,eid)}catch(e){status(e.message,true)}};
 }
 function combineMeshPanel(){
     if(draft){status('Finish or cancel the current command first',true);return}
@@ -305,7 +307,20 @@ renderForm=function(){
             (targets.length?select('Native solid target','m_target',targets.map(t=>[t.id,t.name]),targets.some(t=>t.id===f.native_target)?f.native_target:targets[0].id):'')+
             '<p>Boolean requires closed meshes; Manifold3D is preferred, with a limited low-poly fallback. CAD solids remain independently editable. Vertex colors are shown when available. Separate GLB exports retain source materials; Boolean exports are geometry-only.</p>'+
             '<div class="actions"><button class="primary" id="apply">Apply</button><button id="cancel">Cancel</button></div><button id="mesh_source">Export Original Mesh</button>';
-        $('apply').onclick=()=>{for(const k of ['size_mm','tx','ty','tz','rx','ry','rz'])f[k]=Number($('m_'+k).value);f.mesh_operation=$('m_operation').value;if(f.mesh_operation==='separate')delete f.native_target;else if($('m_target'))f.native_target=$('m_target').value;apply(copy(f))};$('cancel').onclick=cancel;
+        const placementKeys=['size_mm','tx','ty','tz','rx','ry','rz'];
+        const placementLocked=!!f.mesh_edits?.length;
+        if(placementLocked){
+            for(const k of placementKeys)$('m_'+k).disabled=true;
+            $('form').insertAdjacentHTML('beforeend','<p>Placement is locked after region edits because those edits reference the original CAD coordinates. Boolean targeting and native feature edits remain available. Undo the region edits before changing placement.</p>');
+        }
+        $('apply').onclick=()=>{
+            if(!placementLocked){
+                const values=Object.fromEntries(placementKeys.map(k=>[k,readNumeric('m_'+k)]));
+                if(Object.values(values).some(v=>!Number.isFinite(v)||Math.abs(v)>1e6)||values.size_mm<=0){status('Enter valid mesh dimensions and rotations; size must be positive',true);return;}
+                Object.assign(f,values);
+            }
+            f.mesh_operation=$('m_operation').value;if(f.mesh_operation==='separate')delete f.native_target;else if($('m_target'))f.native_target=$('m_target').value;apply(copy(f))
+        };$('cancel').onclick=cancel;
         $('mesh_source').onclick=()=>download(new Blob([Uint8Array.from(atob(f.source),v=>v.charCodeAt(0))]),'original.'+f.format);return
     }
     meshRender();

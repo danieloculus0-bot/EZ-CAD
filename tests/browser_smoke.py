@@ -77,6 +77,24 @@ try:
         raw=trimesh.creation.box(extents=[10]*3).export(file_type='stl')
         body=dict(id='beta-cut-body',type='mesh_body',name='Beta cut body',format='stl',
                   source=base64.b64encode(raw).decode(),size_mm=10)
+        # The mesh placement and native base controls must honor imperial
+        # display/input while retaining millimetres in the document.
+        imperial=dict(version=1,units='in',features=[body])
+        assert page.evaluate("(m)=>commit(m,m.features[0].id)",imperial)
+        page.evaluate("edit(model.features[0])")
+        assert page.locator('label[for="m_size_mm"]').inner_text()=='Longest dimension (in)'
+        page.locator('#m_size_mm').fill('1/2')
+        page.locator('#m_tx').fill('1 in')
+        page.locator('#apply').click();ready()
+        assert abs(page.evaluate('model.features[0].size_mm')-12.7)<1e-8
+        assert abs(page.evaluate('model.features[0].tx')-25.4)<1e-8
+        page.evaluate("addMeshBase()")
+        assert page.locator('label[for="base_depth"]').inner_text()=='Thickness (in)'
+        page.locator('#base_depth').fill('1/4')
+        page.locator('#base_overlap').fill('1/32')
+        page.locator('#base_apply').click();ready()
+        assert abs(page.evaluate('model.features.at(-1).distance')-6.35)<1e-8
+        assert page.evaluate('model.features[0].source')==body['source']
         fixture=dict(version=1,units='mm',features=[body])
         assert page.evaluate("(m)=>commit(m,m.features[0].id)",fixture)
         page.locator('#region_cut').click()
@@ -86,6 +104,13 @@ try:
         assert page.evaluate("mesh.hybrid.bodies.map(b=>Math.round(b.volume))")==[300,700]
         assert page.locator('#vol').inner_text()=='Not combined'
         assert page.locator('#solids').inner_text()=='—'
+        # Edited body placement must not silently invalidate replay hashes.
+        page.evaluate("edit(model.features[0])")
+        assert page.locator('#m_tx').is_disabled()
+        assert page.locator('#m_size_mm').is_disabled()
+        assert page.locator('#m_operation').is_enabled()
+        page.locator('#cancel').click()
+        page.evaluate("selected=model.features[1].id;renderTree();renderForm()")
         # The selected new child must immediately support another edit.
         page.locator('#region_cut').click()
         assert page.locator('#cut_apply').is_visible()
