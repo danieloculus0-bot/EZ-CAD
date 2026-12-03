@@ -29,7 +29,7 @@ def _anchor(shape, fid):
     return min(points, key=lambda p: (p[1], -p[2], p[0]))
 
 
-def build_bom(model, posed_shapes, prior_items=None):
+def build_bom(model, posed_shapes, prior_items=None, *, include_anchors=True):
     """Return rows, retained item ledger and one actual geometry point per occurrence.
 
     posed_shapes must be Assembly.pose() output in the current world frame.
@@ -77,20 +77,20 @@ def build_bom(model, posed_shapes, prior_items=None):
         item = ledger[key]
         row['component_ids'].sort()
         rows.append(dict(row, item=item, quantity=len(row['component_ids'])))
-        for fid in row['component_ids']:
+        for fid in row['component_ids'] if include_anchors else []:
             shape = posed_shapes[fid]
             point = _anchor(shape, fid)
             anchors.append({'component_id': fid, 'item': item, 'point_mm': list(point)})
     return {'rows': rows, 'item_ledger': ledger, 'anchors': anchors}
 
 
-def assembly_bom(model, prior_items=None):
+def assembly_bom(model, prior_items=None, *, include_anchors=True):
     """Resolve actual native assembly geometry, including current joint poses."""
     from .kernel import rebuild
     from .motion import Assembly
     from .parameters import resolve
     resolved, _ = resolve(model)
-    return build_bom(model, Assembly(resolved, rebuild).pose(), prior_items)
+    return build_bom(model, Assembly(resolved, rebuild).pose(), prior_items, include_anchors=include_anchors)
 
 
 def bom_csv(rows):
