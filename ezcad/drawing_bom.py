@@ -15,8 +15,22 @@ def _digest(document):
                                      allow_nan=False).encode()).hexdigest()
 
 
+def _anchor(shape, fid):
+    points = [tuple(v.Center().toTuple()) for v in shape.Vertices()]
+    if not points:
+        points = [tuple(e.positionAt(t).toTuple())
+                  for e in shape.Edges() for t in (0.0, .25, .5, .75)]
+    if not points:
+        for face in shape.Faces():
+            vertices, _ = face.tessellate(.1)
+            points.extend(tuple(v.toTuple()) for v in vertices)
+    if not points or any(len(p) != 3 or not all(map(math.isfinite, p)) for p in points):
+        raise ValueError('No valid geometry anchor for ' + fid)
+    return min(points, key=lambda p: (p[1], -p[2], p[0]))
+
+
 def build_bom(model, posed_shapes, prior_items=None):
-    """Return rows, retained item ledger and one actual vertex per occurrence.
+    """Return rows, retained item ledger and one actual geometry point per occurrence.
 
     posed_shapes must be Assembly.pose() output in the current world frame.
     Deleted/suppressed item numbers are retained; never renumber on reorder.
@@ -65,11 +79,7 @@ def build_bom(model, posed_shapes, prior_items=None):
         rows.append(dict(row, item=item, quantity=len(row['component_ids'])))
         for fid in row['component_ids']:
             shape = posed_shapes[fid]
-            points = [tuple(v.Center().toTuple()) for v in shape.Vertices()]
-            if not points or any(len(p) != 3 or not all(map(math.isfinite, p)) for p in points):
-                raise ValueError('No valid vertex anchor for ' + fid)
-            # Front-most vertex (front looks from -Y); deterministic tie break.
-            point = min(points, key=lambda p: (p[1], -p[2], p[0]))
+            point = _anchor(shape, fid)
             anchors.append({'component_id': fid, 'item': item, 'point_mm': list(point)})
     return {'rows': rows, 'item_ledger': ledger, 'anchors': anchors}
 
