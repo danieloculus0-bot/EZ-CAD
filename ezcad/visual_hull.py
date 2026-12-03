@@ -1,4 +1,4 @@
-"""EZ-CAD calibrated orthographic silhouette reconstruction, CPU only."""
+"""EZ-CAD calibrated orthographic and perspective silhouette reconstruction, CPU only."""
 import numpy as np
 from scipy.ndimage import distance_transform_edt, map_coordinates
 from skimage.measure import marching_cubes
@@ -8,7 +8,8 @@ import trimesh
 def reconstruct(masks, cameras, bounds, resolution=128):
     """Intersect silhouette constraints in physical coordinates. Not a learned model.
 
-    Each camera is a 2x4 affine projection to pixel-center (column,row) coordinates.
+    Cameras are 2x4 orthographic or 3x4 pinhole projection matrices mapping world mm to pixel centers.
+    Perspective inputs must be undistorted, square-pixel and have positive depth throughout bounds.
     Masks must be calibrated binary arrays, with the full subject in frame.
     """
     if type(resolution) is not int or resolution not in (64,128,192,256):
@@ -18,7 +19,9 @@ def reconstruct(masks, cameras, bounds, resolution=128):
     bounds=np.asarray(bounds,dtype=float)
     if bounds.shape!=(2,3) or not np.isfinite(bounds).all() or np.max(np.abs(bounds))>1e6 or np.any(bounds[1]<=bounds[0]):
         raise ValueError('Invalid reconstruction bounds')
-    prepared=[];normals=[]
+    prepared=[];normals=[];camera_types=[]
+    from itertools import product
+    corners=np.asarray(list(product(*zip(bounds[0],bounds[1]))))
     for mask,camera in zip(masks,cameras):
         mask=np.asarray(mask);camera=np.asarray(camera,dtype=float)
         if mask.ndim!=2 or min(mask.shape)<16 or max(mask.shape)>2048 or not np.isin(mask,[0,1]).all():
@@ -26,13 +29,26 @@ def reconstruct(masks, cameras, bounds, resolution=128):
         mask=mask.astype(bool)
         if not mask.any() or mask[0].any() or mask[-1].any() or mask[:,0].any() or mask[:,-1].any():
             raise ValueError('Silhouette empty or clipped at frame boundary')
-        if camera.shape!=(2,4) or not np.isfinite(camera).all():raise ValueError('Invalid camera projection')
-        u,v=camera[:,:3];scale=np.linalg.norm(u)
+        if camera.shape not in ((2,4),(3,4)) or not np.isfinite(camera).all():raise ValueError('Invalid camera projection')
+        perspective=camera.shape==(3,4)
+        if perspective:
+            norm=np.linalg.norm(camera[2,:3])
+            if norm<=1e-12:raise ValueError('Invalid pinhole depth axis')
+            camera=camera/norm
+            normal=camera[2,:3]
+            depth=corners@normal+camera[2,3]
+            if np.min(depth)<=1e-6:raise ValueError('Perspective bounds must be in front of every camera')
+            u=camera[0,:3]-(camera[0,:3]@normal)*normal
+            v=camera[1,:3]-(camera[1,:3]@normal)*normal
+        else:
+            u,v=camera[:,:3]
+        scale=np.linalg.norm(u)
         if not 1e-6<=scale<=1e6 or not np.isclose(np.linalg.norm(v),scale,rtol=1e-5,atol=0) or abs(u@v)>scale**2*1e-5:
-            raise ValueError('Camera must be calibrated orthographic with square pixels')
-        normals.append(np.cross(u,v)/scale**2)
+            raise ValueError('Camera must be calibrated with square pixels and zero skew')
+        normals.append(normal if perspective else np.cross(u,v)/scale**2)
+        camera_types.append('perspective' if perspective else 'orthographic')
         sdf=(distance_transform_edt(mask)-distance_transform_edt(~mask)).astype(np.float32)/scale
-        prepared.append((camera,sdf))
+        prepared.append((camera,sdf,perspective))
     if np.linalg.matrix_rank(np.asarray(normals),tol=.05)<3:
         raise ValueError('Require three independent camera directions')
     axes=[np.linspace(lo,hi,resolution) for lo,hi in zip(*bounds)]
@@ -43,9 +59,13 @@ def reconstruct(masks, cameras, bounds, resolution=128):
         ids=np.arange(start,min(start+65536,len(field)))
         pts=np.stack([axes[0][ids//plane],axes[1][ids//resolution%resolution],axes[2][ids%resolution]],axis=1)
         values=np.full(len(pts),np.inf,dtype=np.float32)
-        for camera,sdf in prepared:
+        for camera,sdf,perspective in prepared:
             px=pts@camera[:,:3].T+camera[:,3]
+            if perspective:
+                depth=px[:,2]
+                px=px[:,:2]/depth[:,None]
             sample=map_coordinates(sdf,[px[:,1],px[:,0]],order=1,mode='constant',cval=-float(max(bounds[1]-bounds[0])),prefilter=False)
+            if perspective:sample*=depth
             np.minimum(values,sample,out=values)
         field[start:start+len(ids)]=values
     field=field.reshape((resolution,)*3)
@@ -56,7 +76,7 @@ def reconstruct(masks, cameras, bounds, resolution=128):
     if len(faces)>250000:raise ValueError('Reconstruction exceeds native triangle budget')
     mesh=trimesh.Trimesh(vertices=vertices+bounds[0],faces=faces,process=False)
     if not mesh.is_volume:raise ValueError('Silhouette reconstruction is not a closed positive volume')
-    return mesh,{'method':'calibrated_silhouette_intersection','actual_neural_inference':False,'views':len(masks),'resolution':resolution,'samples':resolution**3,'triangles':len(mesh.faces),'bounds_mm':mesh.bounds.tolist(),'volume_mm3':float(mesh.volume),'watertight':bool(mesh.is_watertight),'camera_calibration_assumed':True,'limitations':'Visual hull; hidden concavities cannot be recovered from silhouettes. Calibration accuracy is user-supplied.'}
+    return mesh,{'method':'calibrated_silhouette_intersection','actual_neural_inference':False,'views':len(masks),'resolution':resolution,'samples':resolution**3,'triangles':len(mesh.faces),'bounds_mm':mesh.bounds.tolist(),'volume_mm3':float(mesh.volume),'watertight':bool(mesh.is_watertight),'camera_calibration_assumed':True,'camera_types':camera_types,'limitations':'Visual hull; hidden concavities cannot be recovered from silhouettes. Calibration accuracy is user-supplied.'}
 
 
 def execute(req):
