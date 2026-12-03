@@ -1,13 +1,56 @@
 """Real upstream inference acceptance. No substitute geometry or mocked weights."""
-import argparse,base64,hashlib,json,os,time
+import argparse,base64,hashlib,json,os,time,sys
 from pathlib import Path
 import trimesh
 import numpy as np
 from PIL import Image
 from ezcad.generation import execute, engine_config, probe_device
+from ezcad.hybrid import load_body, MAX_MESH_BYTES
+
+def surface_fidelity(candidate, reference, samples=2048):
+    """Compare two already aligned CAD meshes, in normalized millimetres.
+
+    Deterministic samples and bounded nearest-sample search approximate surface
+    distance; this is not exact point-to-triangle distance or physical accuracy.
+    """
+    if type(samples) is not int or not 256 <= samples <= 4096:
+        raise ValueError('Sample count must be 256–4096')
+    def points(mesh, seed):
+        if not len(mesh.faces) or not np.isfinite(mesh.vertices).all() or not np.isfinite(mesh.area) or mesh.area<=0:
+            raise ValueError('Benchmark requires finite, nonempty surfaces')
+        p,_=trimesh.sample.sample_surface(mesh,samples,seed=seed)
+        return p
+    a,b=points(candidate,17),points(reference,29)
+    def directed(src,dst):
+        d=np.concatenate([np.sqrt(np.min(np.sum((block[:,None,:]-dst[None,:,:])**2,axis=2),axis=1)) for block in np.array_split(src,(len(src)+127)//128)])
+        return {'mean_mm':float(d.mean()),'p95_mm':float(np.percentile(d,95)),'max_mm':float(d.max())}
+    ab,ba=directed(a,b),directed(b,a)
+    return {'method':'bidirectional_nearest_surface_samples','samples_per_surface':samples,
+            'candidate_to_reference':ab,'reference_to_candidate':ba,
+            'symmetric_mean_mm':(ab['mean_mm']+ba['mean_mm'])/2,
+            'symmetric_p95_mm':max(ab['p95_mm'],ba['p95_mm']),
+            'extent_error_mm':(candidate.extents-reference.extents).tolist(),
+            'volume_error_mm3':float(candidate.volume-reference.volume) if candidate.is_volume and reference.is_volume else None,
+            'alignment':'CAD axes, centered XY, grounded Z, independent longest extent 100 mm; no fitted rotation',
+            'physical_scale_verified':False}
+
+def fidelity_self_test():
+    reference=trimesh.creation.box(extents=[100,60,40])
+    reference.apply_translation([0,0,20])
+    changed=trimesh.creation.box(extents=[100,60,20])
+    changed.apply_translation([0,0,10])
+    same=surface_fidelity(reference,reference)
+    different=surface_fidelity(changed,reference)
+    assert same==surface_fidelity(reference,reference)
+    assert different['symmetric_mean_mm']>same['symmetric_mean_mm']+3
+    assert different['extent_error_mm']==[0.0,0.0,-20.0]
+    assert abs(different['volume_error_mm3']+120000)<1e-6
+    return {'actual_neural_inference':False,'same_geometry':same,'reduced_height_geometry':different}
 
 def main():
-    p=argparse.ArgumentParser();p.add_argument('--engine',type=Path,required=True);p.add_argument('--image',type=Path,required=True);p.add_argument('--output',type=Path,required=True);p.add_argument('--device',default='cpu');a=p.parse_args()
+    if sys.argv[1:]==['--self-test']:
+        print(json.dumps(fidelity_self_test(),indent=2));return
+    p=argparse.ArgumentParser();p.add_argument('--engine',type=Path,required=True);p.add_argument('--image',type=Path,required=True);p.add_argument('--output',type=Path,required=True);p.add_argument('--device',default='cpu');p.add_argument('--reference',type=Path,help='Optional matched ground-truth STL/GLB, already aligned in CAD orientation');p.add_argument('--samples',type=int,default=2048);a=p.parse_args()
     cfg=json.loads(a.engine.read_text())
     for key in ('root','python','weights'):os.environ['EZCAD_TRIPOSR_'+key.upper()]=cfg[key]
     raw=a.image.read_bytes();start=time.monotonic()
@@ -26,7 +69,21 @@ def main():
     assert result['source_sha256']==hashlib.sha256(raw).hexdigest()
     assert result['artifact_sha256']==hashlib.sha256(data).hexdigest()
     receipt={'actual_neural_inference':True,'source_revision':cfg['source_revision'],'checkpoint_sha256':cfg['checkpoint_sha256'],'source_sha256':result['source_sha256'],'output_sha256':result['artifact_sha256'],'vertices':len(mesh.vertices),'triangles':len(mesh.faces),'bounds':mesh.extents.tolist(),'watertight':bool(mesh.is_watertight),'vertex_color':mesh.visual.kind=='vertex','elapsed_seconds':round(time.monotonic()-start,2),'device':a.device,'resolution':128,'estimated_geometry':True,'fits_native_mesh_limits':len(data)<=8_000_000 and len(mesh.faces)<=250_000,'positive_volume':bool(mesh.is_volume),'connected_components':len(mesh.split(only_watertight=False))}
-    (a.output/'receipt.json').write_text(json.dumps(receipt,indent=2));print(json.dumps(receipt,indent=2))
+    receipt['native_quality']=result['quality']
+    if a.reference:
+        if a.reference.suffix.lower() not in ('.stl','.glb') or not 0<a.reference.stat().st_size<=MAX_MESH_BYTES:
+            raise ValueError('Reference must be an STL or self-contained GLB within native mesh limits')
+        reference_raw=a.reference.read_bytes()
+        reference,reference_hash=load_body({'format':a.reference.suffix.lower()[1:],'source':base64.b64encode(reference_raw).decode(),'size_mm':100})
+        candidate,candidate_hash=load_body({'format':'glb','source':result['glb'],'size_mm':100,'source_sha256':result['artifact_sha256']})
+        receipt['fidelity']=surface_fidelity(candidate,reference,a.samples)
+        receipt['fidelity']['reference_sha256']=reference_hash
+        receipt['fidelity']['candidate_sha256']=candidate_hash
+        receipt['fidelity']['reference_sampling_baseline_mm']=surface_fidelity(reference,reference,a.samples)['symmetric_mean_mm']
+    else:
+        receipt['fidelity']=None
+        receipt['fidelity_limitation']='No matched ground truth supplied; topology is not reconstruction accuracy.'
+    (a.output/'receipt.json').write_text(json.dumps(receipt,indent=2,allow_nan=False));print(json.dumps(receipt,indent=2,allow_nan=False))
     # Export real inferred geometry, not a substitute mesh. STL is geometry-only.
     mesh.export(a.output/'reconstructed.stl')
     if not receipt['fits_native_mesh_limits']:raise ValueError('Reconstruction exceeds native EZ-CAD mesh import limits')
