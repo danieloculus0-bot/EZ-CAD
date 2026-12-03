@@ -25,6 +25,7 @@ function download(blob,name){const url=URL.createObjectURL(blob),a=el('a',undefi
 function fair(){
     const message=panel('EZ FAIR','Extract and review drawing characteristics, then export a ballooned PDF and FAI Excel workbook.');
     const pdf=el('input',undefined,{type:'file',accept:'.pdf'}),template=el('input',undefined,{type:'file',accept:'.xlsx'}),ocr=input('','checkbox');
+    ocr.checked=true;
     const area=el('div'),row=el('div',undefined,{class:'wb-row'});let session=null;
     const inspect=button('Extract characteristics',async()=>{
         inspect.disabled=true;exportButton.disabled=true;session=null;area.replaceChildren();
@@ -55,7 +56,7 @@ function fair(){
         }catch(e){message.textContent=e.message}finally{exportButton.disabled=false}
     });exportButton.disabled=true;
     pdf.onchange=()=>{session=null;exportButton.disabled=true;area.replaceChildren()};
-    add(row,add(el('label','Drawing PDF'),pdf),add(el('label','Optional Excel template'),template),add(el('label','Offline OCR (if installed)'),ocr),inspect,exportButton);
+    add(row,add(el('label','Drawing PDF'),pdf),add(el('label','Excel template (built-in by default)'),template),add(el('label','Parallel offline OCR (if installed)'),ocr),inspect,exportButton);
     add(dialog,row,area);
 }
 function cam(){
