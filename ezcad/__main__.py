@@ -83,7 +83,7 @@ class Handler(BaseHTTPRequestHandler):
                     name = {'FLAT_DXF':'flat-pattern.dxf','FLAT_DXF_BENDS':'flat-pattern-bends.dxf','SHEET_SVG':'drawing-a3.svg'}.get(fmt,'part.'+fmt.lower())
                     with tempfile.TemporaryDirectory() as tmp:
                         p = Path(tmp)/name
-                        export_model(data['model'], p, fmt, data.get('sketch'), data.get('view','iso'))
+                        export_model(data['model'], p, fmt, data.get('sketch'), data.get('view','iso'), body_id=data.get('body_id'))
                         self.send(200, p.read_bytes(), 'application/octet-stream', name)
                 else:
                     self.send(404, b'Not found', 'text/plain')

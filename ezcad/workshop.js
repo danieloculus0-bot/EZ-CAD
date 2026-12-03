@@ -313,13 +313,33 @@ renderForm=function(){
 };
 const meshShow=showMesh;
 showMesh=function(data,doFit=false){meshShow(data,doFit);const tag=document.querySelector('.stats .tag');if(tag)tag.textContent=data.hybrid?'EXPERIMENTAL HYBRID / TESSELLATED GEOMETRY':'GEOMETRY / EXACT B-REP';if(data.properties?.volume===null)$('vol').textContent='Not combined';if(data.properties?.solids===null)$('solids').textContent='—';if(!draft&&data.hybrid)renderForm()};
+async function outputMeshBody(bodyId,fmt){
+    const snapshot=model;
+    try{
+        status('Exporting selected body '+fmt+'…');
+        const r=await fetch('/api/export',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({model:snapshot,format:fmt,body_id:bodyId})});
+        if(!r.ok)throw Error((await r.json()).error);
+        const f=snapshot.features.find(x=>x.id===bodyId);
+        const name=String(f?.name||bodyId).replace(/[^a-zA-Z0-9_-]+/g,'_').slice(0,80)||'body';
+        download(await r.blob(),name+'.'+fmt.toLowerCase());
+        status('Selected body '+fmt+' exported');
+    }catch(e){status(e.message,true)}
+}
 const meshExport=exportPanel;
 exportPanel=function(drawing=false){
     if(!model.features.some(f=>f.type==='mesh_body'&&!f.suppressed))return meshExport(drawing);
     if(drawing){status('Native drawing projections are not available for mesh bodies',true);return}
     const multiple=model.features.filter(f=>f.type==='mesh_body'&&!f.suppressed).length>1||mesh.hybrid?.targeted;
-    if(multiple){
-        cancel();$('form').innerHTML='<h3>Export Hybrid Model</h3><p>Independent hybrid bodies export as GLB. Save the native document to retain all source geometry and editable features.</p><div class="actions"><button id="hybrid_multi_glb">GLB</button><button id="back">Back</button></div>';
+    if(multiple||(mesh.hybrid?.has_cad&&!mesh.hybrid?.combined)){
+        const prior=selected;
+        cancel();$('form').innerHTML='<h3>Export Hybrid Model</h3><p>Export the whole model as GLB, or an individual evaluated mesh body as STL or OBJ. Native Save retains all editable features and source geometry. STL and OBJ are geometry only.</p><div class="field"><label for="hybrid_export_body">Mesh body</label><select id="hybrid_export_body"></select></div><div class="actions"><button id="hybrid_body_stl">Body STL</button><button id="hybrid_body_obj">Body OBJ</button><button id="hybrid_multi_glb">Whole GLB</button><button id="back">Back</button></div>';
+        const picker=$('hybrid_export_body');
+        for(const f of model.features.filter(f=>f.type==='mesh_body'&&!f.suppressed)){
+            const opt=document.createElement('option');opt.value=f.id;opt.textContent=f.name||f.id;picker.append(opt);
+        }
+        if([...picker.options].some(o=>o.value===prior))picker.value=prior;
+        $('hybrid_body_stl').onclick=()=>outputMeshBody(picker.value,'STL');
+        $('hybrid_body_obj').onclick=()=>outputMeshBody(picker.value,'OBJ');
         $('hybrid_multi_glb').onclick=()=>output('GLB');$('back').onclick=renderForm;return;
     }
     cancel();$('form').innerHTML='<h3>Export Hybrid Model</h3><p>STL and OBJ require a combined result if both bodies exist. GLB can retain separate geometry. Separate GLB preserves materials; fused exports are geometry-only. Save the native document to preserve the original mesh and CAD history.</p><div class="actions"><button data-out="STL">STL</button><button data-out="OBJ">OBJ</button><button data-out="GLB">GLB</button><button id="back">Back</button></div>';$('form').querySelectorAll('[data-out]').forEach(b=>b.onclick=()=>output(b.dataset.out));$('back').onclick=renderForm

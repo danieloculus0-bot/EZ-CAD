@@ -219,9 +219,12 @@ def preview(model):
             'properties': {'volume': shape.Volume(), 'area': shape.Area(), 'solids': len(shape.Solids()),
                            'bounds': [bb.xlen, bb.ylen, bb.zlen], 'center': list(bb.center.toTuple())}}
 
-def export_model(model, path, fmt, sketch_id=None, view='iso'):
+def export_model(model, path, fmt, sketch_id=None, view='iso', body_id=None):
     from .parameters import resolve as resolve_parameters
     model, _ = resolve_parameters(model)
+    if body_id is not None:
+        from .hybrid_export_body import export_body
+        return export_body(model, body_id, path, fmt)
     from .hybrid import active, export as hybrid_export
     if active(model) and fmt!='DXF':return hybrid_export(model,path,fmt)
     if fmt in ('FLAT_DXF','FLAT_DXF_BENDS'):
