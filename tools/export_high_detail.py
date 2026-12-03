@@ -17,6 +17,7 @@ def main():
     p.add_argument('--device',choices=['auto','cpu','cuda:0'],default='auto')
     p.add_argument('--no-remove-background',action='store_true')
     p.add_argument('--adaptive-field',action='store_true',help='Experimental query reduction; may miss tiny isolated features. Uniform is default.')
+    p.add_argument('--local-detail',action='store_true',help='Experimental local density-root subdivision within the export triangle ceiling.')
     p.add_argument('--density-threshold',type=float,default=25.)
     p.add_argument('--allow-estimate',action='store_true',required=True)
     a=p.parse_args()
@@ -28,7 +29,7 @@ def main():
     if not a.image.is_file() or not 0<a.image.stat().st_size<=MAX_SOURCE:p.error('Invalid source file size')
     raw=a.image.read_bytes()
     data,prep=photo_mesh(raw,allow_estimate=a.allow_estimate,resolution=384,device=a.device,return_preparation=True,
-        remove_background=not a.no_remove_background,density_threshold=a.density_threshold,geometry_only=True,export_only=True,adaptive_field=a.adaptive_field)
+        remove_background=not a.no_remove_background,density_threshold=a.density_threshold,geometry_only=True,export_only=True,adaptive_field=a.adaptive_field,local_detail=a.local_detail)
     stl,receipt=export_stl(data,mm)
     # Only the requested output is persisted. Exclusive creation protects existing files.
     with a.output.open('xb') as handle:

@@ -130,10 +130,12 @@ def run():
     parser.add_argument("--geometry-only", action="store_true")
     parser.add_argument("--export-only", action="store_true")
     parser.add_argument("--adaptive-field", action="store_true")
+    parser.add_argument("--local-detail", action="store_true")
     args, upstream_args = parser.parse_known_args()
     threshold = validate_threshold(args.density_threshold)
     if args.export_only and not args.geometry_only:raise ValueError("High-detail export requires geometry-only mode")
     if args.adaptive_field and not args.export_only:raise ValueError("Adaptive field requires explicit export-only mode")
+    if args.local_detail and not args.export_only:raise ValueError("Local detail requires explicit export-only mode")
     upstream = args.upstream.resolve()
     sys.path.insert(0, str(upstream.parent))
     import torch
@@ -222,11 +224,21 @@ def run():
                             refinement['rejection']='Topology or positive volume changed during mesh construction'
                         else:
                             refinement['selected']=refinement['moved_vertices']>0
+                    detail=None
+                    if args.local_detail:
+                        from local_detail import refine_local
+                        step=2*radius/(resolution-1)
+                        if not alternative.is_volume or np.max(np.abs(alternative.vertices))+.5*step>radius:
+                            detail={"accepted":False,"reason":"Closed in-domain surface required"}
+                        elif len(alternative.faces)>=1_000_000:
+                            detail={"accepted":False,"reason":"Export face budget exhausted"}
+                        else:
+                            alternative,detail=refine_local(alternative,query_world,threshold,.5*step,.0005*step)
                     metrics=mesh_statistics(alternative)
                     meshes.append(alternative)
                     comparisons.append({"selected":"lewiner","lewiner":{"raw":metrics},
                         "same_density_field":not args.adaptive_field,"artificial_hole_fill":False,
-                        "upstream_comparison_skipped":"High-resolution resource bound","refinement":refinement})
+                        "upstream_comparison_skipped":"High-resolution resource bound","refinement":refinement,"local_detail":detail})
                     continue
                 uv, uf = helper(-(field.to(scene_codes.device) - threshold))
                 uv = scale_tensor(uv, helper.points_range, (-radius, radius)).cpu().numpy()

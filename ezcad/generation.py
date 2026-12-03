@@ -173,7 +173,8 @@ def reconstruction_quality(data):
 
 from .photo_conditioning import prepare_photo_input
 
-def photo_mesh(raw,allow_estimate=False,resolution=128,device='auto',return_preparation=False,remove_background=True,foreground_ratio=.85,density_threshold=25,geometry_only=True,export_only=False,adaptive_field=False):
+def photo_mesh(raw,allow_estimate=False,resolution=128,device='auto',return_preparation=False,remove_background=True,foreground_ratio=.85,density_threshold=25,geometry_only=True,export_only=False,adaptive_field=False,local_detail=False):
+    if type(local_detail) is not bool or (local_detail and export_only is not True):raise ValueError('Local detail requires explicit export-only mode')
     if type(adaptive_field) is not bool or (adaptive_field and export_only is not True):raise ValueError('Adaptive field sampling requires explicit export-only mode')
     if type(export_only) is not bool:raise ValueError('Export-only must be boolean')
     if export_only and resolution!=384:raise ValueError('High-detail export requires 384 grid resolution')
@@ -208,6 +209,7 @@ def photo_mesh(raw,allow_estimate=False,resolution=128,device='auto',return_prep
         if geometry_only:cmd.insert(2,'--geometry-only')
         if export_only:cmd.insert(2,'--export-only')
         if adaptive_field:cmd.insert(2,'--adaptive-field')
+        if local_detail:cmd.insert(2,'--local-detail')
         env=engine_env()
         if use_removal:
             cmd.remove('--no-remove-bg')
