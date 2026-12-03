@@ -99,6 +99,41 @@ try:
         page.locator('#apply').click()
         page.wait_for_function("document.querySelector('#status').textContent==='Geometry regenerated'")
         assert abs(page.evaluate('mesh.properties.volume')-before/8)<1e-4
+        # Polygon coordinates must follow the same document units as scalar dimensions.
+        page.locator('#new').click()
+        page.wait_for_function("document.querySelector('#status').textContent==='Geometry regenerated'")
+        page.evaluate("model.units='in'")
+        page.locator('[data-cad-tab=all]').click()
+        page.locator('[data-tool=polygon]').click()
+        assert '(in)' in page.locator('label[for=f_points]').inner_text()
+        page.locator('#f_points').fill('[[0,0],[2,0],[2,null],[0,1]]')
+        page.locator('#finish_sketch').click()
+        assert not page.locator('#f_points').evaluate('(el)=>el.checkValidity()')
+        assert page.evaluate('model.features.length')==0
+        page.locator('#f_points').fill('[[0,0],[2,0],[2,"1/2"],[0,"1/2 in"]]')
+        page.locator('#finish_sketch').click()
+        page.wait_for_function("document.querySelector('#status').textContent==='Geometry regenerated'")
+        expected=[[0,0],[50.8,0],[50.8,12.7],[0,12.7]]
+        assert page.evaluate('model.features[0].points')==expected
+        page.locator('[data-feature=extrude]').click()
+        page.locator('#f_distance').fill('1/4')
+        page.locator('#apply').click()
+        page.wait_for_function("document.querySelector('#status').textContent==='Geometry regenerated'")
+        assert abs(page.evaluate('mesh.properties.volume')-.25*25.4**3)<1e-5
+        page.evaluate("edit(model.features[0])")
+        assert json.loads(page.locator('#f_points').input_value())==[[0,0],[2,0],[2,.5],[0,.5]]
+        page.locator('#f_points').fill('[[0,0],[2,0],[2,1],[0,1]]')
+        page.locator('#finish_sketch').click()
+        page.wait_for_function("document.querySelector('#status').textContent==='Geometry regenerated'")
+        assert abs(page.evaluate('mesh.properties.volume')-.5*25.4**3)<1e-5
+        page.locator('#undo').click()
+        page.wait_for_function("document.querySelector('#status').textContent==='Geometry regenerated'")
+        assert abs(page.evaluate('mesh.properties.volume')-.25*25.4**3)<1e-5
+        page.locator('#redo').click()
+        page.wait_for_function("document.querySelector('#status').textContent==='Geometry regenerated'")
+        assert abs(page.evaluate('mesh.properties.volume')-.5*25.4**3)<1e-5
+        page.evaluate("model.units='mm'")
+        assert page.evaluate('(p)=>parseSketchPoints(displayPath(p))',expected)==expected
         browser.close()
 finally:
     server.terminate();server.wait(timeout=10)
