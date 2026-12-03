@@ -40,8 +40,8 @@ def candidate_points(faces,width,height):
 
 def reviewed_observations(candidates,selected):
     """Select explicit, visible, consistent correspondences for triangulation."""
-    if not isinstance(candidates,list) or not isinstance(selected,list) or not 3<=len(candidates)==len(selected)<=12:
-        raise ValueError('Require 3–12 matched reviewed views')
+    if not isinstance(candidates,list) or not isinstance(selected,list) or not 3<=len(candidates)==len(selected)<=48:
+        raise ValueError('Require 3–48 matched reviewed views')
     out=[]
     for view,keys in zip(candidates,selected):
         if not isinstance(view,dict) or not isinstance(keys,list) or not keys or len(keys)>478 or any(not isinstance(k,str) for k in keys) or len(set(keys))!=len(keys):
@@ -60,7 +60,7 @@ def reviewed_observations(candidates,selected):
 def detect(req):
     if req.get('allow_estimate') is not True:raise ValueError('Confirm estimated facial landmark observations')
     images=req.get('images')
-    if not isinstance(images,list) or not 1<=len(images)<=12:raise ValueError('Choose 1–12 photographs')
+    if not isinstance(images,list) or not 1<=len(images)<=48:raise ValueError('Choose 1–48 photographs')
     config=configured_model()
     if config is None:raise ValueError('Optional local landmark runtime and verified model are not configured')
     path,digest=config
@@ -94,6 +94,14 @@ def detect(req):
 
 def execute(req):
     if req.get('operation')=='human_detect':return detect(req)
+    if req.get('operation')=='human_reviewed_bootstrap':
+        from .anchor_bootstrap import execute as bootstrap
+        observations=reviewed_observations(req.get('candidates'),req.get('selected'))
+        intrinsics=req.get('intrinsics')
+        if not isinstance(intrinsics,list) or len(intrinsics)!=len(observations):
+            raise ValueError('Supply intrinsics for each reviewed view')
+        views=[{'intrinsics':K,'observations':obs} for K,obs in zip(intrinsics,observations)]
+        return bootstrap({**req,'views':views})
     if req.get('operation')=='human_reviewed_landmarks':
         from .human_geometry import triangulate
         observations=reviewed_observations(req.get('candidates'),req.get('selected'))
