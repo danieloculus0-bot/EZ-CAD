@@ -197,7 +197,13 @@ def rebuild(model):
                     edges = wp.newObject([resolve(shape.Edges(), r) for r in f['edge_refs']]) if f.get('edge_refs') else (wp.edges(sel) if sel else wp.edges())
                     if not edges.size():
                         raise ValueError('No edges match selector')
-                    shape = getattr(edges, t)(positive(f['size'])).val()
+                    if t == 'chamfer' and f.get('chamfer_mode', 'equal') != 'equal':
+                        if len(f.get('edge_refs') or []) != 1:
+                            raise ValueError('Asymmetric chamfer requires one explicitly selected edge')
+                        from .chamfer import asymmetric_chamfer
+                        shape = asymmetric_chamfer(shape, edges.val(), f, resolve)
+                    else:
+                        shape = getattr(edges, t)(positive(f['size'])).val()
             else:
                 raise ValueError('Unsupported feature type')
             if not shape.isValid() or not shape.Solids() or shape.Volume() <= 1e-9:

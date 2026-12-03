@@ -163,6 +163,31 @@ try:
         assert page.evaluate('mesh.properties.volume')<15240
         page.locator('#undo').click();ready()
         assert abs(page.evaluate('mesh.properties.volume')-15240)<1e-5
+        # Unequal chamfers remain editable with explicit selected-edge geometry.
+        page.evaluate("""async () => {
+            const s={id:'ac_s',type:'sketch',name:'Chamfer base',kind:'rectangle',plane:'XY',offset:0,x:0,y:0,w:40,h:20};
+            const e={id:'ac_e',type:'extrude',name:'Extrusion',sketch:s.id,distance:10};
+            await commit({version:1,units:'mm',features:[s,e]},e.id);
+        }""")
+        page.locator('[data-feature="chamfer"]').click()
+        page.locator('#f_chamfer_mode').select_option('two_distances')
+        page.locator('#f_size').fill('2')
+        page.locator('#f_size2').fill('4')
+        page.evaluate("draft.edge_refs=[mesh.edge_refs.find(r=>r.kind==='LINE'&&Math.abs(r.measure-10)<1e-5)]")
+        page.locator('#apply').click();ready()
+        assert abs(volume()-7960)<.02
+        page.locator('#edit').click()
+        assert page.locator('#f_chamfer_mode').input_value()=='two_distances'
+        page.locator('#f_chamfer_orientation').select_option('flipped')
+        page.locator('#apply').click();ready()
+        assert abs(volume()-7960)<.02
+        page.locator('#edit').click()
+        page.locator('#f_chamfer_mode').select_option('distance_angle')
+        page.locator('#f_chamfer_angle').fill('45')
+        page.locator('#apply').click();ready()
+        assert abs(volume()-7980)<.02
+        page.locator('#undo').click();ready()
+        assert abs(volume()-7960)<.02
         assert not errors,errors
         browser.close()
         print('PASS: sketch edits, sample, sweep creation/edit/undo, native save, STEP export, no JS errors')

@@ -23,6 +23,35 @@ class Modeling(unittest.TestCase):
         with self.assertRaises(ValueError):rebuild(doc(*block(),dict(id='f',type='fillet',size=1,edge_refs=[{**edge,'measure':1}])))
         face=next(x['ref'] for x in p['face_meshes'] if x['ref']['center'][2]>9.99)
         self.assertAlmostEqual(rebuild(doc(*block(),dict(id='f',type='shell',size=1,face_ref=face))).Volume(),80000-98*78*9)
+    def test_asymmetric_chamfer(self):
+        from ezcad.modeling import reference
+        base = rebuild(doc(*block()))
+        edge = next(e for e in base.Edges() if abs(e.Length()-10)<1e-5)
+        faces = [f for f in base.Faces() if any(e.isSame(edge) for e in f.Edges())]
+        feature = dict(id='c',type='chamfer',size=2,size2=4,
+                       edge_refs=[reference(edge)],face_ref=reference(faces[0]),
+                       chamfer_mode='two_distances')
+        normal = rebuild(doc(*block(),feature))
+        flipped = rebuild(doc(*block(),dict(feature,chamfer_orientation='flipped')))
+        for result in (normal,flipped):
+            self.assertTrue(result.isValid())
+            self.assertAlmostEqual(result.Volume(),79960)
+        self.assertGreater(math.dist(normal.Center().toTuple(),flipped.Center().toTuple()),1e-5)
+        opposite = rebuild(doc(*block(),dict(feature,face_ref=reference(faces[1]))))
+        self.assertLess(math.dist(opposite.Center().toTuple(),flipped.Center().toTuple()),1e-7)
+        angled = rebuild(doc(*block(),dict(feature,chamfer_mode='distance_angle',
+                                          chamfer_angle=math.degrees(math.atan(2)))))
+        self.assertAlmostEqual(angled.Volume(),79960)
+        self.assertLess(math.dist(normal.Center().toTuple(),angled.Center().toTuple()),1e-7)
+        for update in (dict(size2=0),dict(edge_refs=[]),dict(chamfer_mode='distance_angle',chamfer_angle=90),
+                       dict(face_ref=reference(next(f for f in base.Faces() if not any(f.isSame(a) for a in faces))))):
+            with self.assertRaises(ValueError):
+                rebuild(doc(*block(),dict(feature,**update)))
+        m=doc(*block(),feature);m['units']='in'
+        m['parameters']={'d1':dict(feature='c',field='size',expression='2 mm'),
+                         'd2':dict(feature='c',field='size2',expression='=d1*2')}
+        self.assertAlmostEqual(rebuild(m).Volume(),79960)
+
     def test_feature_input_preview(self):
         base=doc(*block())
         before=preview(base)
