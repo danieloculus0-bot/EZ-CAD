@@ -557,6 +557,10 @@ def execute(req):
         if not p.is_valid or p.area<=0:raise ValueError('Relations produce an invalid outline or cutout')
         return {'points':solved,'constraints':constraints}
     raw=decode_source(req['source'])
+    if op=='mechanical_dimensions':
+        image_info(raw)
+        from .dimension_ocr import inspect
+        return inspect(raw)
     if op=='mechanical_assembly_plan':
         image_info(raw)
         from .mechanical_reconstruct import compile_assembly
