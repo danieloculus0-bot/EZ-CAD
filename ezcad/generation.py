@@ -173,7 +173,10 @@ def reconstruction_quality(data):
 
 from .photo_conditioning import prepare_photo_input
 
-def photo_mesh(raw,allow_estimate=False,resolution=128,device='auto',return_preparation=False,remove_background=True,foreground_ratio=.85,density_threshold=25,geometry_only=True):
+def photo_mesh(raw,allow_estimate=False,resolution=128,device='auto',return_preparation=False,remove_background=True,foreground_ratio=.85,density_threshold=25,geometry_only=True,export_only=False):
+    if type(export_only) is not bool:raise ValueError('Export-only must be boolean')
+    if export_only and resolution!=384:raise ValueError('High-detail export requires 384 grid resolution')
+    if export_only and geometry_only is not True:raise ValueError('High-detail export requires geometry-only mode')
     if type(resolution) is not int or resolution not in (128,192,256,384):raise ValueError('Choose mesh resolution 128, 192, 256 or 384')
     if type(geometry_only) is not bool:raise ValueError('Geometry-only mode must be true or false')
     if device not in ('auto','cpu','cuda:0'):raise ValueError('Choose auto, CPU or CUDA')
@@ -202,6 +205,7 @@ def photo_mesh(raw,allow_estimate=False,resolution=128,device='auto',return_prep
         out=t/'output';(out/'0').mkdir(parents=True)
         cmd=[str(py),str(Path(__file__).with_name('triposr_extract.py').resolve()),'--upstream',str(root/'run.py'),'--receipt',str(t/'extraction.json'),'--density-threshold',str(density_threshold),str(inference),'--output-dir',str(out),'--pretrained-model-name-or-path',str(weights),'--model-save-format','glb','--no-remove-bg','--mc-resolution',str(resolution),'--device',actual,'--chunk-size','4096']
         if geometry_only:cmd.insert(2,'--geometry-only')
+        if export_only:cmd.insert(2,'--export-only')
         env=engine_env()
         if use_removal:
             cmd.remove('--no-remove-bg')
@@ -221,7 +225,11 @@ def photo_mesh(raw,allow_estimate=False,resolution=128,device='auto',return_prep
         mesh=out/'0'/'mesh.glb'
         from .hybrid import MAX_MESH_BYTES
         if not mesh.is_file() or mesh.stat().st_size<=12:raise ValueError('Engine returned no supported GLB')
-        if mesh.stat().st_size>MAX_MESH_BYTES:raise ValueError('Reconstruction exceeds the CAD mesh byte budget; choose a lower resolution')
+        if export_only:
+            from .high_detail import MAX_EXPORT_BYTES
+            byte_limit=MAX_EXPORT_BYTES
+        else:byte_limit=MAX_MESH_BYTES
+        if mesh.stat().st_size>byte_limit:raise ValueError('Reconstruction exceeds the selected output byte budget; choose a lower resolution')
         data=mesh.read_bytes()
         if data[:4]!=b'glTF' or struct.unpack_from('<II',data,4)!=(2,len(data)):raise ValueError('Invalid GLB output')
         if use_removal:

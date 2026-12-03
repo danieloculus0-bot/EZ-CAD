@@ -128,8 +128,10 @@ def run():
     parser.add_argument("--receipt", type=Path, required=True)
     parser.add_argument("--density-threshold", type=float, required=True)
     parser.add_argument("--geometry-only", action="store_true")
+    parser.add_argument("--export-only", action="store_true")
     args, upstream_args = parser.parse_known_args()
     threshold = validate_threshold(args.density_threshold)
+    if args.export_only and not args.geometry_only:raise ValueError("High-detail export requires geometry-only mode")
     upstream = args.upstream.resolve()
     sys.path.insert(0, str(upstream.parent))
     import torch
@@ -184,18 +186,25 @@ def run():
                     # Use the already verified ambiguity-resolving extractor.
                     # Avoid an unnecessary second high-resolution extraction.
                     lv,lf=lewiner_surface(field.numpy(),threshold,radius)
-                    if len(lf)>250000:
-                        raise ValueError("High-detail mesh exceeds the native 250,000 triangle limit")
-                    original_vertices=lv.copy()
-                    lv,refinement=refine(lv,lf)
-                    alternative=colored(lv,lf)
-                    baseline=colored(original_vertices,lf)
-                    if baseline.is_volume and not alternative.is_volume or len(alternative.faces)!=len(baseline.faces) or alternative.body_count!=baseline.body_count:
-                        alternative=baseline
-                        refinement['selected']=False
-                        refinement['rejection']='Topology or positive volume changed during mesh construction'
+                    if len(lf)>(1_000_000 if args.export_only else 250000):
+                        raise ValueError("High-detail mesh exceeds the selected triangle budget")
+                    if args.export_only and len(lf)>250000:
+                        # Preserve the full indexed isosurface without the native
+                        # subvoxel refinement memory cost or any decimation.
+                        alternative=trimesh.Trimesh(vertices=lv,faces=lf,process=False)
+                        if not alternative.is_volume:raise ValueError("High-detail export requires a closed positive-volume isosurface")
+                        refinement={'selected':False,'skipped':'Above native subvoxel refinement budget','moved_vertices':0}
                     else:
-                        refinement['selected']=refinement['moved_vertices']>0
+                        original_vertices=lv.copy()
+                        lv,refinement=refine(lv,lf)
+                        alternative=colored(lv,lf)
+                        baseline=colored(original_vertices,lf)
+                        if baseline.is_volume and not alternative.is_volume or len(alternative.faces)!=len(baseline.faces) or alternative.body_count!=baseline.body_count:
+                            alternative=baseline
+                            refinement['selected']=False
+                            refinement['rejection']='Topology or positive volume changed during mesh construction'
+                        else:
+                            refinement['selected']=refinement['moved_vertices']>0
                     metrics=mesh_statistics(alternative)
                     meshes.append(alternative)
                     comparisons.append({"selected":"lewiner","lewiner":{"raw":metrics},
@@ -239,7 +248,7 @@ def run():
             "boundary_faces": reports,"extractor_comparison":comparisons,
             "grid_resolution":resolution,"grid_samples":resolution**3,
             "grid_spacing_engine_units":2*radius/(resolution-1),
-            "geometry_only":args.geometry_only,"density_storage_bytes":4*resolution**3,
+            "geometry_only":args.geometry_only,"export_only":args.export_only,"density_storage_bytes":4*resolution**3,
             "query_block_points_max":65536}, allow_nan=False), encoding="utf-8")
         return meshes
 
