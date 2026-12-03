@@ -54,7 +54,37 @@ try:
             x,y=page.evaluate('(p)=>sketchProject(p)',pt);page.mouse.click(box['x']+x,box['y']+y)
         pts=json.loads(page.locator('#f_points').input_value());assert len(pts)==4,pts
         assert pts[0][1]==pts[1][1] and pts[1][0]==pts[2][0] and pts[2][1]==pts[3][1],pts
-        page.locator('#finish_sketch').click();ready();page.locator('[data-feature="extrude"]').click();apply();assert volume()>1900
+        # Pick actual edges and vertices without adding or dragging sketch points.
+        def pick_relation(index, vertex=False):
+            x,y=page.evaluate("""([i,vertex])=>{
+                const a=draft.points[i],b=draft.points[(i+1)%draft.points.length];
+                return sketchProject(vertex?a:[(a[0]+b[0])/2,(a[1]+b[1])/2]);
+            }""",[index,vertex])
+            bounds=page.locator('#canvas').bounding_box()
+            page.mouse.click(bounds['x']+x,bounds['y']+y)
+        def solved(count):
+            page.wait_for_function("(n)=>draft.constraints?.length===n && document.querySelector('#status').textContent==='Sketch relations solved'",arg=count,timeout=15000)
+        page.locator('#rel_pick').click()
+        page.locator('#rel_type').select_option('fixed')
+        pick_relation(0,True)
+        assert page.locator('#rel_i').input_value()=='0'
+        assert json.loads(page.locator('#f_points').input_value())==pts
+        page.locator('#rel_add').click();solved(1)
+        page.locator('#rel_type').select_option('parallel')
+        pick_relation(0);pick_relation(2)
+        assert page.locator('#rel_i').input_value()=='0'
+        assert page.locator('#rel_j').input_value()=='2'
+        page.locator('#rel_add').click();solved(2)
+        page.locator('#rel_type').select_option('length')
+        pick_relation(0)
+        page.locator('#rel_length').fill('20 mm')
+        page.locator('#rel_add').click();solved(3)
+        assert page.evaluate('Math.abs(Math.hypot(draft.points[1][0]-draft.points[0][0],draft.points[1][1]-draft.points[0][1])-20)<1e-6')
+        page.locator('#rel_pick').click()
+        assert page.locator('#rel_pick').get_attribute('aria-pressed')=='false'
+        page.locator('#finish_sketch').click();ready()
+        assert page.evaluate("model.features[0].constraints.length") == 3
+        page.locator('[data-feature="extrude"]').click();apply();assert volume()>1900
         assert not errors,errors
         print('PASS: new sketch, plane offset, unconstrained extrusion, drag regeneration, soft snap and closure')
 finally:

@@ -9,7 +9,7 @@ startFeature=function(type){if(!workshopTypes.includes(type))return oldStartFeat
 formValues=function(){oldFormValues();if(!draft)return;for(const k of ['diameter','depth','head_diameter','head_depth','included_angle','pitch','major_diameter','count','spacing','thickness','radius','width','base','flange','k_factor','tx','ty','tz','rx','ry','rz'])if($('f_'+k))draft[k]=readNumeric('f_'+k);for(const k of ['source','axis','hole_kind'])if($('f_'+k))draft[k]=$('f_'+k).value;if($('f_constraints'))try{draft.constraints=JSON.parse($('f_constraints').value)}catch{draft.constraints=null}};
 function numberFields(f,fields){return fields.map(([key,label])=>field(label,'f_'+key,f[key])).join('')}
 function appendField(html){const a=$('form').querySelector('.actions');a.insertAdjacentHTML('beforebegin',html)}
-renderForm=function(){if(!draft||!workshopTypes.includes(draft.type)){oldRenderForm();if(!draft)return;const f=draft;if(f.type==='sketch'&&f.kind==='polygon'){appendField(field('Constraints JSON · vertex index i','f_constraints',JSON.stringify(f.constraints||[]),'text')+'<p>Types: fixed (x,y), horizontal, vertical, length (value), parallel, perpendicular, equal (j). Edge i joins vertex i to i+1.</p>');$('f_constraints').oninput=formValues;const applyHandler=$('apply').onclick;$('apply').onclick=()=>{formValues();if(!Array.isArray(draft.constraints)){status('Constraints must be a valid JSON array',true);return}applyHandler()}}if(['fillet','chamfer','shell'].includes(f.type)){appendField('<p id="selection_hint">'+(f.type==='shell'?'Click a visible face to select opening.':'Click visible edges to select or deselect.')+'</p><button id="clear_refs">Clear picked geometry</button>');$('clear_refs').onclick=()=>{delete f.edge_refs;delete f.face_ref;renderForm();draw()};if(model.features.some(x=>x.id===f.id)){appendField('<button id="reselect_input">Reselect on input body</button><p id="reselect_note">View geometry immediately before this feature to replace its selection.</p>');$('reselect_input').onclick=()=>loadSelectionInput(f)}updateSelectionHint()}if(f.type==='path'){appendField('<button id="draw_path">Draw XZ path</button><p>First point at origin, second on local Z. Remaining clicks set XZ coordinates. Finish with Apply.</p>');$('draw_path').onclick=()=>{f.path=[[0,0,0]];mode='sketch';fit();renderForm();draw()}}return}const f=draft;let h='<h3>'+escape(f.name)+'</h3><p>Exact model parameters · '+lengthUnit()+'</p>';if(f.type==='hole'){h+=select('Hole type','f_hole_kind',[['plain','Drilled'],['counterbore','Counterbore'],['countersink','Countersink'],['tapped','Tapped (nominal drill)']],f.hole_kind)+select('Entry plane','f_plane',[['XY','XY'],['XZ','XZ'],['YZ','YZ']],f.plane)+numberFields(f,[['x','Center X'],['y','Center Y'],['offset','Entry plane offset'],['diameter','Drill diameter'],['depth','Depth'],['head_diameter','Head diameter'],['head_depth','Counterbore depth'],['included_angle','Countersink included angle'],['major_diameter','Thread major diameter'],['pitch','Thread pitch']])+'<p>Drill points along negative plane normal. Tapped mode stores thread dimensions; no physical helix.</p>'}else if(['linear_pattern','circular_pattern','mirror'].includes(f.type)){h+=select('Source feature','f_source',model.features.filter(x=>['extrude','revolve','sweep','loft','hole','sheet_metal'].includes(x.type)&&!x.suppressed&&x.id!==f.id&&x.operation!=='intersect').map(x=>[x.id,x.name]),f.source)+select('Global axis / mirror normal','f_axis',axisOptions,f.axis)+numberFields(f,f.type==='mirror'?[['offset','Mirror plane offset']]:[['count','Total instances'],[f.type==='linear_pattern'?'spacing':'angle',f.type==='linear_pattern'?'Spacing':'Total angle (degrees)']])+'<p>Repeats the source feature and its original join or cut operation.</p>'}else if(f.type==='sheet_metal'){h+=numberFields(f,[['thickness','Thickness'],['radius','Inside bend radius'],['width','Width'],['base','Base tangent length'],['flange','Flange tangent length'],['k_factor','K factor']])+'<p>Single 90° bend. Flat DXF uses bend allowance, not outer dimensions.</p>'}else{h+=numberFields(f,[['tx','Translate X'],['ty','Translate Y'],['tz','Translate Z'],['rx','Rotate X (°)'],['ry','Rotate Y (°)'],['rz','Rotate Z (°)']])+'<p>Fixed component placement. Imported part history is embedded in the document.</p>'}$('form').innerHTML=h+'<div class="actions"><button class="primary" id="apply">Apply feature</button><button id="cancel">Cancel</button></div>';$('form').querySelectorAll('input,select').forEach(el=>el.oninput=formValues);$('apply').onclick=()=>{formValues();apply(copy(draft))};$('cancel').onclick=cancel};
+renderForm=function(){if(!draft||!workshopTypes.includes(draft.type)){oldRenderForm();if(!draft)return;const f=draft;if(f.type==='sketch'&&f.kind==='polygon'){appendField('<details><summary>Advanced constraint data</summary>'+field('Constraints JSON · vertex index i','f_constraints',JSON.stringify(f.constraints||[]),'text')+'<p>Types: fixed (x,y), horizontal, vertical, length (value), parallel, perpendicular, equal (j). Edge i joins vertex i to i+1.</p></details>');$('f_constraints').oninput=formValues;const applyHandler=$('apply').onclick;$('apply').onclick=()=>{formValues();if(!Array.isArray(draft.constraints)){status('Constraints must be a valid JSON array',true);return}applyHandler()}}if(['fillet','chamfer','shell'].includes(f.type)){appendField('<p id="selection_hint">'+(f.type==='shell'?'Click a visible face to select opening.':'Click visible edges to select or deselect.')+'</p><button id="clear_refs">Clear picked geometry</button>');$('clear_refs').onclick=()=>{delete f.edge_refs;delete f.face_ref;renderForm();draw()};if(model.features.some(x=>x.id===f.id)){appendField('<button id="reselect_input">Reselect on input body</button><p id="reselect_note">View geometry immediately before this feature to replace its selection.</p>');$('reselect_input').onclick=()=>loadSelectionInput(f)}updateSelectionHint()}if(f.type==='path'){appendField('<button id="draw_path">Draw XZ path</button><p>First point at origin, second on local Z. Remaining clicks set XZ coordinates. Finish with Apply.</p>');$('draw_path').onclick=()=>{f.path=[[0,0,0]];mode='sketch';fit();renderForm();draw()}}return}const f=draft;let h='<h3>'+escape(f.name)+'</h3><p>Exact model parameters · '+lengthUnit()+'</p>';if(f.type==='hole'){h+=select('Hole type','f_hole_kind',[['plain','Drilled'],['counterbore','Counterbore'],['countersink','Countersink'],['tapped','Tapped (nominal drill)']],f.hole_kind)+select('Entry plane','f_plane',[['XY','XY'],['XZ','XZ'],['YZ','YZ']],f.plane)+numberFields(f,[['x','Center X'],['y','Center Y'],['offset','Entry plane offset'],['diameter','Drill diameter'],['depth','Depth'],['head_diameter','Head diameter'],['head_depth','Counterbore depth'],['included_angle','Countersink included angle'],['major_diameter','Thread major diameter'],['pitch','Thread pitch']])+'<p>Drill points along negative plane normal. Tapped mode stores thread dimensions; no physical helix.</p>'}else if(['linear_pattern','circular_pattern','mirror'].includes(f.type)){h+=select('Source feature','f_source',model.features.filter(x=>['extrude','revolve','sweep','loft','hole','sheet_metal'].includes(x.type)&&!x.suppressed&&x.id!==f.id&&x.operation!=='intersect').map(x=>[x.id,x.name]),f.source)+select('Global axis / mirror normal','f_axis',axisOptions,f.axis)+numberFields(f,f.type==='mirror'?[['offset','Mirror plane offset']]:[['count','Total instances'],[f.type==='linear_pattern'?'spacing':'angle',f.type==='linear_pattern'?'Spacing':'Total angle (degrees)']])+'<p>Repeats the source feature and its original join or cut operation.</p>'}else if(f.type==='sheet_metal'){h+=numberFields(f,[['thickness','Thickness'],['radius','Inside bend radius'],['width','Width'],['base','Base tangent length'],['flange','Flange tangent length'],['k_factor','K factor']])+'<p>Single 90° bend. Flat DXF uses bend allowance, not outer dimensions.</p>'}else{h+=numberFields(f,[['tx','Translate X'],['ty','Translate Y'],['tz','Translate Z'],['rx','Rotate X (°)'],['ry','Rotate Y (°)'],['rz','Rotate Z (°)']])+'<p>Fixed component placement. Imported part history is embedded in the document.</p>'}$('form').innerHTML=h+'<div class="actions"><button class="primary" id="apply">Apply feature</button><button id="cancel">Cancel</button></div>';$('form').querySelectorAll('input,select').forEach(el=>el.oninput=formValues);$('apply').onclick=()=>{formValues();apply(copy(draft))};$('cancel').onclick=cancel};
 function updateSelectionHint(){if($('selection_hint')&&draft){if(draft.edge_refs?.length)$('selection_hint').textContent=draft.edge_refs.length+' edge(s) selected'+(draft.type==='chamfer'&&draft.face_ref?' · reference face selected':'');else if(draft.face_ref)$('selection_hint').textContent='One face selected'}}
 function bary(a,b,c,x,y){const den=(b[1]-c[1])*(a[0]-c[0])+(c[0]-b[0])*(a[1]-c[1]);if(Math.abs(den)<1e-9)return -Infinity;const u=((b[1]-c[1])*(x-c[0])+(c[0]-b[0])*(y-c[1]))/den,v=((c[1]-a[1])*(x-c[0])+(a[0]-c[0])*(y-c[1]))/den,w=1-u-v;return Math.min(u,v,w)>=-1e-6?u*a[2]+v*b[2]+w*c[2]:-Infinity}
 function frontFace(x,y,data=selectionGeometry()){let z=-Infinity,hit=null;for(const f of data.face_meshes||[]){const vs=f.vertices.map(v=>project(v));for(const t of f.triangles){const d=bary(...t.map(i=>vs[i]),x,y);if(d>z){z=d;hit=f}}}return {z,hit}}
@@ -367,11 +367,11 @@ function handleAlignmentPick(e){
 const alignmentDraw=drawSketch;
 drawSketch=function(){alignmentDraw();if(imageAlignment?.draft===draft&&imageAlignment.first){const p=sketchProject(imageAlignment.first);ctx.strokeStyle='#f3bf73';ctx.beginPath();ctx.arc(p[0],p[1],6,0,2*Math.PI);ctx.stroke()}};
 async function solveDraftRelations(f,constraints){
-    const snapshot=JSON.stringify(f.points),existing=JSON.stringify(f.constraints||[]);
+    const snapshot=JSON.stringify(f.points),existing=JSON.stringify(f.constraints||[]),holes=JSON.stringify(f.holes||[]);
     try{
         if(f.curve_loops?.[0])throw Error('Convert the fitted outer loop to line segments before adding line relations');
         const result=await generationCall({operation:'sketch_relations',points:f.points,holes:f.holes||[],constraints});
-        if(draft!==f||JSON.stringify(f.points)!==snapshot||JSON.stringify(f.constraints||[])!==existing)return;
+        if(draft!==f||JSON.stringify(f.points)!==snapshot||JSON.stringify(f.constraints||[])!==existing||JSON.stringify(f.holes||[])!==holes)return;
         f.points=result.points;f.constraints=result.constraints;isEditingProfile=true;points=[];renderForm();draw();status('Sketch relations solved');
     }catch(e){if(draft===f)status(e.message,true)}
 }
@@ -424,6 +424,110 @@ renderForm=function(){
     });
     const type=$('rel_type');function toggle(){ $('rel_j').closest('.field').hidden=!['parallel','perpendicular','equal'].includes(type.value);$('rel_length').closest('.field').hidden=type.value!=='length'}type.onchange=toggle;toggle();
     $('rel_add').onclick=()=>{const t=type.value,i=Number($('rel_i').value),r={type:t,i};if(['parallel','perpendicular','equal'].includes(t)){r.j=Number($('rel_j').value);if(i===r.j){status('Select two different edges',true);return}}if(t==='length'){r.value=readNumeric('rel_length');if(!Number.isFinite(r.value)||r.value<=0||r.value>1e6){status('Enter a positive, finite length',true);return}}if(t==='fixed'){r.x=f.points[i][0];r.y=f.points[i][1]}solveDraftRelations(f,[...(f.constraints||[]),r])};
+};
+renderForm();draw();
+
+
+/* Viewport constraint picking: use the same indices and solver as the relation panel. */
+const relationPairs = new Set(['parallel','perpendicular','equal']);
+let relationPick = null;
+function relationPickActive(){
+    return relationPick?.feature===draft && mode==='sketch' && !!$('rel_type') && !!$('rel_pick') && $('rel_pick').getAttribute('aria-pressed')==='true';
+}
+function relationTargets(){
+    return (draft?.points||[]).map(p=>sketchProject(p));
+}
+function relationHit(points,x,y,vertexOnly){
+    let best=-1, distance=vertexOnly?13:11;
+    for(let i=0;i<points.length;i++){
+        const a=points[i],b=points[(i+1)%points.length];
+        const dx=b[0]-a[0],dy=b[1]-a[1];
+        const u=vertexOnly?0:Math.max(0,Math.min(1,((x-a[0])*dx+(y-a[1])*dy)/(dx*dx+dy*dy||1)));
+        const d=Math.hypot(x-a[0]-u*dx,y-a[1]-u*dy);
+        if(d<distance){distance=d;best=i}
+    }
+    return best;
+}
+function relationPickLabel(){
+    if(!relationPickActive())return;
+    const type=$('rel_type').value;
+    $('rel_pick_hint').textContent=type==='fixed'?'Pick a vertex to fix.':relationPairs.has(type)?
+        (relationPick.first===null?'Pick the first edge.':'Pick a different second edge.'):
+        'Pick an edge, then Add Relation.';
+}
+function relationRefreshLength(){
+    const i=Number($('rel_i').value),a=draft.points[i],b=draft.points[(i+1)%draft.points.length];
+    if(a&&b)$('rel_length').value=String(displayLength(Math.hypot(b[0]-a[0],b[1]-a[1])));
+}
+const viewportRelationRender=renderForm;
+renderForm=function(){
+    viewportRelationRender();
+    if(!$('rel_type')){relationPick=null;return}
+    const f=draft,type=$('rel_type');
+    if(relationPick?.feature!==f)relationPick=null;
+    const toggle=document.createElement('button');
+    toggle.id='rel_pick';toggle.textContent='Pick geometry on sketch';
+    toggle.setAttribute('aria-pressed','false');
+    const hint=document.createElement('p');hint.id='rel_pick_hint';
+    hint.textContent='Choose a relation, then pick its geometry in the viewport or use the edge selectors.';
+    type.closest('.field').before(toggle,hint);
+    const previousChange=type.onchange;
+    type.onchange=()=>{if(previousChange)previousChange();if(relationPickActive()){relationPick.first=null;relationPick.second=null;relationPickLabel()}draw()};
+    $('rel_i').onchange=()=>{if(type.value==='length')relationRefreshLength();if(relationPickActive()){relationPick.first=Number($('rel_i').value);relationPick.second=null;relationPickLabel();draw()}};
+    $('rel_j').onchange=()=>{if(relationPickActive()){relationPick.second=Number($('rel_j').value);draw()}};
+    toggle.onclick=()=>{
+        if(relationPickActive()){relationPick=null;toggle.setAttribute('aria-pressed','false');toggle.classList.remove('active');hint.textContent='Geometry picking off; drag handles to edit.'}
+        else{relationPick={feature:f,first:null,second:null};toggle.setAttribute('aria-pressed','true');toggle.classList.add('active');relationPickLabel()}
+        draw();
+    };
+    if(relationPick?.feature===f){
+        toggle.setAttribute('aria-pressed','true');toggle.classList.add('active');
+        relationPick.first=null;relationPick.second=null;relationPickLabel();
+    }
+    const add=$('rel_add'),previousAdd=add.onclick;
+    add.onclick=()=>{
+        if(relationPickActive()&&(relationPick.first===null||(relationPairs.has(type.value)&&relationPick.second===null))){
+            status('Pick the required sketch geometry first',true);return;
+        }
+        previousAdd();
+    };
+};
+// Capture before the sketch creation/drag handlers so picking never moves a vertex.
+window.addEventListener('pointerdown',e=>{
+    if(e.target!==c||e.button!==0||keyMode||!relationPickActive())return;
+    e.preventDefault();e.stopImmediatePropagation();
+    const type=$('rel_type').value,[x,y]=loc(e);
+    const i=relationHit(relationTargets(),x,y,type==='fixed');
+    if(i<0){status(type==='fixed'?'Pick a sketch vertex':'Pick a sketch edge',true);return}
+    if(relationPairs.has(type)&&relationPick.first!==null&&relationPick.second===null){
+        if(i===relationPick.first){status('Pick a different second edge',true);return}
+        relationPick.second=i;$('rel_j').value=String(i);
+        $('rel_pick_hint').textContent='Two edges selected. Add Relation to solve.';
+    }else{
+        relationPick.first=i;relationPick.second=null;$('rel_i').value=String(i);
+        if(type==='length')relationRefreshLength();
+        if(relationPairs.has(type))relationPickLabel();
+        else $('rel_pick_hint').textContent=(type==='fixed'?'Vertex ':'Edge ')+(i+1)+' selected. Add Relation to solve.';
+    }
+    draw();
+},true);
+const relationViewportDraw=drawSketch;
+drawSketch=function(){
+    relationViewportDraw();
+    if(!relationPickActive())return;
+    const ps=relationTargets(),type=$('rel_type').value;
+    for(let i=0;i<ps.length;i++){
+        const a=ps[i],b=ps[(i+1)%ps.length],picked=i===relationPick.first||i===relationPick.second;
+        ctx.save();ctx.font='11px Segoe UI';ctx.fillStyle=picked?'#f3bf73':'#a8b5bb';
+        if(type==='fixed'){
+            ctx.beginPath();ctx.arc(a[0],a[1],picked?6:3,0,Math.PI*2);ctx.fill();
+            ctx.fillText('V'+(i+1),a[0]+7,a[1]-7);
+        }else{
+            if(picked)line(a,b,'#f3bf73',3);
+            ctx.fillText('E'+(i+1),(a[0]+b[0])/2+5,(a[1]+b[1])/2-5);
+        }
+        ctx.restore();
+    }
 };
 renderForm();draw();
 
