@@ -192,14 +192,19 @@ def prepare_photo_input(raw):
         out=io.BytesIO();canvas.save(out,format='PNG');data=out.getvalue()
         return data,{'method':'supplied_alpha_on_gray','source_sha256':sha(raw),'inference_sha256':sha(data),'inference_dimensions':list(canvas.size),'original_unchanged':True}
 
-def photo_mesh(raw,allow_estimate=False,resolution=128,device='auto',return_preparation=False):
+def photo_mesh(raw,allow_estimate=False,resolution=128,device='auto',return_preparation=False,remove_background=True):
     if type(resolution) is not int or resolution not in (128,192,256):raise ValueError('Choose mesh resolution 128, 192 or 256')
     if device not in ('auto','cpu','cuda:0'):raise ValueError('Choose auto, CPU or CUDA')
     info=image_info(raw)
     if allow_estimate is not True:raise ValueError('Estimated geometry requires explicit opt-in. Exact likeness cannot be guaranteed from one image.')
     cfg=engine_config()
     if cfg is None:raise ValueError('Local TripoSR runtime and weights are not configured')
+    if type(remove_background) is not bool:raise ValueError('Background removal must be enabled or disabled')
     prepared,preparation=prepare_photo_input(raw)
+    use_removal=remove_background and preparation['method']=='original_rgb'
+    if use_removal:
+        mask_weights=cfg[2]/'u2net.onnx'
+        if not mask_weights.is_file():raise ValueError('Local background-removal weights missing; run the engine setup or disable automatic background removal')
     root,py,weights=cfg;actual=probe_device(cfg,device)
     with tempfile.TemporaryDirectory(prefix='ezcad-photo-') as tmp:
         t=Path(tmp);p=t/('source.png' if info['mime']=='image/png' else 'source.jpg');p.write_bytes(raw);inference=p
@@ -207,9 +212,13 @@ def photo_mesh(raw,allow_estimate=False,resolution=128,device='auto',return_prep
             inference=t/'inference.png';inference.write_bytes(prepared)
         out=t/'output';(out/'0').mkdir(parents=True)
         cmd=[str(py),str(root/'run.py'),str(inference),'--output-dir',str(out),'--pretrained-model-name-or-path',str(weights),'--model-save-format','glb','--no-remove-bg','--mc-resolution',str(resolution),'--device',actual,'--chunk-size','4096']
+        env=engine_env()
+        if use_removal:
+            cmd.remove('--no-remove-bg')
+            env['U2NET_HOME']=str(weights)
         with open(t/'engine.log','wb') as log:
             try:
-                proc=subprocess.run(cmd,cwd=root,env=engine_env(),stdin=subprocess.DEVNULL,stdout=log,stderr=subprocess.STDOUT,timeout=1800,check=False)
+                proc=subprocess.run(cmd,cwd=root,env=env,stdin=subprocess.DEVNULL,stdout=log,stderr=subprocess.STDOUT,timeout=1800,check=False)
             except subprocess.TimeoutExpired as e:raise ValueError('TripoSR exceeded its 30-minute inference limit') from e
         if proc.returncode:
             # Avoid returning arbitrary local filenames or input data to the UI.
@@ -224,6 +233,11 @@ def photo_mesh(raw,allow_estimate=False,resolution=128,device='auto',return_prep
         if mesh.stat().st_size>MAX_MESH_BYTES:raise ValueError('Reconstruction exceeds the CAD mesh byte budget; choose a lower resolution')
         data=mesh.read_bytes()
         if data[:4]!=b'glTF' or struct.unpack_from('<II',data,4)!=(2,len(data)):raise ValueError('Invalid GLB output')
+        if use_removal:
+            normalized=out/'0'/'input.png'
+            if not normalized.is_file():raise ValueError('Background removal did not produce its inference image')
+            with normalized.open('rb') as handle:
+                preparation={'method':'automatic_local_background_removal','source_sha256':sha(raw),'inference_sha256':hashlib.file_digest(handle,'sha256').hexdigest(),'original_unchanged':True}
         if p.read_bytes()!=raw:raise ValueError('Inference modified the original source bytes')
         return (data,preparation) if return_preparation else data
 
@@ -466,7 +480,7 @@ def execute(req):
     if op=='pdf_inspect':return pdf_profiles(raw,req.get('page',0))
     if op=='pdf_model':return blueprint(raw,req.get('page',0),req['outer_id'],req.get('holes',[]),req['reference_width_mm'],req['thickness_mm'])
     if op=='photo_reference':data=photo_reference(raw,req['width_mm'])
-    elif op=='photo_mesh':data,preparation=photo_mesh(raw,req.get('allow_estimate',False),req.get('resolution',128),req.get('device','auto'),return_preparation=True)
+    elif op=='photo_mesh':data,preparation=photo_mesh(raw,req.get('allow_estimate',False),req.get('resolution',128),req.get('device','auto'),return_preparation=True,remove_background=req.get('remove_background',True))
     else:raise ValueError('Unsupported generation operation')
     result={'glb':base64.b64encode(data).decode(),'source_sha256':sha(raw),'artifact_sha256':sha(data),'estimated':op=='photo_mesh','kind':op}
     if op=='photo_mesh':
