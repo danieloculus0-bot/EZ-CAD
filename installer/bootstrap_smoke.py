@@ -1,0 +1,74 @@
+"""Windows CI acceptance for the staged bootstrap using the real bundled CAD.
+
+Two releases share the runtime ZIP. The second CAD ZIP adds a test-only
+marker; this fixture is never published. All packages are verified locally.
+"""
+import argparse
+import json
+from pathlib import Path
+import shutil
+import tempfile
+import zipfile
+
+from installer.bootstrap import update, restore, health_check
+from installer.release_manifest import build_manifest
+from installer.split_payloads import package
+from installer.staged_install import active_path
+
+
+def seed(root, manifest, assets):
+    cache = root / "cache"
+    cache.mkdir(parents=True, exist_ok=True)
+    for record in manifest["packages"]:
+        target = cache / record["sha256"]
+        if not target.exists():
+            shutil.copyfile(assets[record["group"]], target)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--build", type=Path, default=Path("build"))
+    parser.add_argument("--license", type=Path, default=Path("LICENSE"))
+    args = parser.parse_args()
+    with tempfile.TemporaryDirectory(prefix="ezcad-bootstrap-") as temp:
+        base = Path(temp)
+        root = base / "install"
+        out = base / "assets"
+        first = package(args.build, args.license, out, "smoke-1", "smoke-1")
+        assets = {p["group"]: out / p["name"] for p in first["packages"]}
+        seed(root, first, assets)
+        one = update(root, first, offline=True)
+        assert health_check(one)
+        newer = base / "EZ-CAD-application.zip"
+        shutil.copyfile(assets["cad"], newer)
+        with zipfile.ZipFile(newer, "a") as z:
+            z.writestr("bootstrap-ci-marker.txt", "second release")
+        next_assets = {"cad": newer, "runtime": assets["runtime"]}
+        second = build_manifest("smoke-2", "smoke-2", list(next_assets.items()))
+        before = {p["group"]: p["sha256"] for p in first["packages"]}
+        after = {p["group"]: p["sha256"] for p in second["packages"]}
+        assert before["runtime"] == after["runtime"] and before["cad"] != after["cad"]
+        seed(root, second, next_assets)
+        assert len(list((root / "cache").iterdir())) == 3
+        try:
+            update(root, second, offline=True, health=lambda _: False)
+        except RuntimeError:
+            pass
+        else:
+            raise AssertionError("Failed candidate activated")
+        assert active_path(root) == one
+        two = update(root, second, offline=True)
+        assert active_path(root) == two
+        assert (two / "bootstrap-ci-marker.txt").read_text() == "second release"
+        assert not (one / "bootstrap-ci-marker.txt").exists()
+        assert restore(root) == one and active_path(root) == one
+        print(json.dumps({"fresh_install": True, "offline_update": True,
+                          "unchanged_runtime_digest": after["runtime"],
+                          "runtime_bytes": next(p["size"] for p in second["packages"] if p["group"] == "runtime"),
+                          "changed_cad_bytes": newer.stat().st_size,
+                          "failed_update_preserved_active": True, "rollback": True}))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
