@@ -40,3 +40,38 @@ class Parameters(unittest.TestCase):
             self.model["parameters"]["d9"]["expression"] = expr
             with self.assertRaises(ValueError):
                 resolve(self.model)
+
+    def test_unit_qualified_fractions(self):
+        for units, expression, expected in [
+            ("in", "1/4 in", 6.35),
+            ("mm", "1/4 in", 6.35),
+            ("in", "1 1/2 in", 38.1),
+            ("mm", "1 1/2 in", 38.1),
+            ("in", "3/4 mm", 0.75),
+            ("mm", "3/4 mm", 0.75),
+            ("in", "2*(1/4 in)", 12.7),
+            ("in", "-1 1/2 in", -38.1),
+        ]:
+            with self.subTest(units=units, expression=expression):
+                self.model["units"] = units
+                self.model["parameters"]["d9"]["expression"] = expression
+                self.assertAlmostEqual(resolve(self.model)[1]["d9"]["mm"], expected)
+        self.model["parameters"]["d9"]["expression"] = "1/0 in"
+        with self.assertRaises(ValueError):
+            resolve(self.model)
+
+    def test_pattern_and_hole_length_targets(self):
+        self.model["features"].extend([
+            {"id": "p", "type": "linear_pattern", "spacing": 10},
+            {"id": "m", "type": "mirror", "offset": 0},
+            {"id": "h", "type": "hole", "offset": 0, "pitch": 1, "major_diameter": 5},
+        ])
+        for name, feature, field in [
+            ("spacing", "p", "spacing"), ("mirror_offset", "m", "offset"),
+            ("hole_offset", "h", "offset"), ("pitch", "h", "pitch"),
+            ("major", "h", "major_diameter"),
+        ]:
+            self.model["parameters"][name] = {"feature": feature, "field": field, "expression": "=d9/8"}
+        resolved, receipt = resolve(self.model)
+        for name in ("spacing", "mirror_offset", "hole_offset", "pitch", "major"):
+            self.assertAlmostEqual(receipt[name]["mm"], 6.35)

@@ -29,6 +29,63 @@ try:
         assert abs(page.evaluate('mesh.properties.volume')-.75*25.4**3)<1e-5
         assert 'in³' in page.locator('#vol').inner_text()
         assert page.locator('#bounds').inner_text().endswith('in')
+        # Coordinate editor round trips preserve the native millimetre model.
+        import json
+        coords = [[0,0,0],[0,0,25.4],[12.7,-6.35,25.4]]
+        assert page.evaluate('(p)=>parsePath(displayPath(p))',coords)==coords
+        assert page.evaluate('(s)=>parsePath(s)',json.dumps([[0,0,0],[0,0,"1 in"],["1/2","-1/4",1]]))==coords
+        page.evaluate("model.units='mm'")
+        assert page.evaluate('(p)=>parsePath(displayPath(p))',coords)==coords
+        assert page.evaluate('(s)=>parsePath(s)',json.dumps([[0,0,0],[0,0,"1 in"],["1/2 in",-6.35,25.4]]))==coords
+        page.evaluate("model.units='in'")
+        page.on('dialog',lambda dialog:dialog.accept())
+        page.locator('#new').click()
+        page.wait_for_function("document.querySelector('#status').textContent==='Geometry regenerated'")
+        page.evaluate("model.units='in'")
+        page.locator('[data-cad-tab=all]').click()
+        page.locator('[data-tool=rectangle]').click()
+        page.locator('#f_w').fill('1')
+        page.locator('#f_h').fill('1/2')
+        page.locator('#finish_sketch').click()
+        page.wait_for_function("document.querySelector('#status').textContent==='Geometry regenerated'")
+        page.locator('[data-feature=path]').click()
+        assert '(local in)' in page.locator('label[for=f_path]').inner_text()
+        page.locator('#f_path').fill('[[0,0,0],[0,0,null]]')
+        page.locator('#apply').click()
+        assert page.evaluate("model.features.filter(f=>f.type==='path').length")==0
+        assert not page.locator('#f_path').evaluate('(el)=>el.checkValidity()')
+        page.locator('#f_path').fill('[[0,0,0],[0,0,"1 1/2"]]')
+        page.locator('#apply').click()
+        page.wait_for_function("document.querySelector('#status').textContent==='Geometry regenerated'")
+        assert abs(page.evaluate("model.features.find(f=>f.type==='path').path[1][2]")-38.1)<1e-9
+        page.evaluate("selected=model.features.find(f=>f.type==='sketch').id")
+        page.locator('[data-feature=sweep]').click()
+        path_id=page.evaluate("model.features.find(f=>f.type==='path').id")
+        page.locator('#f_path_id').select_option(path_id)
+        page.locator('#apply').click()
+        page.wait_for_function("document.querySelector('#status').textContent==='Geometry regenerated'")
+        assert abs(page.evaluate('mesh.properties.volume')-.75*25.4**3)<1e-5
+        # Switch the existing sweep to inline coordinates, not a duplicate solid.
+        page.evaluate("edit(model.features.find(f=>f.type==='sweep'))")
+        page.locator('#f_path_id').select_option('')
+        page.locator('#f_path').fill('[[0,0,0],[0,0,"2 in"]]')
+        page.locator('#apply').click()
+        page.wait_for_function("document.querySelector('#status').textContent==='Geometry regenerated'")
+        assert abs(page.evaluate('mesh.properties.volume')-25.4**3)<1e-5
+        assert abs(page.evaluate("model.features.find(f=>f.type==='sweep').path[1][2]")-50.8)<1e-9
+        # Direct field equations persist in the native parameter table.
+        page.evaluate("model.parameters={d9:{feature:model.features.find(f=>f.type==='sketch').id,field:'w',expression:''}}")
+        page.evaluate("edit(model.features.find(f=>f.type==='sketch'))")
+        page.locator('#f_h').fill('=d9/2')
+        page.locator('#finish_sketch').click()
+        page.wait_for_function("document.querySelector('#status').textContent==='Geometry regenerated'")
+        assert page.evaluate("Object.values(model.parameters).some(r=>r.field==='h'&&r.expression==='=d9/2')")
+        page.evaluate("edit(model.features.find(f=>f.type==='sketch'))")
+        assert page.locator('#f_h').input_value()=='=d9/2'
+        page.locator('#f_w').fill('2')
+        page.locator('#finish_sketch').click()
+        page.wait_for_function("document.querySelector('#status').textContent==='Geometry regenerated'")
+        assert abs(page.evaluate('mesh.properties.volume')-4*25.4**3)<1e-4
         browser.close()
 finally:
     server.terminate();server.wait(timeout=10)
