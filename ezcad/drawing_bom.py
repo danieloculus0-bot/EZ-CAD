@@ -38,8 +38,10 @@ def build_bom(model, posed_shapes, prior_items=None, *, include_anchors=True):
     """
     if model.get('version') != 1:
         raise ValueError('Unsupported document version')
+    if prior_items is not None and not isinstance(prior_items, dict):
+        raise ValueError('Invalid drawing item ledger')
     ledger = dict(prior_items or {})
-    if any(not isinstance(k, str) or type(v) is not int or v < 1
+    if any(not isinstance(k, str) or not k or type(v) is not int or v < 1
            for k, v in ledger.items()) or len(set(ledger.values())) != len(ledger):
         raise ValueError('Invalid drawing item ledger')
     features = model.get('features', [])
@@ -52,7 +54,9 @@ def build_bom(model, posed_shapes, prior_items=None, *, include_anchors=True):
     if set(posed_shapes) != {f['id'] for f in active}:
         raise ValueError('Assembly pose does not match active components')
     groups = {}
-    for f in active:
+    # The lowest active occurrence ID supplies the grouped description.
+    # Assembly tree order must not change the exported parts list.
+    for f in sorted(active, key=lambda feature: feature['id']):
         fid = f['id']
         part = f.get('part_number', '')
         if not isinstance(part, str):
