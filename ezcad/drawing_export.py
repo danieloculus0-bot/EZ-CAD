@@ -1,6 +1,7 @@
 """Explicit, stateless drawing export contract."""
 from .drawing_sheet import assembly_sheet
 from .drawing_inspection import inspection_csv
+from .drawing_bom import assembly_bom, bom_csv
 
 def execute(data):
     fmt = data.get('format')
@@ -15,6 +16,11 @@ def execute(data):
         if 'sheet' in options and options['sheet'] != sheet:
             raise ValueError('Export format does not match sheet size')
         options['sheet'] = sheet
+    if fmt == 'BOM_CSV' and any(f.get('type') == 'component' and not f.get('suppressed')
+                                for f in data['model'].get('features', [])):
+        # Parts lists are independent of graphical sheet capacity and annotations.
+        bom = assembly_bom(data['model'], options.get('item_ledger'), include_anchors=False)
+        return bom_csv(bom['rows']).encode('utf-8'), 'text/csv; charset=utf-8', 'assembly-bom.csv'
     result = assembly_sheet(data['model'], prior_items=options.get('item_ledger'),
                             **{k:v for k,v in options.items() if k != 'item_ledger'})
     if fmt == 'DRAWING_PREVIEW':
