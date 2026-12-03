@@ -64,7 +64,7 @@ def native_rows(result):
     """Return exact characteristic fields and explicitly excluded reference items."""
     root = ET.fromstring(result['svg'])
     page_size = tuple(float(root.get(k).removesuffix('in'))*72 for k in ('width','height'))
-    dims, gdt = _groups(root, 'data-dimension'), _groups(root, 'data-gdt')
+    dims = _groups(root, 'data-dimension')
     title = title_metadata(result['title_block'])
     rows, excluded = [], []
     def add(kind, ident, reference, nominal, lower, upper, raw, rect, extra):
@@ -129,6 +129,24 @@ def export_native_fai(result):
         books = fill_fai_template_pages(template,characteristics,root/'drawing_FAI.xlsx')
         if len(books)!=1:
             raise ValueError('Unexpected native FAI workbook count')
+        # Preserve all six supported drawing decimals in the native FAI form.
+        # The bundled neutral template displays only four by default.
+        from openpyxl import load_workbook
+        book = load_workbook(books[0])
+        try:
+            for i, row in enumerate(rows):
+                if row['type'] != 'LINEAR':
+                    continue
+                tab, offset = divmod(i,25)
+                sheet = book['FAI FORM' if tab == 0 else f'FAI FORM {tab+1}']
+                nominal = row['metadata']['nominal_text']
+                precision = len(nominal.partition('.')[2])
+                fmt = '0'+('.'+'0'*precision if precision else '')
+                for col in ('C','D','E'):
+                    sheet[f'{col}{24+offset}'].number_format = fmt
+            book.save(books[0])
+        finally:
+            book.close()
         receipt = {'schema':'ezcad-native-fai-v1','source_sha256':hashlib.sha256(raw).hexdigest(),
                    'units':'in','title_block':title_metadata(result['title_block']),
                    'rows':rows,'excluded':excluded,
