@@ -590,6 +590,57 @@ renderForm();draw();
 /* One reconstruction from many viewpoints, never independent single-image meshes. */
 async function multiCall(body){const r=await fetch('/api/multiview',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});const d=await r.json();if(!r.ok)throw Error(d.error||'Multi-view reconstruction failed');return d}
 function multiRead(file){return new Promise((resolve,reject)=>{const r=new FileReader();r.onload=()=>resolve(String(r.result).split(',')[1]);r.onerror=()=>reject(Error('Cannot read '+file.name));r.readAsDataURL(file)})}
+function metricCapturePanel(){
+    if(draft){status('Finish or cancel the active command first',true);return}
+    const base=model,p=$('form');
+    p.innerHTML='<h3>Calibrated Photo Reconstruction</h3><p>Use 3–12 photographs of a fixed 3D marker target and subject, with matching binary subject masks. Match photo and mask filenames before the extension. The calibration JSON supplies camera intrinsics, distortion, marker coordinates and reconstruction bounds in mm. No COLMAP or GPU required.</p>'+
+        '<div class="field"><label for="mc_photos">Photographs</label><input id="mc_photos" type="file" accept="image/png,image/jpeg" multiple></div>'+
+        '<div class="field"><label for="mc_masks">Matching binary PNG masks</label><input id="mc_masks" type="file" accept="image/png" multiple></div>'+
+        '<div class="field"><label for="mc_config">Calibration JSON</label><input id="mc_config" type="file" accept=".json,application/json"></div>'+
+        select('Geometry resolution','mc_resolution',[['64','64 · Draft'],['128','128 · Standard'],['192','192 · Detail'],['256','256 · High detail']],'128')+
+        '<label><input type="checkbox" id="mc_accept"> Allow estimated geometry; hidden surfaces remain uncertain.</label>'+
+        '<div class="actions"><button id="mc_check">Check Calibration</button><button class="primary" id="mc_run">Reconstruct</button><button id="mc_back">Back</button></div><p id="mc_result" role="status"></p><div id="mc_preview"></div><div class="actions" id="mc_actions" hidden><button id="mc_insert">Insert Mesh Body</button><button id="mc_export">Export GLB</button><button id="mc_receipt">Export Receipt</button></div>';
+    const marker=$('mc_result');let busy=false,result=null,serial=0;
+    const active=()=>model===base&&$('mc_result')===marker&&!draft;
+    const controls=['mc_photos','mc_masks','mc_config','mc_resolution','mc_accept','mc_check','mc_run','mc_back'];
+    function reset(){serial++;result=null;$('mc_actions').hidden=true;$('mc_preview').replaceChildren();marker.textContent=''}
+    for(const id of controls.slice(0,5))$(id).onchange=reset;
+    $('mc_back').onclick=()=>{serial++;multiViewPanel()};
+    async function request(check){
+        if(!active()||busy)return;reset();const id=serial;busy=true;for(const c of controls)$(c).disabled=true;
+        try{
+            const photos=[...$('mc_photos').files],masks=[...$('mc_masks').files],config=$('mc_config').files[0];
+            if(photos.length<3||photos.length>12||photos.length!==masks.length||!config||config.size>128000)throw Error('Choose 3–12 photo/mask pairs and a calibration JSON under 128 KB');
+            if(!check&&!$('mc_accept').checked)throw Error('Confirm estimated geometry first');
+            const stem=f=>f.name.replace(/\.[^.]+$/,'').toLowerCase();
+            const byName=new Map(masks.map(f=>[stem(f),f]));
+            if(byName.size!==masks.length||new Set(photos.map(stem)).size!==photos.length||photos.some(f=>!byName.has(stem(f))))throw Error('Photo and mask basenames must match uniquely');
+            if([...photos,...masks].some(f=>f.size>10000000)||[...photos,...masks].reduce((a,f)=>a+f.size,0)>48000000)throw Error('Capture exceeds 48 MB total or 10 MB per file');
+            const cfg=JSON.parse(await config.text());
+            const body={operation:check?'calibrate_markers':'marker_hull',allow_estimate:$('mc_accept').checked,marker_map:cfg.marker_map,intrinsic:cfg.intrinsic,distortion:cfg.distortion,bounds_mm:cfg.bounds_mm,resolution:Number($('mc_resolution').value),images:[],masks:[]};
+            for(const file of photos){body.images.push(await multiRead(file));body.masks.push(await multiRead(byName.get(stem(file))))}
+            if(!active()||serial!==id)return;marker.textContent=check?'Recovering camera poses…':'Recovering camera poses and reconstructing metric geometry…';
+            const d=await multiCall(body);if(!active()||serial!==id)return;
+            if(check){marker.textContent=d.views.length+' calibrated views; maximum RMS '+Math.max(...d.views.map(v=>v.inlier_rms_px)).toFixed(3)+' px. Review target dimensions before reconstructing.';return}
+            const bounds=d.calibrated_bounds_mm,size=d.calibrated_longest_extent_mm;
+            if(!Array.isArray(bounds)||bounds.length!==2||bounds.some(b=>!Array.isArray(b)||b.length!==3||!b.every(Number.isFinite))||!Number.isFinite(size)||size<=0||!d.quality?.watertight)throw Error('Invalid calibrated reconstruction receipt');
+            const placement={size_mm:size,tx:(bounds[0][0]+bounds[1][0])/2,ty:(bounds[0][1]+bounds[1][1])/2,tz:bounds[0][2]};
+            const feature={id:'metric-preview',type:'mesh_body',name:'Calibrated preview',source:d.glb,format:'glb',source_sha256:d.artifact_sha256,rx:0,ry:0,rz:0,mesh_operation:'separate',...placement};
+            const data=await build({version:1,units:'in',features:[feature]});
+            if(!active()||serial!==id)return;
+            if(data.hybrid?.source_sha256!==d.artifact_sha256)throw Error('Preview artifact mismatch');
+            const canvas=document.createElement('canvas');canvas.width=320;canvas.height=240;canvas.style.cssText='display:block;width:100%;max-width:320px;background:#101719';drawGenerationPreview(canvas,data);
+            const rotate=document.createElement('input');rotate.type='range';rotate.min='0';rotate.max='360';rotate.value='35';rotate.setAttribute('aria-label','Preview rotation in degrees');rotate.oninput=()=>{if(active()&&serial===id)drawGenerationPreview(canvas,data,Number(rotate.value))};
+            $('mc_preview').append(canvas,rotate);result={d,placement};$('mc_actions').hidden=false;
+            marker.textContent=d.calibration.views.length+' calibrated views; '+d.quality.triangles.toLocaleString()+' triangles. Reconstructed extents: '+bounds[1].map((v,i)=>((v-bounds[0][i])/25.4).toFixed(4)).join(' × ')+' in. Maximum reprojection RMS '+d.calibration.max_rms_px.toFixed(3)+' px. Scale derived from supplied calibration target, not independently verified.';
+        }catch(e){if(active()&&serial===id)marker.textContent=e.message}
+        finally{busy=false;if(active())for(const c of controls)$(c).disabled=false}
+    }
+    $('mc_check').onclick=()=>request(true);$('mc_run').onclick=()=>request(false);
+    $('mc_export').onclick=()=>{if(active()&&result)downloadGLB(result.d)};
+    $('mc_receipt').onclick=()=>{if(active()&&result){const {glb,...receipt}=result.d;download(new Blob([JSON.stringify(receipt,null,2)],{type:'application/json'}),'calibrated-reconstruction.json')}};
+    $('mc_insert').onclick=async()=>{if(!active()||!result)return;const {d,placement}=result;await insertMeshData(d.glb,'glb','Calibrated Reconstruction',d.artifact_sha256,d.source_sha256);if(model===base&&draft?.type==='mesh_body'&&draft.source_sha256===d.artifact_sha256){Object.assign(draft,placement);const {glb,...receipt}=d;draft.reconstruction=receipt;renderForm();draw();status('Review calibrated placement and size, then Apply')}};
+}
 function multiViewPanel(){
     if(draft){status('Finish or cancel the active command first',true);return}
     const base=model,p=$('form');
@@ -599,7 +650,7 @@ function multiViewPanel(){
         '<div class="field" id="mv_video_field" hidden><label for="mv_video">Video · 64 MB, up to 3 minutes</label><input id="mv_video" type="file" accept=".mp4,.mov,.avi,.mkv,.webm"></div>'+
         field('Sample frame count','mv_frames',32)+field('Start time (seconds)','mv_start',0)+field('End time (seconds, blank = end)','mv_end','')+
         '<p id="mv_engine">Checking local engine…</p><label><input type="checkbox" id="mv_accept"> Allow estimated 3D surface. Exact likeness, scale and unseen details are not guaranteed.</label>'+
-        '<div class="actions"><button id="mv_inspect">Inspect Views</button><button id="mv_register" disabled>Check Camera Registration</button><button id="mv_run" class="primary" disabled>Reconstruct</button><button id="mv_close">Close</button></div><div id="mv_receipt" role="status"></div><div id="mv_review"></div><div id="mv_actions" class="actions" hidden><button id="mv_insert">Insert Mesh Body</button><button id="mv_export">Export GLB</button><button id="mv_report">Export Receipt</button></div>';
+        '<div class="actions"><button id="mv_metric">Calibrated Capture (CPU)</button><button id="mv_inspect">Inspect Views</button><button id="mv_register" disabled>Check Camera Registration</button><button id="mv_run" class="primary" disabled>Reconstruct</button><button id="mv_close">Close</button></div><div id="mv_receipt" role="status"></div><div id="mv_review"></div><div id="mv_actions" class="actions" hidden><button id="mv_insert">Insert Mesh Body</button><button id="mv_export">Export GLB</button><button id="mv_report">Export Receipt</button></div>';
     const marker=$('mv_receipt');let serial=0,configured=false,busy=false,result=null,assessed=null;
     const active=()=>model===base&&$('mv_receipt')===marker&&!draft;
     const report=m=>{if(active())marker.textContent=m};
@@ -643,6 +694,7 @@ function multiViewPanel(){
         }catch(e){if(active()&&id===serial)report(e.message)}
         finally{busy=false;buttons()}
     }
+    $('mv_metric').onclick=()=>{if(!busy)metricCapturePanel()};
     $('mv_inspect').onclick=()=>request('inspect');$('mv_register').onclick=()=>request('register');$('mv_run').onclick=()=>request('reconstruct');
     $('mv_export').onclick=()=>{if(result&&active())download(new Blob([Uint8Array.from(atob(result.glb),c=>c.charCodeAt(0))],{type:'model/gltf-binary'}),'multi-view.glb')};
     $('mv_report').onclick=()=>{if(result&&active()){const {glb,...receipt}=result;download(new Blob([JSON.stringify(receipt,null,2)],{type:'application/json'}),'multi-view-receipt.json')}};
