@@ -273,6 +273,11 @@ def reconstruct(req):
 
 def execute(req):
     op=req.get('operation')
+    if op=='human_refine':
+        from .landmark_surface import execute as deform
+        if not RUN_LOCK.acquire(blocking=False):raise ValueError('A multi-view job is already running')
+        try:return deform(req)
+        finally:RUN_LOCK.release()
     if op in ('human_landmarks','human_track'):
         from .human_geometry import execute as human
         if not RUN_LOCK.acquire(blocking=False):raise ValueError('A multi-view job is already running')
