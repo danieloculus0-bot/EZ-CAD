@@ -641,6 +641,66 @@ function metricCapturePanel(){
     $('mc_receipt').onclick=()=>{if(active()&&result){const {glb,...receipt}=result.d;download(new Blob([JSON.stringify(receipt,null,2)],{type:'application/json'}),'calibrated-reconstruction.json')}};
     $('mc_insert').onclick=async()=>{if(!active()||!result)return;const {d,placement}=result;await insertMeshData(d.glb,'glb','Calibrated Reconstruction',d.artifact_sha256,d.source_sha256);if(model===base&&draft?.type==='mesh_body'&&draft.source_sha256===d.artifact_sha256){Object.assign(draft,placement);const {glb,...receipt}=d;draft.reconstruction=receipt;renderForm();draw();status('Review calibrated placement and size, then Apply')}};
 }
+function humanGeneratePanel(){
+    if(draft){status('Finish or cancel the active command first',true);return}
+    const base=model,p=$('form');
+    p.innerHTML='<h3>Local Photo Model Generator (Experimental)</h3><p>Upload photos of the same head or subject. Mark photos showing the same neutral shape for surface construction. Other expressions may contribute stable camera evidence. Full unclipped subject silhouettes and varying camera elevations are needed. Local landmark and foreground models must be provisioned unless observations and masks are supplied through the API.</p>'+
+        '<div class="field"><label for="hg_photos">3–48 photographs</label><input id="hg_photos" type="file" accept="image/png,image/jpeg" multiple></div>'+
+        '<div class="field"><label for="hg_masks">Optional matching binary PNG masks (same basenames)</label><input id="hg_masks" type="file" accept="image/png" multiple></div>'+
+        '<div id="hg_neutral"></div>'+
+        select('Geometry resolution','hg_resolution',[['64','64 · Draft'],['128','128 · Detail']],'128')+
+        '<label><input type="checkbox" id="hg_dense" checked> Recover supported stereo detail</label>'+
+        '<details><summary>Advanced landmark selection</summary><p>Candidate nose and mid-face landmarks are an experimental geometric heuristic, not verified visibility or neutral-expression labels.</p><input id="hg_labels" type="text" value="1,4,5,6,19,94,168,197,195,98,327,2,97,326,64,294,129,358,49,279,122,351,196,419"></details>'+
+        '<label><input type="checkbox" id="hg_accept"> Selected surface photographs show the same static expression and subject shape. Allow estimated geometry.</label>'+
+        '<div class="actions"><button id="hg_run" class="primary">Generate Model</button><button id="hg_back">Back</button></div><p id="hg_status" role="status"></p><div id="hg_preview"></div><div class="actions" id="hg_actions" hidden><button id="hg_insert">Insert Mesh Body</button><button id="hg_export">Export GLB</button></div>';
+    const message=$('hg_status');let busy=false,result=null,serial=0;
+    const active=()=>model===base&&$('hg_status')===message&&!draft;
+    const controls=['hg_photos','hg_masks','hg_resolution','hg_dense','hg_labels','hg_accept','hg_run','hg_back'];
+    function reset(){serial++;result=null;$('hg_actions').hidden=true;$('hg_preview').replaceChildren();message.textContent=''}
+    $('hg_photos').onchange=()=>{
+        reset();const list=$('hg_neutral');list.replaceChildren();
+        for(const [i,file] of [...$('hg_photos').files].entries()){
+            const label=document.createElement('label');label.style.display='block';
+            const check=document.createElement('input');check.type='checkbox';check.value=String(i);check.checked=true;check.onchange=reset;
+            label.append(check,document.createTextNode(' Surface view: '+file.name));list.append(label)
+        }
+    };
+    for(const id of controls.slice(1,6))$(id).onchange=reset;
+    $('hg_back').onclick=()=>{serial++;multiViewPanel()};
+    $('hg_run').onclick=async()=>{
+        if(!active()||busy)return;reset();const id=serial;busy=true;
+        for(const c of controls)$(c).disabled=true;
+        for(const c of $('hg_neutral').querySelectorAll('input'))c.disabled=true;
+        try{
+            const photos=[...$('hg_photos').files],masks=[...$('hg_masks').files];
+            if(photos.length<3||photos.length>48||[...photos,...masks].reduce((a,f)=>a+f.size,0)>48000000||[...photos,...masks].some(f=>f.size>10000000))throw Error('Choose 3–48 photographs within 48 MB total');
+            if(!$('hg_accept').checked)throw Error('Confirm static surface views and estimated geometry');
+            const neutral=[...$('hg_neutral').querySelectorAll('input:checked')].map(c=>Number(c.value));
+            if(neutral.length<3)throw Error('Select at least three compatible surface views');
+            const labels=$('hg_labels').value.split(',').map(s=>s.trim()).filter(Boolean);
+            if(labels.length<12||labels.length>64||new Set(labels).size!==labels.length||labels.some(s=>!/^\d+$/.test(s)||Number(s)>477))throw Error('Choose 12–64 unique landmark IDs between 0 and 477');
+            const stem=f=>f.name.replace(/\.[^.]+$/,'').toLowerCase();
+            const byName=new Map(masks.map(f=>[stem(f),f]));
+            if(byName.size!==masks.length||new Set(photos.map(stem)).size!==photos.length||masks.some(f=>!photos.some(p=>stem(p)===stem(f))))throw Error('Photo and optional mask basenames must match uniquely');
+            const body={operation:'human_generate',allow_estimate:true,images:[],masks:[],neutral_indices:neutral,stable_labels:labels,resolution:Number($('hg_resolution').value),dense_detail:$('hg_dense').checked};
+            for(const f of photos){body.images.push(await multiRead(f));body.masks.push(byName.has(stem(f))?await multiRead(byName.get(stem(f))):null)}
+            if(!active()||serial!==id)return;
+            message.textContent='Estimating cameras, reconstructing geometry and checking surface detail locally…';
+            const d=await multiCall(body);if(!active()||serial!==id)return;
+            if(!d.native_import||!d.quality?.watertight||!d.geometry_only||!d.glb)throw Error('No valid CAD mesh returned');
+            const preview=await build({version:1,units:'in',features:[{id:'human-preview',type:'mesh_body',name:'Generated geometry',source:d.glb,format:'glb',source_sha256:d.artifact_sha256,size_mm:100,tx:0,ty:0,tz:0,rx:0,ry:0,rz:0,mesh_operation:'separate'}]});
+            if(!active()||serial!==id)return;
+            if(preview.hybrid?.source_sha256!==d.artifact_sha256)throw Error('Preview artifact mismatch');
+            const canvas=document.createElement('canvas');canvas.width=320;canvas.height=240;canvas.style.cssText='display:block;width:100%;max-width:320px;background:#101719';drawGenerationPreview(canvas,preview);
+            const rotate=document.createElement('input');rotate.type='range';rotate.min='0';rotate.max='360';rotate.value='35';rotate.setAttribute('aria-label','Preview rotation in degrees');rotate.oninput=()=>{if(active()&&serial===id)drawGenerationPreview(canvas,preview,Number(rotate.value))};
+            $('hg_preview').append(canvas,rotate);result=d;$('hg_actions').hidden=false;
+            message.textContent=d.quality.triangles.toLocaleString()+' triangles; '+d.reconstruction.accepted_pose_views.length+' accepted camera poses; '+(d.reconstruction.dense_status==='accepted'?'supported stereo detail accepted':'silhouette-only geometry (dense detail: '+d.reconstruction.dense_status+')')+'. Scale estimated; preview uses 100 mm longest extent. Set desired size when inserting.';
+        }catch(e){if(active()&&serial===id)message.textContent=e.message}
+        finally{busy=false;if(active()){for(const c of controls)$(c).disabled=false;for(const c of $('hg_neutral').querySelectorAll('input'))c.disabled=false}}
+    };
+    $('hg_export').onclick=()=>{if(result&&active())download(new Blob([Uint8Array.from(atob(result.glb),c=>c.charCodeAt(0))],{type:'model/gltf-binary'}),'generated-model.glb')};
+    $('hg_insert').onclick=async()=>{if(!result||!active())return;const d=result;await insertMeshData(d.glb,'glb','Generated Photo Model',d.artifact_sha256,d.source_sha256);if(draft?.type==='mesh_body'&&draft.source_sha256===d.artifact_sha256){const {glb,...receipt}=d;draft.reconstruction=receipt}};
+}
 function multiViewPanel(){
     if(draft){status('Finish or cancel the active command first',true);return}
     const base=model,p=$('form');
@@ -650,7 +710,7 @@ function multiViewPanel(){
         '<div class="field" id="mv_video_field" hidden><label for="mv_video">Video · 64 MB, up to 3 minutes</label><input id="mv_video" type="file" accept=".mp4,.mov,.avi,.mkv,.webm"></div>'+
         field('Sample frame count','mv_frames',32)+field('Start time (seconds)','mv_start',0)+field('End time (seconds, blank = end)','mv_end','')+
         '<p id="mv_engine">Checking local engine…</p><label><input type="checkbox" id="mv_accept"> Allow estimated 3D surface. Exact likeness, scale and unseen details are not guaranteed.</label>'+
-        '<div class="actions"><button id="mv_metric">Calibrated Capture (CPU)</button><button id="mv_inspect">Inspect Views</button><button id="mv_register" disabled>Check Camera Registration</button><button id="mv_run" class="primary" disabled>Reconstruct</button><button id="mv_close">Close</button></div><div id="mv_receipt" role="status"></div><div id="mv_review"></div><div id="mv_actions" class="actions" hidden><button id="mv_insert">Insert Mesh Body</button><button id="mv_export">Export GLB</button><button id="mv_report">Export Receipt</button></div>';
+        '<div class="actions"><button id="mv_human">Local Photo Generator</button><button id="mv_metric">Calibrated Capture (CPU)</button><button id="mv_inspect">Inspect Views</button><button id="mv_register" disabled>Check Camera Registration</button><button id="mv_run" class="primary" disabled>Reconstruct</button><button id="mv_close">Close</button></div><div id="mv_receipt" role="status"></div><div id="mv_review"></div><div id="mv_actions" class="actions" hidden><button id="mv_insert">Insert Mesh Body</button><button id="mv_export">Export GLB</button><button id="mv_report">Export Receipt</button></div>';
     const marker=$('mv_receipt');let serial=0,configured=false,busy=false,result=null,assessed=null;
     const active=()=>model===base&&$('mv_receipt')===marker&&!draft;
     const report=m=>{if(active())marker.textContent=m};
@@ -695,6 +755,7 @@ function multiViewPanel(){
         finally{busy=false;buttons()}
     }
     $('mv_metric').onclick=()=>{if(!busy)metricCapturePanel()};
+    $('mv_human').onclick=()=>{if(!busy)humanGeneratePanel()};
     $('mv_inspect').onclick=()=>request('inspect');$('mv_register').onclick=()=>request('register');$('mv_run').onclick=()=>request('reconstruct');
     $('mv_export').onclick=()=>{if(result&&active())download(new Blob([Uint8Array.from(atob(result.glb),c=>c.charCodeAt(0))],{type:'model/gltf-binary'}),'multi-view.glb')};
     $('mv_report').onclick=()=>{if(result&&active()){const {glb,...receipt}=result;download(new Blob([JSON.stringify(receipt,null,2)],{type:'application/json'}),'multi-view-receipt.json')}};
