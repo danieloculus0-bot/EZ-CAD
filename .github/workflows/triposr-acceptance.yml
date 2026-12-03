@@ -7,6 +7,7 @@ on:
       - '.github/workflows/triposr-acceptance.yml'
       - 'tools/setup_triposr.py'
       - 'tools/accept_triposr.py'
+      - 'tools/engineering_fixture.py'
       - 'ezcad/generation.py'
       - 'ezcad/triposr_extract.py'
 permissions:
@@ -40,6 +41,9 @@ jobs:
         run: |
           mkdir -p inference-results
           "$HOME/.ezcad/triposr/venv/bin/python" -m tools.accept_triposr --engine "$HOME/.ezcad/triposr/engine.json" --image "$HOME/.ezcad/triposr/source/examples/chair.png" --output inference-results --device cpu --framing-trials --threshold-trials 15 35
+      - name: Reconstruct matched synthetic engineering flange
+        run: |
+          "$HOME/.ezcad/triposr/venv/bin/python" -m tools.engineering_fixture --output inference-results/engineering-fixture --engine "$HOME/.ezcad/triposr/engine.json" --device cpu
       - name: Publish generated mesh and acceptance receipt
         if: always()
         uses: actions/upload-artifact@v4
