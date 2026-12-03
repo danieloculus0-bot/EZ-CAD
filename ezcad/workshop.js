@@ -239,8 +239,37 @@ const generationRefs=new Map(),generationImages=new Map();
 async function generationCall(body){const r=await fetch('/api/generation',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});const d=await r.json();if(!r.ok)throw Error(d.error||'Generation failed');return d}
 function sourceBase64(file){return new Promise((resolve,reject)=>{if(!file||file.size>10000000){reject(Error('Choose a source file under 10 MB'));return}const r=new FileReader();r.onload=()=>resolve(String(r.result).split(',')[1]);r.onerror=()=>reject(Error('Cannot read source'));r.readAsDataURL(file)})}
 function downloadGLB(d){const a=document.createElement('a'),url=URL.createObjectURL(new Blob([Uint8Array.from(atob(d.glb),x=>x.charCodeAt(0))],{type:'model/gltf-binary'}));a.href=url;a.download=d.estimated?'estimated-mesh.glb':'photo-reference.glb';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000)}
+// Isolated, bounded review renderer: no changes to the active model or main viewport.
+function drawGenerationPreview(canvas,data,yawDegrees=35,pitchDegrees=25){
+    const w=canvas.width,h=canvas.height,ctx=canvas.getContext('2d'),vs=data.vertices,faces=data.triangles;
+    if(!Array.isArray(vs)||!Array.isArray(faces)||!vs.length||!faces.length||faces.length>250000)throw Error('Invalid reconstruction preview geometry');
+    const yaw=yawDegrees*Math.PI/180,pitch=pitchDegrees*Math.PI/180,cy=Math.cos(yaw),sy=Math.sin(yaw),cp=Math.cos(pitch),sp=Math.sin(pitch);
+    let loX=Infinity,hiX=-Infinity,loY=Infinity,hiY=-Infinity;
+    const projected=vs.map(v=>{
+        if(!Array.isArray(v)||v.length!==3||!v.every(Number.isFinite))throw Error('Invalid reconstruction preview vertex');
+        const x=cy*v[0]-sy*v[1],depth=sy*v[0]+cy*v[1],y=cp*v[2]-sp*depth,z=sp*v[2]+cp*depth;
+        loX=Math.min(loX,x);hiX=Math.max(hiX,x);loY=Math.min(loY,y);hiY=Math.max(hiY,y);return [x,y,z];
+    });
+    const scale=.88*Math.min(w/Math.max(hiX-loX,1e-9),h/Math.max(hiY-loY,1e-9));
+    const points=projected.map(([x,y,z])=>[w/2+(x-(loX+hiX)/2)*scale,h/2-(y-(loY+hiY)/2)*scale,z]);
+    const image=ctx.createImageData(w,h),pix=image.data,depths=new Float32Array(w*h);depths.fill(-Infinity);
+    for(let ti=0;ti<faces.length;ti++){
+        const t=faces[ti];if(!Array.isArray(t)||t.length!==3||t.some(i=>!Number.isInteger(i)||i<0||i>=vs.length))throw Error('Invalid reconstruction preview face');
+        const [a,b,c]=t.map(i=>points[i]),[p,q,r]=t.map(i=>projected[i]),u=q.map((v,i)=>v-p[i]),v=r.map((v,i)=>v-p[i]);
+        const n=[u[1]*v[2]-u[2]*v[1],u[2]*v[0]-u[0]*v[2],u[0]*v[1]-u[1]*v[0]],tone=.5+.5*Math.abs((n[0]*.25+n[1]*.35+n[2]*.9)/(Math.hypot(...n)||1));
+        const rgb=data.face_colors?.[ti]||[154,179,188];
+        const den=(b[1]-c[1])*(a[0]-c[0])+(c[0]-b[0])*(a[1]-c[1]);if(Math.abs(den)<1e-10)continue;
+        const x0=Math.max(0,Math.floor(Math.min(a[0],b[0],c[0]))),x1=Math.min(w-1,Math.ceil(Math.max(a[0],b[0],c[0]))),y0=Math.max(0,Math.floor(Math.min(a[1],b[1],c[1]))),y1=Math.min(h-1,Math.ceil(Math.max(a[1],b[1],c[1])));
+        for(let y=y0;y<=y1;y++)for(let x=x0;x<=x1;x++){
+            const i=y*w+x,l=((b[1]-c[1])*(x+.5-c[0])+(c[0]-b[0])*(y+.5-c[1]))/den,m=((c[1]-a[1])*(x+.5-c[0])+(a[0]-c[0])*(y+.5-c[1]))/den,k=1-l-m;
+            if(l<0||m<0||k<0)continue;const z=l*a[2]+m*b[2]+k*c[2];
+            if(z>depths[i]){depths[i]=z;pix[4*i]=rgb[0]*tone;pix[4*i+1]=rgb[1]*tone;pix[4*i+2]=rgb[2]*tone;pix[4*i+3]=255}
+        }
+    }
+    ctx.putImageData(image,0,0);
+}
 function generationPanel(kind){if(draft&&!(kind==='trace'&&draft.type==='sketch'&&!draft.kind)){status('Finish or cancel the active command first',true);return}const baseModel=model,setup=draft?.type==='sketch'?copy(draft):null;const panel=$('form');const title={trace:'Auto Sketch',pdf:'PDF to CAD',photo:'Image to Mesh'}[kind];const common='<h3>'+title+'</h3><p>Source files are processed locally.</p><div class="field"><label for="gen_file">'+(kind==='pdf'?'PDF drawing':'PNG / JPEG image')+'</label><input type="file" id="gen_file" accept="'+(kind==='pdf'?'.pdf':'image/png,image/jpeg')+'"></div>';
-panel.innerHTML=common+(kind==='trace'?select('Sketch plane','gen_plane',[['XY','XY · Top'],['XZ','XZ · Front'],['YZ','YZ · Right']],setup?.plane||'XY')+field('Plane offset (mm)','gen_offset',setup?.offset||0)+field('Full image width (mm)','gen_width',setup?.reference?.width_mm||100)+select('Foreground','gen_foreground',[['dark','Dark on light'],['light','Light on dark'],['alpha','Opaque on transparent']],'dark')+field('Threshold (0–255)','gen_threshold',128)+field('Fit tolerance (pixels)','gen_simplify',1)+'<label><input type="checkbox" id="gen_smooth" checked> Fit native curves automatically</label>'+field('Minimum area (pixels²)','gen_area',16):kind==='pdf'?field('PDF page (1-based)','gen_page',1)+field('Outer profile width (mm)','gen_width',100)+field('Extrusion thickness (mm)','gen_depth',5):field('Reference width (mm)','gen_width',100)+select('Mesh resolution','gen_resolution',[['128','128 · CAD editing'],['192','192 · Detail'],['256','256 · High detail']],'128')+select('Compute device','gen_device',[['auto','Automatic'],['cpu','CPU'],['cuda:0','CUDA GPU']],'auto')+'<p>Exact reference: original image on a textured plane. 3D reconstruction estimates unseen geometry and may differ from the source. No exact likeness guarantee.</p>')+'<div class="actions"><button class="primary" id="gen_scan">'+(kind==='photo'?'Export Photo Reference':'Detect Profiles')+'</button><button id="gen_close">Close</button></div>'+(kind==='photo'?'<label><input type="checkbox" id="gen_remove_bg" checked> Remove background locally (original unchanged)</label><label><input type="checkbox" id="gen_estimate"> Allow estimated 3D geometry (not exact likeness)</label><button id="gen_mesh" style="margin-top:10px">Reconstruct 3D Mesh</button><div id="gen_mesh_actions" hidden class="actions"><button id="gen_mesh_insert">Insert Mesh Body</button><button id="gen_mesh_save">Export GLB</button></div><p id="gen_engine"></p><div id="gen_quality" hidden></div>':'<div id="gen_choices"></div>')+'<p id="gen_result" role="status"></p>';
+panel.innerHTML=common+(kind==='trace'?select('Sketch plane','gen_plane',[['XY','XY · Top'],['XZ','XZ · Front'],['YZ','YZ · Right']],setup?.plane||'XY')+field('Plane offset (mm)','gen_offset',setup?.offset||0)+field('Full image width (mm)','gen_width',setup?.reference?.width_mm||100)+select('Foreground','gen_foreground',[['dark','Dark on light'],['light','Light on dark'],['alpha','Opaque on transparent']],'dark')+field('Threshold (0–255)','gen_threshold',128)+field('Fit tolerance (pixels)','gen_simplify',1)+'<label><input type="checkbox" id="gen_smooth" checked> Fit native curves automatically</label>'+field('Minimum area (pixels²)','gen_area',16):kind==='pdf'?field('PDF page (1-based)','gen_page',1)+field('Outer profile width (mm)','gen_width',100)+field('Extrusion thickness (mm)','gen_depth',5):field('Reference width (mm)','gen_width',100)+select('Mesh resolution','gen_resolution',[['128','128 · CAD editing'],['192','192 · Detail'],['256','256 · High detail']],'128')+select('Compute device','gen_device',[['auto','Automatic'],['cpu','CPU'],['cuda:0','CUDA GPU']],'auto')+select('Foreground framing','gen_framing',[['0.85','85% · Standard'],['0.70','70% · Extra clearance'],['0.60','60% · Maximum clearance']],'0.85')+'<p>Exact reference: original image on a textured plane. 3D reconstruction estimates unseen geometry and may differ from the source. No exact likeness guarantee.</p>')+'<div class="actions"><button class="primary" id="gen_scan">'+(kind==='photo'?'Export Photo Reference':'Detect Profiles')+'</button><button id="gen_close">Close</button></div>'+(kind==='photo'?'<label><input type="checkbox" id="gen_remove_bg" checked> Remove background locally (original unchanged)</label><label><input type="checkbox" id="gen_estimate"> Allow estimated 3D geometry (not exact likeness)</label><button id="gen_mesh" style="margin-top:10px">Reconstruct 3D Mesh</button><div id="gen_mesh_actions" hidden class="actions"><button id="gen_mesh_insert">Insert Mesh Body</button><button id="gen_mesh_save">Export GLB</button></div><p id="gen_engine"></p><div id="gen_quality" hidden></div>':'<div id="gen_choices"></div>')+'<p id="gen_result" role="status"></p>';
 const generationMarker=$('gen_result');const active=()=>model===baseModel&&$('gen_result')===generationMarker;let source=kind==='trace'?(setup?.reference?.source||generationRefs.get(setup?.reference?.source_sha256)||null):null,serial=0;const report=m=>{if(active())$('gen_result').textContent=m};$('gen_close').onclick=()=>{serial++;renderForm();draw()};$('gen_file').onchange=()=>{serial++;source=null;if($('gen_mesh_actions'))$('gen_mesh_actions').hidden=true;if($('gen_quality')){$('gen_quality').hidden=true;$('gen_quality').replaceChildren()}if($('gen_choices'))$('gen_choices').replaceChildren();report('')};async function read(){return source||(source=await sourceBase64($('gen_file').files[0]))}if(source)report('Using the image already inserted on the sketch plane. Choose another file to replace it.');
 if(kind==='photo'){
     let configured=false, busy=false, reviewed=null;
@@ -249,7 +278,7 @@ if(kind==='photo'){
     function buttons(){if(active())run.disabled=busy||!configured}
     const oldChange=$('gen_file').onchange;
     $('gen_file').onchange=()=>{oldChange();invalidate()};
-    for(const id of ['gen_resolution','gen_device','gen_estimate','gen_remove_bg'])$(id).onchange=invalidate;
+    for(const id of ['gen_resolution','gen_device','gen_estimate','gen_remove_bg','gen_framing'])$(id).onchange=invalidate;
     run.disabled=true;
     generationCall({operation:'status'}).then(d=>{if(active()){configured=d.photo_engine_configured;$('gen_engine').textContent=configured?'Local runtime and weight files detected; inference is verified only after a successful reconstruction.':'Optional local TripoSR runtime is not configured.';buttons()}}).catch(e=>{if(active())report(e.message)});
     run.onclick=async()=>{
@@ -258,21 +287,31 @@ if(kind==='photo'){
         try{
             if(!$('gen_estimate').checked)throw Error('Enable estimated geometry first');
             busy=true;buttons();
-            const file=$('gen_file').files[0],resolution=Number($('gen_resolution').value),device=$('gen_device').value,remove_background=$('gen_remove_bg').checked;
+            const file=$('gen_file').files[0],resolution=Number($('gen_resolution').value),device=$('gen_device').value,remove_background=$('gen_remove_bg').checked,foreground_ratio=Number($('gen_framing').value);
             report('Reconstructing locally…');
             const raw=await sourceBase64(file);
             if(!active()||request!==serial)return;
-            const d=await generationCall({operation:'photo_mesh',source:raw,allow_estimate:true,resolution,device,remove_background});
+            const d=await generationCall({operation:'photo_mesh',source:raw,allow_estimate:true,resolution,device,remove_background,foreground_ratio});
             if(!active()||request!==serial)return;
             const q=d.quality;
             if(!q||!Array.isArray(q.normalized_bounds_mm)||q.normalized_bounds_mm.length!==3||!q.normalized_bounds_mm.every(v=>Number.isFinite(v)&&v>0)||q.source_sha256!==d.artifact_sha256||!Number.isFinite(q.normalization_mm)||q.normalization_mm<=0)throw Error('Missing or invalid reconstruction quality receipt');
+            report('Preparing shaded geometry preview…');
+            const geometry=await build({version:1,units:'in',features:[{id:'generation-preview',type:'mesh_body',name:'Transient reconstruction preview',source:d.glb,format:'glb',source_sha256:d.artifact_sha256,size_mm:100,tx:0,ty:0,tz:0,rx:0,ry:0,rz:0,mesh_operation:'separate'}]});
+            if(!active()||serial!==request)return;
+            if(geometry.hybrid?.source_sha256!==d.artifact_sha256)throw Error('Preview geometry does not match generated artifact');
+            const preview=document.createElement('canvas');preview.width=320;preview.height=240;preview.style.cssText='display:block;width:100%;max-width:320px;background:#101719;border:1px solid var(--border)';preview.setAttribute('role','img');preview.setAttribute('aria-label','Shaded preview of actual reconstructed geometry');
+            drawGenerationPreview(preview,geometry);
+            const viewLabel=document.createElement('label');viewLabel.textContent='Preview rotation';
+            const rotate=document.createElement('input');rotate.type='range';rotate.min='0';rotate.max='360';rotate.step='5';rotate.value='35';rotate.setAttribute('aria-label','Preview rotation in degrees');
+            rotate.oninput=()=>{if(active()&&serial===request)drawGenerationPreview(preview,geometry,Number(rotate.value))};
+            const original=document.createElement('img');original.src='data:'+(file.type==='image/jpeg'?'image/jpeg':'image/png')+';base64,'+raw;original.alt='Unmodified source image';original.style.cssText='display:block;width:100%;max-height:180px;object-fit:contain';
             reviewed=d;
             const heading=document.createElement('h3');heading.textContent='Reconstruction review';
             const details=document.createElement('p');
             details.textContent=q.triangles.toLocaleString()+' triangles · '+q.vertices.toLocaleString()+' vertices · '+q.components+' connected component(s) · '+(q.watertight?'closed surface':'open surface')+' · '+(q.winding_consistent?'consistent winding':'inconsistent winding')+' · '+q.degenerate_faces+' degenerate faces.';
             const warnings=document.createElement('p');warnings.textContent='Estimated geometry. Physical dimensions and unseen surfaces are not independently verified.'+(q.watertight&&q.winding_consistent&&q.degenerate_faces===0?'':' Repair may be required before solid operations.');
             const prep=document.createElement('p');prep.textContent=({automatic_local_background_removal:'Background removed locally.',supplied_alpha_on_gray:'Original transparency used as foreground mask.',original_rgb:'Original image used without background removal.'})[d.input_preparation?.method]||'Input preparation not reported.';
-            quality.replaceChildren(heading,details,warnings,prep);
+            quality.replaceChildren(heading,original,preview,viewLabel,rotate,details,warnings,prep);
             const label=document.createElement('label');label.htmlFor='gen_calibration';label.textContent='Measured longest dimension (inches)';
             const size=document.createElement('input');size.id='gen_calibration';size.type='number';size.min='0.0001';size.step='any';size.value=String(Number((q.normalization_mm/25.4).toFixed(6)));
             const dims=document.createElement('p');
