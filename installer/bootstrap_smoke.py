@@ -68,6 +68,25 @@ def main():
         else:
             raise AssertionError("Failed candidate activated")
         assert active_path(root) == one
+        if executable is not None:
+            # A valid ZIP/digest is not enough: the candidate lacks its launcher
+            # and must be rejected by the frozen executable's real health check.
+            broken = base / "broken" / "EZ-CAD-application.zip"
+            broken.parent.mkdir()
+            with zipfile.ZipFile(broken, "w") as z:
+                z.writestr("broken-marker.txt", "not a usable application")
+            bad_assets = {"cad": broken, "runtime": assets["runtime"]}
+            bad = build_manifest("smoke-broken", "smoke-broken", list(bad_assets.items()))
+            seed(root, bad, bad_assets)
+            bad_manifest = base / "broken.json"
+            bad_manifest.write_text(json.dumps(bad), encoding="utf-8")
+            result = subprocess.run([str(executable), "--root", str(root), "install",
+                                     "--manifest", str(bad_manifest), "--offline"],
+                                    check=False, timeout=600)
+            assert result.returncode == 1, result.returncode
+            assert active_path(root) == one
+            assert list((root.resolve() / "versions").iterdir()) == [one]
+            assert health_check(one)
         two = install_release(second)
         assert active_path(root) == two
         assert (two / "bootstrap-ci-marker.txt").read_text() == "second release"
