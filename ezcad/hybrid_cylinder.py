@@ -1,7 +1,7 @@
-"""Conservative recognition of straight, Z-axis, two-ring circular cylinders."""
+"""Conservative recognition of straight, arbitrarily oriented two-ring cylinders."""
 import numpy as np
 
-def fit_cylinder(mesh, tolerance):
+def _fit_aligned(mesh, tolerance):
     if not np.isfinite(tolerance) or not 0 < tolerance <= 1:
         raise ValueError("Cylinder tolerance must be between 0 and 1 mm")
     if not mesh.is_volume:
@@ -48,3 +48,46 @@ def fit_cylinder(mesh, tolerance):
         raise ValueError("Cylinder volume differs excessively")
     return dict(center=center.tolist(),radius_mm=radius,height_mm=float(height),
                 base_z_mm=float(lo[2]),max_side_deviation_mm=deviation)
+
+def fit_cylinder(mesh, tolerance):
+    """Try cap-normal axes; retain the strict aligned fit and source geometry."""
+    if not np.isfinite(tolerance) or not 0 < tolerance <= 1:
+        raise ValueError("Cylinder tolerance must be between 0 and 1 mm")
+    if not mesh.is_volume or len(mesh.split(only_watertight=False)) != 1:
+        raise ValueError("Cylinder requires one closed positive-volume shell")
+    # Caps have parallel normals and typically dominate individual triangle area.
+    # Bound candidate count; this is recognition, not unrestricted surface fitting.
+    order = np.argsort(mesh.area_faces)[::-1]
+    axes = [np.array([0., 0., 1.])]
+    for i in order:
+        axis = np.asarray(mesh.face_normals[i], dtype=float)
+        if not np.isfinite(axis).all() or np.linalg.norm(axis) < .99:
+            continue
+        if any(abs(np.dot(axis, old)) > 1 - 1e-9 for old in axes):
+            continue
+        axes.append(axis)
+        if len(axes) >= 32:
+            break
+    origin = np.asarray(mesh.vertices).mean(axis=0)
+    for axis in axes:
+        axis = axis / np.linalg.norm(axis)
+        ref = np.eye(3)[np.argmin(abs(axis))]
+        x = np.cross(ref, axis)
+        x /= np.linalg.norm(x)
+        y = np.cross(axis, x)
+        basis = np.column_stack((x, y, axis))
+        local = mesh.copy()
+        local.vertices = (np.asarray(mesh.vertices) - origin) @ basis
+        try:
+            fit = _fit_aligned(local, tolerance)
+        except ValueError:
+            continue
+        base = origin + basis @ np.array([*fit["center"], fit["base_z_mm"]])
+        fit["base_point_mm"] = base.tolist()
+        fit["axis"] = axis.tolist()
+        # Preserve legacy fields for Z-aligned callers.
+        if np.allclose(axis, [0, 0, 1]):
+            fit["center"] = base[:2].tolist()
+            fit["base_z_mm"] = float(base[2])
+        return fit
+    raise ValueError("No supported circular cylinder fit within tolerance")

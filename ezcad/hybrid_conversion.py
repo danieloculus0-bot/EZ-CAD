@@ -43,8 +43,8 @@ def build(feature):
         import cadquery as cq
         from .hybrid_cylinder import fit_cylinder
         fit=fit_cylinder(mesh,float(feature.get("fit_tolerance_mm",0.1)))
-        x,y=fit["center"]
-        candidate=cq.Solid.makeCylinder(fit["radius_mm"],fit["height_mm"],cq.Vector(x,y,fit["base_z_mm"]))
+        candidate=cq.Solid.makeCylinder(fit["radius_mm"],fit["height_mm"],
+                                       cq.Vector(*fit["base_point_mm"]),cq.Vector(*fit["axis"]))
         if not candidate.isValid() or len(candidate.Solids())!=1:
             raise ValueError("Invalid analytic cylinder")
         error=solid.cut(candidate).Volume()+candidate.cut(solid).Volume()
