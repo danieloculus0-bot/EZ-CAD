@@ -56,3 +56,13 @@ class DrawingGdtTests(unittest.TestCase):
         self.assertEqual(first,render_annotations(again,first,11,8.5))
         self.assertEqual(ET.tostring(root),ET.tostring(again))
         self.assertEqual(root.find('.//{'+NS+'}g[@data-kind="datum"]/{'+NS+'}text').text,'A')
+
+    def test_nonzero_tolerance_must_survive_display_precision(self):
+        for precision in range(6):
+            tolerance = 10 ** (-precision-1)
+            spec = dict(self.fixture(), tolerance=tolerance, precision=precision)
+            with self.subTest(precision=precision), self.assertRaisesRegex(ValueError, 'rounds to zero'):
+                normalize_annotations([spec])
+            spec['precision'] += 1
+            self.assertEqual(normalize_annotations([spec])[0]['tolerance'], tolerance)
+        self.assertEqual(normalize_annotations([dict(self.fixture(), tolerance=0)])[0]['tolerance'], 0)
