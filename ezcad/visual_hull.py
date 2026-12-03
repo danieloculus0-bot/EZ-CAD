@@ -102,7 +102,21 @@ def execute(req):
         hashes.append(hashlib.sha256(raw).hexdigest())
     cameras=req.get('cameras')
     if not isinstance(cameras,list) or len(cameras)!=len(masks):raise ValueError('Supply a calibrated camera for each mask')
-    mesh,receipt=reconstruct(masks,cameras,req.get('bounds_mm'),req.get('resolution',128))
+    kind=req.get('operation','calibrated_hull')
+    if kind=='calibrated_prior':
+        from .silhouette_prior import refine_prior
+        from .hybrid import load_body
+        prior=req.get('prior')
+        if not isinstance(prior,dict) or any(k not in prior for k in ('source','format','size_mm','tx','ty','tz','rx','ry','rz')):
+            raise ValueError('Explicit prior mesh scale and placement are required')
+        if any(type(prior[k]) not in (int,float) or not np.isfinite(prior[k]) for k in ('size_mm','tx','ty','tz','rx','ry','rz')):
+            raise ValueError('Invalid calibrated prior placement')
+        original,digest=load_body(prior)
+        mesh,receipt=refine_prior(original,masks,cameras,req.get('max_shift_mm'),req.get('iterations',6))
+        receipt.update(prior_source_sha256=digest,actual_neural_inference=False,prior_origin='supplied geometry; provenance not independently verified')
+    elif kind=='calibrated_hull':
+        mesh,receipt=reconstruct(masks,cameras,req.get('bounds_mm'),req.get('resolution',128))
+    else:raise ValueError('Unsupported calibrated operation')
     size=float(max(mesh.extents))
     # Existing native importer rotates glTF Y-up into CAD Z-up and normalizes.
     export=mesh.copy();export.apply_transform(trimesh.transformations.rotation_matrix(-np.pi/2,[1,0,0]))
@@ -110,6 +124,6 @@ def execute(req):
     if len(data)>MAX_MESH_BYTES:raise ValueError('Reconstruction exceeds native byte budget')
     quality=reconstruction_quality(data)
     if not quality['watertight'] or quality['volume_mm3'] is None:raise ValueError('Native round-trip failed')
-    return {'kind':'calibrated_hull','glb':base64.b64encode(data).decode(),'artifact_sha256':hashlib.sha256(data).hexdigest(),
+    return {'kind':kind,'glb':base64.b64encode(data).decode(),'artifact_sha256':hashlib.sha256(data).hexdigest(),
             'source_hashes':hashes,'estimated':True,'calibrated_longest_extent_mm':size,
-            'quality':quality,'reconstruction':receipt}
+            'calibrated_bounds_mm':mesh.bounds.tolist(),'quality':quality,'reconstruction':receipt}
