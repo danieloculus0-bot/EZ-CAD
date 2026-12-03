@@ -24,7 +24,13 @@ def apply_edits(mesh, edits):
         ids = edit.get("indices")
         if edit["type"] == "plane_cut":
             from .hybrid_cut import cut_side
-            if "connectors" in edit:
+            if edit.get("connector_type", "plug") not in ("plug", "dowel"):
+                raise ValueError("Unknown cut connector type")
+            if edit.get("connector_type") == "dowel":
+                from .hybrid_dowels import dowel_side
+                out = dowel_side(out, edit.get("axis"), edit.get("offset_mm"),
+                                 edit.get("connectors"), edit.get("side"), edit.get("pin_index"))
+            elif "connectors" in edit:
                 from .hybrid_connectors import connected_cut
                 if edit.get("side") not in ("negative", "positive"):
                     raise ValueError("Invalid connector side")
