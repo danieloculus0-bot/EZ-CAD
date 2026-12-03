@@ -71,6 +71,10 @@ def resolve_dimensions(pose, specs):
         minus_text = f'-{minus:.{precision}f}'
         upper = format(Decimal(nominal_text) + Decimal(plus_text), f'.{precision}f')
         lower = format(Decimal(nominal_text) + Decimal(minus_text), f'.{precision}f')
+        if explicit and Decimal(lower) < 0:
+            raise ValueError('Displayed lower size limit cannot be negative; increase precision or revise tolerance')
+        if explicit and (plus > 0 and Decimal(plus_text) == 0 or minus > 0 and Decimal(minus_text) == 0):
+            raise ValueError('Nonzero tolerance rounds to zero; increase dimension precision')
         if notation=='limits': label = upper+' / '+lower
         result.append({'id': fid, 'component_id': component, 'axis': axis.upper(),
                        'nominal_in': nominal, 'plus_in': plus, 'minus_in': minus,
