@@ -72,3 +72,50 @@ class NativeTargets(unittest.TestCase):
                 self.assertAlmostEqual(p['hybrid']['bodies'][0]['volume'],volume,places=3)
                 self.assertTrue(p['hybrid']['bodies'][0]['watertight'])
                 np.testing.assert_allclose(p['hybrid']['cad_bounds'],[[27,-3,0],[33,3,4]],atol=1e-5)
+
+
+    def test_residual_face_edge_references_and_native_hole(self):
+        doc=fixture()
+        doc['features'][0].update(mesh_operation='intersection',native_target='e1')
+        p=preview(doc)
+        self.assertEqual(len(p['edge_refs']),12)
+        self.assertEqual(len(p['face_meshes']),6)
+        self.assertTrue(all(r['center'][0]>20 for r in p['edge_refs']))
+        self.assertTrue(all(f['ref']['center'][0]>20 for f in p['face_meshes']))
+        doc['features'].append(dict(id='hole',type='hole',plane='XY',x=30,y=0,
+                                    offset=4,diameter=2,depth=4))
+        q=preview(doc)
+        self.assertAlmostEqual(q['hybrid']['bodies'][0]['volume'],320,places=3)
+        self.assertTrue(any(f['ref']['kind']=='CYLINDER' for f in q['face_meshes']))
+        self.assertTrue(all(r['center'][0]>20 for r in q['edge_refs']))
+        from ezcad.kernel import rebuild
+        from ezcad.hybrid import native
+        from ezcad.hybrid_targets import partition
+        _, remaining=partition(doc,rebuild(native(doc)),'e1')
+        self.assertAlmostEqual(remaining.Volume(),144-4*np.pi,places=5)
+
+    def test_residual_selected_edge_chamfer_and_reopen(self):
+        doc=fixture()
+        doc['features'][0].update(mesh_operation='intersection',native_target='e1')
+        p=preview(doc)
+        edge=next(r for r in p['edge_refs'] if abs(r['measure']-4)<1e-5)
+        doc['features'].append(dict(id='chamfer',type='chamfer',size=.5,
+                                    edges='all',edge_refs=[edge]))
+        q=preview(doc)
+        self.assertAlmostEqual(q['hybrid']['bodies'][0]['volume'],320,places=3)
+        self.assertTrue(q['edge_refs'])
+        self.assertEqual(q['hybrid']['bodies'][0]['source_sha256'],
+                         p['hybrid']['bodies'][0]['source_sha256'])
+        reopened=json.loads(json.dumps(doc))
+        reopened['features'][-1]['size']=.75
+        self.assertAlmostEqual(preview(reopened)['hybrid']['bodies'][0]['volume'],320,places=3)
+
+    def test_modification_of_target_fails_closed(self):
+        doc=fixture()
+        doc['features'][0].update(mesh_operation='intersection',native_target='e1')
+        doc['features'].append(dict(id='hole',type='hole',plane='XY',x=0,y=0,
+                                    offset=15,diameter=2,depth=10))
+        before=copy.deepcopy(doc)
+        with self.assertRaisesRegex(ValueError,'Native target'):
+            preview(doc)
+        self.assertEqual(doc,before)

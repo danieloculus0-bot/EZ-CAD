@@ -65,7 +65,7 @@
     const nativeFrontFace=frontFace;
     frontFace=function(x,y){
         const hit=nativeFrontFace(x,y);
-        if(!mesh.hybrid?.bodies?.length || mesh.hybrid.combined)return hit;
+        if(!mesh.hybrid?.bodies?.length || (mesh.hybrid.combined && !mesh.hybrid.targeted))return hit;
         const b=basis(),depth=meshOcclusion(mesh.vertices.map(v=>project(v,b)),
             mesh.triangles,mesh.hybrid.bodies,x,y,hit.z);
         return depth>hit.z+1e-6?{z:depth,hit:null}:hit;

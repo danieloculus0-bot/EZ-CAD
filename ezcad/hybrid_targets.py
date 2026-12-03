@@ -33,10 +33,11 @@ def match_targets(model, part=None):
     fs = [f for f in doc["features"] if not f.get("suppressed")]
     extrudes = [f for f in fs if f.get("type") == "extrude"
                 and f.get("operation", "join") == "join"]
-    # Bound work and avoid unsupported dependency graphs in the beta.
-    if len(extrudes) > 32 or any(f.get("type") not in ("sketch", "extrude")
-            or (f["type"] == "extrude" and f.get("operation", "join") != "join")
-            for f in fs):
+    # Modifiers on unrelated solids are allowed. Each candidate must still
+    # match the final rebuilt solid exactly; a modifier that changes the
+    # selected extrusion makes it ineligible. Avoid unknown feature graphs.
+    allowed = {"sketch", "extrude", "hole", "fillet", "chamfer", "shell"}
+    if len(extrudes) > 32 or any(f.get("type") not in allowed for f in fs):
         return {}
     sketches = {f["id"]: f for f in fs if f["type"] == "sketch"}
     hits = {}
