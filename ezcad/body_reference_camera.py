@@ -302,3 +302,47 @@ def initialize(views,stable,neutral,tolerance=2.):
                 'prior':'pose-invariant segment-length ratios and weak bilateral symmetry'},
             'limitations':'Same-pose views, estimated per-view focal lengths with centred principal points and no distortion; '
                           'generic proportions act only as robust priors. No metric scale, and low reprojection error does not prove unique 3D shape.'}
+
+
+TORSO=('b11','b12','b23','b24')
+
+
+def _similarity(src,dst):
+    """Umeyama similarity mapping src onto dst (rows are corresponding points)."""
+    a=src.mean(0);b=dst.mean(0);A=src-a;B=dst-b
+    U,S,Vt=np.linalg.svd(B.T@A/len(src));D=np.eye(3)
+    if np.linalg.det(U@Vt)<0:D[2,2]=-1
+    R=U@D@Vt;s=float(np.trace(np.diag(S)@D)/np.mean(np.sum(A*A,axis=1)))
+    return s,R,b-s*R@a
+
+
+def register_group(views,stable,ids,canonical,tolerance=2.):
+    """Estimate cameras for an alternate-pose group in the canonical frame.
+
+    The group is solved independently, then aligned by a similarity on the
+    torso, which is the region least changed by limb articulation. The head
+    joins the alignment only when it agrees. Limb joints never enter the
+    alignment, so they remain free to show the alternate pose.
+    """
+    local=initialize([views[i] for i in ids],stable,list(range(len(ids))),tolerance)
+    group={k:np.asarray(p,float) for k,p in local['fixed_anchors'].items()}
+    base={k:np.asarray(p,float) for k,p in canonical.items()}
+    keys=[k for k in TORSO if k in group and k in base]
+    if len(keys)<3:raise ValueError('Alternate pose group lacks shared torso landmarks for registration')
+    s,R,t=_similarity(np.array([group[k] for k in keys]),np.array([base[k] for k in keys]))
+    size=float(np.median([np.linalg.norm(base[a]-base[b]) for a,b in (('b11','b23'),('b12','b24'),('b11','b12')) if a in base and b in base]))
+    for k in ('b0','b7','b8'):
+        if k in group and k in base and np.linalg.norm(s*R@group[k]+t-base[k])<=.06*size:keys.append(k)
+    if len(keys)>len([k for k in TORSO if k in group and k in base]):
+        s,R,t=_similarity(np.array([group[k] for k in keys]),np.array([base[k] for k in keys]))
+    residual=float(max(np.linalg.norm(s*R@group[k]+t-base[k]) for k in keys))
+    if not np.isfinite(size) or size<=0 or residual>.06*size:
+        raise ValueError('Alternate pose torso does not register to the canonical subject')
+    T=np.eye(4);T[:3,:3]=s*R;T[:3,3]=t;Tinv=np.linalg.inv(T)
+    projections={};rejected={}
+    for v in local['views']:
+        if v['accepted']:projections[ids[v['view']]]=(np.asarray(v['projection'])@Tinv).tolist()
+        else:rejected[str(ids[v['view']])]=v.get('reason','rejected')
+    return projections,{'registration_labels':keys,'registration_residual_ratio':residual/size,
+        'effective_tolerance_px':local['effective_tolerance_px'],'rejected_views':rejected,
+        'method':'independent_body_reference_seed_torso_similarity','camera_calibration_verified':False}

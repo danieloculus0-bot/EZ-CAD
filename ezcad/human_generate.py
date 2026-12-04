@@ -400,6 +400,30 @@ def execute(req):
         if missing:
             try:_segment(rows,photos,missing)
             except (ValueError,cv2.error):pass
+        if isinstance(groups,list) and len(groups)<=4:
+            from .body_reference_camera import register_group
+            prepared_groups=[]
+            for group in groups:
+                if not isinstance(group,dict) or 'projections' in group or group.get('same_alternate_pose_reviewed') is not True:
+                    prepared_groups.append(group);continue
+                # No supplied cameras: solve the group independently and
+                # register it to the canonical subject by its torso.
+                ids=group.get('views')
+                if not isinstance(ids,list) or not 3<=len(ids)<=12 or any(type(i) is not int or i not in allowed for i in ids) or len(set(ids))!=len(ids):
+                    raise ValueError('Require distinct noncanonical alternate pose views')
+                hinted=[{**rows[i]['hint'],'observations':observations[i]} for i in range(len(rows))]
+                try:
+                    cams,receipt=register_group(hinted,stable,ids,report['fixed_anchors'],req.get('max_error_px',2.))
+                except (ValueError,cv2.error,np.linalg.LinAlgError) as exc:
+                    stage.setdefault('skeletal_pose_camera_failures',[]).append({'views':ids,'reason':str(exc)[:400]})
+                    continue
+                kept=[i for i in ids if i in cams]
+                if len(kept)<3:
+                    stage.setdefault('skeletal_pose_camera_failures',[]).append({'views':ids,'reason':'fewer than three registered views'})
+                    continue
+                prepared_groups.append({**group,'views':kept,'projections':[cams[i] for i in kept],
+                    'effective_tolerance_px':receipt['effective_tolerance_px'],'camera_estimation':receipt})
+            groups=prepared_groups
         stage['skeletal_pose_normalization']=evaluate_groups(groups,report['fixed_anchors'],observations,
             [r['mask'] for r in rows],allowed,float(max(mesh.extents)),req.get('max_error_px',2.))
     if reviewed_detail is not None or 'detail_observations' in req or auto_detail or closeups or normalize_pose:

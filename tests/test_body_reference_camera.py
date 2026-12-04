@@ -115,3 +115,33 @@ class BodyReferenceCamera(unittest.TestCase):
 
 
 if __name__=='__main__':unittest.main()
+
+
+class AlternatePoseRegistration(unittest.TestCase):
+    def test_group_cameras_registered_by_torso(self):
+        from ezcad.body_reference_camera import register_group
+        from ezcad.skeletal_pose import normalize
+        X=subject();neutral,_=capture(X)
+        canonical=initialize(neutral,LABELS,list(range(4)))['fixed_anchors']
+        Y={k:v.copy() for k,v in X.items()}
+        R=_rot((0,0,1),-80);c=Y['b12'].copy()
+        for k in ('b14','b16','b18','b20','b22'):Y[k]=c+R@(Y[k]-c)
+        R=_rot((1,0,0),35);c=Y['b25'].copy()
+        for k in ('b27','b29','b31'):Y[k]=c+R@(Y[k]-c)
+        # Subject turned and moved: a new, unrelated camera frame.
+        R=_rot((0,1,0),50);Y={k:R@v+np.array([30.,0,-20]) for k,v in Y.items()}
+        alternate,_=capture(Y,yaws=(-40,10,60,120),seed=5)
+        views=neutral+alternate
+        P,receipt=register_group(views,LABELS,[4,5,6,7],canonical)
+        self.assertEqual(sorted(P),[4,5,6,7])
+        self.assertLess(receipt['registration_residual_ratio'],.02)
+        from ezcad.face_reference_camera import _triangulate
+        posed={k:_triangulate([(np.asarray(P[i]),np.asarray(views[i]['observations'][k])) for i in P if k in views[i]['observations']])
+               for k in ('b11','b12','b14','b16','b23','b24','b25','b27')}
+        size=np.linalg.norm(np.subtract(canonical['b11'],canonical['b23']))
+        for k in ('b11','b12','b23','b24'):
+            self.assertLess(np.linalg.norm(posed[k]-canonical[k])/size,.02)
+        # The raised arm stays raised; the canonical arm is not imposed.
+        self.assertGreater(np.linalg.norm(posed['b16']-canonical['b16'])/size,.5)
+        chains=normalize(canonical,{k:v.tolist() for k,v in posed.items()},float(size))['chains']
+        self.assertEqual(chains['right_arm']['status'],'axis_normalized')
