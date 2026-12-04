@@ -849,7 +849,7 @@ function humanGeneratePanel(){
     };
     $('hg_reference_export').onclick=()=>{const d=result?.reference_candidate;if(d?.available&&active())download(new Blob([Uint8Array.from(atob(d.glb),c=>c.charCodeAt(0))],{type:'model/gltf-binary'}),'estimated-anatomical-reference.glb')};
     $('hg_export').onclick=()=>{if(result&&active())download(new Blob([Uint8Array.from(atob(result.glb),c=>c.charCodeAt(0))],{type:'model/gltf-binary'}),'generated-model.glb')};
-    $('hg_insert').onclick=async()=>{if(!result||!active())return;const d=result;await insertMeshData(d.glb,'glb','Generated Photo Model',d.artifact_sha256,d.source_sha256);if(draft?.type==='mesh_body'&&draft.source_sha256===d.artifact_sha256){const {glb,reference_candidate,...receipt}=d;if(reference_candidate){const {glb:referenceBytes,...referenceReceipt}=reference_candidate;receipt.reference_candidate=referenceReceipt}draft.reconstruction=receipt}};
+    $('hg_insert').onclick=async()=>{if(!result||!active())return;const d=result;await insertMeshData(d.glb,'glb','Generated Photo Model',d.artifact_sha256,d.source_sha256);if(draft?.type==='mesh_body'&&draft.source_sha256===d.artifact_sha256){const {glb,reference_candidate,fine_feature_candidate,...receipt}=d;if(reference_candidate){const {glb:referenceBytes,...referenceReceipt}=reference_candidate;receipt.reference_candidate=referenceReceipt}if(fine_feature_candidate){const {glb:fineBytes,...fineReceipt}=fine_feature_candidate;receipt.fine_feature_candidate=fineReceipt}draft.reconstruction=receipt}};
 }
 function multiViewPanel(){
     if(draft){status('Finish or cancel the active command first',true);return}
