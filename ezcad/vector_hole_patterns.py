@@ -34,7 +34,7 @@ def pattern_from_centers(centers,tolerance_mm=.1):
     return {'status':'no_supported_pattern','review_required':True}
 
 
-def proposals(profiles, text, outer_id, reference_width_mm, drawing_units, tolerance_mm=.1):
+def proposals(profiles, text, outer_id, reference_width_mm, drawing_units, tolerance_mm=.1, reference_length_mm=None):
     if drawing_units not in ('in','mm'):
         raise ValueError('Confirm drawing units')
     if type(reference_width_mm) not in (int,float) or not math.isfinite(reference_width_mm) or not 0<reference_width_mm<=1e6:
@@ -47,6 +47,16 @@ def proposals(profiles, text, outer_id, reference_width_mm, drawing_units, toler
     x0,y0,x1,y1=outer['bounds_pt']
     if x1<=x0 or y1<=y0:raise ValueError('Invalid plate outline')
     scale=reference_width_mm/(x1-x0)
+    inferred_length=(y1-y0)*scale
+    scale_check={'status':'single_reference','reference_width_mm':reference_width_mm,
+                 'inferred_length_mm':inferred_length}
+    if reference_length_mm is not None:
+        if type(reference_length_mm) not in (int,float) or not math.isfinite(reference_length_mm) or not 0<reference_length_mm<=1e6:
+            raise ValueError('Confirm physical reference length')
+        residual=abs(inferred_length-reference_length_mm)
+        scale_check.update(status='consistent' if residual<=tolerance_mm else 'conflicting_references',
+                           reference_length_mm=reference_length_mm,residual_mm=residual,
+                           tolerance_mm=tolerance_mm)
     cx,cy=(x0+x1)/2,(y0+y1)/2
     circles=[]
     for p in profiles:
@@ -74,7 +84,7 @@ def proposals(profiles, text, outer_id, reference_width_mm, drawing_units, toler
             a.update(status='ambiguous_shared_circle_candidates',pattern=None)
     assigned={c['profile_id'] for r in results if r['status']=='candidate_count_match' for c in r['circle_candidates']}
     return {'proposals':results,'unassigned_circle_candidates':[c for c in circles if c['profile_id'] not in assigned],
-            'scale_mm_per_pt':scale,'plate_width_mm':reference_width_mm,'plate_length_mm':(y1-y0)*scale,
+            'scale_mm_per_pt':scale,'plate_width_mm':reference_width_mm,'plate_length_mm':inferred_length,'scale_check':scale_check,
             'review_required':True,'positions_verified':False,
             'limitations':'Single scaled orthographic vector view only. Diameter/count association is not leader-line proof. No missing features invented; review before native compilation.'}
 
@@ -84,6 +94,8 @@ def native_plate_plan(result, thickness_mm, reviewed=False):
     if reviewed is not True:raise ValueError('Review all proposed dimensions and positions first')
     if type(thickness_mm) not in (int,float) or not math.isfinite(thickness_mm) or thickness_mm<=0:
         raise ValueError('Confirm plate thickness')
+    if result.get('scale_check',{}).get('status')=='conflicting_references':
+        raise ValueError('Width and length references disagree; select a correctly scaled orthographic view')
     if result['unassigned_circle_candidates'] or not result['proposals']:
         raise ValueError('Unassigned or missing circles; review the drawing manually')
     from .hole_callouts import hole_plan

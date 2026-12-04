@@ -582,15 +582,19 @@ def execute(req):
             options=req['hole_patterns']
             if not isinstance(options,dict):raise ValueError('Invalid hole pattern options')
             info['hole_patterns']=proposals(info['profiles'],info['text'],options.get('outer_id'),
-                options.get('reference_width_mm'),options.get('drawing_units'),options.get('tolerance_mm',.1))
+                options.get('reference_width_mm'),options.get('drawing_units'),options.get('tolerance_mm',.1),options.get('reference_length_mm'))
         return info
     if op=='pdf_native_plate':
         from .vector_hole_patterns import proposals,native_plate_plan
         from .mechanical_reconstruct import compile_assembly
         info=pdf_profiles(raw,req.get('page',0))
         p=proposals(info['profiles'],info['text'],req.get('outer_id'),req.get('reference_width_mm'),
-                    req.get('drawing_units'),req.get('tolerance_mm',.1))
-        return compile_assembly(native_plate_plan(p,req.get('thickness_mm'),req.get('reviewed')),sha(raw))
+                    req.get('drawing_units'),req.get('tolerance_mm',.1),req.get('reference_length_mm'))
+        result=compile_assembly(native_plate_plan(p,req.get('thickness_mm'),req.get('reviewed')),sha(raw))
+        result['vector_evidence']={'page':info['page'],'outer_id':req.get('outer_id'),
+                                   'scale_check':p['scale_check'],'scale_mm_per_pt':p['scale_mm_per_pt'],
+                                   'proposals':p['proposals']}
+        return result
     if op=='pdf_model':return blueprint(raw,req.get('page',0),req['outer_id'],req.get('holes',[]),req['reference_width_mm'],req['thickness_mm'])
     if op=='photo_reference':data=photo_reference(raw,req['width_mm'])
     elif op=='photo_mesh' and req.get('engine')=='triposg':

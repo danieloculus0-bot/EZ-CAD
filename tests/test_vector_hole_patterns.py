@@ -35,3 +35,66 @@ class VectorHolePatterns(unittest.TestCase):
         for text in ('3X DIA 6 THRU','4X DIA 6 THRU\n4X DIA 6 THRU'):
             p=proposals(self.fixture(),text,0,100,'mm')
             with self.assertRaises(ValueError):native_plate_plan(p,5,True)
+
+
+    def test_second_dimension_detects_nonuniform_scale(self):
+        good=proposals(self.fixture(),'4X DIA 6 THRU',0,100,'mm',reference_length_mm=80)
+        self.assertEqual(good['scale_check']['status'],'consistent')
+        self.assertEqual(good['scale_check']['residual_mm'],0)
+        native_plate_plan(good,5,True)
+        bad=proposals(self.fixture(),'4X DIA 6 THRU',0,100,'mm',reference_length_mm=75)
+        self.assertEqual(bad['scale_check']['status'],'conflicting_references')
+        self.assertEqual(bad['scale_check']['residual_mm'],5)
+        with self.assertRaisesRegex(ValueError,'references disagree'):
+            native_plate_plan(bad,5,True)
+        for invalid in (True,0,-1,float('nan')):
+            with self.assertRaises(ValueError):
+                proposals(self.fixture(),'4X DIA 6 THRU',0,100,'mm',reference_length_mm=invalid)
+
+    def test_pdf_bytes_to_reviewed_native_plate_and_step(self):
+        import base64
+        import hashlib
+        import tempfile
+        from pathlib import Path
+        from ezcad.generation import execute
+        from ezcad.kernel import export_model
+        import cadquery as cq
+        # Synthetic PDF, actual vector paths and embedded text, no OCR or mock.
+        stream=b'20 20 100 80 re S\n'
+        for x in (40,60,80,100):
+            y=60;r=3;k=r*.552284749831
+            stream+=f'{x+r} {y} m {x+r} {y+k} {x+k} {y+r} {x} {y+r} c {x-k} {y+r} {x-r} {y+k} {x-r} {y} c {x-r} {y-k} {x-k} {y-r} {x} {y-r} c {x+k} {y-r} {x+r} {y-k} {x+r} {y} c h S\n'.encode()
+        stream+=b'BT /F1 10 Tf 20 110 Td (4X DIA 6 THRU) Tj ET\n'
+        objs=[b'<< /Type /Catalog /Pages 2 0 R >>',
+              b'<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
+              b'<< /Type /Page /Parent 2 0 R /MediaBox [0 0 160 140] /Resources << /Font << /F1 5 0 R >> >> /Contents 4 0 R >>',
+              b'<< /Length '+str(len(stream)).encode()+b' >>\nstream\n'+stream+b'endstream',
+              b'<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>']
+        raw=b'%PDF-1.4\n';offsets=[]
+        for i,obj in enumerate(objs,1):
+            offsets.append(len(raw));raw+=f'{i} 0 obj\n'.encode()+obj+b'\nendobj\n'
+        xref=len(raw)
+        raw+=b'xref\n0 6\n0000000000 65535 f \n'+b''.join(f'{o:010d} 00000 n \n'.encode() for o in offsets)+b'trailer\n<< /Size 6 /Root 1 0 R >>\nstartxref\n'+str(xref).encode()+b'\n%%EOF\n'
+        src=base64.b64encode(raw).decode()
+        info=execute({'operation':'pdf_inspect','source':src})
+        outer=next(p['id'] for p in info['profiles'] if p['kind']=='rectangle')
+        opts=dict(outer_id=outer,reference_width_mm=100,reference_length_mm=80,drawing_units='mm')
+        inspected=execute({'operation':'pdf_inspect','source':src,'hole_patterns':opts})
+        group=inspected['hole_patterns']['proposals'][0]
+        self.assertEqual(group['pattern']['count'],4)
+        self.assertAlmostEqual(group['pattern']['spacing_mm'],20)
+        req=dict(operation='pdf_native_plate',source=src,thickness_mm=5,reviewed=True,**opts)
+        out=execute(req)
+        self.assertEqual(out['source_sha256'],hashlib.sha256(raw).hexdigest())
+        self.assertEqual(out['vector_evidence']['scale_check']['status'],'consistent')
+        part=out['part_definitions']['plate']
+        expected=40000-4*math.pi*9*5
+        self.assertAlmostEqual(rebuild(part).Volume(),expected,places=5)
+        with tempfile.TemporaryDirectory() as tmp:
+            path=Path(tmp)/'plate.step'
+            export_model(part,path,'STEP')
+            imported=cq.importers.importStep(str(path)).val()
+            self.assertAlmostEqual(imported.Volume(),expected,places=4)
+            self.assertTrue(imported.isValid())
+        with self.assertRaisesRegex(ValueError,'references disagree'):
+            execute({**req,'reference_length_mm':75})
