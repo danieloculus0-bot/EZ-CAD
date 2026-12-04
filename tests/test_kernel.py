@@ -165,3 +165,40 @@ class ExtrusionExtents(unittest.TestCase):
         for kwargs in (dict(extent='symmetric',distance=-1),dict(extent='two_sided',back_distance=0),dict(extent='unknown')):
             with self.subTest(kwargs=kwargs),self.assertRaises(ValueError):
                 rebuild(model(rect(),ext(**kwargs)))
+
+class AdvancedNativeFeatures(unittest.TestCase):
+    def test_taper_and_angled_plane(self):
+        import math
+        a=math.tan(math.radians(5))
+        expected=8000-6000*a+4000/3*a*a
+        for plane in ('XY','XZ','YZ'):
+            shape=rebuild(model(rect(plane=plane),ext(taper=5)))
+            self.assertTrue(shape.isValid())
+            self.assertAlmostEqual(shape.Volume(),expected,places=4)
+        shape=rebuild(model(rect(tilt_x=30),ext()))
+        self.assertAlmostEqual(shape.Volume(),8000,places=5)
+        self.assertAlmostEqual(shape.Center().y,-2.5,places=5)
+        self.assertAlmostEqual(shape.Center().z,5*math.cos(math.radians(30)),places=5)
+
+    def test_through_all_and_parallel_face(self):
+        base=model(rect(),ext())
+        bore=dict(id='h',type='sketch',kind='circle',x=0,y=0,r=3,offset=5)
+        cut=ext('cut','h',operation='cut',extent='through_all',direction='both')
+        base['features'] += [bore,cut]
+        self.assertAlmostEqual(rebuild(base).Volume(),8000-90*math.pi,places=5)
+        base=model(rect(),ext())
+        top=next(f['ref'] for f in preview(base)['face_meshes'] if f['ref']['topology']['role']==['mid','mid','max'])
+        bore['offset']=0
+        base['features'] += [bore,ext('cut','h',operation='cut',extent='to_face',termination_face=top)]
+        self.assertAlmostEqual(rebuild(base).Volume(),8000-90*math.pi,places=5)
+
+    def test_unequal_chamfer(self):
+        base=model(rect(),ext())
+        data=preview(base)
+        edge=next(r for r in data['edge_refs'] if r['topology']['role']==['min','max','mid'])
+        face=next(f['ref'] for f in data['face_meshes'] if f['ref']['topology']['role']==['min','mid','mid'])
+        base['features'].append(dict(id='c',type='chamfer',chamfer_mode='two_distance',size=2,second_size=3,edge_refs=[edge],chamfer_face=face))
+        shape=rebuild(base)
+        self.assertAlmostEqual(shape.Volume(),7970,places=5)
+        base['features'][0]['w']=50
+        self.assertAlmostEqual(rebuild(base).Volume(),9970,places=5)

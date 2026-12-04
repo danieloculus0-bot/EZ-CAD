@@ -23,8 +23,13 @@ def positive(x):
         raise ValueError('Dimension must be greater than zero')
     return v
 
+def sketch_workplane(s):
+    plane=cq.Plane.named(PLANES[s.get('plane','XY')])
+    plane=plane.rotated((number(s.get('tilt_x',0)),number(s.get('tilt_y',0)),0))
+    return cq.Workplane(plane).workplane(offset=number(s.get('offset',0)))
+
 def profile(s):
-    wp = cq.Workplane(PLANES[s.get('plane', 'XY')]).workplane(offset=number(s.get('offset', 0)))
+    wp = sketch_workplane(s)
     kind = s['kind']
     if kind == 'rectangle':
         return wp.center(number(s['x']), number(s['y'])).rect(positive(s['w']), positive(s['h']))
@@ -57,7 +62,7 @@ def profile(s):
             wp=wp.polyline(loop).close()
         if s.get('curve_loops') is not None:
             from .contour_fit import fitted_profile
-            fitted=fitted_profile(cq.Workplane(PLANES[s.get('plane','XY')]).workplane(offset=number(s.get('offset',0))),s,points,inner)
+            fitted=fitted_profile(sketch_workplane(s),s,points,inner)
             if fitted is not None:return fitted
         return wp
     raise ValueError('Unsupported profile type')
@@ -120,7 +125,7 @@ def rebuild(model):
                     solid = loft_solid([dependency(sketches, k, 'Loft section') for k in f['sections']], profile, f.get('ruled', False))
                 elif t == 'extrude':
                     from .modeling import extrusion_solid
-                    solid = extrusion_solid(wp,f)
+                    solid = extrusion_solid(wp,f,shape,prism_context(features[:i],shape) if f.get('extent')=='to_face' else None)
                 elif t == 'sweep':
                     path = dependency(paths, f['path_id'], 'Sweep path') if f.get('path_id') else {}
                     solid = sweep_profile(wp, {**f, **{k: path[k] for k in ('path', 'curve') if k in path}})
@@ -190,7 +195,14 @@ def rebuild(model):
                     edges = wp.newObject([resolve_persistent(shape.Edges(), r, context) for r in f['edge_refs']]) if f.get('edge_refs') else (wp.edges(sel) if sel else wp.edges())
                     if not edges.size():
                         raise ValueError('No edges match selector')
-                    shape = getattr(edges, t)(positive(f['size'])).val()
+                    if t=='chamfer' and f.get('chamfer_mode','equal')=='two_distance':
+                        from .modeling import unequal_chamfer
+                        if len(f.get('edge_refs',[]))!=1:
+                            raise ValueError('Two-distance chamfer requires one explicitly selected edge')
+                        face=resolve_persistent(shape.Faces(),f.get('chamfer_face'),context)
+                        shape=unequal_chamfer(shape,edges.val(),face,f['size'],f['second_size'])
+                    else:
+                        shape = getattr(edges, t)(positive(f['size'])).val()
             else:
                 raise ValueError('Unsupported feature type')
             if not shape.isValid() or not shape.Solids() or shape.Volume() <= 1e-9:
@@ -206,7 +218,7 @@ def preview(model, before_feature=None):
         # Resolve the complete parameter graph before slicing feature history:
         # an earlier dimension may depend on a later named dimension.
         ids = [i for i, f in enumerate(model.get('features', []))
-               if f['id'] == before_feature and f['type'] in ('fillet', 'chamfer', 'shell')]
+               if f['id'] == before_feature and f['type'] in ('fillet', 'chamfer', 'shell', 'extrude')]
         if len(ids) != 1:
             raise ValueError('Unknown edge or face treatment feature')
         model = {**model, 'features': model['features'][:ids[0]]}

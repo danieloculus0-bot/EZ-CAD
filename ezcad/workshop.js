@@ -901,3 +901,58 @@ renderForm=function(){
     $('cancel').onclick=cancel;
 };
 renderForm();draw();
+
+/* Precise advanced native extent and chamfer controls. */
+const advancedNativeRender=renderForm;
+renderForm=function(){
+    advancedNativeRender();
+    const f=draft;if(!f)return;
+    const host=$('form');
+    if(f.type==='sketch'&&f.kind){
+        host.insertAdjacentHTML('beforeend','<h3>Angled sketch plane</h3>'+field('Tilt about local X (degrees)','sketch_tilt_x',f.tilt_x||0)+field('Tilt about local Y (degrees)','sketch_tilt_y',f.tilt_y||0)+'<p>Rotate the origin plane before applying its normal offset.</p>');
+        for(const a of ['x','y'])$('sketch_tilt_'+a).oninput=()=>{f['tilt_'+a]=readNumeric('sketch_tilt_'+a)};
+    }
+    if(f.type==='extrude'&&$('f_extent')){
+        host.insertAdjacentHTML('beforeend',field('Taper angle (degrees)','extrude_taper',f.taper||0)+select('Through All direction','extent_direction',[['forward','Forward'],['reverse','Reverse'],['both','Both directions']],f.direction||'forward')+'<p id="termination_note"></p><button id="extent_pick_face">Pick termination face</button>');
+        function refreshExtent(){
+            const e=$('f_extent').value,through=e==='through_all',face=e==='to_face';
+            $('extrude_taper').disabled=e!=='one_side';
+            $('extent_direction').closest('.field').hidden=!through;
+            $('extent_pick_face').hidden=!face;
+            $('f_distance').disabled=through||face;
+            $('termination_note').textContent=face?(f.termination_face?'Termination face selected':'Pick a visible parallel planar face'):through?'Cut through the current solid bounds in the chosen direction.':'';
+        }
+        $('extrude_taper').oninput=()=>{f.taper=readNumeric('extrude_taper')};
+        $('extent_direction').onchange=()=>{f.direction=$('extent_direction').value};
+        $('f_extent').addEventListener('input',()=>{if($('f_extent').value!=='one_side'){f.taper=0;$('extrude_taper').value='0'}refreshExtent()});
+        $('extent_pick_face').onclick=async()=>{if(model.features.some(x=>x.id===f.id))await loadSelectionInput(f);if(draft===f)status('Click a visible parallel planar face')};
+        refreshExtent();
+    }
+    if(f.type==='chamfer'){
+        host.insertAdjacentHTML('beforeend',select('Chamfer type','chamfer_mode',[['equal','Equal distance'],['two_distance','Two distances']],f.chamfer_mode||'equal')+field('Second distance','f_second_size',f.second_size??f.size)+'<p id="chamfer_face_note"></p>');
+        function refreshChamfer(){
+            const unequal=$('chamfer_mode').value==='two_distance';
+            $('f_second_size').disabled=!unequal;
+            $('f_second_size').closest('.field').hidden=!unequal;
+            $('chamfer_face_note').textContent=unequal?(f.chamfer_face?'Reference face selected.':'Select one edge, then Shift-click its adjacent planar face.'):'';
+        }
+        $('chamfer_mode').onchange=()=>{f.chamfer_mode=$('chamfer_mode').value;refreshChamfer()};
+        $('f_second_size').oninput=()=>{f.second_size=readNumeric('f_second_size')};
+        const old=$('apply').onclick;
+        $('apply').onclick=()=>{if(f.chamfer_mode==='two_distance')f.second_size=readNumeric('f_second_size');old()};
+        refreshChamfer();
+    }
+};
+window.addEventListener('click',e=>{
+    const f=draft;if(e.target!==c||e.button!==0||mode!=='model'||!f)return;
+    const term=f.type==='extrude'&&f.extent==='to_face',chamfer=f.type==='chamfer'&&f.chamfer_mode==='two_distance'&&e.shiftKey;
+    if(!term&&!chamfer)return;
+    e.preventDefault();e.stopImmediatePropagation();
+    if(model.features.some(x=>x.id===f.id)&&selectionGeometry()===mesh){status('Reselect on input body first',true);return}
+    const face=frontFace(...loc(e)).hit;
+    if(face?.ref?.kind!=='PLANE'){status('Select a visible planar face',true);return}
+    if(term){f.termination_face=copy(face.ref);$('termination_note').textContent='Termination face selected'}
+    else{f.chamfer_face=copy(face.ref);$('chamfer_face_note').textContent='Reference face selected'}
+    status('Planar face selected');draw();
+},true);
+renderForm();draw();

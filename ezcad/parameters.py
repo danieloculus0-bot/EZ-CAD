@@ -10,7 +10,7 @@ import re
 FIELDS = {
     "sketch": {"x", "y", "w", "h", "r", "offset"},
     "extrude": {"distance","back_distance"},
-    "fillet": {"size"}, "chamfer": {"size"}, "shell": {"size"},
+    "fillet": {"size"}, "chamfer": {"size","second_size"}, "shell": {"size"},
     "hole": {"x", "y", "diameter", "depth", "head_diameter", "head_depth", "offset", "pitch", "major_diameter"},
     "sheet_metal": {"thickness", "radius", "width", "base", "flange"},
     "sheet_face": {"thickness", "width", "length"},

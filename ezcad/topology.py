@@ -29,7 +29,10 @@ def prism_context(features, shape):
     if (sketch.get('type') != 'sketch' or kind not in ('rectangle','circle')
             or extrusion.get('type') != 'extrude'
             or extrusion.get('sketch') != sketch.get('id')
-            or extrusion.get('operation','join') != 'join'):
+            or extrusion.get('operation','join') != 'join'
+            or sketch.get('tilt_x',0) or sketch.get('tilt_y',0)
+            or extrusion.get('taper',0)
+            or extrusion.get('extent','one_side') in ('to_face','through_all')):
         return None
     bounds = _bounds(shape)
     lengths = [b-a for a,b in zip(*bounds)]
