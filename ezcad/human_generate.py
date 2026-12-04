@@ -130,7 +130,7 @@ def _downsample(row,P,limit=1024):
     return mask,A@P
 
 
-def build_surface(rows,report,neutral_indices,resolution=128,detail=True):
+def build_surface(rows,report,neutral_indices,resolution=128,detail=True,coherence=True):
     from .visual_hull import reconstruct
     from .dense_surface import reconstruct as stereo
     from .stereo_rectify import rectify
@@ -147,21 +147,38 @@ def build_surface(rows,report,neutral_indices,resolution=128,detail=True):
     ids=[i for i in ids if not any((rows[i]['mask'][0].any(),rows[i]['mask'][-1].any(),
                                   rows[i]['mask'][:,0].any(),rows[i]['mask'][:,-1].any()))]
     if len(ids)<3:raise ValueError('Need three accepted unclipped static-expression silhouettes')
-    selected=_spread(ids,cameras,center)
-    prepared=[_downsample(rows[i],projections[i]) for i in selected]
-    masks,matrices=zip(*prepared)
+    candidates=_spread(ids,cameras,center,limit=24 if coherence else 12)
+    prepared=[_downsample(rows[i],projections[i]) for i in candidates]
+    all_masks,all_matrices=zip(*prepared)
     result=None
+    selection_report=None
     # Infer working volume from sparse subject anchors, expanding only if a
     # silhouette intersection actually reaches a boundary.
     for multiplier in (1.6,2.4,3.5,5.0):
         bounds=np.array([center-multiplier*radius,center+multiplier*radius])
         try:
+            if coherence:
+                from .view_selection import select_views
+                chosen,selection_report=select_views(all_masks,all_matrices,bounds,
+                    count=min(12,len(candidates)),max_incoherent_fraction=.02,tolerance_px=1.)
+                selected=[candidates[j] for j in chosen]
+                masks=[all_masks[j] for j in chosen]
+                matrices=[all_matrices[j] for j in chosen]
+            else:
+                selected=candidates
+                masks,matrices=all_masks,all_matrices
             result,hull=reconstruct(masks,matrices,bounds,resolution)
             break
         except ValueError as exc:
             if 'touches bounds' not in str(exc):raise
     if result is None:raise ValueError('Could not bound the full subject from silhouettes')
     stage={'hull':hull,'hull_views':selected,'dense_pairs':[],'dense_status':'disabled' if not detail else 'insufficient_evidence'}
+    if selection_report is not None:
+        rejected=[candidates[v['view']] for v in selection_report['rejected_incoherent']]
+        stage['silhouette_selection']={**selection_report,'candidate_photo_indices':candidates,
+                                       'rejected_photo_indices':rejected}
+        # An inconsistent silhouette must not re-enter through dense stereo.
+        ids=[i for i in candidates if i not in rejected]
     # Preserve the original hull as a valid, explicitly labeled lower-detail
     # result if the supplied capture cannot support dense stereo.
     if detail:
@@ -223,14 +240,20 @@ def execute(req):
     else:origin='supplied_observations'
     if not isinstance(observations,list) or len(observations)!=len(rows) or any(not isinstance(o,dict) for o in observations):
         raise ValueError('Supply one landmark dictionary per image')
-    eligible=[i for i,o in enumerate(observations) if len(set(o)&set(stable))>=12]
+    # Metadata-backed sparse views can now pass the independent pose
+    # holdout in auto_camera; do not discard them before that check.
+    eligible=[i for i,o in enumerate(observations)
+              if len(set(o)&set(stable))>=12 or
+              (len(set(o)&set(stable))>=8 and rows[i]['hint']['focal_px_prior'] is not None)]
     if len(eligible)<3:raise ValueError('Fewer than three views have adequate stable landmark evidence')
     views=[{**rows[i]['hint'],'observations':observations[i]} for i in eligible]
     from .auto_camera import auto_bootstrap
     report=auto_bootstrap(views,stable,[j for j,i in enumerate(eligible) if i in neutral],[],req.get('max_error_px',2.))
     for v in report['views']:v['view']=eligible[v['view']]
     for v in report['camera_estimates']:v['view']=eligible[v['view']]
-    mesh,stage=build_surface(rows,report,neutral,req.get('resolution',128),req.get('dense_detail',True) is True)
+    coherence=req.get('silhouette_coherence',True)
+    if type(coherence) is not bool:raise ValueError('Invalid silhouette coherence option')
+    mesh,stage=build_surface(rows,report,neutral,req.get('resolution',128),req.get('dense_detail',True) is True,coherence)
     if not mesh.is_volume:raise ValueError('No closed positive-volume model generated')
     from .generation import reconstruction_quality
     from .hybrid import MAX_MESH_BYTES

@@ -52,6 +52,7 @@ class HumanGenerate(unittest.TestCase):
         mesh,receipt=build_surface(rows,report,list(range(6)),64,False)
         self.assertTrue(mesh.is_volume)
         self.assertEqual(receipt['dense_status'],'disabled')
+        self.assertEqual(receipt['silhouette_selection']['rejected_photo_indices'],[])
         self.assertTrue(np.all(mesh.extents>110))
         self.assertTrue(np.all(mesh.extents<145))
         # The geometry and native serialization are real; only camera estimation
@@ -66,6 +67,20 @@ class HumanGenerate(unittest.TestCase):
         self.assertFalse(result['scale_calibrated'])
         self.assertEqual(result['reconstruction']['hull_views'],receipt['hull_views'])
         self.assertEqual(result['source_hashes'],[hashlib.sha256(base64.b64decode(x)).hexdigest() for x in photos])
+
+    def test_rejected_silhouette_does_not_carve_neutral_mesh(self):
+        photos,_,report,_=fixture()
+        rows=_load(photos,None)
+        clean,_=build_surface(rows,report,list(range(6)),64,False,False)
+        rows[2]['mask']=np.roll(rows[2]['mask'],12,axis=1)
+        damaged,_=build_surface(rows,report,list(range(6)),64,False,False)
+        repaired,receipt=build_surface(rows,report,list(range(6)),64,False,True)
+        self.assertIn(2,receipt['silhouette_selection']['rejected_photo_indices'])
+        self.assertNotIn(2,receipt['hull_views'])
+        truth=4*np.pi*60**3/3
+        self.assertLess(abs(repaired.volume-truth),abs(damaged.volume-truth))
+        self.assertTrue(repaired.is_volume)
+        self.assertTrue(clean.is_volume)
 
     def test_no_fake_mesh_and_duplicate_rejection(self):
         photos,observations,report,_=fixture()
