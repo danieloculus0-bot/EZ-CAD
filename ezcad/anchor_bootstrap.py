@@ -5,26 +5,29 @@ import numpy as np
 from .canonical_photo_fusion import _points, reconstruct
 
 
-def _seed(a,b,keys,K,L,tolerance):
+def _seed(a,b,keys,K,L,tolerance,diagnostic=None):
+    def reject(reason):
+        if diagnostic is not None:diagnostic['reason']=reason
+        return None
     x=cv2.undistortPoints(np.array([a[k] for k in keys])[:,None,:],K,None).reshape(-1,2)
     y=cv2.undistortPoints(np.array([b[k] for k in keys])[:,None,:],L,None).reshape(-1,2)
     threshold=tolerance/max(K[0,0],K[1,1],L[0,0],L[1,1])
     E,m=cv2.findEssentialMat(x,y,np.eye(3),method=cv2.RANSAC,prob=.999,threshold=threshold,maxIters=1000)
     if E is None or m is None or E.shape!=(3,3):
-        return None
+        return reject('essential_matrix')
     n,R,t,mask=cv2.recoverPose(E,x,y,np.eye(3),mask=m.copy())
     keep=mask.ravel()!=0
     if n<max(8,int(np.ceil(.75*len(keys)))):
-        return None
+        return reject('pose_inlier_count')
     P=np.column_stack([np.eye(3),np.zeros(3)])
     Q=np.column_stack([R,t])
     h=cv2.triangulatePoints(P,Q,x[keep].T,y[keep].T)
     if np.any(abs(h[3])<1e-10):
-        return None
+        return reject('invalid_homogeneous_depth')
     p=(h[:3]/h[3]).T
     q=p@R.T+t.ravel()
     if not np.isfinite(p).all() or np.any(p[:,2]<=0) or np.any(q[:,2]<=0):
-        return None
+        return reject('invalid_triangulated_depth')
     def pixels(v,M):
         uv=v[:,:2]/v[:,2,None]
         return uv*[M[0,0],M[1,1]]+M[:2,2]
@@ -33,7 +36,7 @@ def _seed(a,b,keys,K,L,tolerance):
                       np.linalg.norm(pixels(q,L)-np.array([b[k] for k in used]),axis=1))
     good=errors<=tolerance
     if good.sum()<max(8,int(np.ceil(.75*len(keys)))):
-        return None
+        return reject('reprojection_consensus')
     p=p[good];used=used[good]
     d=p/np.linalg.norm(p,axis=1)[:,None]
     v=p+R.T@t.ravel()
@@ -41,14 +44,15 @@ def _seed(a,b,keys,K,L,tolerance):
     angles=np.degrees(np.arccos(np.clip(np.einsum('ij,ij->i',d,v),-1,1)))
     angle=float(np.median(angles))
     if not 5<=angle<=80:
-        return None
+        return reject('insufficient_or_excessive_parallax')
     centered=p-p.mean(0)
     s=np.linalg.svd(centered,compute_uv=False)
     if s[0]<=1e-12 or s[-1]/s[0]<.025:
-        return None
+        return reject('degenerate_anchor_shape')
     # Arbitrary, repeatable relative units: anchor RMS radius of 100.
     radius=np.sqrt(np.mean(np.sum(centered**2,axis=1)))
     anchors={str(k):v.tolist() for k,v in zip(used,centered*100/radius)}
+    if diagnostic is not None:diagnostic.update(reason='accepted',anchors=len(anchors),parallax_deg=angle)
     return anchors,angle,float(np.sqrt(np.mean(errors[good]**2)))
 
 
@@ -78,18 +82,25 @@ def bootstrap(views,stable_labels,neutral_indices,stable_extra_labels=None,max_e
     spread=sorted(eligible[:max(4,len(eligible)//2)])
     refs={eligible[0],*([spread[i] for i in np.linspace(0,len(spread)-1,min(3,len(spread)),dtype=int)])}
     pairs=sorted({tuple(sorted((i,j))) for i in refs for j in eligible if i!=j})
-    candidates=[]
+    candidates=[];pair_diagnostics={}
     for i,j in pairs:
         keys=sorted(set(rows[i])&set(rows[j]))
-        if len(keys)<8:continue
-        try:
-            seed=_seed(rows[i],rows[j],keys,intrinsics[i],intrinsics[j],max_error_px)
-        except cv2.error:
+        if len(keys)<8:
+            pair_diagnostics['insufficient_shared_landmarks']=pair_diagnostics.get('insufficient_shared_landmarks',0)+1
             continue
+        diagnostic={}
+        try:
+            seed=_seed(rows[i],rows[j],keys,intrinsics[i],intrinsics[j],max_error_px,diagnostic)
+        except cv2.error:
+            diagnostic['reason']='opencv_geometry_error';seed=None
+        reason=diagnostic.get('reason','unknown')
+        pair_diagnostics[reason]=pair_diagnostics.get(reason,0)+1
         if seed is not None:
             anchors,angle,rms=seed
             candidates.append((len(anchors),angle,-rms,i,j,anchors))
-    if not candidates:raise ValueError('No nondegenerate stable anchor pair with sufficient parallax')
+    if not candidates:
+        counts=', '.join(f'{k}={v}' for k,v in sorted(pair_diagnostics.items()))
+        raise ValueError('No nondegenerate stable anchor pair with sufficient parallax; pair outcomes: '+counts)
     best=None
     # Verify initialization against all photographs, not just its source pair.
     anchor_views=[{'intrinsics':v['intrinsics'],'observations':{k:p.tolist() for k,p in row.items()}} for v,row in zip(views,rows)]
@@ -112,7 +123,7 @@ def bootstrap(views,stable_labels,neutral_indices,stable_extra_labels=None,max_e
     extra=sorted(labels|set(stable_extra_labels or []))
     result=reconstruct(anchors,views,neutral_indices,extra,max_error_px)
     result.update(method='stable_track_anchor_bootstrap_and_canonical_fusion',seed_views=[i,j],
-                  seed_median_parallax_deg=angle,seed_pairs_considered=len(pairs),
+                  seed_median_parallax_deg=angle,seed_pairs_considered=len(pairs),seed_pair_outcomes=pair_diagnostics,
                   scale_calibrated=False,coordinate_units='relative_anchor_rms_radius_100',
                   limitations='Requires reviewed stable 2D tracks and known undistorted intrinsics. Relative shape only; no metric scale, automatic visibility/expression classification, dense surface or raw-photo inference.')
     return result
