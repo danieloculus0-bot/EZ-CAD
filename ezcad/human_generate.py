@@ -256,6 +256,7 @@ def execute(req):
     if 'skeletal_pose_groups' in req and scope!='body':raise ValueError('Skeletal pose groups require body mode')
     reference_candidate=None
     gap_candidate=None
+    feature_candidate=None
     fine_candidate=None
     joint_candidate=None
     photos=req.get('images');rows=_load(photos,req.get('masks'))
@@ -348,13 +349,7 @@ def execute(req):
         prepared=[_downsample(rows[i],projections[i]) for i in selected]
         masks,matrices=zip(*prepared)
         stage['anatomical_reference']=reference(report['fixed_anchors'],masks,matrices,req.get('confirmed_absent_regions'))
-        if 'anatomical_prior' in req:
-            from .body_prior_candidate import optional_candidate
-            gap_enabled=req.get('gap_completion',True)
-            if type(gap_enabled) is not bool:raise ValueError('Invalid gap completion option')
-            reference_candidate=optional_candidate(req['anatomical_prior'],report,masks,matrices,
-                req.get('confirmed_absent_regions'),observed_mesh=mesh if gap_enabled else None)
-            gap_candidate=reference_candidate.pop('gap_completion_candidate',None)
+
     if 'skeletal_pose_groups' in req:
         from .skeletal_pose import evaluate_groups
         groups=req['skeletal_pose_groups']
@@ -490,6 +485,33 @@ def execute(req):
             except (ValueError,TypeError,KeyError,np.linalg.LinAlgError,cv2.error) as exc:
                 joint_report.update(accepted=False,reason=str(exc))
             stage['joint_pose_evidence']['surface_blending']=joint_report
+    if pose is not None and 'anatomical_prior' in req:
+        from .body_prior_candidate import optional_candidate
+        from .anatomical_feature_completion import FEATURES
+        gap_enabled=req.get('gap_completion',True)
+        feature_enabled=req.get('feature_completion',True)
+        absent=req.get('confirmed_absent_features',[])
+        if type(gap_enabled) is not bool or type(feature_enabled) is not bool:
+            raise ValueError('Invalid anatomical completion option')
+        if not isinstance(absent,list) or any(not isinstance(k,str) or k not in FEATURES for k in absent) or len(set(absent))!=len(absent):
+            raise ValueError('Invalid confirmed absent anatomical features')
+        selected=stage['hull_views']
+        projections={v['view']:np.asarray(v['projection'],float) for v in report['views'] if v['accepted']}
+        masks,matrices=zip(*[_downsample(rows[i],projections[i]) for i in selected])
+        # Only canonical, independently triangulated landmarks may authorize
+        # a topology repair. Alternate-pose estimates cannot do so.
+        fine=stage.get('fine_anatomical_features',{})
+        supported={}
+        for k,v in fine.get('landmarks',{}).items():
+            e=fine.get('evidence',{}).get(k,{})
+            ids=set(e.get('views',[]))
+            if e.get('status')=='triangulated_estimate' and len(ids)>=3 and ids<=set(selected) and e.get('holdout_view') in selected:
+                supported[k]=v
+        reference_candidate=optional_candidate(req['anatomical_prior'],report,masks,matrices,
+            req.get('confirmed_absent_regions'),observed_mesh=mesh,feature_anchors=supported if feature_enabled else None,
+            feature_absent=absent,gap_enabled=gap_enabled)
+        gap_candidate=reference_candidate.pop('gap_completion_candidate',None)
+        feature_candidate=reference_candidate.pop('feature_completion_candidate',None)
     # Coverage is diagnostic only: it cannot turn an inferred surface into
     # measured depth or reintroduce rejected/alternate-pose views.
     if req.get('surface_coverage',True) is not False:
@@ -513,7 +535,7 @@ def execute(req):
     if len(data)>MAX_MESH_BYTES:raise ValueError('Generated mesh exceeds native CAD byte budget')
     quality=reconstruction_quality(data)
     if not quality['watertight'] or quality['volume_mm3'] is None:raise ValueError('Generated model failed native CAD reload')
-    return {'kind':'human_generate','scope':scope,**({'gap_completion_candidate':gap_candidate} if gap_candidate is not None else {}),**({'joint_surface_candidate':joint_candidate} if joint_candidate is not None else {}),**({'fine_feature_candidate':fine_candidate} if fine_candidate is not None else {}),**({'reference_candidate':reference_candidate} if reference_candidate is not None else {}),'glb':base64.b64encode(data).decode(),'artifact_sha256':_digest(data),
+    return {'kind':'human_generate','scope':scope,**({'feature_completion_candidate':feature_candidate} if feature_candidate is not None else {}),**({'gap_completion_candidate':gap_candidate} if gap_candidate is not None else {}),**({'joint_surface_candidate':joint_candidate} if joint_candidate is not None else {}),**({'fine_feature_candidate':fine_candidate} if fine_candidate is not None else {}),**({'reference_candidate':reference_candidate} if reference_candidate is not None else {}),'glb':base64.b64encode(data).decode(),'artifact_sha256':_digest(data),
         'source_hashes':[row['sha256'] for row in rows],'source_sha256':_digest(''.join(row['sha256'] for row in rows).encode()),'estimated':True,'native_import':True,'geometry_only':True,
         'scale_calibrated':False,'relative_longest_extent':extent,'relative_bounds':bounds,'quality':quality,
         'reconstruction':{'method':'local_photo_camera_hull_dense_pipeline','observation_origin':origin,
