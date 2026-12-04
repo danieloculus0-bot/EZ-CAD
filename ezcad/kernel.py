@@ -313,6 +313,11 @@ def rebuild(model, projection_receipts=None, holes=None):
                     raise ValueError('Boolean references must identify additive bodies')
                 shape,result=body_boolean(shape,source,tool,f.get('operation','union'))
                 tools[fid]=(result,'new_body')
+            elif t == 'imported_solid':
+                from .interchange import imported_shape
+                solid = imported_shape(f)
+                shape = combine(shape, solid, 'new_body')
+                tools[fid] = (solid, 'new_body')
             elif t == 'faceted_brep':
                 from .hybrid_conversion import build as convert_mesh
                 solid, _ = convert_mesh(f)
