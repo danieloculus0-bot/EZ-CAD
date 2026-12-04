@@ -21,22 +21,31 @@ def _camera(P):
     return K,R,C
 
 
-def _pairs(views,center):
+def _pairs(views,center,quality=None,shapes=None):
+    from .regional_photo_quality import pair_score
+    centers={i:_camera(P)[2] for i,P in views}
     choices=[]
     for (i,P),(j,Q) in itertools.combinations(views,2):
-        a=_camera(P)[2]-center;b=_camera(Q)[2]-center
+        if shapes is not None and shapes[i]!=shapes[j]:continue
+        a=centers[i]-center;b=centers[j]-center
         if min(np.linalg.norm(a),np.linalg.norm(b))<=1e-8:continue
         angle=np.degrees(np.arccos(np.clip(a@b/(np.linalg.norm(a)*np.linalg.norm(b)),-1,1)))
-        if 4<=angle<=25:choices.append((abs(angle-12),i,j,P,Q))
-    # Prefer an independent pair set over the individually best pair.
+        if 4<=angle<=25:
+            score=abs(angle-12) if quality is None else -pair_score(angle,quality[i],quality[j])
+            choices.append((score,i,j,P,Q))
     choices.sort(key=lambda r:r[:3])
-    for a in choices:
-        for b in choices:
-            if set(a[1:3])&set(b[1:3]):continue
-            centers=[_camera(P)[2] for P in (a[3],a[4],b[3],b[4])]
-            if all(np.linalg.norm(x-y)>1e-4*max(np.linalg.norm(x-center),np.linalg.norm(y-center),1.)
-                   for i,x in enumerate(centers) for y in centers[i+1:]):return [a,b]
-    return []
+    # Maximize the weaker pair, then the stronger pair; independent camera
+    # centers remain mandatory, even for highly ranked photographs.
+    best=None
+    for a,b in itertools.combinations(choices,2):
+        ids=[*a[1:3],*b[1:3]]
+        if len(set(ids))!=4:continue
+        c=[centers[i] for i in ids]
+        if not all(np.linalg.norm(x-y)>1e-4*max(np.linalg.norm(x-center),np.linalg.norm(y-center),1.)
+                   for i,x in enumerate(c) for y in c[i+1:]):continue
+        key=(max(a[0],b[0]),min(a[0],b[0]),tuple(ids))
+        if best is None or key<best[0]:best=(key,[a,b])
+    return best[1] if best is not None else []
 
 
 def _cloud(pair,rows,center,span):
@@ -158,8 +167,19 @@ def extract(mesh,groups,records,anchors,projections,rows,extent):
             clouds=[];qualities=[]
             for key,center_i,posed in (('canonical_views',center,False),('posed_views',posed_center,True)):
                 views=[(v['view'],np.asarray(v['projection'] if posed else projections[v['view']],float)) for v in group[key]]
-                pairs=_pairs(views,center_i)
-                if len(pairs)!=2:raise ValueError('Need two disjoint stereo pairs per pose')
+                from .regional_photo_quality import assess
+                local_a,local_b=(R.T@(a-t),R.T@(b-t)) if posed else (a,b)
+                scores={};shapes={};usable=[]
+                for i,P in views:
+                    gray=rows[i]['gray'];mask=rows[i]['mask']
+                    if mask is None or min(gray.shape)<64 or max(gray.shape)>2048:
+                        scores[i]={'usable':False,'score':0.,'reason':'unsupported_stereo_image'};continue
+                    scores[i]=assess(gray,mask,P,local_a,local_b)
+                    if scores[i]['usable']:
+                        shapes[i]=gray.shape;usable.append((i,P))
+                info[key]={'photo_quality':scores}
+                pairs=_pairs(usable,center_i,{i:scores[i]['score'] for i,_ in usable},shapes)
+                if len(pairs)!=2:raise ValueError('Need two usable disjoint stereo pairs per pose')
                 patches=[];pair_receipts=[];spacing=[]
                 for pair in pairs:
                     cloud,receipt=_cloud(pair,rows,center_i,span)
@@ -172,7 +192,9 @@ def extract(mesh,groups,records,anchors,projections,rows,extent):
                         if depth<=0:raise ValueError('Segment behind stereo camera')
                         spacing.append(4*depth/min(K[0,0],K[1,1]))
                 agreed,q=consensus(*patches,.01*span,pixel_spacing=max(spacing),span=span)
-                info[key]={'pairs':pair_receipts,'consensus_samples':len(agreed)}
+                weakest=min(scores[i]['score'] for pair in pairs for i in pair[1:3])
+                q*=weakest
+                info[key].update(pairs=pair_receipts,consensus_samples=len(agreed),weakest_selected_photo_score=weakest)
                 if len(agreed)<6:raise ValueError('Insufficient independent stereo agreement')
                 clouds.append(agreed);qualities.append(q)
             weights={}
