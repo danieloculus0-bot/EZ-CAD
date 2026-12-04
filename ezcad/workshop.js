@@ -776,6 +776,7 @@ function humanGeneratePanel(){
         '<label><input type="checkbox" id="hg_pose"> Use non-surface photos for experimental rigid-region pose normalization (same local anatomy)</label>'+   
         '<div id="hg_reference_panel" hidden><label><input type="checkbox" id="hg_reference"> Fit generic CC0 anatomical reference (separate estimated candidate)</label><label><input type="checkbox" id="hg_combined" checked> Combine qualified anatomical repairs</label><p id="hg_reference_status"></p></div>'+
         '<details><summary>Advanced landmark selection</summary><p>Candidate nose and mid-face landmarks are an experimental geometric heuristic, not verified visibility or neutral-expression labels.</p><input id="hg_labels" type="text" value="1,4,5,6,19,94,168,197,195,98,327,2,97,326,64,294,129,358,49,279,122,351,196,419"></details>'+
+        '<details id="hg_review_panel"><summary>Review / correct landmarks</summary><p>Mark only visible landmarks. Click a photo to place or move the selected landmark; exclude occluded or incorrect points. Corrections stay in this session.</p><div class="actions"><button id="hg_review_load">Detect landmarks for review</button><button id="hg_review_manual">Start manual review</button></div><div id="hg_review_tools" hidden><div class="field"><label for="hg_review_view">Photograph</label><select id="hg_review_view"></select></div><div class="field"><label for="hg_review_kind">Landmark group</label><select id="hg_review_kind"><option value="coarse">Camera / pose anchors</option><option value="detail">Fine anatomy</option></select></div><div class="field"><label for="hg_review_label">Landmark</label><select id="hg_review_label"></select></div><div class="field"><label for="hg_review_zoom">Zoom</label><input id="hg_review_zoom" type="range" min="1" max="4" step=".25" value="1"></div><div id="hg_review_scroll" style="overflow:auto;max-height:480px;max-width:100%;background:#101719"><canvas id="hg_review_canvas" style="display:block;cursor:crosshair" aria-label="Photo landmark placement"></canvas></div><div class="actions"><button id="hg_review_exclude">Exclude selected point</button><button id="hg_review_restore">Restore detected point</button><button id="hg_review_undo">Undo edit</button><button id="hg_review_clear">Discard review</button></div><p id="hg_review_status" role="status"></p></div></details>'+
         '<label><input type="checkbox" id="hg_accept"> Selected surface photographs show the same static expression and subject shape. Allow estimated geometry.</label>'+
         '<div class="actions"><button id="hg_run" class="primary">Generate Model</button><button id="hg_back">Back</button></div><p id="hg_status" role="status"></p><div id="hg_preview"></div><div class="actions" id="hg_actions" hidden><button id="hg_insert">Insert Mesh Body</button><button id="hg_export">Export GLB</button><button id="hg_reference_export" hidden>Export estimated reference GLB</button><button id="hg_detail_export" hidden>Export fine-feature candidate GLB</button><button id="hg_joint_export" hidden>Export joint surface candidate GLB</button><button id="hg_gap_export" hidden>Export protected gap completion GLB</button><button id="hg_feature_export" hidden>Export estimated feature completion GLB</button><button id="hg_removal_export" hidden>Export estimated gap repair GLB</button><button id="hg_combined_export" hidden>Export combined reconstruction GLB</button><button id="hg_figure_insert" hidden>Insert qualified figure</button><button id="hg_figure_stl" hidden>Export figure STL</button><button id="hg_figure_3mf" hidden>Export figure 3MF</button></div>';
     const message=$('hg_status');let busy=false,result=null,serial=0;
@@ -783,7 +784,7 @@ function humanGeneratePanel(){
     const controls=['hg_photos','hg_masks','hg_resolution','hg_dense','hg_labels','hg_accept','hg_detail','hg_closeups','hg_pose','hg_figure_height','hg_run','hg_back'];
     function reset(){serial++;result=null;$('hg_actions').hidden=true;$('hg_preview').replaceChildren();message.textContent=''}
     $('hg_photos').onchange=()=>{
-        reset();const list=$('hg_neutral');list.replaceChildren();
+        discardReview();reset();const list=$('hg_neutral');list.replaceChildren();
         for(const [i,file] of [...$('hg_photos').files].entries()){
             const label=document.createElement('label');label.style.display='block';
             const check=document.createElement('input');check.type='checkbox';check.value=String(i);check.checked=true;check.onchange=reset;
@@ -793,7 +794,87 @@ function humanGeneratePanel(){
     for(const id of controls.slice(1,6))$(id).onchange=reset;
     $('hg_back').onclick=()=>{serial++;renderForm();draw()};
     let runtimeReady=false,lastRuntime=null;
-    $('hg_scope').onchange=()=>{reset();const figure=$('hg_scope').value==='figure';$('hg_figure_options').hidden=!figure;$('hg_reference_panel').hidden=$('hg_scope').value==='head';if(figure){$('hg_detail').checked=true;$('hg_dense').checked=true;$('hg_reference').checked=!!lastRuntime?.human?.anatomical_reference_ready;$('hg_combined').checked=true}if(lastRuntime)runtime(lastRuntime)};$('hg_figure_height').onchange=reset;
+    let review=null,reviewSource=null,reviewFiles=[],reviewDimensions=[],reviewLabels={},reviewUndo=[],reviewImage=null,reviewImageSerial=0;
+    const reviewIds=['hg_review_load','hg_review_manual','hg_review_view','hg_review_kind','hg_review_label','hg_review_zoom','hg_review_exclude','hg_review_restore','hg_review_undo','hg_review_clear'];
+    const bodyNames={b0:'Nose',b7:'Left ear',b8:'Right ear',b11:'Left shoulder',b12:'Right shoulder',b13:'Left elbow',b14:'Right elbow',b15:'Left wrist',b16:'Right wrist',b17:'Left little finger',b18:'Right little finger',b19:'Left index finger',b20:'Right index finger',b21:'Left thumb',b22:'Right thumb',b23:'Left hip',b24:'Right hip',b25:'Left knee',b26:'Right knee',b27:'Left ankle',b28:'Right ankle',b29:'Left heel',b30:'Right heel',b31:'Left foot tip',b32:'Right foot tip'};
+    const faceNames={'1':'Nose tip','4':'Nose tip upper','5':'Nose ridge','6':'Nose bridge','19':'Nose underside','94':'Nose base','168':'Between eyes','197':'Upper nose ridge','195':'Mid nose ridge','98':'Right nostril','327':'Left nostril','2':'Nose base center','97':'Right nostril inner','326':'Left nostril inner','64':'Right nose side','294':'Left nose side','129':'Right nose outer','358':'Left nose outer','49':'Right nose edge','279':'Left nose edge','122':'Right nose bridge','351':'Left nose bridge','196':'Right upper bridge','419':'Left upper bridge','33':'Right outer eye','133':'Right inner eye','263':'Left outer eye','362':'Left inner eye','152':'Chin','61':'Right mouth corner','291':'Left mouth corner'};
+    const reviewScope=()=>$('hg_scope').value==='head'?'head':'body';
+    const currentView=()=>Number($('hg_review_view').value);
+    const currentKind=()=>$('hg_review_kind').value;
+    function canRun(){return runtimeReady||!!review}
+    function refreshRun(){if(active())$('hg_run').disabled=busy||!canRun()}
+    function discardReview(){reviewImageSerial++;review=null;reviewSource=null;reviewFiles=[];reviewDimensions=[];reviewLabels={};reviewUndo=[];reviewImage=null;$('hg_review_tools').hidden=true;$('hg_review_status').textContent='';refreshRun()}
+    function setOptions(el,options){el.replaceChildren(...options.map(([value,label])=>{const o=document.createElement('option');o.value=value;o.textContent=label;return o}))}
+    function reviewKeys(){
+        const kind=currentKind(),keys=reviewLabels[kind]||[];
+        if(kind==='coarse'&&reviewScope()==='head'){
+            const stable=$('hg_labels').value.split(',').map(x=>x.trim()).filter(Boolean);
+            return keys.filter(k=>stable.includes(k)||Object.hasOwn(faceNames,k))
+        }return keys
+    }
+    function updateReviewLabels(){const old=$('hg_review_label').value;setOptions($('hg_review_label'),reviewKeys().map(k=>[k,bodyNames[k]||faceNames[k]||k.replaceAll('_',' ')]));if(reviewKeys().includes(old))$('hg_review_label').value=old;drawReview()}
+    function drawReview(){
+        if(!active()||!review||!reviewImage)return;
+        const i=currentView(),kind=currentKind(),label=$('hg_review_label').value,pts=review.views[i][kind],canvas=$('hg_review_canvas'),[w,h]=reviewDimensions[i];
+        const baseWidth=Math.max(160,Math.min(640,$('hg_review_scroll').clientWidth||320));
+        const scale=baseWidth/w*Number($('hg_review_zoom').value);
+        canvas.width=Math.max(1,Math.round(w*scale));canvas.height=Math.max(1,Math.round(h*scale));
+        canvas.style.width=canvas.width+'px';canvas.style.height=canvas.height+'px';
+        const ctx=canvas.getContext('2d'),sx=canvas.width/w,sy=canvas.height/h;
+        ctx.drawImage(reviewImage,0,0,canvas.width,canvas.height);
+        for(const [k,p] of Object.entries(pts)){
+            if(!reviewKeys().includes(k))continue;
+            const x=p[0]*sx,y=p[1]*sy;ctx.beginPath();ctx.arc(x,y,k===label?6:3,0,Math.PI*2);ctx.fillStyle=k===label?'#ffcc66':'#42d9c2';ctx.fill();ctx.strokeStyle='#101719';ctx.lineWidth=1.5;ctx.stroke();
+            if(k===label){ctx.font='12px sans-serif';ctx.fillStyle='#ffcc66';ctx.fillText(bodyNames[k]||faceNames[k]||k,x+8,y-8)}
+        }
+        const p=pts[label];$('hg_review_status').textContent='Photo '+(i+1)+' of '+review.views.length+' · '+Object.keys(pts).length+' observations · '+(p?'Selected point: '+p.map(x=>x.toFixed(1)).join(', ')+' px':'Selected point absent / excluded')+' · '+reviewUndo.length+' edits available to undo.';
+        $('hg_review_undo').disabled=busy||!reviewUndo.length;
+    }
+    async function loadReviewImage(){
+        if(!review||!active())return;const i=currentView(),epoch=++reviewImageSerial;reviewImage=null;
+        const blob=URL.createObjectURL(reviewFiles[i]);try{
+            const im=new Image();im.src=blob;await im.decode();
+            if(!active()||!review||epoch!==reviewImageSerial)return;
+            if(im.naturalWidth!==reviewDimensions[i][0]||im.naturalHeight!==reviewDimensions[i][1])throw Error('Photo coordinate dimensions changed');
+            reviewImage=im;drawReview()
+        }catch(e){if(active()&&epoch===reviewImageSerial)$('hg_review_status').textContent=e.message}finally{URL.revokeObjectURL(blob)}
+    }
+    function editReview(value){
+        if(!active()||busy||!review||!reviewImage)return;const i=currentView(),kind=currentKind(),k=$('hg_review_label').value;
+        if(!reviewKeys().includes(k))return;
+        const pts=review.views[i][kind],old=Object.hasOwn(pts,k)?pts[k].slice():null;
+        reviewUndo.push({i,kind,k,old});if(reviewUndo.length>512)reviewUndo.shift();
+        if(value===null)delete pts[k];else pts[k]=value.slice();
+        reset();drawReview();refreshRun()
+    }
+    async function beginReview(manual){
+        if(!active()||busy)return;reset();const epoch=serial;busy=true;
+        for(const c of [...controls,...reviewIds,'hg_scope','hg_setup','hg_reference','hg_combined'])$(c).disabled=true;
+        for(const c of $('hg_neutral').querySelectorAll('input'))c.disabled=true;
+        try{
+            const files=[...$('hg_photos').files];if(files.length<3||files.length>48||files.reduce((n,f)=>n+f.size,0)>48000000||files.some(f=>f.size>10000000))throw Error('Choose 3–48 photos within 48 MB');
+            const images=[];for(const f of files)images.push(await multiRead(f));
+            if(!active()||epoch!==serial)return;
+            message.textContent=manual?'Preparing manual landmark editor…':'Detecting candidate landmarks locally…';
+            const d=await multiCall({operation:'human_landmark_review',scope:reviewScope(),allow_estimate:true,manual_only:manual,images});
+            if(!active()||epoch!==serial)return;
+            if(d.review?.views?.length!==files.length||d.dimensions?.length!==files.length)throw Error('Invalid review response');
+            review=d.review;reviewSource=JSON.parse(JSON.stringify(review));reviewFiles=files;reviewDimensions=d.dimensions;reviewLabels={coarse:d.coarse_labels,detail:d.detail_labels};reviewUndo=[];
+            setOptions($('hg_review_view'),files.map((f,i)=>[String(i),(i+1)+': '+f.name]));
+            $('hg_review_kind').value='coarse';$('hg_review_zoom').value='1';$('hg_review_tools').hidden=false;updateReviewLabels();await loadReviewImage();
+            if(active()&&epoch===serial)message.textContent='Landmark review ready. '+Object.values(d.diagnostics||{}).join('; ')+'. Select Generate Model when finished.'
+        }catch(e){if(active()&&epoch===serial)message.textContent=e.message}
+        finally{busy=false;if(active()){for(const c of [...controls,...reviewIds,'hg_scope','hg_setup','hg_combined'])$(c).disabled=false;$('hg_reference').disabled=!lastRuntime?.human?.anatomical_reference_ready;for(const c of $('hg_neutral').querySelectorAll('input'))c.disabled=false;refreshRun();drawReview()}}
+    }
+    $('hg_review_load').onclick=()=>beginReview(false);$('hg_review_manual').onclick=()=>beginReview(true);
+    $('hg_review_view').onchange=loadReviewImage;$('hg_review_kind').onchange=updateReviewLabels;$('hg_review_label').onchange=drawReview;$('hg_review_zoom').oninput=drawReview;
+    $('hg_review_canvas').onclick=e=>{if(!review||!reviewImage||busy)return;const b=e.currentTarget.getBoundingClientRect(),[w,h]=reviewDimensions[currentView()];editReview([Math.max(0,Math.min(w-1,(e.clientX-b.left)/b.width*w)),Math.max(0,Math.min(h-1,(e.clientY-b.top)/b.height*h))])};
+    $('hg_review_exclude').onclick=()=>editReview(null);
+    $('hg_review_restore').onclick=()=>{if(reviewSource)editReview(reviewSource.views[currentView()][currentKind()][$('hg_review_label').value]||null)};
+    $('hg_review_undo').onclick=()=>{if(!review||busy||!reviewUndo.length)return;const e=reviewUndo.pop(),pts=review.views[e.i][e.kind];if(e.old===null)delete pts[e.k];else pts[e.k]=e.old;reset();$('hg_review_view').value=String(e.i);$('hg_review_kind').value=e.kind;updateReviewLabels();$('hg_review_label').value=e.k;loadReviewImage();refreshRun()};
+    $('hg_review_clear').onclick=()=>{if(!busy){discardReview();reset()}};
+
+    $('hg_scope').onchange=()=>{discardReview();reset();const figure=$('hg_scope').value==='figure';$('hg_figure_options').hidden=!figure;$('hg_reference_panel').hidden=$('hg_scope').value==='head';if(figure){$('hg_detail').checked=true;$('hg_dense').checked=true;$('hg_reference').checked=!!lastRuntime?.human?.anatomical_reference_ready;$('hg_combined').checked=true}if(lastRuntime)runtime(lastRuntime)};$('hg_figure_height').onchange=reset;
     $('hg_reference').onchange=reset;$('hg_combined').onchange=reset;$('hg_detail').onchange=reset;$('hg_closeups').onchange=()=>{if($('hg_closeups').checked)$('hg_pose').checked=false;reset()};$('hg_pose').onchange=()=>{if($('hg_pose').checked)$('hg_closeups').checked=false;reset()};
     $('hg_run').disabled=true;
     function runtime(d){
@@ -801,7 +882,7 @@ function humanGeneratePanel(){
         const h=d.human||{};
         lastRuntime=d;
         runtimeReady=$('hg_scope').value==='head'?h.landmarks_ready===true:$('hg_scope').value==='figure'?(h.body_landmarks_ready===true&&h.landmarks_ready===true):h.body_landmarks_ready===true;
-        $('hg_run').disabled=!runtimeReady;
+        refreshRun();
         $('hg_setup').hidden=!h.can_provision||(runtimeReady&&h.foreground_ready&&($('hg_scope').value==='head'||h.anatomical_reference_ready));
         $('hg_reference').disabled=!h.anatomical_reference_ready;
         $('hg_reference_status').textContent=h.anatomical_reference_ready?'Reference asset verified; fit may be rejected if photos disagree.':'Install local human models to obtain the reference asset.';
@@ -816,11 +897,11 @@ function humanGeneratePanel(){
         $('hg_runtime').textContent='Downloading and verifying local models. No photographs are transmitted.';
         try{runtime(await multiCall({operation:'human_provision',confirm_download:true}))}
         catch(e){if(active())$('hg_runtime').textContent=e.message}
-        finally{busy=false;if(active()){$('hg_setup').disabled=false;$('hg_scope').disabled=false;$('hg_run').disabled=!runtimeReady}}
+        finally{busy=false;if(active()){$('hg_setup').disabled=false;$('hg_scope').disabled=false;$('hg_run').disabled=!canRun()}}
     };
     $('hg_run').onclick=async()=>{
-        if(!active()||busy||!runtimeReady)return;reset();const id=serial;busy=true;
-        for(const c of [...controls,'hg_scope','hg_setup','hg_reference','hg_combined'])$(c).disabled=true;
+        if(!active()||busy||!canRun())return;reset();const id=serial;busy=true;
+        for(const c of [...controls,...reviewIds,'hg_scope','hg_setup','hg_reference','hg_combined'])$(c).disabled=true;
         for(const c of $('hg_neutral').querySelectorAll('input'))c.disabled=true;
         try{
             const photos=[...$('hg_photos').files],masks=[...$('hg_masks').files];
@@ -837,6 +918,7 @@ function humanGeneratePanel(){
             const body={operation:'human_generate',scope,allow_estimate:true,images:[],masks:[],neutral_indices:neutral,...(scope==='head'?{stable_labels:labels}:{}),resolution:Number($('hg_resolution').value),dense_detail:$('hg_dense').checked,auto_detail:$('hg_detail').checked,auto_closeups:$('hg_closeups').checked,normalize_pose:$('hg_pose').checked};
             if(figureMode){const height=Number($('hg_figure_height').value);if(!Number.isFinite(height)||height<2||height>12)throw Error('Choose 2–12 inch finished height');body.action_figure={height_inches:height};body.auto_detail=true;body.combined_repair=true}
             if(scope==='body'&&$('hg_reference').checked&&lastRuntime?.human?.anatomical_reference_ready){body.anatomical_prior={provider:'makehuman_hm08',reference_authorized:true};body.combined_repair=$('hg_combined').checked}
+            if(review){if(review.scope!==scope||reviewFiles.length!==photos.length||photos.some((f,i)=>f!==reviewFiles[i]))throw Error('Review does not match selected photographs');body.landmark_review=JSON.parse(JSON.stringify(review));if(scope==='head')for(const v of body.landmark_review.views)v.coarse=Object.fromEntries(Object.entries(v.coarse).filter(([k])=>labels.includes(k)))}
             for(const f of photos){body.images.push(await multiRead(f));body.masks.push(byName.has(stem(f))?await multiRead(byName.get(stem(f))):null)}
             if(!active()||serial!==id)return;
             message.textContent='Estimating cameras, reconstructing geometry and checking surface detail locally…';
@@ -852,7 +934,7 @@ function humanGeneratePanel(){
             message.textContent=d.quality.triangles.toLocaleString()+' triangles; '+d.reconstruction.accepted_pose_views.length+' accepted camera poses; '+(d.reconstruction.dense_status==='accepted'?'supported stereo detail accepted':'silhouette-only geometry (dense detail: '+d.reconstruction.dense_status+')')+'. Scale estimated; preview uses 100 mm longest extent. Set desired size when inserting.'+(d.reference_candidate?' Reference: '+(d.reference_candidate.available?'separate estimated candidate available':(d.reference_candidate.reconstruction?.reason||'not accepted'))+'.':'');
             if(figureMode)message.textContent=figure?'Qualified figure: '+figure.reconstruction.height_inches+' in; '+figure.reconstruction.face_landmark_count+' independently triangulated facial points; '+Math.round(figure.reconstruction.mean_silhouette_iou*100)+'% mean silhouette overlap; no detected triangle intersections; minimum sampled thickness '+figure.reconstruction.print_integrity.thickness.minimum_sampled_mm.toFixed(2)+' mm.'+(figure.reconstruction.thickness_repair?.accepted?' Local thickness correction accepted (maximum movement '+figure.reconstruction.thickness_repair.max_displacement_mm.toFixed(2)+' mm).':' No thickness correction applied.')+' Preview shows sized figure. Exact likeness, continuous minimum thickness and print supports not independently verified.':'Figure not qualified: '+(d.action_figure_candidate?.reason||'No qualified candidate')+' '+(d.action_figure_candidate?.candidate_failures||[]).map(x=>x.candidate+': '+x.reason+(x.print_integrity?.thickness?.minimum_sampled_mm!=null?' (minimum sampled '+x.print_integrity.thickness.minimum_sampled_mm.toFixed(2)+' mm; requested '+x.print_integrity.thickness.minimum_requested_mm+' mm)':'')).join('; ')+'. Raw reconstruction remains available for correction.';
         }catch(e){if(active()&&serial===id)message.textContent=e.message}
-        finally{busy=false;if(active()){for(const c of [...controls,'hg_scope','hg_setup'])$(c).disabled=false;$('hg_run').disabled=!runtimeReady;$('hg_reference').disabled=!lastRuntime?.human?.anatomical_reference_ready;$('hg_combined').disabled=false;for(const c of $('hg_neutral').querySelectorAll('input'))c.disabled=false}}
+        finally{busy=false;if(active()){for(const c of [...controls,...reviewIds,'hg_scope','hg_setup'])$(c).disabled=false;$('hg_run').disabled=!runtimeReady;$('hg_reference').disabled=!lastRuntime?.human?.anatomical_reference_ready;$('hg_combined').disabled=false;for(const c of $('hg_neutral').querySelectorAll('input'))c.disabled=false}}
     };
     $('hg_reference_export').onclick=()=>{const d=result?.reference_candidate;if(d?.available&&active())download(new Blob([Uint8Array.from(atob(d.glb),c=>c.charCodeAt(0))],{type:'model/gltf-binary'}),'estimated-anatomical-reference.glb')};
     function figureExport(key,ext,mime){const d=result?.action_figure_candidate;if(d?.available&&d[key]&&active())download(new Blob([Uint8Array.from(atob(d[key]),c=>c.charCodeAt(0))],{type:mime}),'action-figure.'+ext)}
