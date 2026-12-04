@@ -171,3 +171,34 @@ class PointDimensionsTests(unittest.TestCase):
         e=ET.fromstring(result['svg']).find(".//*[@data-bolt-circle='true']")
         self.assertAlmostEqual(float(e.get('r')),10/25.4,places=6)
         self.assertEqual(len([r for r in result['point_targets'] if r.get('sketch')=='bc']),5)
+
+
+    def test_construction_and_pitch_diameter_callouts(self):
+        import cadquery as cq
+        from ezcad.drawing_sheet import render_sheet
+        from ezcad.drawing_fair import native_rows
+        part=cq.Workplane('XY').box(50.8,38.1,6.35).faces('>Z').workplane().pushPoints([(12.7,0),(0,12.7),(-12.7,0)]).hole(3).val()
+        m={'version':1,'features':[]};pose={'part':part}
+        base=render_sheet(m,pose,scale=1)
+        centers=[r for r in base['point_targets'] if r['view']=='TOP' and r['kind']=='circle_center']
+        refs=[{'arc':r['arc'],'t':r['t']} for r in centers]
+        entities=[dict(id='bc',view='TOP',kind='bolt_circle',refs=refs),
+                  dict(id='cc',view='TOP',kind='construction_circle',refs=[dict(point_in=[0,0]),dict(point_in=[.25,0])])]
+        origin=base['view_frames']['TOP']['origin']
+        def dimension(ident,entity,offset):
+            return dict(id=ident,view='TOP',direction='circle_diameter',first=dict(sketch=entity,t=1),second=dict(sketch=entity,t=2),
+                        at=[origin[0],origin[1]+offset],plus=.005,minus=.005)
+        dims=[dimension('pitch','bc',.9),dimension('manual','cc',-.8)]
+        result=render_sheet(m,pose,scale=1,drawing_sketch=entities,point_dimensions=dims)
+        self.assertEqual([d['label'] for d in result['dimensions']],['PCD Ø1.000 ±0.005','Ø0.500 ±0.005'])
+        rows,_=native_rows(result)
+        self.assertEqual([r['type'] for r in rows],['DIAMETER','DIAMETER'])
+        self.assertEqual([r['nominal'] for r in rows],[1.,.5])
+        self.assertTrue(rows[1]['metadata']['manual_reference'])
+        bad=dict(dims[0],second=dict(sketch='cc',t=2))
+        with self.assertRaisesRegex(ValueError,'opposite points'):
+            render_sheet(m,pose,scale=1,drawing_sketch=entities,point_dimensions=[bad])
+        reference=dict(dims[0]);reference.pop('plus');reference.pop('minus')
+        ref_result=render_sheet(m,pose,scale=1,drawing_sketch=entities,point_dimensions=[reference])
+        self.assertTrue(ref_result['dimensions'][0]['label'].endswith(' (REF)'))
+        self.assertEqual(native_rows(ref_result)[0],[])

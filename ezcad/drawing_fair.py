@@ -88,6 +88,8 @@ def native_rows(result):
         if kind.startswith('HOLE_') or kind=='PROJECTED_LINEAR':
             reference=d['reference']
             kind='LINEAR'
+        elif kind == 'PROJECTED_DIAMETER':
+            reference=d['reference'];kind='DIAMETER'
         elif kind == 'ANGULAR':
             reference = d['reference']+' (deg)'
         elif kind in ('DIAMETER','RADIUS'):

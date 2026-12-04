@@ -141,7 +141,7 @@ def render_sketch(root,specs,projected,transforms,slots,mode):
         if not isinstance(item,dict) or set(item)!={'id','view','kind','refs'}:
             raise ValueError('Invalid drawing sketch entity')
         ident,view,kind,refs=(item[k] for k in ('id','view','kind','refs'))
-        if not isinstance(ident,str) or not ident or len(ident)>100 or ident in entities or view not in AXES or kind not in ('point','line','virtual_sharp','centerline','bolt_circle') or not isinstance(refs,list) or len(refs)!=(1 if kind=='point' else 3 if kind=='bolt_circle' else 2):
+        if not isinstance(ident,str) or not ident or len(ident)>100 or ident in entities or view not in AXES or kind not in ('point','line','virtual_sharp','centerline','bolt_circle','construction_circle') or not isinstance(refs,list) or len(refs)!=(1 if kind=='point' else 3 if kind=='bolt_circle' else 2):
             raise ValueError('Invalid or duplicate drawing sketch entity')
         points=[];manual=[];extensions=[];circle=None
         if kind in ('virtual_sharp','centerline'):
@@ -188,7 +188,15 @@ def render_sketch(root,specs,projected,transforms,slots,mode):
             if not sx+.04<=x<=sx+w-.04 or not sy+.04<=y<=sy+h-.04:
                 raise ValueError('Drawing sketch point outside its parent view')
             points.append(point);manual.append(is_manual)
-        if kind in ('virtual_sharp','centerline','bolt_circle'):
+        if kind=='construction_circle':
+            center,rim=points
+            radius=math.dist(center,rim)
+            if radius<=1e-6:
+                raise ValueError('Construction circle requires nonzero radius')
+            x,y=center
+            points=[center,(x-radius,y),(x+radius,y),(x,y-radius),(x,y+radius)]
+            manual=[any(manual)]*5;circle=(center,radius)
+        if kind in ('virtual_sharp','centerline','bolt_circle','construction_circle'):
             sx,sy,w,h=slots[view]
             if any(not sx+.04<=x<=sx+w-.04 or not sy+.04<=y<=sy+h-.04 for x,y in map(transforms[view],points)):
                 raise ValueError('Construction outside its parent view')
@@ -207,7 +215,7 @@ def render_sketch(root,specs,projected,transforms,slots,mode):
             g[-1].set('stroke-dasharray','.16 .035 .035 .035')
         if circle:
             cx,cy=paper[0];radius=math.dist(paper[0],paper[1])
-            ET.SubElement(g,NS+'circle',{'cx':str(cx),'cy':str(cy),'r':str(radius),'fill':'none','stroke':'black','stroke-width':'.006','stroke-dasharray':'.16 .035 .035 .035','data-bolt-circle':'true'})
+            ET.SubElement(g,NS+'circle',{'cx':str(cx),'cy':str(cy),'r':str(radius),'fill':'none','stroke':'black','stroke-width':'.006','stroke-dasharray':'.16 .035 .035 .035',**({'data-bolt-circle':'true'} if kind=='bolt_circle' else {'data-construction-circle':'true'})})
         for a,b in extensions:
             line(transforms[view](a),transforms[view](b),dashed=True)
         for x,y in paper:
@@ -225,7 +233,7 @@ def render_points(root,specs,projected,transforms,slots,mode,occupied,sketch=Non
         if not isinstance(s,dict) or set(s)-{'id','view','first','second','vertex','direction','at','precision','plus','minus'}:
             raise ValueError('Invalid projected point dimension')
         ident=s.get('id');view=s.get('view');direction=s.get('direction')
-        if not isinstance(ident,str) or not ident or ident in occupied or view not in AXES or direction not in ('horizontal','vertical','aligned','angular'):
+        if not isinstance(ident,str) or not ident or ident in occupied or view not in AXES or direction not in ('horizontal','vertical','aligned','angular','circle_diameter'):
             raise ValueError('Invalid or duplicate projected point dimension')
         edges=_edges(projected,view)
         arcs=_arcs(projected,view)
@@ -249,9 +257,18 @@ def render_points(root,specs,projected,transforms,slots,mode,occupied,sketch=Non
             continue
         if 'vertex' in s:
             raise ValueError('Vertex is only valid for angular dimensions')
+        if direction=='circle_diameter':
+            first,second=s['first'],s['second']
+            if set(first)!={'sketch','t'} or set(second)!={'sketch','t'} or first['sketch']!=second['sketch'] or {first['t'],second['t']} not in ({1,2},{3,4}):
+                raise ValueError('Diameter requires opposite points on the same drawing circle')
+            circle_kind=sketch[first['sketch']]['kind']
+            if circle_kind not in ('bolt_circle','construction_circle'):
+                raise ValueError('Diameter requires a construction or bolt circle')
         delta=(b[0]-a[0],b[1]-a[1])
         nominal=(abs(delta[0]) if direction=='horizontal' else abs(delta[1]) if direction=='vertical' else math.hypot(*delta))/25.4
         d=format_size(nominal,s)
+        if direction=='circle_diameter':
+            d['label']=('PCD ' if circle_kind=='bolt_circle' else '')+'Ø'+d['label']
         at=s.get('at')
         if not isinstance(at,list) or len(at)!=2 or any(type(v) not in (float,int) or not math.isfinite(v) for v in at):
             raise ValueError('Invalid point dimension placement')
@@ -290,6 +307,8 @@ def render_points(root,specs,projected,transforms,slots,mode,occupied,sketch=Non
         kinds=[s[k].get('t') for k in ('first','second')]
         # Distinguish inspection intent without asserting that arbitrary arcs form a slot.
         description='ARC APEX TO APEX' if kinds==['arc_apex']*2 else 'ARC CENTER TO CENTER' if kinds==['arc_center']*2 else 'POINT TO POINT'
-        rows.append({**d,'id':ident,'kind':'PROJECTED_LINEAR','view':view,'direction':direction,
+        if direction=='circle_diameter':
+            description='BOLT PITCH DIAMETER' if circle_kind=='bolt_circle' else 'CONSTRUCTION CIRCLE DIAMETER'
+        rows.append({**d,'id':ident,'kind':'PROJECTED_DIAMETER' if direction=='circle_diameter' else 'PROJECTED_LINEAR','view':view,'direction':direction,
                      'reference':f'{view} {direction.upper()} {description}'+provenance,'component_id':None,**({'manual_reference':True} if manual else {})})
     return rows

@@ -457,13 +457,14 @@ function openEditor(){
           for(const e of [first,hit])make('line',{x1:e.point[0],y1:e.point[1],x2:p[0],y2:p[1],...stroke,'stroke-dasharray':'.08 .04'});
           make('path',{d:'M'+(p[0]-.05)+' '+p[1]+' h.10 M'+p[0]+' '+(p[1]-.05)+' v.10',...stroke});
         }
-      }else if(first)make('line',{x1:first.point[0],y1:first.point[1],x2:x,y2:y,...stroke});
+      }else if(first&&kind==='construction_circle')make('circle',{cx:first.point[0],cy:first.point[1],r:Math.hypot(x-first.point[0],y-first.point[1]),...stroke,'stroke-dasharray':'.08 .04'});
+      else if(first)make('line',{x1:first.point[0],y1:first.point[1],x2:x,y2:y,...stroke});
     }
     const move=e=>draw(candidate(pos(e))),down=e=>e.stopImmediatePropagation();
     const click=e=>{
       if(e.button!==0)return;e.preventDefault();e.stopImmediatePropagation();
       const hit=candidate(pos(e));if(!hit){note.textContent='Choose a native edge or switch to free point mode';return;}
-      if(kind!=='point'&&!first){first=hit;note.textContent=kind==='bolt_circle'?'Select second circle center':kind==='centerline'?'Select parallel straight edge':kind==='virtual_sharp'?'Select second straight edge for virtual sharp':'Select construction line endpoint';draw(hit);return;}
+      if(kind!=='point'&&!first){first=hit;note.textContent=kind==='construction_circle'?'Select point on construction circle radius':kind==='bolt_circle'?'Select second circle center':kind==='centerline'?'Select parallel straight edge':kind==='virtual_sharp'?'Select second straight edge for virtual sharp':'Select construction line endpoint';draw(hit);return;}
       if(kind==='bolt_circle'&&!second){second=hit;note.textContent='Select third noncollinear circle center';draw(hit);return;}
       if(kind==='virtual_sharp'&&!virtualPoint(first,hit)){note.textContent='Choose nonparallel edges whose intersection fits the view';return;}
       if(first&&Math.hypot(first.point[0]-hit.point[0],first.point[1]-hit.point[1])<1e-7)return;
@@ -473,7 +474,7 @@ function openEditor(){
     const key=e=>{if(e.key==='Escape'){e.preventDefault();e.stopImmediatePropagation();cancelSnap();note.textContent='Drawing sketch cancelled';}};
     svg.addEventListener('pointermove',move);svg.addEventListener('pointerdown',down,true);svg.addEventListener('click',click,true);document.addEventListener('keydown',key,true);
     snapSession={cleanup(){svg.removeEventListener('pointermove',move);svg.removeEventListener('pointerdown',down,true);svg.removeEventListener('click',click,true);document.removeEventListener('keydown',key,true);layer.remove();controls.remove();svg.style.cursor=cursor;}};
-    note.textContent='Select '+(kind==='bolt_circle'?'first native circle center':kind==='centerline'?'first of two parallel edges':kind==='virtual_sharp'?'first straight edge for virtual sharp':kind==='line'?'first construction endpoint':'drawing sketch point')+'. Esc cancels.';
+    note.textContent='Select '+(kind==='bolt_circle'?'first native circle center':kind==='centerline'?'first of two parallel edges':kind==='virtual_sharp'?'first straight edge for virtual sharp':kind==='line'?'first construction endpoint':kind==='construction_circle'?'construction circle center':'drawing sketch point')+'. Esc cancels.';
   }
   let showConstruction=true;
   function toggleConstruction(){cancelSnap();showConstruction=!showConstruction;constructionButton.textContent=showConstruction?'Hide construction':'Show construction';const svg=paper.querySelector('svg');if(svg)for(const g of svg.querySelectorAll('[data-drawing-sketch]'))g.style.display=showConstruction?'':'none';note.textContent='Construction visibility is preview-only; explicit exports retain construction geometry.';}
@@ -482,21 +483,22 @@ function openEditor(){
     for(const g of svg.querySelectorAll('[data-drawing-sketch]')){
       const id=g.dataset.drawingSketch;
       g.style.display=showConstruction?'':'none';g.style.cursor='pointer';
-      g.oncontextmenu=e=>menuAt(e,[['Delete drawing sketch entity',()=>{
+      g.oncontextmenu=e=>menuAt(e,[...(['bolt_circle','construction_circle'].includes(g.dataset.sketchKind)?[['Dimension circle diameter',()=>pointDialog(null,'circle_diameter',id)]]:[]),['Delete drawing sketch entity',()=>{
         if(pointDimensions.some(d=>[d.first,d.second,d.vertex].some(ref=>ref?.sketch===id))){note.textContent='Remove dependent dimensions before deleting this sketch entity';return;}
         changeDrawingSketch(drawingSketch.filter(s=>s.id!==id));
       }]]);
     }
   }
-  function pointDialog(id=null,requestedDirection=null){
+  function pointDialog(id=null,requestedDirection=null,circleId=null){
     if(!last||busy||closed)return;
     cancelSnap();closeMenu();
     const old=pointDimensions.find(d=>d.id===id);
-    const choice=requestedDirection||(old?.direction==='angular'?'angular':prompt('Dimension direction: horizontal, vertical, aligned',old?.direction||'aligned'));
+    const choice=requestedDirection||(old?.direction==='circle_diameter'?'circle_diameter':old?.direction==='angular'?'angular':prompt('Dimension direction: horizontal, vertical, aligned',old?.direction||'aligned'));
     if(choice===null)return;
     const direction=choice.trim().toLowerCase();
-    if(!['horizontal','vertical','aligned','angular'].includes(direction)){note.textContent='Invalid dimension direction';return;}
-    const svg=paper.querySelector('svg'),refs=last.point_targets||[];
+    if(!['horizontal','vertical','aligned','angular','circle_diameter'].includes(direction)){note.textContent='Invalid dimension direction';return;}
+    const svg=paper.querySelector('svg'),diameter=direction==='circle_diameter';
+    const refs=(last.point_targets||[]).filter(r=>!diameter||(r.sketch&&(!circleId||r.sketch===circleId)&&['bolt_circle','construction_circle'].includes(drawingSketch.find(s=>s.id===r.sketch)?.kind)&&[1,2,3,4].includes(r.t)));
     if(!refs.length){note.textContent='No eligible visible edge or semicircle snaps';return;}
     const layer=document.createElementNS(NS,'g');layer.dataset.snapOverlay='true';svg.append(layer);
     const cursor=svg.style.cursor;svg.style.cursor='crosshair';
@@ -508,7 +510,8 @@ function openEditor(){
     function candidate(p){
       const tolerance=12/Math.max(.001,Math.hypot(svg.getScreenCTM().a,svg.getScreenCTM().b));
       const selected=[vertex,first,second].filter(Boolean);
-      const scored=refs.filter(r=>selected.every(s=>r.view===s.view&&dist(r.point,s.point)>1e-7)).map(r=>({r,d:dist(r.point,p)})).sort((a,b)=>a.d-b.d);
+      const opposite={1:2,2:1,3:4,4:3};
+      const scored=refs.filter(r=>selected.every(s=>r.view===s.view&&dist(r.point,s.point)>1e-7)&&(!diameter||!first||r.sketch===first.sketch&&r.t===opposite[first.t])).map(r=>({r,d:dist(r.point,p)})).sort((a,b)=>a.d-b.d);
       return scored[0]?.d<=tolerance?scored[0].r:null;
     }
     function redraw(p){
@@ -563,7 +566,7 @@ function openEditor(){
     const move=e=>redraw(point(e)),key=e=>{if(e.key==='Escape'){e.preventDefault();e.stopImmediatePropagation();cancelSnap();note.textContent='Dimension command cancelled';}};
     svg.addEventListener('pointermove',move);svg.addEventListener('click',click,true);document.addEventListener('keydown',key,true);
     snapSession={cleanup(){svg.removeEventListener('pointermove',move);svg.removeEventListener('click',click,true);document.removeEventListener('keydown',key,true);layer.remove();svg.style.cursor=cursor;}};
-    note.textContent=angular?'Snap to the angle vertex. Esc cancels.':'Snap: endpoint □, midpoint △, arc center ○, arc apex ◇. Esc cancels.';redraw();
+    note.textContent=diameter?'Select opposite points on the same construction or bolt circle. Esc cancels.':angular?'Snap to the angle vertex. Esc cancels.':'Snap: endpoint □, midpoint △, arc center ○, arc apex ◇. Esc cancels.';redraw();
   }
   function holeDialog(id=null){beginSnap(holeDimensions.find(d=>d.id===id)?.measure||'diameter',id);}
   function locationDialog(id=null){
@@ -949,7 +952,7 @@ function openEditor(){
   const close=()=>{if(busy){note.textContent='Drawing operation in progress';return;}if(!canDiscard())return;cancelSnap();closed=true;request++;window.removeEventListener('beforeunload',guardUnload);overlay.remove();};
   bar.append(undoBtn,redoBtn,select,scaleSelect,modeSelect,btn('Reset view positions',()=>moveViews({})),btn('Reset BOM balloons',()=>moveBalloon(null,null)),sectionBtn,removeSection,detailBtn,removeDetail,breakBtn,removeBreak,btn('Add section (multi)',()=>beginAuxiliary('section',true)),btn('Add detail (multi)',()=>beginAuxiliary('detail',true)),btn('Clear auxiliary views',()=>changeAuxiliary([])),toggle,btn('Add dimension',()=>dimensionDialog()),btn('Point dimension',()=>pointDialog()),btn('Angular dimension',()=>pointDialog(null,'angular')),btn('Hole diameter',()=>holeDialog()),btn('Hole radius',()=>beginSnap('radius')),btn('Hole location / spacing',()=>locationDialog()),btn('GD&T frame',()=>gdtDialog('frame')),btn('Datum',()=>gdtDialog('datum')),btn('Manufacturing note',()=>gdtDialog('note')),btn('General tolerances',()=>gdtDialog('general_tolerance')),btn('Surface finish',()=>gdtDialog('surface_finish')),btn('Save template',saveTemplate),btn('Save drawing setup',saveSetup),btn('Load template / setup',()=>loadInput.click()),btn('Export SVG',()=>exportFile('ANSI_'+sheet+'_SVG')),btn('Export PDF',()=>exportFile('ANSI_'+sheet+'_PDF')),btn('Export DXF',()=>exportFile('ANSI_'+sheet+'_DXF')),btn('Export BOM CSV',()=>exportFile('BOM_CSV')),btn('Export inspection CSV',()=>exportFile('INSPECTION_CSV')),btn('Export native FAI',()=>exportFile('FAIR_NATIVE_ZIP')),btn('Close',close));
   const sketchToolbar=document.createElement('div');sketchToolbar.dataset.drawingSketchToolbar='true';sketchToolbar.setAttribute('role','toolbar');sketchToolbar.setAttribute('aria-label','Drawing sketch');sketchToolbar.style.cssText='display:flex;align-items:center;gap:6px';
-  sketchToolbar.append('Drawing sketch',btn('Sketch point',()=>beginDrawingSketch('point')),btn('Construction line',()=>beginDrawingSketch('line')),btn('Virtual sharp',()=>beginDrawingSketch('virtual_sharp')),btn('Centerline',()=>beginDrawingSketch('centerline')),btn('Bolt circle',()=>beginDrawingSketch('bolt_circle')),constructionButton);bar.append(sketchToolbar);
+  sketchToolbar.append('Drawing sketch',btn('Sketch point',()=>beginDrawingSketch('point')),btn('Construction line',()=>beginDrawingSketch('line')),btn('Virtual sharp',()=>beginDrawingSketch('virtual_sharp')),btn('Centerline',()=>beginDrawingSketch('centerline')),btn('Bolt circle',()=>beginDrawingSketch('bolt_circle')),btn('Construction circle',()=>beginDrawingSketch('construction_circle')),btn('Circle diameter',()=>pointDialog(null,'circle_diameter')),constructionButton);bar.append(sketchToolbar);
   bar.append(savedState);overlay.append(bar,paper,note,logoInput,loadInput,menu);overlay.addEventListener('click',e=>{if(!menu.contains(e.target))closeMenu();});
   overlay.addEventListener('keydown',e=>{e.stopPropagation();if(e.key==='Escape'){if(menu.style.display!=='none')closeMenu();else close();return;}if((e.ctrlKey||e.metaKey)&&!e.altKey&&!e.target.closest('input,textarea,select,[contenteditable=true],form')&&!snapSession){const key=e.key.toLowerCase();if(key==='z'||key==='y'){e.preventDefault();if(key==='y'||e.shiftKey)restoreHistory(redoHistory,undoHistory);else restoreHistory(undoHistory,redoHistory);}}});
   document.body.append(overlay);window.addEventListener('beforeunload',guardUnload);syncHistory();refresh();
