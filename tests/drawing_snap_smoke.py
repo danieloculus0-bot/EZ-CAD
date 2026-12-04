@@ -104,11 +104,21 @@ try:
         assert angle.locator('text').text_content()=='90.00° +0.50°/-0.25°'
         angle.focus()
         page.keyboard.press('Enter')
-        answers.extend(['2','.25,.25'])
-        click(va['point'])
-        click(a['point'])
-        click(b['point'])
-        click(place)
+        dialog_form=editor.locator('[data-tolerance-editor]')
+        dialog_form.wait_for()
+        assert dialog_form.get_by_label('Plus tolerance (deg)').input_value()=='0.5'
+        dialog_form.get_by_label('Tolerance',exact=True).select_option('symmetric')
+        dialog_form.get_by_label('Plus tolerance (deg)').fill('0.25')
+        with page.expect_response(lambda r:'/api/drawing' in r.url and r.request.method=='POST') as edited:
+            dialog_form.get_by_role('button',name='Apply tolerance').click()
+        assert edited.value.ok
+        changed=edited.value.request.post_data_json['drawing']['point_dimensions'][-1]
+        assert changed['vertex']['edge']==va['edge'] or changed['vertex']['edge']==vb['edge']
+        assert changed['vertex']['t'] in (0,1)
+        assert changed['direction']=='angular'
+        assert changed['plus']==changed['minus']==.25
+        assert abs(changed['at'][0]-place[0])<.02 and abs(changed['at'][1]-place[1])<.02
+        assert editor.locator('[data-snap-overlay]').count()==0
         page.wait_for_function("document.querySelector('[data-angle-dimension] text')?.textContent==='90.00° ±0.25°'")
         with page.expect_download() as ev:
             editor.get_by_role('button',name='Save drawing setup',exact=True).click()
@@ -124,6 +134,16 @@ try:
         assert root.find('.//*[@data-hole-dimension]') is not None
         assert root.find('.//*[@data-angle-dimension]') is not None
         assert root.find('.//*[@data-snap-overlay]') is None
+        # Read back the actual exported PDF independently; do not trust the browser preview.
+        import pymupdf
+        with page.expect_download() as ev:
+            editor.get_by_role('button',name='Export PDF',exact=True).click()
+        with pymupdf.open(ev.value.path()) as pdf:
+            assert len(pdf)==1
+            assert tuple(pdf[0].rect)==(0,0,792,612)
+            assert pdf[0].get_drawings()
+            assert '90.00' in pdf[0].get_text()
+            assert '0.25' in pdf[0].get_text()
         assert page.evaluate('JSON.stringify(model)')==original
         assert not answers,answers
         assert not errors,errors

@@ -1,7 +1,7 @@
 name: Native drawing FAIR verification
 on:
   pull_request:
-    branches: [main]
+    branches: [main, release/beta-2026-12-04]
   push:
     branches: [develop/drawings-manufacturing]
     paths:
@@ -13,7 +13,7 @@ permissions:
   contents: read
 jobs:
   native-fair:
-    if: github.event_name != 'pull_request' || startsWith(github.head_ref, 'release/beta-')
+    if: github.event_name != 'pull_request' || startsWith(github.head_ref, 'release/beta-') || startsWith(github.head_ref, 'co/chatgpt-drawings')
     runs-on: ubuntu-latest
     timeout-minutes: 15
     env:
