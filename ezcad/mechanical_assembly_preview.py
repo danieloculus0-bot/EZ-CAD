@@ -31,5 +31,8 @@ def inspect(model):
             if triangles>200000:raise ValueError('Assembly face selection exceeds triangle budget')
             meshes.append({'component':f['id'],'kind':kind,'datum':datum,
                            'vertices':[list(p.toTuple()) for p in v],'triangles':[list(i) for i in t]})
+    from .mechanical_joint_conversion import candidate
+    joint_candidate=candidate(next((r for r in receipts if r['kind']=='simultaneous_placement'),None))
     return {'mesh':preview(doc),'face_meshes':meshes,'relationship_receipts':receipts,
+            'joint_candidate':joint_candidate,
             'interferences':collisions(assembly.pose())}

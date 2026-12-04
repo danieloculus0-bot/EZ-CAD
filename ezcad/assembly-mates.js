@@ -78,6 +78,32 @@ function renderMateMotion(s,d){
     const result=document.createElement('p');result.id='mate_motion_result';result.setAttribute('role','status');
     if(d.motion)result.textContent=d.motion.interfering_samples+' of '+d.motion.frames.length+' sampled poses interfere';
     panel.append(pick,amount,run,hint,result);
+    const joint=d.joint_candidate;
+    if(!joint)return;
+    const note=document.createElement('p');note.textContent='Detected joint candidate: '+joint.kind;panel.append(note);
+    if(!joint.convertible){const p=document.createElement('p');p.textContent='Cylindrical joints require two independent coordinates. Keep the current constraints.';panel.append(p);return}
+    const rel=s.next.mechanical_relationships;
+    if(s.next.features.length!==2||s.next.parameters&&Object.keys(s.next.parameters).length||rel?.axes?.length||rel?.dimensions?.length||rel?.placements?.length)return;
+    const unit=joint.kind==='slider'?lengthUnit():'degrees';
+    const bounds=['Minimum','Maximum'].map(label=>{const input=document.createElement('input');input.type='number';input.step='any';input.placeholder=label+' ('+unit+')';input.setAttribute('aria-label','Joint '+label.toLowerCase());panel.append(input);return input});
+    const convert=document.createElement('button');convert.id='mate_convert_joint';convert.textContent='Preview native '+joint.kind+' joint';
+    const warning=document.createElement('p');warning.textContent='Conversion replaces the active mate constraints with a native joint at this zero pose. Enter travel limits containing zero; applying is explicit.';
+    convert.onclick=async()=>{
+        if(!mateSessionActive(s)||s.busy||!s.next||bounds.some(b=>!b.value.trim()))return;
+        const factor=joint.kind==='slider'?lengthScale():1,lo=Number(bounds[0].value)*factor,hi=Number(bounds[1].value)*factor;
+        s.busy=true;const serial=++s.serial;convert.disabled=true;run.disabled=true;$('mate_apply').disabled=true;$('mate_reset').disabled=true;
+        result.textContent='Checking joint conversion…';
+        try{
+            const data=await generationCall({operation:'mechanical_joint_conversion',model:copy(s.next),joint:{kind:joint.kind,min:lo,max:hi,samples:11}});
+            if(!mateSessionActive(s)||serial!==s.serial)return;
+            s.next=data.model;s.previewFaces=[];s.mobility=[];s.interferences=[];showMesh(data.mesh);
+            $('mate_diagnostics').replaceChildren();panel.replaceChildren();const summary=document.createElement('p');
+            summary.textContent='Native '+data.conversion.kind+' joint · '+data.conversion.interfering_samples+' of '+data.conversion.frames.length+' sampled poses interfere. Apply to replace constraints, or reset.';
+            panel.append(summary);$('mate_result').textContent='Native joint conversion preview';
+        }catch(e){if(mateSessionActive(s))result.textContent=e.message}
+        finally{if(mateSessionActive(s)&&serial===s.serial){s.busy=false;convert.disabled=false;run.disabled=false;$('mate_apply').disabled=false;$('mate_reset').disabled=false}}
+    };
+    panel.append(convert,warning);
 }
 async function requestMateMotion(s,component,kind,amount){
     if(!mateSessionActive(s)||!s.next||s.busy||!Number.isFinite(amount))return;
