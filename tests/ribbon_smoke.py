@@ -25,6 +25,28 @@ try:
             html=(ROOT/'ezcad'/'index.html').read_text(encoding='utf-8').replace('<script>',bridge+'<script>',1).replace('<script src="/workshop.js"></script>','<script>'+(ROOT/'ezcad'/'workshop.js').read_text(encoding='utf-8')+'</script>')
             page.set_content(html)
         else:page.goto(url)
+        # Keep the entire command area compact, even with all commands visible.
+        for width, height in [(1600,950),(1440,900),(1024,768)]:
+            page.set_viewport_size({'width':width,'height':height})
+            page.locator('[data-cad-tab=all]').click()
+            metrics=page.evaluate("""()=>{
+                const ribbon=document.querySelector('.cad-ribbon');
+                const buttons=[...ribbon.querySelectorAll('.tool:not([hidden])')];
+                return {height:ribbon.getBoundingClientRect().height,
+                        viewport:document.querySelector('.viewport').getBoundingClientRect().height,
+                        tops:[...new Set(buttons.map(b=>Math.round(b.getBoundingClientRect().top)))],
+                        overflow:ribbon.scrollWidth>ribbon.clientWidth};
+            }""")
+            assert metrics['height']<=78,metrics
+            assert metrics['viewport']>=height*.62,metrics
+            assert len(metrics['tops'])==1,metrics
+            assert metrics['overflow'],metrics
+            last=page.locator('.cad-ribbon .tool:not([hidden])').last
+            last.scroll_into_view_if_needed()
+            assert page.evaluate("document.querySelector('.cad-ribbon').scrollLeft")>0
+            page.locator('[data-cad-tab=solid]').click()
+            assert page.evaluate("document.querySelector('.cad-ribbon').scrollLeft")==0
+        page.set_viewport_size({'width':1440,'height':900})
         page.evaluate("model.units='mm'")  # Explicit metric regression fixture.
         assert page.locator('[data-cad-tab=solid]').get_attribute('aria-selected')=='true'
         assert page.locator('#new_sketch').is_visible()
