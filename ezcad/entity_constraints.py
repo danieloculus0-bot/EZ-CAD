@@ -82,6 +82,14 @@ def solve_entities(entities,constraints,drag=None):
                 if i==j:raise ValueError('Constraint requires two distinct entities')
                 if t=='coincident':out.extend(point(x,i,ra)-point(x,j,rb))
                 elif t=='concentric':out.extend(point(x,i,'center')-point(x,j,'center'))
+                elif t=='symmetry':
+                    axis=c.get('axis','Y')
+                    if axis not in ('X','Y'):raise ValueError('Symmetry axis must be X or Y')
+                    if kinds[i]!=kinds[j]:raise ValueError('Symmetry requires matching entity types')
+                    reflect=np.array([1,-1] if axis=='X' else [-1,1])
+                    roles=('start','end') if kinds[i]=='line' else ('center',) if kinds[i]=='circle' else ('start','mid','end')
+                    for role in roles:out.extend(point(x,i,role)*reflect-point(x,j,role))
+                    if kinds[i]=='circle':out.append(size(x,i)-size(x,j))
                 elif t in ('parallel','perpendicular'):
                     if kinds[i]!='line' or kinds[j]!='line':raise ValueError('Constraint requires two lines')
                     u,v=direction(x,i,ra),direction(x,j,rb);out.append(_cross(u,v) if t=='parallel' else np.dot(u,v))

@@ -107,3 +107,13 @@ console.log(dimensionTests(vm.runInNewContext(gestureCode+'\ndimensionLabel'))+'
 
 function placementTests(place){let n=0;const check=v=>{if(!v)throw Error("placement assertion "+n);n++};const a=place([30,30],35,16,200,100,[]);check(a.x===42);const b=place([30,30],35,16,200,100,[a]);check(b.y+16<a.y||b.x+35<a.x||b.x>a.x+35||b.y>a.y+16);const c=place([199,99],35,16,200,100,[]);check(c.x+35<=200&&c.y+16<=100);check(place([0,0],200,16,100,100,[])===null);return n}
 console.log(placementTests(vm.runInNewContext(gestureCode+'\nplaceSketchLabel'))+' dimension placement assertions passed');
+
+function sketchModifyTests(corner,mirror,offset){
+ let n=0;const check=v=>{if(!v)throw Error("sketch modify assertion "+n);n++},eq=(a,b)=>Math.abs(a-b)<1e-8,lines=[[[0,0],[10,0]],[[10,0],[10,10]],[[10,10],[0,10]]],original=JSON.stringify(lines);
+ const f=corner(lines,0,1,"fillet",2),arc=f[3].arc;check(eq(f[0][1][0],8)&&eq(f[1][0][1],2));check(eq(Math.hypot(arc[1][0]-8,arc[1][1]-2),2));check(eq(arc[0][1],0)&&eq(arc[2][0],10));check(JSON.stringify(lines)===original);
+ const c=corner(lines,0,1,"chamfer",3);check(eq(c[3][0][0],7)&&eq(c[3][1][1],3));
+ let bad=false;try{corner(lines,0,1,"fillet",11)}catch{bad=true}check(bad);bad=false;try{corner(lines,0,2,"chamfer",1)}catch{bad=true}check(bad);
+ check(mirror({circle:[3,4,2]},[[0,0],[0,1]]).circle.join(",")==="-3,4,2");check(mirror({arc:[[0,0],[1,1],[2,0]]},[[0,0],[1,0]]).arc[1][1]===-1);
+ check(offset([[0,0],[10,0]],2)[0][1]===2);check(offset({circle:[0,0,5]},2,-1).circle[2]===3);check(eq(offset({arc:[[5,0],[0,5],[-5,0]]},2).arc[1][1],7));bad=false;try{offset({circle:[0,0,5]},5,-1)}catch{bad=true}check(bad);return n;
+}
+console.log(sketchModifyTests(...vm.runInNewContext(gestureCode+'\n[cornerSketchEntities,reflectSketchEntity,offsetSketchEntity]'))+' sketch corner, mirror and offset assertions passed');
