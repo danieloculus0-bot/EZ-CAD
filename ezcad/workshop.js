@@ -514,7 +514,7 @@ exportPanel=function(drawing=false){
     const multiple=model.features.filter(f=>f.type==='mesh_body'&&!f.suppressed).length>1||mesh.hybrid?.targeted;
     if(multiple||(mesh.hybrid?.has_cad&&!mesh.hybrid?.combined)){
         const prior=selected;
-        cancel();$('form').innerHTML='<h3>Export Hybrid Model</h3><p>Export the whole model or a selected mesh body as GLB. Separate GLB bodies retain materials and textures; Boolean results, STL and OBJ are geometry only. Native Save retains editable features and original sources.</p><div class="field"><label for="hybrid_export_body">Mesh body</label><select id="hybrid_export_body"></select></div><div class="actions"><button id="hybrid_body_stl">Body STL</button><button id="hybrid_body_obj">Body OBJ</button><button id="hybrid_body_glb">Body GLB</button><button id="hybrid_multi_glb">Whole GLB</button><button id="back">Back</button></div>';
+        cancel();$('form').innerHTML='<h3>Export Hybrid Model</h3><p>Export the whole model or a selected mesh body as GLB. Separate GLB bodies retain materials and textures; Boolean results, STL and OBJ are geometry only. Native Save retains editable features and original sources.</p><div class="field"><label for="hybrid_export_body">Mesh body</label><select id="hybrid_export_body"></select></div><div class="actions"><button id="hybrid_body_stl">Body STL</button><button id="hybrid_body_obj">Body OBJ</button><button id="hybrid_body_glb">Body GLB</button><button id="hybrid_multi_glb">Whole GLB</button><button id="hybrid_body_3mf">Body 3MF</button><button id="hybrid_multi_3mf">Whole 3MF</button><button id="back">Back</button></div>';
         const picker=$('hybrid_export_body');
         for(const f of model.features.filter(f=>f.type==='mesh_body'&&!f.suppressed)){
             const opt=document.createElement('option');opt.value=f.id;opt.textContent=f.name||f.id;picker.append(opt);
@@ -523,9 +523,11 @@ exportPanel=function(drawing=false){
         $('hybrid_body_stl').onclick=()=>outputMeshBody(picker.value,'STL');
         $('hybrid_body_obj').onclick=()=>outputMeshBody(picker.value,'OBJ');
         $('hybrid_body_glb').onclick=()=>outputMeshBody(picker.value,'GLB');
+        $('hybrid_body_3mf').onclick=()=>outputMeshBody(picker.value,'3MF');
+        $('hybrid_multi_3mf').onclick=()=>output('3MF');
         $('hybrid_multi_glb').onclick=()=>output('GLB');$('back').onclick=renderForm;return;
     }
-    cancel();$('form').innerHTML='<h3>Export Hybrid Model</h3><p>STL and OBJ require a combined result if both bodies exist. GLB can retain separate geometry. Separate GLB preserves materials; fused exports are geometry-only. Save the native document to preserve the original mesh and CAD history.</p><div class="actions"><button data-out="STL">STL</button><button data-out="OBJ">OBJ</button><button data-out="GLB">GLB</button><button id="back">Back</button></div>';$('form').querySelectorAll('[data-out]').forEach(b=>b.onclick=()=>output(b.dataset.out));$('back').onclick=renderForm
+    cancel();$('form').innerHTML='<h3>Export Hybrid Model</h3><p>STL and OBJ require a combined result if both bodies exist. GLB can retain separate geometry. Separate GLB preserves materials; fused exports are geometry-only. Save the native document to preserve the original mesh and CAD history.</p><div class="actions"><button data-out="STL">STL</button><button data-out="OBJ">OBJ</button><button data-out="GLB">GLB</button><button data-out="3MF">3MF</button><button id="back">Back</button></div>';$('form').querySelectorAll('[data-out]').forEach(b=>b.onclick=()=>output(b.dataset.out));$('back').onclick=renderForm
 };
 $('export').onclick=()=>exportPanel();
 renderForm();draw();

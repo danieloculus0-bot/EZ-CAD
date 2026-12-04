@@ -13,7 +13,7 @@ def execute(req):
     calibrated=calibrate(req)
     body={'operation':'calibrated_prior' if op=='marker_prior' else 'calibrated_hull',
           'allow_estimate':True,'masks':calibrated['masks'],'cameras':calibrated['cameras']}
-    for key in ('bounds_mm','resolution','prior','max_shift_mm','iterations'):
+    for key in ('bounds_mm','resolution','prior','max_shift_mm','iterations','view_selection'):
         if key in req:body[key]=req[key]
     result=reconstruct(body)
     views=calibrated['views']

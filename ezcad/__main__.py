@@ -164,7 +164,7 @@ class Handler(BaseHTTPRequestHandler):
                     self.send(200, json.dumps(execute(data)).encode(), 'application/json')
                 elif self.path == '/api/export':
                     fmt = data['format']
-                    if fmt not in ('STEP','STL','SVG','DXF','FLAT_DXF','FLAT_DXF_BENDS','SHEET_SVG','OBJ','GLB'):
+                    if fmt not in ('STEP','STL','SVG','DXF','FLAT_DXF','FLAT_DXF_BENDS','SHEET_SVG','OBJ','GLB','3MF'):
                         raise ValueError('Unsupported format')
                     name = {'FLAT_DXF':'flat-pattern.dxf','FLAT_DXF_BENDS':'flat-pattern-bends.dxf','SHEET_SVG':'drawing-a3.svg'}.get(fmt,'part.'+fmt.lower())
                     with tempfile.TemporaryDirectory() as tmp:

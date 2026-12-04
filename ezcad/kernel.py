@@ -236,6 +236,9 @@ def preview(model, before_feature=None):
                            'bounds': [bb.xlen, bb.ylen, bb.zlen], 'center': list(bb.center.toTuple())}}
 
 def export_model(model, path, fmt, sketch_id=None, view='iso', body_id=None):
+    if fmt == '3MF':
+        from .threemf import export_model_3mf
+        return export_model_3mf(model, path, body_id=body_id)
     from .parameters import resolve as resolve_parameters
     model, _ = resolve_parameters(model)
     if body_id is not None:

@@ -63,6 +63,10 @@ def candidates_from_tsv(tsv,width,height):
         if len(words)>24:continue
         # Preserve grouped text as evidence. Do not extract arbitrary numbers from prose.
         text=' '.join(w[0] for w in words);parsed=parse_annotation(text)
+        if parsed is None:
+            # Hole callouts (THRU/DEEP/CBORE/CSK/thread) stay unit_unknown unless units are stated.
+            from .hole_callouts import parse_hole_callout
+            parsed=parse_hole_callout(text)
         if parsed is None:continue
         x=min(w[1] for w in words);y=min(w[2] for w in words);right=max(w[1]+w[3] for w in words);bottom=max(w[2]+w[4] for w in words)
         confidence=min(w[5] for w in words)
@@ -87,4 +91,4 @@ def inspect(raw):
     candidates=candidates_from_tsv(result.stdout.decode('utf-8',errors='replace'),*size)
     from .dimension_association import inspect_lines
     associations=inspect_lines(raw,candidates)
-    return {'kind':'mechanical_dimensions','source_sha256':hashlib.sha256(raw).hexdigest(),'image_size_px':list(size),'candidates':candidates,'engine':'local_tesseract','review_required':True,'automatic_feature_association':False,'dimension_line_hypotheses':associations,'limitations':'OCR candidates only; unknown units and disagreements remain unresolved. Linear dimension-line hypotheses require review; no certified feature endpoints, tolerance, leader-line association, hidden geometry or native solid inference.'}
+    return {'kind':'mechanical_dimensions','source_sha256':hashlib.sha256(raw).hexdigest(),'image_size_px':list(size),'candidates':candidates,'engine':'local_tesseract','review_required':True,'automatic_feature_association':False,'dimension_line_hypotheses':associations,'limitations':'OCR candidates only; hole callouts are parsed without positions or patterns; unknown units and disagreements remain unresolved. Linear dimension-line hypotheses require review; no certified feature endpoints, tolerance, leader-line association, hidden geometry or native solid inference.'}

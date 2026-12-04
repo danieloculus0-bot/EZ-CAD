@@ -64,7 +64,9 @@ def execute(req):
     import base64,hashlib,io
     from PIL import Image
     images=req.get('images');masks=req.get('masks')
-    if not isinstance(images,list) or not 3<=len(images)<=12:raise ValueError('Choose 3–12 calibration photographs')
+    # Up to 24 candidates only when the hull will select a coherent subset of at most 12.
+    limit=24 if req.get('view_selection') is not None else 12
+    if not isinstance(images,list) or not 3<=len(images)<=limit:raise ValueError(f'Choose 3–{limit} calibration photographs')
     if masks is not None and (not isinstance(masks,list) or len(masks)!=len(images)):raise ValueError('Masks must match photographs in order')
     total=0;views=[];undistorted=[]
     def decode(encoded):
