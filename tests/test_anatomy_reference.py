@@ -12,7 +12,7 @@ class AnatomyReference(unittest.TestCase):
         P=np.array([[100.,0,64,640],[0,100.,64,640],[0,0,1,10.]])
         Q=np.array([[100.,0,64,832],[0,100.,64,832],[0,0,1,13.]])
         # Shift the second camera in Y to establish angular independence.
-        Q[1,3]=1082
+        Q[1,3]=1232
         m=np.zeros((128,128),bool);m[15:115,12:75]=True
         return a,[m,m],[P,Q]
 

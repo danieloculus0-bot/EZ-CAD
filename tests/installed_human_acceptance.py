@@ -15,7 +15,14 @@ from ezcad.kernel import preview,export_model
 from tools.synthetic_head import run_pipeline
 
 state=runtime_status()
-assert state['landmarks_ready'] and state['foreground_ready'],state
+assert state['landmarks_ready'] and state['foreground_ready'] and state['anatomical_reference_ready'] and state['body_landmarks_ready'],state
+from ezcad.makehuman_reference import load as load_reference
+reference,reference_anchors,provenance=load_reference()
+assert reference.is_volume and reference.body_count==1
+assert len(reference.vertices)==13380 and len(reference.faces)==26756
+assert len(reference_anchors)==12
+print(json.dumps({'reference_asset_verified':True,'reference_provenance':provenance,
+                  'reference_landmarks':len(reference_anchors),'reference_photographic_fit_verified':False}))
 with urllib.request.urlopen('https://storage.googleapis.com/mediapipe-assets/portrait.jpg',timeout=30) as f:
     raw=f.read(10_000_001)
 assert 0<len(raw)<=10_000_000
