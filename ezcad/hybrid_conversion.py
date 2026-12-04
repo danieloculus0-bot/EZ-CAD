@@ -8,9 +8,17 @@ def conversion_error(mesh):
     """Cheap eligibility check; OCCT sewing and deviation checks still run on Apply."""
     if len(mesh.faces)>MAX_CONVERSION_FACES or not mesh.is_volume:
         return "Conversion requires a closed positive-volume mesh of at most 2000 triangles"
+    if not np.isfinite(mesh.vertices).all() or not np.isfinite(mesh.area_faces).all():
+        return "Nonfinite mesh geometry"
+    faces=np.asarray(mesh.faces)
+    if len(np.unique(np.sort(faces,axis=1),axis=0))!=len(faces):
+        return "Duplicate mesh face"
+    edges=np.sort(faces[:,[0,1,1,2,2,0]].reshape(-1,2),axis=1)
+    if np.any(np.unique(edges,axis=0,return_counts=True)[1]!=2):
+        return "Conversion requires two incident faces per edge"
     if np.any(mesh.area_faces <= 1e-12):
         return "Degenerate mesh face"
-    if len(mesh.split(only_watertight=False)) != 1:
+    if len(mesh.split(only_watertight=False,repair=False)) != 1:
         return "Convert one connected shell at a time"
     return None
 

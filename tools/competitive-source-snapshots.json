@@ -1,0 +1,78 @@
+{
+  "parametric": {
+    "default": "725b37df18090373509e71165433b8504586b23a",
+    "overrides": {
+      "test_kernel.py": [
+        "725b37df18090373509e71165433b8504586b23a",
+        "3e351f9ce771efebc54fd7936946081db261d11c",
+        "61565a2d81a6a1dc838e30e939ffd7fafb6a6ec6",
+        "01075abafc44c69d1d604e3a5f422e7fb9e266cf"
+      ],
+      "test_parametric_reliability.py": "3e109f45b00675e784bbd14f3a4e187c39d9f632",
+      "test_construction_boolean.py": "cd84a26fa436b8fb3f1da3338f43591727af946d",
+      "test_native_split_face.py": "c21f2a3b24d62858f4218ca5774a671d057278e5",
+      "test_reinforcement_finishing.py": "1a365801b4db7823a65abaa414d99b7db162f09a",
+      "test_native_surfaces.py": "e97f6cc6ae71f18f474a49db0ff882f944c34526"
+    }
+  },
+  "sketch": {
+    "default": "725b37df18090373509e71165433b8504586b23a",
+    "overrides": {
+      "test_project_geometry.py": "3e109f45b00675e784bbd14f3a4e187c39d9f632",
+      "sketch_smoke.py": "1b35dce10ec6364bb464d48fa4a6d1233fff9049"
+    }
+  },
+  "usability": {
+    "default": "8c33586635d0654461de37bf915c0ca2d97fa75f",
+    "overrides": {
+      "history_edit_test.cjs": "725b37df18090373509e71165433b8504586b23a",
+      "workshop_smoke.py": [
+        "8c33586635d0654461de37bf915c0ca2d97fa75f",
+        "3e351f9ce771efebc54fd7936946081db261d11c",
+        "61565a2d81a6a1dc838e30e939ffd7fafb6a6ec6"
+      ]
+    }
+  },
+  "sheet_metal": {
+    "default": "self",
+    "overrides": {}
+  },
+  "assemblies": {
+    "default": "f89a23f046b13614b348727429bc216335b309e7",
+    "overrides": {
+      "test_mixed_joint_ik.py": "203b7687ef3e2d6e43663bfb69bb010d1752a143",
+      "test_planned_clearance.py": "203b7687ef3e2d6e43663bfb69bb010d1752a143",
+      "test_trajectory_plan.py": "203b7687ef3e2d6e43663bfb69bb010d1752a143"
+    }
+  },
+  "drawings": {
+    "default": "7c15c496d94a5cd37719c37c7c8cad7f2e1201c6",
+    "overrides": {}
+  },
+  "mesh": {
+    "default": "self",
+    "overrides": {}
+  },
+  "generator": {
+    "default": "2d32330ccd5a135e65f580ffed47e5a0867dc581",
+    "overrides": {
+      "test_generation.py": "32d0c786224737e8d1f257ad2ac99d0564b25427",
+      "test_final_photo_conditioning.py": "32d0c786224737e8d1f257ad2ac99d0564b25427",
+      "test_joint_camera.py": "2c732fe4e6aec517fec5aa5025908089df209dd1",
+      "test_single_view_fidelity.py": "32d0c786224737e8d1f257ad2ac99d0564b25427",
+      "generation_smoke.py": "9f6896c22aa73ed41927bf6fe3fb06e9ce8d190a"
+    }
+  },
+  "human": {
+    "default": "9f6896c22aa73ed41927bf6fe3fb06e9ce8d190a",
+    "overrides": {}
+  },
+  "reverse_engineering": {
+    "default": "203b7687ef3e2d6e43663bfb69bb010d1752a143",
+    "overrides": {}
+  },
+  "fair": {
+    "default": "7c15c496d94a5cd37719c37c7c8cad7f2e1201c6",
+    "overrides": {}
+  }
+}
