@@ -44,9 +44,9 @@ def execute(req, output_dir=None):
         shape=rebuild(placement['model'])
         if shape is None or not shape.isValid(): raise ValueError('Placed gear assembly is invalid')
         return {'version':VERSION,'operation':op,**placement,'properties':describe(shape)}
-    if op in ('bolt_stack_plan','bolt_stack_place'):
-        from .fasteners import plan_stack, place_bolt
-        fn=plan_stack if op=='bolt_stack_plan' else place_bolt
+    if op in ('bolt_stack_plan','bolt_stack_place','bolt_pattern_place'):
+        from .fasteners import plan_stack, place_bolt, place_bolt_pattern
+        fn={'bolt_stack_plan':plan_stack,'bolt_stack_place':place_bolt,'bolt_pattern_place':place_bolt_pattern}[op]
         return {'version':VERSION,'operation':op,**fn(req['model'],**req['parameters'])}
     model=req['model']; shape=rebuild(model)
     if shape is None: raise ValueError('Model has no solid')

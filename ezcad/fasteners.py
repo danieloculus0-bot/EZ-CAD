@@ -9,7 +9,8 @@ import cadquery as cq
 from .modeling import val, pos
 from .motion import Assembly
 from .mechanisms import point_world
-from .drawing_hole_references import references
+from .drawing_hole_references import references, _measure
+from .parameters import resolve
 from .hole_standards import INCH_CLEARANCE, INCH_SCREW_MAJOR, METRIC_CLEARANCE
 
 
@@ -22,6 +23,46 @@ def _static(a, ident):
     return True
 
 
+def _pattern_members(doc, pattern_id):
+    """Resolve direct XY plain-hole patterns; use actual feature semantics.
+
+    Returned candidates still require a surviving cylindrical B-rep face.
+    IDs are deterministic occurrence references, never topology indices.
+    """
+    active={f['id']:f for f in doc['features'] if not f.get('suppressed')}
+    p=active.get(pattern_id,{})
+    seed=active.get(p.get('source'),{})
+    if (p.get('type') not in ('linear_pattern','circular_pattern') or
+            seed.get('type')!='hole' or seed.get('hole_kind','plain')!='plain' or seed.get('plane','XY')!='XY'):
+        raise ValueError('Select a direct XY plain-hole linear or circular pattern')
+    n=val(p['count'])
+    if not n.is_integer() or not 2<=n<=100:
+        raise ValueError('Invalid hole pattern count')
+    if p['type']=='linear_pattern':
+        axis=p.get('axis','X')
+        spacing=val(p['spacing'])
+        if axis not in ('X','Y') or spacing==0:
+            raise ValueError('Bolt pattern must lie in the hole plane')
+    else:
+        angle=val(p['angle'])
+        if p.get('axis','X')!='Z' or not 0<abs(angle)<=360:
+            raise ValueError('Bolt circle must rotate around the hole normal')
+        step=angle/(int(n) if abs(angle)==360 else int(n)-1)
+    members=[seed]
+    x,y=val(seed['x']),val(seed['y'])
+    for i in range(1,int(n)):
+        ident=f'{pattern_id}@{i}'
+        if ident in active:
+            raise ValueError('Pattern occurrence ID collides with existing feature')
+        if p['type']=='linear_pattern':
+            xx,yy=x+(i*spacing if axis=='X' else 0),y+(i*spacing if axis=='Y' else 0)
+        else:
+            t=math.radians(step*i)
+            xx,yy=x*math.cos(t)-y*math.sin(t),x*math.sin(t)+y*math.cos(t)
+        members.append({**seed,'id':ident,'x':val(xx),'y':val(yy)})
+    return members
+
+
 def _through_holes(a, model):
     frames,_=a.frames()
     holes=[]
@@ -29,14 +70,27 @@ def _through_holes(a, model):
         cid=f['id']
         if cid not in a.parts or not _static(a,cid):
             continue
-        doc=f['document']
+        doc,_=resolve(f['document'])
         solid=a.parts[cid][0]
         plain={h['id'] for h in doc['features'] if h.get('type')=='hole' and not h.get('suppressed') and h.get('hole_kind','plain')=='plain'}
         if not plain:
             continue
-        for r in references(doc,solid)['references']:
-            if r['role']!='bore' or r['feature_id'] not in plain:
+        refs=[r for r in references(doc,solid)['references'] if r['role']=='bore' and r['feature_id'] in plain]
+        for p in doc['features']:
+            if p.get('suppressed') or p.get('type') not in ('linear_pattern','circular_pattern'):
                 continue
+            try:
+                members=_pattern_members(doc,p['id'])
+            except ValueError:
+                continue
+            for member in members[1:]:
+                try:
+                    refs.append(_measure(member,'bore',solid.Solids()))
+                except ValueError:
+                    # A requested instance may have been filled, clipped, or
+                    # removed by later features. Do not invent a hole there.
+                    continue
+        for r in refs:
             c=cq.Vector(*r['center_mm'])
             outward=cq.Vector(*r['axis']).normalized()
             span=r['cylindrical_span_in']*25.4
@@ -159,3 +213,50 @@ def place_bolt(model, component_id, feature_id, bolt_id, head_flats_mm, head_hei
         'length_mm':length,'protrusion_mm':length-plan['grip_mm'],
         'bolt_volume_mm3':solid.Volume(),'collision_verified':True,
         'geometry':'simplified_unthreaded_hex_bolt','associative_mate':False}
+
+
+def place_bolt_pattern(model, component_id, pattern_id, bolt_prefix, head_flats_mm,
+                       head_height_mm, length_mm, fastener=None, **matching):
+    """Populate one selected native pattern atomically with one hardware size.
+
+    Verify every stack and each bolt against all existing and earlier added
+    components. The input document is never modified, even on late failure.
+    """
+    if not isinstance(bolt_prefix,str) or not bolt_prefix.strip():
+        raise ValueError('Enter a bolt ID prefix')
+    selected=[f for f in model.get('features',[]) if f.get('id')==component_id and not f.get('suppressed') and f.get('type')=='component']
+    if len(selected)!=1:
+        raise ValueError('Select an active component')
+    doc,_=resolve(selected[0]['document'])
+    members=_pattern_members(doc,pattern_id)
+    if len(members)>20 or len(model['features'])+len(members)>30:
+        raise ValueError('Bolt pattern exceeds placement budget (20 bolts, 30 components)')
+    ids=[f'{bolt_prefix}-{i+1}' for i in range(len(members))]
+    if set(ids)&{f['id'] for f in model['features']}:
+        raise ValueError('Bolt pattern component ID already exists')
+    # Preflight all stacks against the original assembly and intersect the
+    # catalog candidates; never silently mix hardware sizes across a pattern.
+    plans=[]
+    for member in members:
+        try:
+            plans.append(plan_stack(model,component_id,member['id'],**matching))
+        except ValueError as exc:
+            raise ValueError(f"Pattern hole {member['id']}: {exc}") from exc
+    common=set.intersection(*[{c['designation'] for c in plan['candidates']} for plan in plans])
+    if fastener is not None:
+        common &= {fastener}
+    if len(common)!=1:
+        raise ValueError('No unique common compatible fastener size for entire pattern')
+    size=next(iter(common))
+    result=deepcopy(model); receipts=[]
+    for member,ident in zip(members,ids):
+        try:
+            placed=place_bolt(result,component_id,member['id'],ident,head_flats_mm,
+                              head_height_mm,length_mm,fastener=size,**matching)
+        except ValueError as exc:
+            raise ValueError(f"Pattern hole {member['id']}: {exc}") from exc
+        result=placed.pop('model')
+        receipts.append(placed)
+    return {'model':result,'pattern_id':pattern_id,'fastener':size,'bolt_ids':ids,
+            'bolt_count':len(ids),'placements':receipts,'collision_verified':True,
+            'associative_mate':False,'atomic':True}

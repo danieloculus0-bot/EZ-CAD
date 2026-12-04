@@ -1,7 +1,7 @@
 import math
 import unittest
 from ezcad.agent import execute
-from ezcad.fasteners import plan_stack,place_bolt
+from ezcad.fasteners import plan_stack,place_bolt,place_bolt_pattern
 
 def plate(diameter=7.1374,depth=5):
     return {'version':1,'features':[
@@ -57,3 +57,51 @@ class Fasteners(unittest.TestCase):
         self.assertEqual(r['selected']['designation'],'M6')
         self.assertAlmostEqual(r['direction'][0],-1,places=6)
         self.assertTrue(r['collision_verified'])
+
+
+class BoltPatterns(unittest.TestCase):
+    @staticmethod
+    def pattern_stack(circular=False):
+        model=stack()
+        for f in model['features']:
+            doc=f['document']
+            doc['features'][0].update(w=70,h=70)
+            doc['features'][2].update(x=15 if circular else -15)
+            p={'id':'p','source':'h','count':4 if circular else 3}
+            p.update(type='circular_pattern',axis='Z',angle=360) if circular else p.update(type='linear_pattern',axis='X',spacing=15)
+            doc['features'].append(p)
+        return model
+
+    def test_linear_and_circular_native_patterns(self):
+        from ezcad.kernel import rebuild
+        from copy import deepcopy
+        for circular in (False,True):
+            with self.subTest(circular=circular):
+                m=self.pattern_stack(circular);old=deepcopy(m)
+                args=dict(component_id='top',pattern_id='p',bolt_prefix='bolt',head_flats_mm=11,head_height_mm=4,length_mm=12)
+                r=execute(dict(version=1,operation='bolt_pattern_place',model=m,parameters=args))
+                n=4 if circular else 3
+                self.assertEqual(m,old)
+                self.assertEqual(r['bolt_count'],n)
+                self.assertEqual(r['fastener'],'1/4')
+                self.assertEqual(len(rebuild(r['model']).Solids()),n+2)
+                self.assertTrue(r['collision_verified'])
+                expected={(15,0),(0,15),(-15,0),(0,-15)} if circular else {(-15,0),(0,0),(15,0)}
+                centers={(round(p['origin_mm'][0],6),round(p['origin_mm'][1],6)) for p in r['placements']}
+                self.assertEqual(centers,expected)
+                for p in r['placements']:
+                    self.assertAlmostEqual(p['grip_mm'],10)
+                    self.assertAlmostEqual(p['protrusion_mm'],2)
+
+    def test_missing_mate_or_head_overlap_rejects_entire_pattern(self):
+        from copy import deepcopy
+        m=self.pattern_stack()
+        m['features'][0]['document']['features'][-1]['count']=2
+        old=deepcopy(m)
+        with self.assertRaisesRegex(ValueError,'Pattern hole p@2'):
+            place_bolt_pattern(m,'top','p','bolt',11,4,12)
+        self.assertEqual(m,old)
+        m=self.pattern_stack();old=deepcopy(m)
+        with self.assertRaisesRegex(ValueError,'interferes'):
+            place_bolt_pattern(m,'top','p','bolt',22,4,12)
+        self.assertEqual(m,old)
