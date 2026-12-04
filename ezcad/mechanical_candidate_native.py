@@ -186,5 +186,6 @@ def reconstruct(raw,req):
         instances.append({'id':rid,'part':rid,'translation':translation,'rotation_deg':placement.get('rotation_deg'),
                           'placement_basis':placement.get('basis'),'placement_note':placement.get('note')})
     from .mechanical_reconstruct import compile_assembly
-    result['native_assembly']=compile_assembly({'reviewed':True,'measurements':measures,'parts':parts,'instances':instances},receipt['source_sha256'])
+    result['native_assembly']=compile_assembly({'reviewed':True,'measurements':measures,'parts':parts,'instances':instances,
+        'mechanical_relationships':req.get('mechanical_relationships')},receipt['source_sha256'])
     return result

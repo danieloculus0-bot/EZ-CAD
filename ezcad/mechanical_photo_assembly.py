@@ -80,5 +80,6 @@ def infer_components(req,width,height,source_digest):
     if compile_requested:
         from .mechanical_reconstruct import compile_assembly
         result['native_assembly']=compile_assembly({'reviewed':True,
-            'measurements':measures,'parts':parts,'instances':instances},source_digest)
+            'measurements':measures,'parts':parts,'instances':instances,
+            'mechanical_relationships':req.get('mechanical_relationships')},source_digest)
     return result

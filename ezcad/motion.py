@@ -25,6 +25,9 @@ class Assembly:
     """
     def __init__(self, model, rebuild):
         if model.get('version') != 1: raise ValueError('Unsupported document version')
+        if model.get('mechanical_relationships') is not None:
+            from .mechanical_relationships import apply
+            model,_=apply(model)
         features = model.get('features', [])
         if len(features) > 200: raise ValueError('Maximum 200 features')
         if len({f['id'] for f in features}) != len(features): raise ValueError('Duplicate feature ID')
