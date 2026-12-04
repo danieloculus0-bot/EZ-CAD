@@ -143,7 +143,26 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: write
+      actions: read
+    timeout-minutes: 25
     steps:
+      - name: Wait for exact-head main CAD verification
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          for attempt in $(seq 1 40); do
+            runs=$(gh api "repos/$GH_REPO/actions/workflows/ci.yml/runs?head_sha=$GITHUB_SHA&branch=main&event=push&per_page=100")
+            status=$(jq -r --arg sha "$GITHUB_SHA" '[.workflow_runs[] | select(.head_sha==$sha and .head_branch=="main" and .event=="push")] | sort_by(.run_number,.run_attempt) | last | if .==null then "missing" elif .status!="completed" then "pending" else .conclusion end' <<< "$runs")
+            case "$status" in
+              success) exit 0 ;;
+              missing|pending) sleep 30 ;;
+              *) echo "Exact-head CAD verification did not pass: $status"; exit 1 ;;
+            esac
+          done
+          echo "Exact-head CAD verification did not finish; refusing publication"
+          exit 1
       - uses: actions/download-artifact@v4
         with:
           name: EZ-CAD-Windows-x64
@@ -164,7 +183,7 @@ jobs:
           fi
           gh release create "$tag" EZ-CAD-Setup-x64.exe EZ-CAD-Setup-x64.exe.sha256 \
             --target "$GITHUB_SHA" --title "EZ-CAD Windows x64 preview ($short_sha)" --latest \
-            --notes "Development preview from exact commit $GITHUB_SHA. Bundled runtime geometry tests, silent install, installed local API geometry smoke, and silent uninstall passed. Unsigned installer. Optional AI model runtimes and weights are installed separately."
+            --notes "Development preview from exact commit $GITHUB_SHA. Exact-head main CAD/browser verification, bundled runtime geometry tests, silent install, installed local API geometry smoke, and silent uninstall passed. Unsigned installer. Optional AI model runtimes and weights are installed separately."
   publish-bootstrap-preview:
     needs: build
     if: github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch' && inputs.publish_bootstrap_preview == true
