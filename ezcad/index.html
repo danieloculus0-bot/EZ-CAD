@@ -589,7 +589,7 @@ function patternSketchGroup(entities,ids,options){
   function selectTool(tool){if(!active()||session.busy)return;clearChain();session.selectedEntity=null;session.tool=tool;renderForm();draw()}
   function point(e,orthogonal=false){return sketchSnap(sketchUnproject(...loc(e)),[...session.entities,...session.construction,...session.projected],8/view.zoom,session.anchor,orthogonal&&!e.altKey)}
   function segment(p){return [session.anchor,p]}
-  function saveUndo(){const s=session;s.undo.push({entities:copy(s.entities),constraints:copy(s.constraints),construction:copy(s.construction),projected:copy(s.projected),edgeSource:s.edgeSource,edgeMode:s.edgeMode,edgeRefs:copy(s.feature.region_edge_refs||[]),topologyChanged:s.topologyChanged})}
+  function saveUndo(){const s=session;s.undo.push({entities:copy(s.entities),constraints:copy(s.constraints),construction:copy(s.construction),projected:copy(s.projected),edgeSource:s.feature.region_edge_source||"",edgeMode:s.feature.region_edge_mode||"reference",edgeRefs:copy(s.feature.region_edge_refs||[]),topologyChanged:s.topologyChanged})}
   function syncEntities(){const s=session;s.revision++;s.report=null;s.feature.region_entities=copy(s.entities);s.feature.region_constraints=copy(s.constraints);s.feature.region_construction=copy(s.construction);s.feature.regions=[];s.preview=null}
   function replaceEntities(next,inferred=[],topology=false){const s=session;saveUndo();if(topology||next.length!==s.entities.length)s.topologyChanged=true;s.entities=next;s.constraints.push(...inferred);syncEntities()}
   function append(e,tangentFrom=null,allowAuto=true){const s=session,next=[...s.entities,e];replaceEntities(next,s.auto&&allowAuto?inferEntityRelations(next,s.entities.length,tangentFrom):[])}
@@ -642,7 +642,7 @@ function patternSketchGroup(entities,ids,options){
     function describe(e){const fmt=p=>p.map(v=>Number((v/lengthScale()).toPrecision(5))).join(", ");return Array.isArray(e)?"Line ["+fmt(e[0])+"] to ["+fmt(e[1])+"]":e.circle?"Circle center ["+fmt(e.circle.slice(0,2))+"] R"+fmt([e.circle[2]]):"Arc ["+fmt(e.arc[0])+"] to ["+fmt(e.arc[2])+"]"}
     s.edgeCandidates.forEach((row,i)=>{
       const label=document.createElement("label"),check=document.createElement("input");
-      label.style.display="block";check.type="checkbox";check.checked=s.edgeSelected.includes(i);check.disabled=s.busy;label.append(check,document.createTextNode(" "+describe(row.entity)));$("entity_edge_list").append(label);
+      label.style.display="block";check.type="checkbox";check.checked=s.edgeSelected.includes(i);check.disabled=s.busy;label.append(check,document.createTextNode(" "+describe(row.entity)+" · source center Z "+displayLength(row.ref.center[2])+" "+lengthUnit()+" · edge "+(i+1)));$("entity_edge_list").append(label);
       check.onchange=()=>{s.edgeSelected=check.checked?[...s.edgeSelected,i]:s.edgeSelected.filter(j=>j!==i);$("entity_edge_apply").disabled=!s.edgeSelected.length};
     });
     $("entity_edge_load").onclick=async()=>{
@@ -955,4 +955,71 @@ function patternSketchGroup(entities,ids,options){
   },true);
 })();
 
+</script><script id="spline-profile-script">
+function samplePeriodicSpline(poles,steps=24){
+  if(poles.length<4)return poles;
+  const out=[],n=poles.length;
+  for(let i=0;i<n;i++)for(let j=0;j<steps;j++){
+    const t=j/steps,t2=t*t,t3=t2*t,w=[(1-t)**3/6,(3*t3-6*t2+4)/6,(-3*t3+3*t2+3*t+1)/6,t3/6];
+    out.push([0,1].map(k=>w.reduce((s,v,z)=>s+v*poles[(i+z)%n][k],0)));
+  }
+  return [...out,out[0]];
+}
+
+(function(){
+  let moving=null;
+  const active=()=>draft?.type==="sketch"&&draft.kind==="spline"&&mode==="sketch";
+  const oldRender=renderForm,oldDraw=drawSketch;
+  function start(){
+    if(!draft||draft.kind)return;
+    draft.kind="spline";draft.spline_poles=[];points=[];renderForm();draw();
+  }
+  function format(){return JSON.stringify(draft.spline_poles.map(p=>p.map(displayLength)))}
+  function read(raw){
+    const rows=JSON.parse(raw);
+    if(!Array.isArray(rows)||rows.length>100)throw Error("Use up to 100 XY control points");
+    return rows.map(p=>{if(!Array.isArray(p)||p.length!==2)throw Error("Expected XY pair");const q=p.map(parseLength);if(!q.every(v=>Number.isFinite(v)&&Math.abs(v)<=1e6))throw Error("Invalid point dimension");return q});
+  }
+  drawSketch=function(){
+    oldDraw();if(!active())return;
+    const p=draft.spline_poles||[],q=p.map(sketchProject);
+    ctx.save();ctx.setLineDash([5,4]);for(let i=0;i<q.length;i++)line(q[i],q[(i+1)%q.length],"#82959b",1);ctx.restore();
+    if(p.length>=4){
+      ctx.beginPath();samplePeriodicSpline(p).forEach((v,i)=>{const s=sketchProject(v);i?ctx.lineTo(...s):ctx.moveTo(...s)});ctx.closePath();ctx.fillStyle="#bcf36b15";ctx.strokeStyle="#bcf36b";ctx.lineWidth=2;ctx.fill();ctx.stroke();
+    }
+    for(let i=0;i<q.length;i++){ctx.fillStyle="#59c5ff";ctx.fillRect(q[i][0]-4,q[i][1]-4,8,8);ctx.fillText(String(i+1),q[i][0]+6,q[i][1]-5)}
+  };
+  renderForm=function(){
+    oldRender();
+    if(!active()){
+      if(draft?.type==="sketch"&&!draft.kind&&mode==="sketch"){
+        const b=document.createElement("button");b.id="spline_start";b.textContent="Closed control-point spline";b.onclick=start;$("form").prepend(b);
+      }
+      return;
+    }
+    const f=draft;
+    $("form").innerHTML="<h3>Closed cubic spline</h3><p>Click to add control points; drag existing points to reshape the curve. The curve is periodic and passes near, not through, its control points.</p>"+select("Sketch plane","f_plane",[["XY","XY"],["XZ","XZ"],["YZ","YZ"]],f.plane)+field("Plane offset","f_offset",f.offset)+"<label>Control points ("+lengthUnit()+")</label><textarea id='spline_poles' rows='7' style='width:100%'></textarea><div class='actions'><button id='spline_undo'>Remove last point</button><button id='apply' class='primary'>Finish sketch</button><button id='cancel'>Cancel</button></div>";
+    const input=$("spline_poles");input.value=format();
+    function update(){try{f.spline_poles=read(input.value);f.offset=readNumeric("f_offset");f.plane=$("f_plane").value;input.setCustomValidity("");draw();return true}catch(e){input.setCustomValidity(e.message);return false}}
+    input.oninput=update;$("f_plane").onchange=update;$("f_offset").oninput=update;
+    $("spline_undo").onclick=()=>{f.spline_poles.pop();input.value=format();draw()};
+    $("apply").onclick=()=>{if(update()&&f.spline_poles.length>=4)apply(copy(f));else status(input.validationMessage||"At least four control points required",true)};
+    $("cancel").onclick=cancel;
+    $("hint").textContent="Click to add control points · drag a point to edit · Finish Sketch";
+  };
+  function consume(e){e.preventDefault();e.stopImmediatePropagation()}
+  window.addEventListener("pointerdown",e=>{
+    if(!active()||e.target!==c||e.button!==0||keyMode)return;consume(e);c.focus();
+    const q=loc(e),f=draft;
+    const i=f.spline_poles.findIndex(p=>{const v=sketchProject(p);return Math.hypot(v[0]-q[0],v[1]-q[1])<=8});
+    if(i>=0){moving={feature:f,i,id:e.pointerId};c.setPointerCapture(e.pointerId);return}
+    if(f.spline_poles.length>=100){status("Maximum 100 spline control points",true);return}
+    f.spline_poles.push(sketchUnproject(...q));$("spline_poles").value=format();draw();
+  },true);
+  window.addEventListener("pointermove",e=>{
+    if(!active()||!moving||moving.feature!==draft||moving.id!==e.pointerId)return;consume(e);draft.spline_poles[moving.i]=sketchUnproject(...loc(e));$("spline_poles").value=format();draw();
+  },true);
+  window.addEventListener("pointerup",e=>{if(moving&&moving.id===e.pointerId){consume(e);moving=null}},true);
+  window.addEventListener("pointercancel",()=>moving=null,true);
+})();
 </script></body></html>

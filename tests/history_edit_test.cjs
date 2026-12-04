@@ -141,3 +141,7 @@ function patternTests(pattern){
  }return n;
 }
 console.log(patternTests(vm.runInNewContext(gestureCode+'\npatternSketchGroup'))+' sketch pattern assertions passed');
+
+function splinePreviewTests(sample){let n=0;const check=v=>{if(!v)throw Error("spline assertion "+n);n++},p=[[0,0],[10,0],[10,10],[0,10]],s=sample(p,24);check(s.length===97);check(s[0]===s.at(-1));check(s.every(q=>q.every(v=>v>=0&&v<=10)));check(Math.abs(s[0][0]-25/3)<1e-9);check(sample(p.slice(0,3)).length===3);return n}
+const splineCode=html.split('<script id="spline-profile-script">')[1].split('(function(){')[0];
+console.log(splinePreviewTests(vm.runInNewContext(splineCode+'\nsamplePeriodicSpline'))+' periodic spline preview assertions passed');

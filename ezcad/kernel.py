@@ -26,6 +26,9 @@ def positive(x):
 def profile(s):
     wp = cq.Workplane(PLANES[s.get('plane', 'XY')]).workplane(offset=number(s.get('offset', 0)))
     kind = s['kind']
+    if kind == 'spline':
+        from .sketch_spline import spline_profile
+        return spline_profile(wp,s.get('spline_poles'))
     if kind == 'regions':
         raise ValueError('Multiple regions require explicit Extrude profile selection')
     if kind == 'rectangle':
