@@ -1,0 +1,99 @@
+name: Hosted incremental beta acceptance
+on:
+  push:
+    branches: [verify/beta-hosted-incremental]
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: hosted-incremental-security-pair
+  cancel-in-progress: false
+env:
+  GH_REPO: ${{ github.repository }}
+  PREVIOUS_SHA: c3472ce6f4fb98290bb72d0b93ea03d41bcb1e64
+  CURRENT_SHA: 918aa26bf4f728e7a84cdfd01e8cd13666bada9d
+  PREVIOUS_TAG: bootstrap-preview-c3472ce6f4fb
+  CURRENT_TAG: bootstrap-preview-918aa26bf4f7
+jobs:
+  publish-test-pair:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: write
+      actions: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 418e9a28f7cb9a8f5fef273b9abc76fd5502cd57
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Retrieve and verify original passed artifacts and exact source identities
+        run: |
+          set -euo pipefail
+          verify() {
+            local sha="$1" branch="$2" tag="$3" cad="$4" win="$5" dest="$6"
+            for id in "$cad" "$win"; do
+              gh api "repos/$GH_REPO/actions/runs/$id" > "$RUNNER_TEMP/run-$id.json"
+              python -c 'import json,sys; r=json.load(open(sys.argv[1])); assert r["head_sha"]==sys.argv[2] and r["head_branch"]==sys.argv[3] and r["event"]=="pull_request" and r["status"]=="completed" and r["conclusion"]=="success",r' "$RUNNER_TEMP/run-$id.json" "$sha" "$branch"
+            done
+            gh run download "$win" -R "$GH_REPO" -n EZ-CAD-Bootstrap-candidate -D "$dest"
+            gh run download "$win" -R "$GH_REPO" -n EZ-CAD-Windows-x64 -D "$dest"
+            python -m installer.verify_release "$dest" --tag "$tag" --version "$sha"
+          }
+          verify "$PREVIOUS_SHA" fix/beta-local-origin "$PREVIOUS_TAG" 47343568549 47343568739 previous
+          verify "$CURRENT_SHA" fix/beta-request-admission "$CURRENT_TAG" 47344044796 47344044767 current
+      - name: Require identical runtime bytes and changed CAD bytes before publication
+        run: |
+          python - <<'PY'
+          import json
+          from pathlib import Path
+          def packages(folder):
+              return {p["group"]:p for p in json.loads(Path(folder,"EZ-CAD-manifest.json").read_text())["packages"]}
+          a,b=packages("previous"),packages("current")
+          assert a["runtime"]["sha256"]==b["runtime"]["sha256"], "Runtime digests differ; no publication"
+          assert a["runtime"]["size"]==b["runtime"]["size"]
+          assert a["cad"]["sha256"]!=b["cad"]["sha256"], "CAD payload did not change"
+          print(json.dumps({"runtime_sha256":b["runtime"]["sha256"],"runtime_bytes":b["runtime"]["size"],"changed_cad_bytes":b["cad"]["size"]},indent=2))
+          PY
+      - name: Publish clearly marked development test pair, never latest
+        run: |
+          set -euo pipefail
+          publish() {
+            local sha="$1" tag="$2" dest="$3"
+            if gh release view "$tag" >/dev/null 2>&1; then
+              echo "Existing release $tag; refusing to overwrite"
+              exit 1
+            fi
+            gh release create "$tag" "$dest"/EZ-CAD-Bootstrap.exe "$dest"/EZ-CAD-Bootstrap.exe.sha256 "$dest"/EZ-CAD-manifest.json "$dest"/EZ-CAD-manifest.json.sha256 "$dest"/EZ-CAD-application.zip "$dest"/EZ-CAD-runtime.zip "$dest"/EZ-CAD-Setup-x64.exe "$dest"/EZ-CAD-Setup-x64.exe.sha256 --target "$sha" --title "EZ-CAD hosted incremental acceptance preview ($tag)" --prerelease --latest=false --notes "Development update acceptance fixture, not the approved BETA. Exact commit $sha passed Windows/Linux CAD verification and bundled installer acceptance. Unsigned."
+            gh api "repos/$GH_REPO/git/ref/tags/$tag" --jq '.object.sha' | grep -Fx "$sha"
+          }
+          publish "$PREVIOUS_SHA" "$PREVIOUS_TAG" previous
+          publish "$CURRENT_SHA" "$CURRENT_TAG" current
+  hosted-update:
+    needs: publish-test-pair
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 418e9a28f7cb9a8f5fef273b9abc76fd5502cd57
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12.10'
+      - name: Measure real public HTTPS package bytes and validate both installed CAD versions
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          python -m installer.hosted_smoke "$env:PREVIOUS_TAG" "$env:CURRENT_TAG" | Tee-Object -FilePath hosted-update-receipt.json
+          if($LASTEXITCODE){throw 'Hosted incremental update failed'}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: hosted-incremental-update-receipt
+          path: hosted-update-receipt.json
+          if-no-files-found: error
