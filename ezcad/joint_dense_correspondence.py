@@ -73,16 +73,21 @@ def _region(cloud,a,b):
     return cloud[(axial>=-.1*span)&(axial<=1.1*span)&(radial<=.5*span)]
 
 
-def consensus(first,second,tolerance):
+def consensus(first,second,tolerance,*,pixel_spacing=None,span=None):
     """Mutual nearest agreement between disjoint stereo pairs."""
     a,b=np.asarray(first,float),np.asarray(second,float)
-    if not len(a) or not len(b):return np.empty((0,3))
+    if not len(a) or not len(b):
+        empty=np.empty((0,3))
+        return (empty,np.empty(0)) if pixel_spacing is not None else empty
     d,j=cKDTree(b).query(a);_,i=cKDTree(a).query(b)
     good=(d<=tolerance)&(i[j]==np.arange(len(a)))
-    return (a[good]+b[j[good]])*.5
+    points=(a[good]+b[j[good]])*.5
+    if pixel_spacing is None:return points
+    from .dense_sample_quality import agreement_weights
+    return points,agreement_weights(d[good],tolerance,pixel_spacing,span)
 
 
-def correspond(mesh,canonical,posed,a,b,extent,used=None):
+def correspond(mesh,canonical,posed,a,b,extent,used=None,*,quality=None,weights_out=None):
     """Spatially match independently supported clouds; never match across sides."""
     a,b=np.asarray(a,float),np.asarray(b,float);span=float(np.linalg.norm(b-a))
     c=_region(np.asarray(canonical,float),a,b);p=_region(np.asarray(posed,float),a,b)
@@ -101,20 +106,32 @@ def correspond(mesh,canonical,posed,a,b,extent,used=None):
     shift=p[j]-mesh.vertices[idx];length=np.linalg.norm(shift,axis=1)
     normal=np.asarray(mesh.vertex_normals)[idx]
     valid&=np.abs(np.einsum('ij,ij->i',normal,shift))>=.5*length
+    confidence=None
+    if quality is not None:
+        qc,qp=quality
+        _,ci=cKDTree(canonical).query(c);_,pi=cKDTree(posed).query(p)
+        confidence=np.minimum(np.asarray(qc)[ci],np.asarray(qp)[pi[j]])
+        confidence*=np.clip(1-dist/(.03*span),.5,1.)
     candidates=np.flatnonzero(valid)
     used=set() if used is None else used
     chosen={}
-    for k in candidates[np.lexsort((candidates,dist[candidates]+d[candidates]))]:
+    rank=(dist[candidates]+d[candidates]) if confidence is None else -confidence[candidates]
+    for k in candidates[np.lexsort((candidates,rank))]:
         v=int(idx[k])
         if v not in chosen and v not in used:chosen[v]=k
     count=len(chosen)
     # Evenly cover vertex indices rather than select solely by residual.
     ordered=sorted(chosen)
-    if len(ordered)>128:ordered=[ordered[i] for i in np.linspace(0,len(ordered)-1,128,dtype=int)]
+    if confidence is not None:
+        from .dense_sample_quality import select
+        selected,_=select(mesh.vertices[ordered],np.asarray([confidence[chosen[v]] for v in ordered]),ordered,span)
+        ordered=[ordered[i] for i in selected]
+    elif len(ordered)>128:ordered=[ordered[i] for i in np.linspace(0,len(ordered)-1,128,dtype=int)]
     out={};target={}
     for v in ordered:
         k=chosen[v];key=f'dense_{v:08d}'
         out[key]=c[k].tolist();target[key]=p[j[k]].tolist()
+        if weights_out is not None:weights_out[key]=float(confidence[k]) if confidence is not None else 1.
     if len(out)>=6:used.update(ordered)
     return out,target,count
 
@@ -138,25 +155,33 @@ def extract(mesh,groups,records,anchors,projections,rows,extent):
             span=float(np.linalg.norm(b-a));center=(a+b)/2
             fit=record['transform'];R=np.asarray(fit['rotation']);t=np.asarray(fit['translation'])
             posed_center=R.T@(center-t)
-            clouds=[]
+            clouds=[];qualities=[]
             for key,center_i,posed in (('canonical_views',center,False),('posed_views',posed_center,True)):
                 views=[(v['view'],np.asarray(v['projection'] if posed else projections[v['view']],float)) for v in group[key]]
                 pairs=_pairs(views,center_i)
                 if len(pairs)!=2:raise ValueError('Need two disjoint stereo pairs per pose')
-                patches=[];pair_receipts=[]
+                patches=[];pair_receipts=[];spacing=[]
                 for pair in pairs:
                     cloud,receipt=_cloud(pair,rows,center_i,span)
                     if posed:cloud=apply_segment(fit,cloud)
                     patches.append(_region(cloud,a,b));pair_receipts.append(receipt)
-                agreed=consensus(*patches,.01*span)
+                    # Conservative projected sample footprint, including stereo stride.
+                    for P in pair[3:5]:
+                        K,R,C=_camera(P)
+                        depth=float((R@(center_i-C))[2])
+                        if depth<=0:raise ValueError('Segment behind stereo camera')
+                        spacing.append(4*depth/min(K[0,0],K[1,1]))
+                agreed,q=consensus(*patches,.01*span,pixel_spacing=max(spacing),span=span)
                 info[key]={'pairs':pair_receipts,'consensus_samples':len(agreed)}
                 if len(agreed)<6:raise ValueError('Insufficient independent stereo agreement')
-                clouds.append(agreed)
-            c,p,count=correspond(mesh,*clouds,a,b,extent,used)
+                clouds.append(agreed);qualities.append(q)
+            weights={}
+            c,p,count=correspond(mesh,*clouds,a,b,extent,used,quality=qualities,weights_out=weights)
             info.update(unique_correspondences=count,retained_samples=len(c))
             if len(c)<6:raise ValueError('Insufficient compatible surface correspondences')
             record.update(canonical_surface_samples=c,normalized_samples=p,surface_blend_reviewed=True,
-                          surface_sample_origin='disjoint_stereo_pair_consensus')
+                          surface_sample_origin='disjoint_stereo_pair_consensus',surface_sample_weights=weights)
+            info['median_sample_weight']=float(np.median(list(weights.values())))
             info.update(accepted=True,physical_accuracy_verified=False)
         except (ValueError,TypeError,KeyError,cv2.error,np.linalg.LinAlgError) as exc:info['reason']=str(exc)
     return receipts
