@@ -25,7 +25,7 @@ def _arc(points):
     sweep=end if mid<end else end-2*math.pi
     return [*o,_norm(a-o),angles[0],sweep]
 
-def solve_entities(entities,constraints,drag=None):
+def solve_entities(entities,constraints,drag=None,projected=None):
     if not isinstance(entities,list) or not 1<=len(entities)<=100 or not isinstance(constraints,list) or len(constraints)>200:
         raise ValueError('Invalid entity or constraint count')
     kinds=[]; slices=[]; values=[]; lo=[]; hi=[]
@@ -62,12 +62,32 @@ def solve_entities(entities,constraints,drag=None):
         raise ValueError('Tangent requires line or arc endpoint')
     def size(x,i):
         q=row(x,i);return _norm(q[2:]-q[:2]) if kinds[i]=='line' else q[2]
+    def projected_target(c):
+        if not isinstance(projected,list):raise ValueError('Projected constraint requires a linked source')
+        i=c.get('projected_index')
+        if type(i) is not int or not 0<=i<len(projected):raise ValueError('Projected reference missing; reselect')
+        e=projected[i];role=c.get('point_b','start')
+        if c['type']=='projected_radius':
+            if isinstance(e,dict) and 'circle' in e:return float(e['circle'][2])
+            if isinstance(e,dict) and 'arc' in e:return _arc(e['arc'])[2]
+            raise ValueError('Projected radius requires a circular edge')
+        if isinstance(e,list) and role in ('min','max'):return _vec(sorted(e)[0 if role=='min' else -1])
+        if isinstance(e,list) and role in ('start','end'):raise ValueError('Use min/max endpoints for projected lines')
+        if isinstance(e,dict) and 'circle' in e and role=='center':return _vec(e['circle'][:2])
+        if isinstance(e,dict) and 'arc' in e:
+            if role in ('start','end'):return _vec(e['arc'][0 if role=='start' else -1])
+            if role=='center':return np.array(_arc(e['arc'])[:2])
+        raise ValueError('Invalid projected point role')
     def residual(x):
         out=[]
         for c in constraints:
             if not isinstance(c,dict):raise ValueError('Invalid constraint')
             t=c.get('type');i=idx(c,'a');ra=c.get('point_a','start');rb=c.get('point_b','start');q=row(x,i)
             if t=='fixed':out.extend(point(x,i,ra)-_vec(c.get('target')))
+            elif t=='projected_point':out.extend(point(x,i,ra)-projected_target(c))
+            elif t=='projected_radius':
+                if kinds[i]=='line':raise ValueError('Projected radius requires a local curve')
+                out.append(size(x,i)-projected_target(c))
             elif t in ('horizontal','vertical','length','radius'):
                 if t in ('horizontal','vertical','length') and kinds[i]!='line':raise ValueError('Constraint requires a line')
                 if t=='radius' and kinds[i]=='line':raise ValueError('Radius requires a curve')

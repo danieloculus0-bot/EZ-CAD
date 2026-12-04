@@ -166,7 +166,7 @@ class Handler(BaseHTTPRequestHandler):
                     self.send(200,json.dumps(payload,allow_nan=False).encode(),'application/json')
                 elif self.path == '/api/sketch-constraints':
                     from .entity_constraints import solve_entities
-                    entities,report=solve_entities(data['segments'],data['constraints'],drag=data.get('drag'))
+                    entities,report=solve_entities(data['segments'],data['constraints'],drag=data.get('drag'),projected=data.get('projected'))
                     self.send(200,json.dumps({'entities':entities,'report':report},allow_nan=False).encode(),'application/json')
                 elif self.path == '/api/sketch-regions':
                     from .region_arrangement import detect_regions
@@ -174,7 +174,7 @@ class Handler(BaseHTTPRequestHandler):
                     report=None
                     if data.get('constraints'):
                         from .entity_constraints import solve_entities
-                        entities,report=solve_entities(entities,data['constraints'])
+                        entities,report=solve_entities(entities,data['constraints'],projected=data.get('projected'))
                     from .sketch_patterns import expand_patterns
                     expanded=expand_patterns(entities,data.get('patterns',[])) if data.get('patterns') else entities
                     if isinstance(expanded,list) and any(isinstance(e,dict) for e in expanded):

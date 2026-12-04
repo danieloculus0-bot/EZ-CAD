@@ -83,7 +83,7 @@ def materialize_constrained_regions(sketch):
     from .region_arrangement import detect_regions
     entities=sketch['region_entities']
     if sketch.get('region_constraints'):
-        entities, report = solve_entities(entities, sketch['region_constraints'])
+        entities, report = solve_entities(entities, sketch['region_constraints'], projected=sketch.get('region_projected_entities') if sketch.get('region_edge_source') else None)
     from .sketch_patterns import expand_patterns
     expanded=expand_patterns(entities,sketch.get('region_patterns',[]))
     if any(isinstance(e,dict) for e in expanded):
