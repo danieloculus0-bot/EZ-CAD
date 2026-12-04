@@ -162,15 +162,28 @@ def candidate(result,rows,projections,selected,height_inches):
     if not qualified:return {'available':False,'reason':'No candidate meets figure integrity gates','candidate_failures':failures,'head_refinement':head_receipt}
     # Prefer measured face consistency, then silhouette fit; no generic reference
     # replacement. Keep the original when candidates tie.
-    name,mesh,receipt=min(qualified,key=lambda x:(x[2]['face_mean_error_relative_to_ear_span'],-x[2]['mean_silhouette_iou']))
+    from .figure_print_integrity import inspect
+    print_failures=[]
+    # Rank photographic fidelity first, then choose the first candidate which
+    # also passes the geometric and physical-scale export gate.
+    for name,mesh,receipt in sorted(qualified,key=lambda x:(x[2]['face_mean_error_relative_to_ear_span'],-x[2]['mean_silhouette_iou'])):
+        try:
+            out=size_figure(mesh,R,height_inches)
+            integrity=inspect(out,minimum_mm=.8)
+            if integrity['accepted']:break
+            print_failures.append({'candidate':name,'reason':integrity['reason'],'print_integrity':integrity})
+        except (ValueError,TypeError,KeyError,RuntimeError,np.linalg.LinAlgError) as exc:
+            print_failures.append({'candidate':name,'reason':str(exc)})
+    else:
+        return {'available':False,'reason':'No photographically qualified candidate passed print integrity',
+                'candidate_failures':failures+print_failures,'head_refinement':head_receipt}
     try:
-        out=size_figure(mesh,R,height_inches)
         stl=out.export(file_type='stl');mf=three_mf(out)
         glb=out.copy();glb.apply_transform(trimesh.transformations.rotation_matrix(-np.pi/2,[1,0,0]));data=glb.export(file_type='glb')
         if len(data)>MAX_MESH_BYTES or len(stl)>16_000_000 or len(mf)>16_000_000:raise ValueError('Figure exceeds output byte budget')
         quality=reconstruction_quality(data)
         if not quality['watertight'] or quality['volume_mm3'] is None or quality['components']!=1:raise ValueError('Figure failed native reload')
-        receipt.update(source_candidate=name,candidate_failures=failures,head_refinement=head_receipt,height_inches=float(height_inches),
+        receipt.update(source_candidate=name,candidate_failures=failures+print_failures,head_refinement=head_receipt,print_integrity=integrity,height_inches=float(height_inches),
             height_mm=float(out.extents[2]),longest_extent_mm=float(max(out.extents)),largest_camera_gap_deg=gap,
             source_mesh_modified=False,minimum_feature_thickness_verified=False,print_supports_verified=False,
             scale_user_selected=True,estimated=True)
