@@ -272,7 +272,9 @@ def fit(mesh,source,target,holdout,masks,projections,confirmed_absent_regions=No
                          holdout_rms_relative=rms/extent,holdout_max_relative=float(errors.max()/extent))
             trial_mesh=candidate.copy();trial_mesh.vertices=trial
             trial_normals=normals(trial)
-            if (np.any(np.einsum('ij,ij->i',base,trial_normals)<.1*np.einsum('ij,ij->i',base,base)) or
+            if not local['changed_vertices']:
+                local['reason']='no_surface_vertices_in_support'
+            elif (np.any(np.einsum('ij,ij->i',base,trial_normals)<.1*np.einsum('ij,ij->i',base,base)) or
                 np.any(np.einsum('ij,ij->i',nextn,trial_normals)<.1*np.einsum('ij,ij->i',nextn,nextn)) or
                 trial_shifts.max()>extent*.2 or not trial_mesh.is_volume or
                 trial_mesh.body_count!=aligned.body_count or trial_mesh.euler_number!=aligned.euler_number or
