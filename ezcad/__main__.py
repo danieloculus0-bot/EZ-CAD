@@ -79,18 +79,9 @@ class Handler(BaseHTTPRequestHandler):
         if not POST_SLOTS.acquire(blocking=False):
             self.busy()
             return
-        generation = self.path in GENERATION_ROUTES
-        admitted = False
         try:
-            if generation:
-                admitted = GENERATION_SLOT.acquire(blocking=False)
-                if not admitted:
-                    self.busy()
-                    return
             self.handle_local_post()
         finally:
-            if admitted:
-                GENERATION_SLOT.release()
             POST_SLOTS.release()
 
     def handle_local_post(self):
@@ -115,17 +106,32 @@ class Handler(BaseHTTPRequestHandler):
                 raise ValueError('Incomplete request body')
             data = json.loads(raw)
             del raw
-            if self.path=='/api/multiview':
-                from .multiview import execute
-                self.send(200,json.dumps(execute(data),allow_nan=False).encode(),'application/json');return
-            if self.path=='/api/generation':
-                from .generation import execute
-                if data.get('operation') in NON_CAD_GENERATION:
-                    result = execute(data)
-                else:
-                    with LOCK:
+            if self.path in GENERATION_ROUTES:
+                op = data.get('operation')
+                # Classify after bounded JSON admission: a long inference must
+                # not prevent ordinary sketch editing or native reconstruction.
+                # All non-status multiview work remains mutually exclusive.
+                heavy = (self.path == '/api/multiview' and op != 'status'
+                         or self.path == '/api/generation' and op == 'photo_mesh')
+                if heavy and not GENERATION_SLOT.acquire(blocking=False):
+                    self.busy()
+                    return
+                try:
+                    if self.path == '/api/multiview':
+                        from .multiview import execute
                         result = execute(data)
-                self.send(200,json.dumps(result).encode(),'application/json');return
+                    else:
+                        from .generation import execute
+                        if op in NON_CAD_GENERATION:
+                            result = execute(data)
+                        else:
+                            with LOCK:
+                                result = execute(data)
+                    self.send(200,json.dumps(result,allow_nan=False).encode(),'application/json')
+                finally:
+                    if heavy:
+                        GENERATION_SLOT.release()
+                return
             with LOCK:
                 if self.path in ('/api/fair','/api/cam'):
                     from .workbenches import fair, cam

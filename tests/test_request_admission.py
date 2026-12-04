@@ -37,7 +37,11 @@ class RequestAdmission(unittest.TestCase):
         entered = threading.Event()
         release = threading.Event()
 
-        def hold(_):
+        from ezcad.generation import execute as native_execute
+
+        def hold(req):
+            if req['operation'] != 'photo_mesh':
+                return native_execute(req)
             entered.set()
             if not release.wait(8):
                 raise RuntimeError('Test synchronization timed out')
@@ -59,6 +63,15 @@ class RequestAdmission(unittest.TestCase):
                 code, raw = self.post('/api/rebuild', {'model': model})
                 self.assertEqual(code, 200, raw)
                 self.assertAlmostEqual(json.loads(raw)['properties']['volume'], 6000)
+                rel = {'operation': 'sketch_relations',
+                       'points': [[0,0],[10,.2],[10,10],[0,10]],
+                       'constraints': [{'type':'horizontal','i':0}]}
+                code, raw = self.post('/api/generation', rel)
+                self.assertEqual(code, 200, raw)
+                points = json.loads(raw)['points']
+                self.assertAlmostEqual(points[0][1], points[1][1])
+                self.assertEqual(self.post('/api/generation', {'operation': 'status'})[0], 200)
+                self.assertEqual(self.post('/api/multiview', {'operation': 'status'})[0], 200)
             finally:
                 release.set()
             self.assertEqual(pending.result()[0], 200)
