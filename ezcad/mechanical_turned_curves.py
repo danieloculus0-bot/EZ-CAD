@@ -157,6 +157,15 @@ def reconstruct_curves(crop,req,receipt,region,axis,tolerance):
         'plane':'XZ','points':points,'curve_loops':[fit]},
        {'id':'turned-revolve','type':'revolve','name':'Curved turned solid','sketch':'turned-profile',
         'angle':360,'operation':'join'}]}
+    if constraint_mode is not None:
+        from .mechanical_turned_parametric import recipe_from_fits, fields, regenerate
+        sketch=model['features'][0]
+        sketch.update(recipe_from_fits(fits,scale,constraint_mode))
+        recipe_volume=regenerate(sketch)
+        if abs(recipe_volume-expected)>max(1e-7,expected*1e-7):
+            raise ValueError('Parametric recipe does not reproduce reviewed curve fit')
+        model['parameters']={key.removeprefix('turn_'):{
+            'feature':sketch['id'],'field':key,'expression':''} for key in sorted(fields(sketch))}
     from .kernel import rebuild
     shape=rebuild(model)
     if not shape.isValid() or len(shape.Solids())!=1 or abs(shape.Volume()-expected)>max(1e-7,expected*1e-7):

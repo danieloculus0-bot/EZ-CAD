@@ -26,6 +26,22 @@ FRACTION_LITERAL = re.compile(r"(?<![\w.])(?:(\d+)\s+)?(\d+)\s*/\s*(\d+)\s*(mm|i
 LITERAL = re.compile(r"(?<![\w.])((?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?)\s*(mm|in)\b")
 
 
+def _target_fields(feature):
+    allowed=FIELDS.get(feature.get("type"),set())
+    if "turned_recipe" in feature:
+        from .mechanical_turned_parametric import fields
+        allowed=allowed|fields(feature)
+    return allowed
+
+
+def _regenerate_turned(model):
+    for feature in model.get("features", []):
+        if "turned_recipe" in feature and not feature.get("suppressed"):
+            from .mechanical_turned_parametric import regenerate
+            regenerate(feature)
+    return model
+
+
 def resolve(model):
     """Return a resolved copy and a receipt. Do not mutate the source document.
 
@@ -39,6 +55,8 @@ def resolve(model):
     if units not in ("in", "mm"):
         raise ValueError("Length unit must be in or mm")
     if not rows:
+        if any("turned_recipe" in f for f in model.get("features",[])):
+            return _regenerate_turned(copy.deepcopy(model)), {}
         return model, {}
     scale = 25.4 if units == "in" else 1.0
     result = copy.deepcopy(model)
@@ -53,7 +71,7 @@ def resolve(model):
             raise ValueError("Invalid parameter: " + name)
         f = features.get(row.get("feature"))
         field = row.get("field")
-        if f is None or field not in FIELDS.get(f.get("type"), set()) or field not in f:
+        if f is None or field not in _target_fields(f) or field not in f:
             raise ValueError("Invalid parameter target: " + name)
         if type(f[field]) not in (float, int):
             raise ValueError("Parameter target must be numeric: " + name)
@@ -119,4 +137,4 @@ def resolve(model):
             feature[field] = compute(name) * scale
         except (ValueError, ArithmeticError) as exc:
             raise ValueError(f"Parameter {name}: {exc}") from exc
-    return result, {name: {"value": value, "mm": value * scale} for name, value in values.items()}
+    return _regenerate_turned(result), {name: {"value": value, "mm": value * scale} for name, value in values.items()}
