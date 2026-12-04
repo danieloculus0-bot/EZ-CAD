@@ -110,4 +110,10 @@ def execute(req):
     if fmt is None:
         raise ValueError('Choose STEP, IGES or BREP')
     raw=decode(req.get('source'))
+    if req.get('mode','auto') not in ('auto','solid'):
+        raise ValueError('Unsupported import mode')
+    if fmt=='step' and req.get('mode','auto')=='auto':
+        from .step_assembly import read_assembly
+        assembly=read_assembly(raw)
+        if assembly is not None:return assembly
     return solid_feature(read_brep(raw,fmt),raw,fmt,False)

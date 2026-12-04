@@ -28,14 +28,23 @@ class Assembly:
         if model.get('mechanical_relationships') is not None:
             from .mechanical_relationships import apply
             model,_=apply(model)
+        if model.get('step_assembly') is not None:
+            from .interchange import decode,sha
+            receipt=model['step_assembly']
+            if sha(decode(receipt.get('source'))) != receipt.get('source_sha256'):
+                raise ValueError('STEP assembly source checksum mismatch')
+        from .component_pattern import expand
+        model=expand(model)
         features = model.get('features', [])
         if len(features) > 200: raise ValueError('Maximum 200 features')
         if len({f['id'] for f in features}) != len(features): raise ValueError('Duplicate feature ID')
         self.parts = {}
         self.couplings = {}
+        self.pattern_occurrences=set()
         for f in features:
             if f.get('suppressed'): continue
             if f['type'] != 'component': raise ValueError('Assembly supports components only')
+            if f.get('pattern_source'):self.pattern_occurrences.add(f['id'])
             parent = f.get('parent') or None
             if parent is not None and parent not in self.parts: raise ValueError('Parent must be an earlier active component')
             joint = f.get('joint') or {'kind':'fixed'}

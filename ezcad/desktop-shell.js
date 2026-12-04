@@ -125,11 +125,11 @@ async function readFile(file,name=file.name){
             const bytes=new Uint8Array(await file.arrayBuffer());
             let binary='';
             for(let i=0;i<bytes.length;i+=32768)binary+=String.fromCharCode(...bytes.subarray(i,i+32768));
-            const response=await fetch('/api/interchange',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({format:ext,source:btoa(binary)})});
+            const response=await fetch('/api/interchange',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({format:ext,source:btoa(binary),mode:'auto'})});
             const data=await response.json();
             if(!response.ok)throw Error(data.error||'CAD import failed');
-            next={version:1,units:'in',features:[{...data.feature,id:uid(),name:'Imported '+ext.toUpperCase()+' solid'}]};
-            name=name.replace(/\.[^.]+$/i,'')+'.ezpt';imported=true;
+            next=data.model||{version:1,units:'in',features:[{...data.feature,id:uid(),name:'Imported '+ext.toUpperCase()+' solid'}]};
+            name=name.replace(/\.[^.]+$/i,'')+(data.model?'.ezasm':'.ezpt');imported=true;
         }else{
             if(file.size>16000000)throw Error('Native document exceeds 16 MB');
             next=JSON.parse(await file.text());
@@ -139,7 +139,7 @@ async function readFile(file,name=file.name){
     }catch(e){status(e.message,true);return}
     finally{changing=false;refresh()}
     if(await openTab(next,name,imported?null:file)&&imported){
-        active.saved=null;refresh();status('Imported exact solid; save as native part to retain it');
+        active.saved=null;refresh();status('Imported exact CAD geometry; save as native document to retain it');
     }
 }
 function closeTab(doc){
