@@ -58,6 +58,14 @@ def solve(a,tip,point,target,joints,tolerance,point_world):
         interior=np.clip(initial,np.asarray(lo)+margin,np.asarray(hi)-margin)
         fit=least_squares(res,interior,bounds=(lo,hi),x_scale=scale,max_nfev=500,ftol=1e-10,xtol=1e-10,gtol=1e-10)
         x,converged=(fit.x,bool(fit.success)) if np.linalg.norm(res(fit.x))<=err0 else (initial,False)
-    err=float(np.linalg.norm(res(x)))
+    # Bounded least squares can stop just inside an active limit. Check the
+    # exact boundary explicitly, retaining a snap only if it improves error.
+    x=np.array(x,copy=True);snapped=x.copy()
+    for i,(l,h) in enumerate(zip(lo,hi)):
+        margin=max(1e-6,(h-l)*1e-6)
+        bound=l if x[i]-l<h-x[i] else h
+        if abs(x[i]-bound)<=margin:snapped[i]=bound
+    err=float(np.linalg.norm(res(x)));candidate_error=float(np.linalg.norm(res(snapped)))
+    if candidate_error<err:x,err=snapped,candidate_error
     return {'passed':err<=tol,'joint_values':unpack(x),'position_mm':(t+res(x)).tolist(),
             'error_mm':err,'local_solution_only':True,'coordinate_count':len(spec),'optimizer_converged':converged}
