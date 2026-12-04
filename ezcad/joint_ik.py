@@ -1,0 +1,63 @@
+"""Bounded position IK for independent scalar and cylindrical coordinates."""
+import math
+import numpy as np
+from scipy.optimize import least_squares
+from .modeling import pos
+from .cylindrical_joint import KEYS
+
+
+def solve(a,tip,point,target,joints,tolerance,point_world):
+    from .motion import vector
+    if tip not in a.parts or not isinstance(joints,list) or not 1<=len(joints)<=12 or any(not isinstance(j,str) for j in joints) or len(set(joints))!=len(joints):
+        raise ValueError('Invalid IK tip or joints')
+    p,t=vector(point),np.array(vector(target));tol=pos(tolerance)
+    # Propagate scalar affine limits backwards; cylinder coordinates cannot be
+    # scalar coupling endpoints. Keep this independent of motion's tuple layout.
+    limits={j:(part[6],part[7]) for j,part in a.parts.items() if part[2] in ('slider','revolute')}
+    for driven in reversed(list(a.parts)):
+        if driven not in a.couplings:continue
+        source,factor,offset=a.couplings[driven];low,high=limits[driven]
+        if factor==0:
+            if not low<=offset<=high:raise ValueError('Infeasible constant coupling')
+            continue
+        x,y=sorted(((low-offset)/factor,(high-offset)/factor));lo,hi=limits[source]
+        limits[source]=(max(lo,x),min(hi,y))
+        if limits[source][0]>limits[source][1]:raise ValueError('Infeasible coupled travel limits')
+    template={};spec=[];lo=[];hi=[];q=[]
+    for j in joints:
+        if j not in a.parts or j in a.couplings or a.parts[j][2] not in ('slider','revolute','cylindrical'):
+            raise ValueError('IK requires independent movable joints')
+        part=a.parts[j];kind=part[2]
+        low,high=limits[j] if kind!='cylindrical' else (part[6],part[7]);value=part[5]
+        template[j]={} if kind=='cylindrical' else None
+        for k in KEYS if kind=='cylindrical' else (None,):
+            l,h,v=(low[k],high[k],value[k]) if k else (low,high,value)
+            v=float(np.clip(v,l,h))
+            if k:template[j][k]=v
+            else:template[j]=v
+            if h-l>1e-12:
+                spec.append((j,k));lo.append(l);hi.append(h);q.append(v)
+    if not spec:raise ValueError('IK joints have no independent travel')
+    def unpack(x):
+        values={j:dict(v) if isinstance(v,dict) else v for j,v in template.items()}
+        for (j,k),v in zip(spec,x):
+            if k:values[j][k]=float(v)
+            else:values[j]=float(v)
+        return values
+    def res(x):
+        frames,_=a.frames(unpack(x));return point_world(p,frames[tip])-t
+    # Scale each coordinate by its available travel, with a bounded scale to
+    # avoid overwhelming the Jacobian when a slider has a huge default limit.
+    scale=np.clip(np.asarray(hi)-np.asarray(lo),1e-3,360.)
+    initial=np.asarray(q);err0=float(np.linalg.norm(res(initial)))
+    if err0<=tol:
+        x,converged=initial,True
+    else:
+        # A seed exactly on a bound can collapse the first trust region.
+        margin=np.minimum((np.asarray(hi)-np.asarray(lo))*.01,1.)
+        interior=np.clip(initial,np.asarray(lo)+margin,np.asarray(hi)-margin)
+        fit=least_squares(res,interior,bounds=(lo,hi),x_scale=scale,max_nfev=500,ftol=1e-10,xtol=1e-10,gtol=1e-10)
+        x,converged=(fit.x,bool(fit.success)) if np.linalg.norm(res(fit.x))<=err0 else (initial,False)
+    err=float(np.linalg.norm(res(x)))
+    return {'passed':err<=tol,'joint_values':unpack(x),'position_mm':(t+res(x)).tolist(),
+            'error_mm':err,'local_solution_only':True,'coordinate_count':len(spec),'optimizer_converged':converged}

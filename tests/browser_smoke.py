@@ -293,6 +293,35 @@ try:
         assert page.evaluate('model.mechanical_relationships.simultaneous.constraints.length')==1
         page.locator('#undo').click();ready()
         assert page.evaluate('JSON.stringify(model)')==original
+        # Synchronized graphical keyframes with separate cylindrical coordinates.
+        page.evaluate("""async () => {
+            const d={version:1,units:'mm',features:[{id:'s',type:'sketch',kind:'circle',plane:'XY',x:0,y:0,r:1},{id:'e',type:'extrude',sketch:'s',distance:2}]};
+            const a={id:'Base',name:'Base',type:'component',document:d};
+            const b={id:'Cylinder',name:'Cylinder',type:'component',document:d,parent:'Base',tz:10,joint:{kind:'cylindrical',axis:[0,0,1],pivot:[0,0,10],min:{translation_mm:0,rotation_deg:0},max:{translation_mm:20,rotation_deg:90},value:{translation_mm:0,rotation_deg:0}}};
+            const c={id:'Slider',name:'Slider',type:'component',document:d,parent:'Cylinder',tx:10,joint:{kind:'slider',axis:[1,0,0],min:0,max:10,value:0}};
+            await commit({version:1,units:'mm',features:[a,b,c]},null)
+        }""");ready()
+        page.locator('[data-cad-tab=assembly]').click()
+        original=page.evaluate('JSON.stringify(model)')
+        page.locator('#motion_sequence_editor').click()
+        page.get_by_label('Keyframe 2 Cylinder translation (mm)',exact=True).fill('7')
+        page.get_by_label('Keyframe 2 Cylinder rotation (deg)',exact=True).fill('60')
+        page.get_by_label('Keyframe 2 Slider (mm)',exact=True).fill('5')
+        page.locator('#seq_check').click()
+        page.wait_for_function("sequenceSession?.index===0")
+        assert '0 / 5 sampled poses interfere' in page.locator('#seq_status').inner_text()
+        page.locator('#seq_scrub').evaluate("(e)=>{e.value='4';e.dispatchEvent(new Event('input'))}")
+        page.wait_for_function("sequenceSession?.index===4")
+        assert page.evaluate('JSON.stringify(model)')==original
+        page.locator('#seq_apply').click();ready()
+        assert page.evaluate("model.features[1].joint.value.rotation_deg")==60
+        assert page.evaluate("model.features[2].joint.value")==5
+        assert page.evaluate("model.motion_program.keyframes.length")==2
+        page.locator('#motion_sequence_editor').click()
+        assert page.get_by_label('Keyframe 2 Cylinder rotation (deg)',exact=True).input_value()=='60'
+        page.locator('#seq_close').click()
+        page.locator('#undo').click();ready()
+        assert page.evaluate('JSON.stringify(model)')==original
         assert not errors,errors
         browser.close()
         print('PASS: sketch edits, sample, sweep creation/edit/undo, native save, STEP export, no JS errors')

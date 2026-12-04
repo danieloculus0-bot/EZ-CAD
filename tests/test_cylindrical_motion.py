@@ -41,4 +41,7 @@ class CylindricalMotion(unittest.TestCase):
                            {'time':1,'joints':{'b':hi,'tip':10}}],3)
         self.assertEqual(report['frames'][1]['joints'],{'b':{'translation_mm':7.5,'rotation_deg':45},'tip':5})
         with self.assertRaises(ValueError):scan(a,'b',0,10,3)
-        with self.assertRaises(ValueError):inverse_kinematics(a,'tip',[0,0,0],[0,0,0],['b'])
+        target=point_world([0,0,0],a.frames({'b':hi})[0]['tip']).tolist()
+        fit=inverse_kinematics(a,'tip',[0,0,0],target,['b'],1e-6)
+        self.assertTrue(fit['passed'])
+        self.assertEqual(fit['coordinate_count'],2)

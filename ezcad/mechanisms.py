@@ -32,19 +32,8 @@ def point_world(point,steps):
     return p
 
 def inverse_kinematics(a,tip,point,target,joints,tolerance=.01):
-    from .motion import vector
-    if tip not in a.parts or not 1<=len(joints)<=12 or len(set(joints))!=len(joints): raise ValueError('Invalid IK tip or joints')
-    p,t=vector(point),np.array(vector(target)); tol=pos(tolerance)
-    lo=[];hi=[];q=[]
-    for j in joints:
-        if j not in a.parts or j in a.couplings or a.parts[j][2] not in ('slider','revolute'): raise ValueError('IK requires independent scalar movable joints')
-        item=a.parts[j];lo.append(item[6]);hi.append(item[7]);q.append(item[5])
-        if lo[-1]>=hi[-1]:raise ValueError('IK joint has no travel')
-    def res(x):
-        frames,_=a.frames(dict(zip(joints,x)));return point_world(p,frames[tip])-t
-    fit=least_squares(res,q,bounds=(lo,hi),max_nfev=300,ftol=1e-10,xtol=1e-10,gtol=1e-10)
-    err=float(np.linalg.norm(res(fit.x)))
-    return {'passed':err<=tol,'joint_values':dict(zip(joints,map(float,fit.x))),'position_mm':(t+res(fit.x)).tolist(),'error_mm':err,'local_solution_only':True}
+    from .joint_ik import solve
+    return solve(a,tip,point,target,joints,tolerance,point_world)
 
 def sequence(a,keyframes,samples_per_segment=10,tolerance=1e-6):
     from .motion import collisions
