@@ -82,12 +82,14 @@ def materialize(features):
                         or f.get('kind') not in ('rectangle','circle')
                         or source.get('face_source') or f.get('face_source')):
                     raise ValueError('Projected profile requires an earlier active parallel rectangle or circle of the same kind')
-                def axes_of(s):
-                    p=from_frame(s['_frame']) if s.get('_frame') else cq.Plane.named(s.get('plane','XY'))
-                    return p.xDir,p.yDir
-                if any((a-b).Length>1e-7 for a,b in zip(axes_of(source),axes_of(f))):
+                def plane_of(s):
+                    return from_frame(s['_frame']) if s.get('_frame') else offset_plane(cq.Plane.named(s.get('plane','XY')),s.get('offset',0))
+                src,dst=plane_of(source),plane_of(f)
+                if (src.xDir-dst.xDir).Length>1e-7 or (src.yDir-dst.yDir).Length>1e-7:
                     raise ValueError('Linked profile planes must have the same orientation; use Project Geometry instead')
-                for key in (('x','y','r') if f['kind']=='circle' else ('x','y','w','h')):
+                local=dst.toLocalCoords(src.toWorldCoords((source['x'],source['y'],0)))
+                f['x'],f['y']=local.x,local.y
+                for key in (('r',) if f['kind']=='circle' else ('w','h')):
                     f[key]=source[key]
             sketches[f['id']]=f
         out.append(f)

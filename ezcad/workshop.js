@@ -1041,8 +1041,16 @@ renderForm=function(){
     if(projectionPicker?.draft===f&&projectionPicker.model===model)showProjectionChoices();
 };
 function sketchLocal(world,f){
-    const d=mesh.datums?.find(x=>x.id===f.datum_ref),plane=d?.plane||f.plane||'XY';
-    // CadQuery named-plane local X/Y axes: XY=(X,Y), XZ=(X,Z), YZ=(Y,Z).
+    const d=mesh.datums?.find(x=>x.id===f.datum_ref);
+    const input=projectionPicker?.draft===f?projectionPicker.data:mesh;
+    const face=f.face_source?input.face_meshes?.find(x=>same(x.ref,f.sketch_face))?.plane_frame:null;
+    const frame=d||face||(f.face_source?mesh.sketch_frames?.[f.id]:null);
+    if(frame?.origin&&frame.x_dir&&frame.y_dir){
+        const delta=world.map((v,i)=>v-frame.origin[i]);
+        const dot=a=>a.reduce((sum,v,i)=>sum+v*delta[i],0);
+        return [dot(frame.x_dir),dot(frame.y_dir)];
+    }
+    const plane=f.plane||'XY';
     return plane==='XZ'?[world[0],world[2]]:plane==='YZ'?[world[1],world[2]]:[world[0],world[1]];
 }
 function showProjectionChoices(){

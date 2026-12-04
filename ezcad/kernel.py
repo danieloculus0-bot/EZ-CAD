@@ -110,7 +110,7 @@ def rebuild(model, projection_receipts=None):
             if operation!='cut':
                 raise ValueError('Body target is available only for cuts')
             source, op = dependency(tools,target,'Body target')
-            if op!='join':
+            if op not in ('join','new_body'):
                 raise ValueError('Body target must identify an additive feature')
             return targeted_cut(shape,tool,source)
         return combine(shape,tool,operation)
@@ -309,7 +309,11 @@ def preview(model, before_feature=None):
     face_meshes = []
     for face in shape.Faces():
         v,t = face.tessellate(0.12, 0.15)
-        face_meshes.append({'vertices':[list(p.toTuple()) for p in v], 'triangles':[list(i) for i in t], 'ref':persistent_reference(face, context)})
+        record={'vertices':[list(p.toTuple()) for p in v], 'triangles':[list(i) for i in t], 'ref':persistent_reference(face, context)}
+        if face.geomType()=='PLANE':
+            from .datum import face_frame
+            record['plane_frame']=frame(face_frame(face))
+        face_meshes.append(record)
     for e in shape.Edges():
         edge_refs.append(persistent_reference(e, context))
         pts, _ = e.sample(2 if e.geomType() == 'LINE' else 36)
