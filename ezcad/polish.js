@@ -118,16 +118,16 @@ download = function (blob, name) {
 };
 
 /* ---------- Hole form: thread picker, and only the inputs that apply ---------- */
-let threadCatalog = null, clearanceCatalog = null;
+let threadCatalog = null, clearanceCatalog = null, headCatalog = null;
 const standardsLoaded = fetch('/api/hole-standards').then(r => r.ok ? r.json() : {}).catch(() => ({}))
-    .then(d => { threadCatalog = d.threads || []; clearanceCatalog = d.clearance || [];
+    .then(d => { threadCatalog = d.threads || []; clearanceCatalog = d.clearance || []; headCatalog = d.heads || [];
                  if (draft?.type === 'hole') syncHoleFields(); });
 const HOLE_FIELDS = {
     plain: ['f_clearance'], tapped: ['f_thread', 'f_major_diameter', 'f_pitch'],
-    counterbore: ['f_clearance', 'f_head_diameter', 'f_head_depth'],
-    countersink: ['f_clearance', 'f_head_diameter', 'f_included_angle'],
+    counterbore: ['f_screw_head', 'f_clearance', 'f_head_diameter', 'f_head_depth'],
+    countersink: ['f_screw_head', 'f_clearance', 'f_head_diameter', 'f_included_angle'],
 };
-const KIND_ONLY = ['f_clearance', 'f_thread', 'f_major_diameter', 'f_pitch', 'f_head_diameter', 'f_head_depth', 'f_included_angle'];
+const KIND_ONLY = ['f_screw_head', 'f_clearance', 'f_thread', 'f_major_diameter', 'f_pitch', 'f_head_diameter', 'f_head_depth', 'f_included_angle'];
 const byId = id => document.getElementById(id);
 const fieldOf = id => byId(id)?.closest('.field');
 const near = (a, b) => Math.abs(a - b) <= 1e-6 * Math.max(1, Math.abs(b));
@@ -204,7 +204,51 @@ function ensureClearancePicker() {
     });
     wrap.append(label, pick);
     byId('f_diameter').addEventListener('input', () => { pick.value = matchingClearance()?.id || ''; });
-    (fieldOf('f_hole_kind') || fieldOf('f_diameter')).after(wrap);
+    (fieldOf('f_screw_head') || fieldOf('f_hole_kind') || fieldOf('f_diameter')).after(wrap);
+}
+function matchingHead(kind) {
+    if (!headCatalog) return null;
+    const hd = parseLength(byId('f_head_diameter')?.value);
+    return headCatalog.find(h => h.kind === kind && near(h.head_diameter_mm, hd) && (kind === 'counterbore'
+        ? near(h.head_depth_mm, parseLength(byId('f_head_depth')?.value))
+        : near(h.included_angle, Number(byId('f_included_angle')?.value)))) || null;
+}
+function ensureHeadPicker(kind) {
+    let pick = byId('f_screw_head');
+    if (pick?.dataset.kind === kind) return;
+    if (!headCatalog?.length || !fieldOf('f_head_diameter')) return;
+    if (pick) pick.closest('.field').remove();
+    const wrap = document.createElement('div');
+    wrap.className = 'field';
+    const label = document.createElement('label');
+    label.htmlFor = 'f_screw_head';
+    label.textContent = kind === 'counterbore' ? 'Socket head cap screw' : 'Flat head cap screw';
+    pick = document.createElement('select');
+    pick.id = 'f_screw_head';
+    pick.dataset.kind = kind;
+    pick.append(new Option('Custom head dimensions', ''));
+    const groups = [['inch', 'Inch (ASME B18.3)'], ['metric', kind === 'counterbore' ? 'Metric (ISO 4762)' : 'Metric (ISO 10642)']];
+    for (const [system, title] of lengthUnit() === 'mm' ? groups.reverse() : groups) {
+        const group = document.createElement('optgroup');
+        group.label = title;
+        for (const h of headCatalog.filter(x => x.kind === kind && x.system === system)) group.append(new Option(h.label, h.id));
+        pick.append(group);
+    }
+    pick.addEventListener('change', () => {
+        const h = headCatalog.find(x => x.id === pick.value);
+        if (!h) return;
+        setLength('f_head_diameter', h.head_diameter_mm);
+        if (h.kind === 'counterbore') setLength('f_head_depth', h.head_depth_mm);
+        else if (byId('f_included_angle')) byId('f_included_angle').value = String(h.included_angle);
+        if (h.drill_mm != null) setLength('f_diameter', h.drill_mm);
+        formValues();
+        const clearance = byId('f_clearance');
+        if (clearance) clearance.value = matchingClearance()?.id || '';
+    });
+    for (const id of ['f_head_diameter', 'f_head_depth', 'f_included_angle'])
+        byId(id)?.addEventListener('input', () => { pick.value = matchingHead(pick.dataset.kind)?.id || ''; });
+    wrap.append(label, pick);
+    (fieldOf('f_hole_kind') || fieldOf('f_head_diameter')).after(wrap);
 }
 function syncHoleFields() {
     if (draft?.type !== 'hole' || !byId('f_start')) return;
@@ -243,6 +287,11 @@ function syncHoleFields() {
         delete kindSelect.dataset.drillBeforeTap;
         const pick = byId('f_thread');
         if (pick) delete pick.dataset.defaulted;
+    }
+    if (kind === 'counterbore' || kind === 'countersink') {
+        ensureHeadPicker(kind);
+        const pick = byId('f_screw_head');
+        if (pick) pick.value = matchingHead(kind)?.id || '';
     }
     if (kind !== 'tapped') {
         ensureClearancePicker();
