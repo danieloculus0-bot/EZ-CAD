@@ -95,13 +95,17 @@ def _first_hits(engine,origins,directions):
     return best*engine.scale,face
 
 
-def thickness(mesh,minimum_mm=.8,budget=4096,*,repair_samples=None):
+def thickness(mesh,minimum_mm=.8,budget=4096,*,repair_samples=None,sample_faces=None):
     if not .1<=minimum_mm<=5 or not 128<=budget<=8192:raise ValueError('Invalid thickness options')
     area=np.asarray(mesh.area_faces,float);n=len(area)
     if n==0 or not np.isfinite(area).all() or np.any(area<=0):raise ValueError('Degenerate thickness surface')
     # Area-weighted coverage plus face-count coverage for small detailed regions.
     k=budget//2;ids=np.unique(np.r_[np.searchsorted(np.cumsum(area),(np.arange(k)+.5)*area.sum()/k),
         np.linspace(0,n-1,min(n,budget-k),dtype=int)])
+    if sample_faces is not None:
+        ids=np.unique(np.asarray(sample_faces,dtype=np.int64))
+        if ids.ndim!=1 or not 1<=len(ids)<=8192 or ids[0]<0 or ids[-1]>=n:
+            raise ValueError('Invalid fixed thickness sample face IDs')
     normals=np.asarray(mesh.face_normals);p=np.asarray(mesh.triangles_center)[ids];direction=-normals[ids]
     engine=Visibility(mesh);offset=max(engine.scale*1e-8,1e-7)
     distance,hit=_first_hits(engine,p+offset*direction,direction)
