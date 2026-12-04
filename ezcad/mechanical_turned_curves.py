@@ -91,22 +91,45 @@ def reconstruct_curves(crop,req,receipt,region,axis,tolerance):
     length=number(ref.get('value'),1e-6,1e6/factor)*factor
     uncertainty=number(ref.get('uncertainty_mm',0),0,length*.1)
     scale=length/crop.shape[1]
-    fits=fit_curves(crop,req.get('reviewed_segments_px'),tolerance)
+    from .mechanical_turned_auto import discover_spans,junctions
+    from .engineering_scale import nominal_candidates,PROFILES
+    spans=req.get('reviewed_segments_px')
+    automatic=spans is None
+    if automatic:
+        spans=discover_spans(crop,tolerance,circle,radial)
+    fits=fit_curves(crop,spans,tolerance)
+    tangent_limit=number(req.get('tangent_limit_deg',5),.01,15)
+    transitions=junctions(fits,tangent_limit)
+    require_tangent=req.get('require_tangent_junctions',False)
+    if type(require_tangent) is not bool:raise ValueError('Invalid tangent review option')
+    profile=req.get('profile','fractional_in' if ref['unit']=='in' else 'metric')
+    if not isinstance(profile,str) or profile not in PROFILES:raise ValueError('Unknown engineering nominal profile')
+    allowance=req.get('radius_nominal_search_mm')
+    if allowance is not None:allowance=number(allowance,0,1e5)
+    segments=[]
+    for f in fits:
+        radius=f['radius_px']*scale if f['kind']=='arc' else None
+        item={'kind':f['kind'],'axial_span_mm':[f['start'][0]*scale,f['end'][0]*scale],
+              'radius_mm':radius,'max_radial_residual_mm':f['max_radial_residual_px']*scale}
+        if radius is not None and allowance is not None:
+            item['radius_nominal_hypotheses']=nominal_candidates(radius,max(0,radius-allowance),min(1e6,radius+allowance),profile)
+        segments.append(item)
     points,entities,expected=build_profile(fits,scale)
     payload={'source_sha256':receipt['source_sha256'],'region_id':region['id'],
              'bounds_px':region['bounds_px'],'axis':axis,'scale_mm_per_px':scale,
              'reference_uncertainty_mm':uncertainty,'tolerance_px':tolerance,
-             'entities':entities}
+             'entities':entities,'proposed_segments_px':spans,'automatic_segmentation':automatic,
+             'tangent_limit_deg':tangent_limit,'require_tangent_junctions':require_tangent,
+             'radius_nominal_search_mm':allowance,'nominal_profile':profile}
     digest=hashlib.sha256(json.dumps(payload,sort_keys=True,separators=(',',':'),allow_nan=False).encode()).hexdigest()
     out={'kind':'mechanical_turned_profile','profile_mode':'circular_curves',**payload,
-         'fit_sha256':digest,'segments':[{'kind':f['kind'],
-           'axial_span_mm':[f['start'][0]*scale,f['end'][0]*scale],
-           'radius_mm':f['radius_px']*scale if f['kind']=='arc' else None,
-           'max_radial_residual_mm':f['max_radial_residual_px']*scale} for f in fits],
-         'review_required':True,'limitations':'Reviewed continuous line/arc spans only. Fit residual is not a manufacturing tolerance or radius uncertainty. Tangency, vertical shoulders, hidden bores and threads are not inferred.'}
+         'fit_sha256':digest,'segments':segments,'junctions':transitions,
+         'review_required':True,'limitations':'Continuous line/arc candidates only. Automatic segmentation uses a bounded grid and may require manual span review. Junction angles are measured, not exact G1 constraints. Radius nominal search allowance is user supplied, not radius uncertainty; no geometry is snapped. No vertical shoulders, hidden bores or threads inferred.'}
     if req.get('reviewed_native_revolve') is not True:return out
     if req.get('expected_fit_sha256')!=digest:
         raise ValueError('Curve fit changed since review')
+    if require_tangent and any(j['status']!='tangent_candidate' for j in transitions):
+        raise ValueError('Curve junction exceeds reviewed tangent angle limit')
     fit={'anchors':points,'entities':entities}
     model={'version':1,'units':'in','features':[
        {'id':'turned-profile','type':'sketch','name':'Circular axial profile','kind':'polygon',

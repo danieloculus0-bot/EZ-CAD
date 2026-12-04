@@ -46,3 +46,42 @@ class NativeTurnedCurves(unittest.TestCase):
         req=fixture()
         req['reviewed_segments_px'][0]['kind']='line'
         with self.assertRaisesRegex(ValueError,'fit allowance'):execute(req)
+
+
+    def test_automatic_arc_and_nominal_radius_are_separate(self):
+        req=fixture();req.pop('reviewed_segments_px')
+        req['radius_nominal_search_mm']=.1
+        fit=execute(req)
+        self.assertTrue(fit['automatic_segmentation'])
+        self.assertEqual(fit['proposed_segments_px'],[{'end_px':120,'kind':'arc'}])
+        segment=fit['segments'][0]
+        self.assertAlmostEqual(segment['radius_mm'],50,delta=.1)
+        self.assertEqual(segment['radius_nominal_hypotheses']['suggested_nominal']['value'],50)
+        req.update(reviewed_native_revolve=True,expected_fit_sha256=fit['fit_sha256'])
+        self.assertAlmostEqual(execute(req)['segments'][0]['radius_mm'],segment['radius_mm'])
+        req['radius_nominal_search_mm']=.2
+        with self.assertRaisesRegex(ValueError,'fit changed'):execute(req)
+
+    def test_automatic_mixed_profile_and_tangent_gate(self):
+        x=np.arange(160)+.5
+        radii=np.where(x<80,50,-50+np.sqrt(np.maximum(0,100**2-(x-80)**2)))
+        pixels=np.full((160,200,3),255,dtype=np.uint8)
+        for j,r in enumerate(radii):
+            d=int(round(r*2));pixels[(160-d)//2:(160-d)//2+d,20+j]=0
+        buf=io.BytesIO();Image.fromarray(pixels).save(buf,format='PNG')
+        req=fixture();req.pop('reviewed_segments_px')
+        req['source']=base64.b64encode(buf.getvalue()).decode()
+        info=execute({'operation':'mechanical_component_candidates','source':req['source']})
+        req.update(expected_source_sha256=info['source_sha256'],bounds_px=info['regions'][0]['bounds_px'],
+                   reference_length={'value':80,'unit':'mm'},require_tangent_junctions=True,tangent_limit_deg=5)
+        fit=execute(req)
+        self.assertEqual([s['kind'] for s in fit['segments']],['line','arc'])
+        self.assertLessEqual(abs(fit['proposed_segments_px'][0]['end_px']-80),10)
+        self.assertEqual(fit['junctions'][0]['status'],'tangent_candidate')
+        self.assertGreater(fit['junctions'][0]['angle_mismatch_deg'],0)
+        req.update(reviewed_native_revolve=True,expected_fit_sha256=fit['fit_sha256'])
+        self.assertTrue(rebuild(execute(req)['model']).isValid())
+        req.update(reviewed_native_revolve=False,tangent_limit_deg=.01)
+        strict=execute(req)
+        req.update(reviewed_native_revolve=True,expected_fit_sha256=strict['fit_sha256'])
+        with self.assertRaisesRegex(ValueError,'tangent angle limit'):execute(req)
