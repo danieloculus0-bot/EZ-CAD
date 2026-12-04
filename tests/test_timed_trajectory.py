@@ -52,3 +52,34 @@ class TimedTrajectory(unittest.TestCase):
         self.assertEqual(r['frames'][-1]['joints'],args['waypoints'][-1])
         self.assertTrue(a.compound(r['frames'][-1]['joints']).isValid())
         with self.assertRaises(ValueError):timed(a,**{**args,'velocity_limits':dict(x=0,tip=pair(3,30))})
+
+
+    def test_jerk_and_corner_blend(self):
+        import numpy as np
+        from ezcad.trajectory_blend import sample
+        m=fixture();m['features'].append(part('obstacle',[4,4,4],(6,0,0)))
+        a=Assembly(m,rebuild);before=copy.deepcopy(m);pairs=[['tip','obstacle']]
+        route=plan(a,{'x':12,'tip':0},{'x':2,'tip':2},minimum_clearance_mm=2,clearance_pairs=pairs)
+        args=dict(waypoints=route['keyframes'],velocity_limits={'x':6,'tip':3},acceleration_limits={'x':12,'tip':6},
+                  jerk_limits={'x':20,'tip':10},resolution={'x':1,'tip':1},max_dt_s=.25,
+                  minimum_clearance_mm=2,clearance_pairs=pairs,trace_component='tip',max_samples=3000)
+        out=timed(a,**args,blend_fraction=.25)
+        self.assertTrue(out['passed']);self.assertTrue(out['jerk_limited']);self.assertFalse(out['stops_at_waypoints'])
+        self.assertGreaterEqual(min(f['minimum_clearance_mm'] for f in out['frames']),2)
+        for f in out['frames']:
+            self.assertFalse(f['interferences'] or f['clearance_violations'])
+            for k in ('x','tip'):
+                for field,limit in [('velocity','velocity_limits'),('acceleration','acceleration_limits'),('jerk','jerk_limits')]:
+                    self.assertLessEqual(abs(f[field][k]),args[limit][k]+1e-8)
+        def ctrl(s):return np.array([[p['x'],p['tip']] for p in s['control_points']])
+        for left,right in zip(out['segments'],out['segments'][1:]):
+            l=sample(ctrl(left),1,left['duration_s']);r=sample(ctrl(right),0,right['duration_s'])
+            np.testing.assert_allclose(l[:3],r[:3],atol=1e-9)
+            self.assertGreater(np.linalg.norm(l[1]),0)
+        strict=timed(a,**{**args,'minimum_clearance_mm':2.95},blend_fraction=.25)
+        self.assertFalse(strict['passed']);self.assertEqual(strict['segments'],[])
+        self.assertEqual(m,before)
+        stop=timed(a,**{**args,'jerk_limits':{'x':1,'tip':1}})
+        self.assertTrue(stop['passed']);self.assertGreater(stop['duration_s'],11.25)
+        self.assertTrue(all(abs(f['jerk'][k])<=1+1e-8 for f in stop['frames'] for k in ('x','tip')))
+        with self.assertRaises(ValueError):timed(a,**args,blend_fraction=.3)

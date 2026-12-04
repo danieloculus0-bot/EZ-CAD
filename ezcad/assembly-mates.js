@@ -200,7 +200,7 @@ function sequenceClose(s,restore=true){if(sequenceSession!==s)return;sequenceSes
 function sequenceChannels(parts){return parts.flatMap(f=>f.joint.kind==='cylindrical'?[{id:f.id,key:'translation_mm',linear:true},{id:f.id,key:'rotation_deg',linear:false}]:[{id:f.id,key:null,linear:f.joint.kind==='slider'}])}
 function sequenceDocument(base,joints,program){const next=copy(base);for(const [id,value] of Object.entries(joints)){const f=next.features.find(x=>x.id===id);if(!f||f.suppressed||!f.joint||f.joint.coupling)throw Error('Stale motion joint');f.joint.value=copy(value)}if(program)next.motion_program=copy(program);return next}
 function sequenceInvalidate(s){s.serial++;s.play=false;s.playToken=(s.playToken||0)+1;s.report=null;s.index=null;s.busy=false;showMesh(s.original);$('seq_status').textContent='Edit keyframes, then check motion';sequenceButtons(s);draw()}
-function sequenceButtons(s){const ready=!!s.report&&!s.busy;$('seq_check').disabled=s.busy;$('seq_scrub').disabled=!ready;$('seq_play').disabled=!ready;$('seq_play').textContent=s.play?'Stop':s.report?.profile==='quintic_rest_to_rest'?'Play timed':'Play samples';$('seq_save').disabled=!ready||!!s.report&&!s.report.passed&&s.requireClear;$('seq_apply').disabled=$('seq_save').disabled||s.index===null;$('seq_add').disabled=s.busy||s.rows.length>=20;$('seq_samples').disabled=s.busy||!!$('seq_timed')?.checked;for(const e of $('seq_timing_controls')?.querySelectorAll('input')||[])e.disabled=s.busy||s.timingUnsupported;for(const e of $('seq_route_controls')?.querySelectorAll('input,select,button')||[])e.disabled=s.busy;for(const e of $('seq_rows').querySelectorAll('input,button'))e.disabled=s.busy||(e.tagName==='BUTTON'&&s.rows.length<=2)}
+function sequenceButtons(s){const ready=!!s.report&&!s.busy;$('seq_check').disabled=s.busy;$('seq_scrub').disabled=!ready;$('seq_play').disabled=!ready;$('seq_play').textContent=s.play?'Stop':s.report?.profile?.startsWith('quintic_')?'Play timed':'Play samples';$('seq_save').disabled=!ready||!!s.report&&!s.report.passed&&s.requireClear;$('seq_apply').disabled=$('seq_save').disabled||s.index===null;$('seq_add').disabled=s.busy||s.rows.length>=20;$('seq_samples').disabled=s.busy||!!$('seq_timed')?.checked;for(const e of $('seq_timing_controls')?.querySelectorAll('input')||[])e.disabled=s.busy||s.timingUnsupported;for(const e of $('seq_route_controls')?.querySelectorAll('input,select,button')||[])e.disabled=s.busy;for(const e of $('seq_rows').querySelectorAll('input,button'))e.disabled=s.busy||(e.tagName==='BUTTON'&&s.rows.length<=2)}
 function sequenceRows(s){const table=$('seq_rows');table.replaceChildren();for(const [i,row] of s.rows.entries()){const div=document.createElement('fieldset'),legend=document.createElement('legend');legend.textContent='Keyframe '+(i+1);div.append(legend);function input(label,v,factor,set){const l=document.createElement('label');l.textContent=label;const el=document.createElement('input');el.type='number';el.step='any';el.value=v===null?'':String(v/factor);el.setAttribute('aria-label','Keyframe '+(i+1)+' '+label);el.oninput=()=>{set(el.value.trim()&&Number.isFinite(Number(el.value))?Number(el.value)*factor:null);sequenceInvalidate(s)};l.append(el);div.append(l)}input('Time (s)',row.time,1,v=>row.time=v);for(const ch of s.channels){const f=s.parts.find(p=>p.id===ch.id),label=(f.name||f.id)+(ch.key?' '+(ch.linear?'translation':'rotation'):'')+' ('+(ch.linear?lengthUnit():'deg')+')';input(label,ch.key?row.joints[ch.id][ch.key]:row.joints[ch.id],ch.linear?lengthScale():1,v=>{if(ch.key)row.joints[ch.id][ch.key]=v;else row.joints[ch.id]=v})}const del=document.createElement('button');del.textContent='Remove keyframe';del.onclick=()=>{if(s.rows.length>2){s.rows.splice(i,1);sequenceInvalidate(s);sequenceRows(s)}};div.append(del);table.append(div)}sequenceButtons(s)}
 function sequenceProgram(s){const samples=Number($('seq_samples').value);if(!Number.isInteger(samples)||samples<2||samples>101)throw Error('Choose 2–101 samples per segment');if(s.rows.some((r,i)=>!Number.isFinite(r.time)||(i&&r.time<=s.rows[i-1].time)||s.channels.some(ch=>!Number.isFinite(ch.key?r.joints[ch.id][ch.key]:r.joints[ch.id]))))throw Error('Enter finite coordinates and strictly increasing times');const program={keyframes:copy(s.rows),samples_per_segment:samples,...sequenceClearance(s)};if($('seq_timed')?.checked)program.timing=sequenceTimingSettings(s);return program}
 async function sequenceFrame(s,index){if(!sequenceActive(s)||!s.report)return false;const serial=++s.serial;const frame=s.report.frames[index];s.index=null;$('seq_apply').disabled=true;try{const data=await build(sequenceDocument(s.base,frame.joints));if(!sequenceActive(s)||serial!==s.serial)return false;s.index=index;showMesh(data);$('seq_scrub').value=String(index);$('seq_frame').textContent='t = '+Number(frame.time.toPrecision(6))+' s · '+(frame.interferences.length?frame.interferences.map(h=>h.a+' / '+h.b+' ('+Number((h.volume_mm3/lengthScale()**3).toPrecision(5))+' '+lengthUnit()+'³)').join('; '):'No interference at this pose');$('seq_frame').textContent+=(frame.minimum_clearance_mm==null?'':' · clearance '+Number((frame.minimum_clearance_mm/lengthScale()).toPrecision(5))+' '+lengthUnit())+(frame.clearance_violations?.length?' · minimum clearance violated':'');if(frame.velocity)$('seq_frame').textContent+=' · '+sequenceDerivatives(s,frame);$('seq_apply').disabled=s.busy||!!s.requireClear&&!s.report.passed;draw();return true}catch(e){if(sequenceActive(s)&&serial===s.serial)$('seq_status').textContent=e.message;return false}}
@@ -295,13 +295,17 @@ function sequenceTimingSettings(s){
         if(!input.value.trim()||!Number.isFinite(v)||(positive?v<=0:v<0))throw Error('Enter valid '+input.getAttribute('aria-label'));
         return v;
     }
+    const jerk=s.timingInputs.filter(x=>x.kind==='jerk_limits');
+    if(jerk.some(x=>x.input.value.trim()))out.jerk_limits={};
     for(const {channel,kind,input,factor} of s.timingInputs){
+        if(kind==='jerk_limits'&&!out.jerk_limits)continue;
         const v=read(input,factor);
         if(channel.key)(out[kind][channel.id]??={})[channel.key]=v;
         else out[kind][channel.id]=v;
     }
     out.max_dt_s=read($('seq_max_dt'),1);
     out.clearance_refine_mm=read($('seq_refine'),lengthScale(),false);
+    out.blend_fraction=read($('seq_blend'),.01,false);if(out.blend_fraction>.25)throw Error('Corner trim must be 0–25%');
     return out;
 }
 function sequenceDelay(previous,next,timed){return timed?Math.max(0,(next.time-previous.time)*1000):80}
@@ -310,7 +314,7 @@ function sequenceDerivatives(s,frame){
     return s.channels.map(ch=>{
         const f=s.parts.find(p=>p.id===ch.id),factor=ch.linear?lengthScale():1,unit=ch.linear?lengthUnit():'deg';
         const v=ch.key?frame.velocity[ch.id][ch.key]:frame.velocity[ch.id],a=ch.key?frame.acceleration[ch.id][ch.key]:frame.acceleration[ch.id];
-        return (f.name||f.id)+(ch.key?(ch.linear?' translation':' rotation'):'')+': '+Number((v/factor).toPrecision(4))+' '+unit+'/s, '+Number((a/factor).toPrecision(4))+' '+unit+'/s²'
+        return (f.name||f.id)+(ch.key?(ch.linear?' translation':' rotation'):'')+': '+Number((v/factor).toPrecision(4))+' '+unit+'/s, '+Number((a/factor).toPrecision(4))+' '+unit+'/s²'+(frame.jerk?', '+Number(((ch.key?frame.jerk[ch.id][ch.key]:frame.jerk[ch.id])/factor).toPrecision(4))+' '+unit+'/s³':'')
     }).join(' · ');
 }
 function installSequenceTiming(s){
@@ -324,14 +328,15 @@ function installSequenceTiming(s){
     }
     for(const ch of s.channels){
         const f=s.parts.find(p=>p.id===ch.id),factor=ch.linear?lengthScale():1,unit=ch.linear?lengthUnit():'deg',name=(f.name||f.id)+(ch.key?(ch.linear?' translation':' rotation'):'');
-        for(const [kind,labelText,defaultValue] of [['velocity_limits','Maximum velocity ('+unit+'/s)',null],['acceleration_limits','Maximum acceleration ('+unit+'/s²)',null],['resolution','Maximum sample step ('+unit+')',ch.linear?1:5]]){
+        for(const [kind,labelText,defaultValue] of [['velocity_limits','Maximum velocity ('+unit+'/s)',null],['acceleration_limits','Maximum acceleration ('+unit+'/s²)',null],['jerk_limits','Maximum jerk ('+unit+'/s³), optional',null],['resolution','Maximum sample step ('+unit+')',ch.linear?1:5]]){
             const raw=ch.key?saved?.[kind]?.[ch.id]?.[ch.key]:saved?.[kind]?.[ch.id],value=raw??defaultValue;
             s.timingInputs.push({channel:ch,kind,input:input(null,name+' '+labelText,value==null?null:value/factor),factor});
         }
     }
     input('seq_max_dt','Maximum sample interval (s)',saved?.max_dt_s??.1);
     input('seq_refine','Extra clearance refinement band ('+lengthUnit()+')',(saved?.clearance_refine_mm??0)/lengthScale());
-    const hint=document.createElement('p');hint.textContent='Enter actual per-coordinate limits. The solver ignores entered keyframe times and calculates synchronized rest-to-rest durations from the displayed first pose. Preview does not change the saved assembly. No hardware commands are sent.';fields.append(hint);
+    input('seq_blend','Corner trim (%)',100*(saved?.blend_fraction??0));
+    const hint=document.createElement('p');hint.textContent='Enter actual per-coordinate limits. The solver ignores entered keyframe times and calculates synchronized durations from the displayed first pose. Optional jerk limits must cover every coordinate. Corner trim 0% stops at waypoints; up to 25% permits rounded corners, subject to fresh sampled clearance checks. Preview does not change the saved assembly. No hardware commands are sent.';fields.append(hint);
     if(s.timingUnsupported){const p=document.createElement('p');p.textContent='Timing requires independent open-chain joints.';host.append(p)}
     toggle.onchange=()=>{fields.hidden=!toggle.checked;sequenceInvalidate(s)};
     fields.hidden=!toggle.checked;
@@ -339,7 +344,7 @@ function installSequenceTiming(s){
 async function playSequence(s){
     if(s.play){s.play=false;s.playToken=(s.playToken||0)+1;sequenceButtons(s);return}
     if(!s.report||s.busy)return;
-    const token=s.playToken=(s.playToken||0)+1,report=s.report,timed=report.profile==='quintic_rest_to_rest';
+    const token=s.playToken=(s.playToken||0)+1,report=s.report,timed=!!report.profile?.startsWith('quintic_');
     s.play=true;sequenceButtons(s);
     const active=()=>sequenceActive(s)&&s.play&&s.playToken===token&&s.report===report;
     let shownAt=0;
