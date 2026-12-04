@@ -168,3 +168,18 @@ function curveExtensionTests(map,sample){
  return n;
 }
 console.log(curveExtensionTests(...vm.runInNewContext(regionCode+'\n[mapRegionLoop,sampledRegionLoop]'))+' mixed curve and ellipse assertions passed');
+
+function mixedEditorTests(append,closed,handles,move){
+ let n=0;const check=v=>{if(!v)throw Error("mixed editor assertion "+n);n++};
+ const original={start:[0,0],segments:[]};
+ const a=append(original,"bezier",[[0,2],[4,2],[4,0]]);
+ check(original.segments.length===0);check(!closed(a));
+ const b=append(a,"line",[[0,0]]);check(closed(b));check(handles(b).length===4);
+ const c=move(b,handles(b)[0],[1,0]);check(closed(c));check(c.segments[1].line.join(",")==="1,0");check(b.start.join(",")==="0,0");
+ const d=move(c,handles(c)[1],[0,3]);check(d.segments[0].bezier[0][1]===3);check(closed(d));
+ let bad=false;try{append(original,"arc",[[1,0],[2,0]])}catch{bad=true}check(bad);
+ bad=false;try{append(original,"bezier",[[0,0],[1,1],[2,0]])}catch{bad=true}check(bad);
+ return n;
+}
+const mixedCode=html.split('<script id="mixed-curve-editor-script">')[1].split('(function(){')[0];
+console.log(mixedEditorTests(...vm.runInNewContext(mixedCode+'\n[mixedAppend,mixedClosed,mixedHandles,moveMixedHandle]'))+' mixed curve editor assertions passed');

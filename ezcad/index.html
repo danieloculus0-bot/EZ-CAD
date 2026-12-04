@@ -1085,4 +1085,164 @@ function samplePeriodicSpline(poles,steps=24){
   window.addEventListener("pointerup",e=>{if(moving&&moving.id===e.pointerId){consume(e);moving=null}},true);
   window.addEventListener("pointercancel",()=>moving=null,true);
 })();
+</script><script id="mixed-curve-editor-script">
+function mixedAppend(loop,kind,points){
+  const n={line:1,arc:2,bezier:3}[kind];
+  if(!n||!Array.isArray(points)||points.length!==n||points.some(p=>!Array.isArray(p)||p.length!==2||p.some(v=>!Number.isFinite(v)||Math.abs(v)>1e6)))throw Error("Invalid curve points");
+  const current=loop.segments.length?mixedEnd(loop.segments.at(-1)):loop.start,end=points.at(-1);
+  if(Math.hypot(current[0]-end[0],current[1]-end[1])<1e-6)throw Error("Segment endpoints must differ");
+  if(kind==="arc"){
+    const [m,b]=points,det=(m[0]-current[0])*(b[1]-current[1])-(m[1]-current[1])*(b[0]-current[0]);
+    if(Math.abs(det)<1e-9)throw Error("Arc points are collinear");
+  }
+  if(kind==="bezier"&&(Math.hypot(points[0][0]-current[0],points[0][1]-current[1])<1e-6||Math.hypot(points[1][0]-end[0],points[1][1]-end[1])<1e-6))throw Error("Spline tangent handles must differ from endpoints");
+  const next=JSON.parse(JSON.stringify(loop));next.segments.push({[kind]:kind==="line"?points[0]:points});return next;
+}
+function mixedEnd(s){return s.line||s.arc?.at(-1)||s.bezier?.at(-1)}
+function mixedClosed(loop){const end=loop.segments.length?mixedEnd(loop.segments.at(-1)):null;return loop.segments.length>=2&&end&&end[0]===loop.start[0]&&end[1]===loop.start[1]}
+function mixedHandles(loop){
+  if(!loop?.segments)return [];
+  const handles=[{segment:-1,index:0,point:loop.start,role:"vertex"}];
+  loop.segments.forEach((s,i)=>{
+    const pts=s.line?[s.line]:s.arc||s.bezier;
+    pts.forEach((p,j)=>{if(i===loop.segments.length-1&&j===pts.length-1&&mixedClosed(loop))return;handles.push({segment:i,index:j,point:p,role:j===pts.length-1?"vertex":"control"})});
+  });
+  return handles;
+}
+function moveMixedHandle(loop,handle,p){
+  if(!Array.isArray(p)||p.length!==2||p.some(v=>!Number.isFinite(v)||Math.abs(v)>1e6))throw Error("Invalid handle coordinate");
+  const next=JSON.parse(JSON.stringify(loop)),closed=mixedClosed(loop);
+  function write(s,j,p){if(s.line)s.line=p;else(s.arc||s.bezier)[j]=p}
+  if(handle.segment===-1){
+    next.start=[...p];
+    if(closed){const s=next.segments.at(-1);write(s,s.line?0:(s.arc||s.bezier).length-1,[...p])}
+  }else{
+    const s=next.segments[handle.segment];if(!s)throw Error("Missing curve handle");
+    write(s,handle.index,[...p]);
+  }
+  return next;
+}
+
+(function(){
+  let state=null,moving=null;
+  const eligible=()=>draft?.type==="sketch"&&draft.kind==="regions"&&mode==="sketch"&&!draft.region_entities?.length&&!draft.region_projection_source&&!draft.region_edge_source&&!draft.region_constraints?.length&&!draft.region_patterns?.length;
+  const active=()=>eligible()&&state?.feature===draft;
+  const previousRender=renderForm,previousDraw=drawSketch;
+  function ensure(){
+    if(!active())state={feature:draft,mode:"draw",tool:"line",loop:null,pending:[],selected:null,undo:[],cursor:null};
+    return state;
+  }
+  function rowsInput(){
+    const input=$("region_rows");
+    if(!input)throw Error("Explicit region editor required");
+    input.value=JSON.stringify(draft.regions.map(r=>({id:r.id,outer:mapRegionLoop(r.outer,displayLength),holes:(r.holes||[]).map(h=>mapRegionLoop(h,displayLength))})),null,2);
+    // No lossy parse during pointer movement: the draft retains exact coordinates.
+  }
+  function loopChoices(){
+    const out=[];
+    for(const row of draft.regions||[]){
+      if(row.outer?.segments)out.push({id:row.id,hole:-1,loop:row.outer});
+      (row.holes||[]).forEach((loop,i)=>{if(loop?.segments)out.push({id:row.id,hole:i,loop})});
+    }
+    return out;
+  }
+  function chosen(){
+    if(!active())return null;
+    return loopChoices().find(x=>state.selected===x.id+"/"+x.hole)||null;
+  }
+  function setChosen(value){
+    const pick=chosen();if(!pick)throw Error("Select a segmented loop");
+    const row=draft.regions.find(r=>r.id===pick.id);
+    if(pick.hole===-1)row.outer=value;else row.holes[pick.hole]=value;
+    rowsInput();
+  }
+  function saveUndo(){state.undo.push({rows:copy(draft.regions),loop:copy(state.loop),pending:copy(state.pending)})}
+  function updatePanel(){
+    if(!active())return;
+    const s=state;
+    $("mixed_status").textContent=s.mode==="edit"?"Drag an endpoint or control handle.":!s.loop?"Click the first point.":mixedClosed(s.loop)?"Loop closed. Add it to the sketch.":s.tool==="bezier"?"Click control 1, control 2, then endpoint ("+s.pending.length+"/3).":s.tool==="arc"?"Click arc midpoint, then endpoint ("+s.pending.length+"/2).":"Click the next endpoint.";
+    $("mixed_add").disabled=!s.loop||!mixedClosed(s.loop);
+    $("mixed_close").disabled=!s.loop||mixedClosed(s.loop)||!s.loop.segments.length||!!s.pending.length;
+    $("mixed_undo").disabled=!s.undo.length;
+    $("mixed_select").disabled=s.mode!=="edit";
+    $("mixed_tool").value=s.tool;$("mixed_mode").value=s.mode;
+  }
+  function point(e){
+    const p=sketchUnproject(...loc(e));
+    if(state.loop){const a=state.loop.start,q=sketchProject(a),m=loc(e);if(Math.hypot(q[0]-m[0],q[1]-m[1])<=8)return [...a]}
+    return p;
+  }
+  function strokeLoop(loop,color){
+    if(!loop?.segments.length)return;
+    ctx.beginPath();sampledRegionLoop(loop).forEach((p,i)=>{const q=sketchProject(p);i?ctx.lineTo(...q):ctx.moveTo(...q)});ctx.strokeStyle=color;ctx.lineWidth=2;ctx.stroke();
+  }
+  drawSketch=function(){
+    previousDraw();if(!active())return;
+    const s=state;
+    if(s.mode==="draw"&&s.loop){
+      strokeLoop(s.loop,"#59c5ff");
+      const a=s.loop.segments.length?mixedEnd(s.loop.segments.at(-1)):s.loop.start;
+      const q=[a,...s.pending,...(s.cursor?[s.cursor]:[])].map(sketchProject);
+      ctx.save();ctx.setLineDash([4,4]);for(let i=1;i<q.length;i++)line(q[i-1],q[i],"#59c5ff",1);ctx.restore();
+      const p=sketchProject(s.loop.start);ctx.fillStyle="#bcf36b";ctx.fillRect(p[0]-4,p[1]-4,8,8);
+    }
+    if(s.mode==="edit"){
+      const pick=chosen();if(!pick)return;strokeLoop(pick.loop,"#59c5ff");
+      let a=pick.loop.start;
+      ctx.save();ctx.setLineDash([4,4]);for(const seg of pick.loop.segments){if(seg.bezier){const q=[a,...seg.bezier].map(sketchProject);for(let i=1;i<q.length;i++)line(q[i-1],q[i],"#82959b",1)}a=mixedEnd(seg)}ctx.restore();
+      for(const h of mixedHandles(pick.loop)){const p=sketchProject(h.point);ctx.fillStyle=h.role==="control"?"#ffb85c":"#59c5ff";ctx.fillRect(p[0]-4,p[1]-4,8,8)}
+    }
+  };
+  renderForm=function(){
+    previousRender();if(!eligible()||!$("region_rows"))return;
+    const host=$("form"),launch=document.createElement("button");
+    launch.textContent="Graphical mixed-curve editor";
+    launch.onclick=()=>{ensure();renderForm();draw()};host.prepend(launch);
+    if(!active())return;
+    const box=document.createElement("div");box.innerHTML='<h3>Mixed line / arc / cubic spline</h3><label>Mode <select id="mixed_mode"><option value="draw">Draw closed loop</option><option value="edit">Edit handles</option></select></label><label>Segment <select id="mixed_tool"><option value="line">Line</option><option value="arc">Three-point arc</option><option value="bezier">Cubic spline</option></select></label><label>Existing loop <select id="mixed_select"></select></label><p id="mixed_status"></p><div class="actions"><button id="mixed_close">Close with line</button><button id="mixed_add">Add closed region</button><button id="mixed_undo">Undo</button><button id="mixed_exit">Exit editor</button></div>';host.prepend(box);
+    const choices=loopChoices();
+    if(!choices.some(x=>state.selected===x.id+"/"+x.hole))state.selected=choices.length?choices[0].id+"/"+choices[0].hole:null;
+    for(const x of choices){const o=document.createElement("option");o.value=x.id+"/"+x.hole;o.textContent=x.id+(x.hole<0?" outer":" hole "+(x.hole+1));$("mixed_select").append(o)}
+    $("mixed_select").value=state.selected||"";
+    $("mixed_select").onchange=()=>{state.selected=$("mixed_select").value;draw()};
+    $("mixed_mode").onchange=()=>{state.mode=$("mixed_mode").value;state.pending=[];moving=null;updatePanel();draw()};
+    $("mixed_tool").onchange=()=>{state.tool=$("mixed_tool").value;state.pending=[];updatePanel();draw()};
+    $("mixed_close").onclick=()=>{try{saveUndo();state.loop=mixedAppend(state.loop,"line",[[...state.loop.start]]);updatePanel();draw()}catch(e){state.undo.pop();status(e.message,true)}};
+    $("mixed_add").onclick=()=>{
+      if(!mixedClosed(state.loop))return;
+      if(draft.regions.length>=32){status("Maximum 32 regions",true);return}
+      saveUndo();let id;do{id=uid()}while(draft.regions.some(r=>r.id===id));
+      draft.regions.push({id,outer:copy(state.loop),holes:[]});state.loop=null;state.pending=[];rowsInput();renderForm();draw();
+    };
+    $("mixed_undo").onclick=()=>{if(!state.undo.length)return;const old=state.undo.pop();draft.regions=old.rows;state.loop=old.loop;state.pending=old.pending;rowsInput();renderForm();draw()};
+    $("mixed_exit").onclick=()=>{state=null;moving=null;renderForm();draw()};
+    const applyButton=$("apply"),oldApply=applyButton.onclick;
+    applyButton.onclick=()=>{if(state.loop){status("Finish or discard the pending mixed loop before finishing sketch",true);return}rowsInput();oldApply()};
+    updatePanel();
+  };
+  function consume(e){e.preventDefault();e.stopImmediatePropagation()}
+  window.addEventListener("pointerdown",e=>{
+    if(!active()||e.target!==c||e.button!==0||keyMode)return;
+    consume(e);c.focus();const s=state,p=point(e);
+    if(s.mode==="edit"){
+      const pick=chosen();if(!pick)return;
+      const q=loc(e),hits=mixedHandles(pick.loop).map(h=>({...h,d:Math.hypot(...sketchProject(h.point).map((v,i)=>v-q[i]))})).filter(h=>h.d<=8).sort((a,b)=>a.d-b.d);
+      if(!hits.length)return;
+      if(hits.length>1&&Math.abs(hits[0].d-hits[1].d)<1){status("Ambiguous handle; zoom in",true);return}
+      saveUndo();moving={state:s,handle:hits[0],original:copy(pick.loop),id:e.pointerId};c.setPointerCapture(e.pointerId);return;
+    }
+    if(!s.loop){saveUndo();s.loop={start:p,segments:[]};updatePanel();draw();return}
+    if(mixedClosed(s.loop)){status("Add the closed region first",true);return}
+    const count={line:1,arc:2,bezier:3}[s.tool],pending=[...s.pending,p];
+    if(pending.length<count){s.pending=pending;updatePanel();draw();return}
+    try{const next=mixedAppend(s.loop,s.tool,pending);saveUndo();s.loop=next;s.pending=[];updatePanel();draw()}catch(e){status(e.message,true)}
+  },true);
+  window.addEventListener("pointermove",e=>{
+    if(!active()||e.target!==c||keyMode||drag)return;
+    if(moving&&moving.state===state&&moving.id===e.pointerId){consume(e);setChosen(moveMixedHandle(moving.original,moving.handle,point(e)));draw();return}
+    if(state.mode==="draw"){state.cursor=point(e);draw()}
+  },true);
+  window.addEventListener("pointerup",e=>{if(moving&&moving.id===e.pointerId){consume(e);moving=null;updatePanel()}},true);
+  window.addEventListener("pointercancel",()=>{if(moving&&active()&&moving.state===state){setChosen(moving.original);state.undo.pop();draw()}moving=null},true);
+})();
 </script></body></html>
