@@ -1,5 +1,7 @@
 name: TripoSR real inference acceptance
 on:
+  pull_request:
+    branches: [main]
   workflow_dispatch:
   push:
     branches: [main, develop/model-generator]
@@ -19,6 +21,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   real-cpu:
+    if: github.event_name != 'pull_request' || startsWith(github.head_ref, 'release/beta-')
     runs-on: ubuntu-22.04
     timeout-minutes: 60
     env:

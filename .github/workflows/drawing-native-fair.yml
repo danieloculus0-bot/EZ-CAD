@@ -1,5 +1,7 @@
 name: Native drawing FAIR verification
 on:
+  pull_request:
+    branches: [main]
   push:
     branches: [develop/drawings-manufacturing]
     paths:
@@ -11,6 +13,7 @@ permissions:
   contents: read
 jobs:
   native-fair:
+    if: github.event_name != 'pull_request' || startsWith(github.head_ref, 'release/beta-')
     runs-on: ubuntu-latest
     timeout-minutes: 15
     env:
@@ -35,9 +38,9 @@ jobs:
           curl -fsSL --retry 3 "https://codeload.github.com/danieloculus0-bot/EZ-FAIR/zip/$revision" -o "$RUNNER_TEMP/fair.zip"
           unzip -q "$RUNNER_TEMP/fair.zip" -d "$RUNNER_TEMP/fair"
           src="$RUNNER_TEMP/fair/EZ-FAIR-$revision"
-          # Install the approved CAD dependency baseline; import drawing lane
-          # modules from the current checkout via PYTHONPATH below.
-          python -m pip install ./.fair-baseline -r "$src/requirements.txt"
+          # Install the integrated candidate with the approved FAIR dependencies.
+          # Import drawing modules from the current checkout via PYTHONPATH below.
+          python -m pip install . -r "$src/requirements.txt"
           python -c 'import json; print("\n".join(f"{k}=={v}" for k,v in json.load(open(".fair-baseline/ezcad/fair-source-lock.json"))["dependencies"].items()))' > "$RUNNER_TEMP/fair-constraints.txt"
           python -m pip install -r "$RUNNER_TEMP/fair-constraints.txt"
           mkdir "$RUNNER_TEMP/fair-engine"
