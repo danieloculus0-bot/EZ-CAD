@@ -4,6 +4,7 @@ No extraction or OCR is necessary: use the displayed dimension requirements,
 normalized title block and actual paper-space annotation geometry. Never infer
 inspection results, tooling, general tolerances or administrative fields.
 """
+from decimal import Decimal
 import hashlib
 import io
 import json
@@ -155,8 +156,17 @@ def export_native_fai(result):
                 nominal = row['metadata']['nominal_text']
                 precision = len(nominal.partition('.')[2])
                 fmt = '0'+('.'+'0'*precision if precision else '')
+                # Build exact decimal offsets from the displayed requirements,
+                # rather than the upstream writer's binary float subtraction.
+                # Preserve formulas and numeric cells for inspection evaluation.
+                n = Decimal(nominal)
+                lower = n - Decimal(row['metadata']['lower_text'])
+                upper = Decimal(row['metadata']['upper_text']) - n
+                index = 24 + offset
+                sheet[f'C{index}'] = f'=D{index}-{lower.normalize():f}'
+                sheet[f'E{index}'] = f'=D{index}+{upper.normalize():f}'
                 for col in ('C','D','E'):
-                    sheet[f'{col}{24+offset}'].number_format = fmt
+                    sheet[f'{col}{index}'].number_format = fmt
             book.save(books[0])
         finally:
             book.close()
