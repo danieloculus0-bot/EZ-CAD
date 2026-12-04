@@ -38,6 +38,10 @@ def execute(req, output_dir=None):
     if op=='fourbar': return {'version':VERSION,'operation':op,**fourbar(**req['parameters'])}
     if op=='gear_dimensions': return {'version':VERSION,'operation':op,**gear_dimensions(req['gear'])}
     if op=='gear_pair': return {'version':VERSION,'operation':op,**gear_pair(req['gear'],req['mate'])}
+    if op in ('radial_support_plan','radial_support_place'):
+        from .radial_support import plan_radial,place_radial
+        fn=plan_radial if op=='radial_support_plan' else place_radial
+        return {'version':VERSION,'operation':op,**fn(req['model'],**req['parameters'])}
     if op=='gear_pair_place':
         from .gears import place_pair
         placement=place_pair(req['model'],req['gear'],req['mate'],**req['parameters'])
