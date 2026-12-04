@@ -26,3 +26,9 @@ toolpath playback and JSON/TXT outputs. It is labeled experimental.
 Neither module's competitive maturity is a core beta gate. The integration
 itself must not break normal CAD behavior. No general contact, weld, bolt,
 stress-contour, or CNC machine verification claim is made.
+
+## Early native utility
+
+Quick Beam FEA uses a real two-node linear Euler-Bernoulli beam element for a full axis-aligned rectangular solid with span at least five times its largest cross-section dimension. Choose beam and transverse load axes and material; fixed root and point force at the free end are explicit. Results show tip deflection, root bending stress, reactions and nominal yield ratio. This is not a general solid mesh analysis. Imperial inputs and display; JSON receipt in N/mm/MPa. Nonrectangular, hybrid, assembly and flat-view inputs are rejected. The standalone desktop remains the route to general solid FEA.
+
+CAM displays and exports the same G54 XY coordinates, offers motion CSV and programmed feed time/travel with rapid travel separately reported. Feed time excludes rapid time, initial positioning, acceleration and machine overhead. Existing review-only TXT and JSON remain available. Changes to setup or model invalidate late responses and stale exports.

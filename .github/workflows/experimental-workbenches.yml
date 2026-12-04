@@ -1,0 +1,34 @@
+name: Experimental CAM and FEA smoke
+on:
+  pull_request:
+    paths:
+      - 'ezcad/cam_review.py'
+      - 'ezcad/beam_preview.py'
+      - 'ezcad/fea_handoff.py'
+      - 'ezcad/workbenches.py'
+      - 'ezcad/workbenches.js'
+      - 'tests/experimental_workbench_smoke.py'
+      - '.github/workflows/experimental-workbenches.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: danieloculus0-bot/EZ-CAM
+          ref: e7fa46bfc0028a76fc5a4fb36cc64bcb785e66b8
+          path: .cam-engine
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install .
+      - name: Test actual pinned planner and native beam element
+        run: PYTHONPATH="$GITHUB_WORKSPACE/.cam-engine:$GITHUB_WORKSPACE" python tests/experimental_workbench_smoke.py
+      - name: Check workbench JavaScript syntax
+        run: node --check ezcad/workbenches.js
