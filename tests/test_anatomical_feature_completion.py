@@ -1,7 +1,8 @@
 import unittest
 import numpy as np
 import trimesh
-from ezcad.anatomical_feature_completion import region,validate,complete
+from ezcad.anatomical_feature_completion import region,validate,complete,propose
+from unittest.mock import patch
 from ezcad.body_region_coverage import raster
 
 def solid(extra=False):
@@ -51,6 +52,20 @@ class FeatureCompletion(unittest.TestCase):
         for absent in ('left_index','left_arm','left_middle'):
             with self.assertRaisesRegex(ValueError,'absence'):region('left_index',a,20,[absent])
         with self.assertRaisesRegex(ValueError,'endpoints'):region('left_index',{},20,[])
+    def test_automatic_ranking_and_absent_neighbor(self):
+        m,r,P,a,b,masks=self.fixture()
+        with patch('ezcad.anatomical_feature_completion.complete',return_value=(r,{'accepted':True})) as solver:
+            out,receipt=propose(m,r,a,masks,P)
+            self.assertIs(out,r);self.assertEqual(solver.call_count,1)
+            self.assertEqual(receipt['ranked_feature_count'],1)
+        with patch('ezcad.anatomical_feature_completion.complete') as solver:
+            out,receipt=propose(m,r,a,masks,P,['left_middle'])
+            self.assertIs(out,m);solver.assert_not_called()
+            self.assertFalse(receipt['accepted'])
+        with patch('ezcad.anatomical_feature_completion.complete') as solver:
+            out,receipt=propose(m,r,a,[raster(m,p,(512,512)) for p in P],P)
+            self.assertIs(out,m);solver.assert_not_called()
+
     def test_actual_boolean_when_available(self):
         try:import manifold3d
         except ImportError:self.skipTest('Manifold runtime unavailable')
