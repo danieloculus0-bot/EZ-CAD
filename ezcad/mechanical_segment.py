@@ -80,7 +80,9 @@ def inspect(raw,foreground='auto',threshold=None,minimum_area_px=64):
             raise ValueError('Too many interior silhouettes; simplify the input')
         clipped=x==0 or y==0 or x+w==width or y+h==height
         shape='unclassified'; candidates=[]
-        if m['circularity']>=.82 and m['aspect_ratio']<=1.15:
+        if m['vertices']==6 and m['aspect_ratio']<=1.3 and cv2.isContourConvex(cv2.approxPolyDP(c,.02*cv2.arcLength(c,True),True)):
+            shape='hexagonal_outline'; candidates=['hex_fastener','hex_stock']
+        elif m['circularity']>=.82 and m['aspect_ratio']<=1.15:
             shape='round_outline'; candidates=['cylinder','disc']
             if len(holes)==1 and holes[0]['circularity']>=.8:
                 offset=math.dist(m['center_px'],holes[0]['center_px'])
@@ -90,8 +92,6 @@ def inspect(raw,foreground='auto',threshold=None,minimum_area_px=64):
             shape='rectangular_outline'; candidates=['plate','block']
             if m['aspect_ratio']>=3 and not holes:
                 candidates.append('shaft_side_view')
-        elif m['vertices']==6 and m['aspect_ratio']<=1.3 and cv2.isContourConvex(cv2.approxPolyDP(c,.02*cv2.arcLength(c,True),True)):
-            shape='hexagonal_outline'; candidates=['hex_fastener','hex_stock']
         if clipped:
             candidates=[]
         result.append({'id':'region-'+str(len(result)+1),'bounds_px':[x,y,x+w,y+h],
