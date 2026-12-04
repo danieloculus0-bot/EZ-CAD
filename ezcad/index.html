@@ -252,6 +252,36 @@ function regionSelection(rows, ids) {
   if(ids.some(id=>!valid.has(id)))throw Error("A selected region no longer exists; reselect profiles");
   return [...ids];
 }
+
+function mapRegionLoop(loop, convert) {
+  const point=p=>{if(!Array.isArray(p)||p.length!==2)throw Error("Expected XY point");return p.map(convert)};
+  if(Array.isArray(loop))return loop.map(point);
+  if(!loop||typeof loop!=="object")throw Error("Invalid loop");
+  if(Array.isArray(loop.circle)&&loop.circle.length===3)return {circle:loop.circle.map(convert)};
+  if(!Array.isArray(loop.segments))throw Error("Expected circle or arc loop");
+  return {start:point(loop.start),segments:loop.segments.map(s=>{
+    if(s.line)return {line:point(s.line)};
+    if(Array.isArray(s.arc)&&s.arc.length===2)return {arc:s.arc.map(point)};
+    throw Error("Expected line or arc");
+  })};
+}
+function sampledRegionLoop(loop) {
+  if(Array.isArray(loop))return loop;
+  if(loop.circle){const [x,y,r]=loop.circle;return Array.from({length:96},(_,i)=>[x+r*Math.cos(i*Math.PI/48),y+r*Math.sin(i*Math.PI/48)])}
+  const out=[loop.start];let a=loop.start;
+  for(const s of loop.segments){
+    if(s.line){out.push(s.line);a=s.line;continue}
+    const [b,c]=s.arc, [x,y]=a, [u,v]=b, [w,z]=c;
+    const d=2*(x*(v-z)+u*(z-y)+w*(y-v));
+    if(!Number.isFinite(d)||Math.abs(d)<1e-12){out.push(b,c);a=c;continue}
+    const aa=x*x+y*y,bb=u*u+v*v,cc=w*w+z*z, ox=(aa*(v-z)+bb*(z-y)+cc*(y-v))/d,oy=(aa*(w-u)+bb*(x-w)+cc*(u-x))/d;
+    const angle=p=>Math.atan2(p[1]-oy,p[0]-ox), wrap=n=>(n%(2*Math.PI)+2*Math.PI)%(2*Math.PI);
+    const start=angle(a),mid=wrap(angle(b)-start),end=wrap(angle(c)-start),delta=mid<=end?end:end-2*Math.PI,r=Math.hypot(x-ox,y-oy),steps=Math.max(4,Math.ceil(Math.abs(delta)*16));
+    for(let i=1;i<steps;i++)out.push([ox+r*Math.cos(start+delta*i/steps),oy+r*Math.sin(start+delta*i/steps)]);
+    out.push(c);a=c;
+  }
+  return out;
+}
 function parseRegionRows(raw, parseLoop) {
   const rows=JSON.parse(raw);
   if(!Array.isArray(rows)||!rows.length||rows.length>32)throw Error("Enter 1–32 regions");
@@ -260,28 +290,30 @@ function parseRegionRows(raw, parseLoop) {
     if(!r||typeof r.id!=="string"||!/^[-A-Za-z0-9_]{1,64}$/.test(r.id)||seen.has(r.id))throw Error("Region IDs must be unique and stable");
     seen.add(r.id);
     if(r.holes!==undefined&&!Array.isArray(r.holes))throw Error("Holes must be an array of loops");
-    return {id:r.id,outer:parseLoop(JSON.stringify(r.outer)),holes:(r.holes||[]).map(h=>parseLoop(JSON.stringify(h)))};
+    const convert=v=>{const n=parseLength(v);if(!Number.isFinite(n)||Math.abs(n)>1e6)throw Error("Invalid curve dimension");return n};
+    const loop=h=>Array.isArray(h)?parseLoop(JSON.stringify(h)):mapRegionLoop(h,convert);
+    return {id:r.id,outer:loop(r.outer),holes:(r.holes||[]).map(loop)};
   });
 }
 (function(){
   const originalRender=renderForm,originalDrawSketch=drawSketch;
-  function showRows(rows){return JSON.stringify(rows.map(r=>({id:r.id,outer:r.outer.map(p=>p.map(v=>v/lengthScale())),holes:(r.holes||[]).map(h=>h.map(p=>p.map(v=>v/lengthScale())))})),null,2)}
+  function showRows(rows){const convert=v=>v/lengthScale();return JSON.stringify(rows.map(r=>({id:r.id,outer:mapRegionLoop(r.outer,convert),holes:(r.holes||[]).map(h=>mapRegionLoop(h,convert))})),null,2)}
   drawSketch=function(){
     originalDrawSketch();
     if(draft?.kind!=="regions")return;
     for(const r of draft.regions||[]){
-      ctx.beginPath();for(const loop of [r.outer,...(r.holes||[])]){loop.forEach((p,i)=>{const q=sketchProject(p);i?ctx.lineTo(...q):ctx.moveTo(...q)});ctx.closePath()}
+      ctx.beginPath();for(const loop of [r.outer,...(r.holes||[])].map(sampledRegionLoop)){loop.forEach((p,i)=>{const q=sketchProject(p);i?ctx.lineTo(...q):ctx.moveTo(...q)});ctx.closePath()}
       ctx.fillStyle="#bcf36b22";ctx.strokeStyle="#bcf36b";ctx.fill("evenodd");ctx.stroke();
-      const p=sketchProject(r.outer[0]);ctx.fillStyle="#e1ffb1";ctx.fillText(r.id,p[0]+4,p[1]-4);
+      const p=sketchProject(sampledRegionLoop(r.outer)[0]);ctx.fillStyle="#e1ffb1";ctx.fillText(r.id,p[0]+4,p[1]-4);
     }
   };
   renderForm=function(){
     originalRender();
     if(draft?.type==="sketch"&&draft.kind==="regions"){
       const f=draft,host=$("form");
-      host.innerHTML="<h3>Closed sketch regions</h3>"+select("Sketch plane","f_plane",[["XY","XY"],["XZ","XZ"],["YZ","YZ"]],f.plane)+field("Plane offset","f_offset",f.offset)+"<p>Coordinates in "+lengthUnit()+". Each region has a stable ID, an outer loop and optional inner loops. Add disconnected regions or an island within a hole. IDs are used by downstream extrusions.</p><textarea id='region_rows' rows='12' style='width:100%;font-family:monospace'></textarea><details><summary>Detect regions from intersecting lines</summary><p>Enter line segments as [[startXY,endXY], ...] in document units. Open or unused lines must be trimmed first. Changed cell geometry requires explicit reselection.</p><textarea id='region_lines' rows='6' style='width:100%;font-family:monospace'></textarea><button id='region_detect'>Detect closed cells</button></details><div class='actions'><button id='apply' class='primary'>Finish sketch</button><button id='cancel'>Cancel</button></div>";
+      host.innerHTML="<h3>Closed sketch regions</h3>"+select("Sketch plane","f_plane",[["XY","XY"],["XZ","XZ"],["YZ","YZ"]],f.plane)+field("Plane offset","f_offset",f.offset)+"<p>Coordinates in "+lengthUnit()+". Each region has a stable ID, an outer loop and optional inner loops. Add disconnected regions or an island within a hole. IDs are used by downstream extrusions. Curved loops may use {&quot;circle&quot;:[x,y,r]} or {&quot;start&quot;:[x,y],&quot;segments&quot;:[{&quot;arc&quot;:[[midX,midY],[endX,endY]]},{&quot;line&quot;:[x,y]}]}. Curves are exact in the kernel; line detection does not intersect curved entities.</p><textarea id='region_rows' rows='12' style='width:100%;font-family:monospace'></textarea><details><summary>Detect regions from intersecting lines</summary><p>Enter line segments as [[startXY,endXY], ...] in document units. Open or unused lines must be trimmed first. Changed cell geometry requires explicit reselection.</p><textarea id='region_lines' rows='6' style='width:100%;font-family:monospace'></textarea><button id='region_detect'>Detect closed cells</button></details><div class='actions'><button id='apply' class='primary'>Finish sketch</button><button id='cancel'>Cancel</button></div>";
       const input=$("region_rows");input.value=showRows(f.regions);
-      function read(){try{f.regions=parseRegionRows(input.value,parseSketchPoints);f.plane=$("f_plane").value;f.offset=readNumeric("f_offset");input.setCustomValidity("");draw();return true}catch(e){input.setCustomValidity(e.message);return false}}
+      function read(){try{f.regions=parseRegionRows(input.value,parseSketchPoints);if(f.regions.some(r=>[r.outer,...r.holes].some(h=>!Array.isArray(h))))delete f.region_partition;f.plane=$("f_plane").value;f.offset=readNumeric("f_offset");input.setCustomValidity("");draw();return true}catch(e){input.setCustomValidity(e.message);return false}}
       input.oninput=read;$("f_plane").onchange=read;$("f_offset").oninput=read;
       $("region_detect").onclick=async()=>{
         const original=input.value,raw=$("region_lines").value;
@@ -319,7 +351,7 @@ function parseRegionRows(raw, parseLoop) {
         if(!s)return;
         const heading=document.createElement("p");heading.textContent="Select closed extrusion regions:";box.append(heading);
         const ns="http://www.w3.org/2000/svg", svg=document.createElementNS(ns,"svg");
-        const vertices=s.regions.flatMap(r=>[r.outer,...(r.holes||[])].flat());
+        const vertices=s.regions.flatMap(r=>[r.outer,...(r.holes||[])].flatMap(sampledRegionLoop));
         const xs=vertices.map(p=>p[0]),ys=vertices.map(p=>-p[1]),loX=Math.min(...xs),loY=Math.min(...ys),w=Math.max(...xs)-loX,h=Math.max(...ys)-loY,pad=Math.max(w,h,1)*.08;
         svg.setAttribute("viewBox",[loX-pad,loY-pad,w+2*pad,h+2*pad].join(" "));
         svg.setAttribute("aria-label","Click sketch regions to select extrusion profiles");svg.style.cssText="width:100%;height:170px;background:#101719;border:1px solid #394849";
@@ -327,7 +359,7 @@ function parseRegionRows(raw, parseLoop) {
         for(const r of s.regions){
           const label=document.createElement("label"),check=document.createElement("input"),path=document.createElementNS(ns,"path");
           check.type="checkbox";check.value=r.id;check.checked=(f.region_ids||[]).includes(r.id);label.style.display="block";label.append(check,document.createTextNode(" "+r.id));box.append(label);
-          path.setAttribute("d",[r.outer,...(r.holes||[])].map(loop=>loop.map((p,i)=>(i?"L":"M")+p[0]+" "+(-p[1])).join(" ")+" Z").join(" "));
+          path.setAttribute("d",[r.outer,...(r.holes||[])].map(sampledRegionLoop).map(loop=>loop.map((p,i)=>(i?"L":"M")+p[0]+" "+(-p[1])).join(" ")+" Z").join(" "));
           path.setAttribute("fill-rule","evenodd");path.setAttribute("stroke","#bcf36b");path.setAttribute("stroke-width","1.5");path.setAttribute("vector-effect","non-scaling-stroke");path.style.cursor="pointer";
           const paint=()=>path.setAttribute("fill",check.checked?"#bcf36b99":"#82959b44");
           check.addEventListener("change",paint);path.addEventListener("click",()=>{check.checked=!check.checked;paint()});paint();svg.append(path);

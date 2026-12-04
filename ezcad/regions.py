@@ -21,16 +21,29 @@ def validate_regions(sketch):
         raise ValueError('Sketch requires 1–32 closed regions')
     accepted={}
     polygons=[]
+    curved=any(isinstance(r,dict) and (isinstance(r.get('outer'),dict) or any(isinstance(h,dict) for h in r.get('holes',[]) if isinstance(r.get('holes'),list))) for r in rows)
+    if curved and sketch.get('region_partition'):
+        raise ValueError('Curved loops require explicit regions, not line partition mode')
+    unit_solids=[]
     for row in rows:
         if not isinstance(row,dict):
             raise ValueError('Invalid region')
         key=row.get('id')
         if not isinstance(key,str) or not re.fullmatch(r'[A-Za-z0-9_-]{1,64}',key) or key in accepted:
             raise ValueError('Region IDs must be unique and stable')
-        outer=_loop(row.get('outer'))
+        outer=row.get('outer')
         holes=row.get('holes',[])
         if not isinstance(holes,list) or len(holes)>30:
             raise ValueError('Maximum 30 inner loops per region')
+        if curved:
+            from .region_curves import curved_solid
+            solid=curved_solid(outer,holes,cq.Plane.named('XY'),1)
+            if any(solid.distance(other)<=1e-7 for other in unit_solids):
+                raise ValueError('Closed regions overlap or touch; split or repair them')
+            unit_solids.append(solid)
+            accepted[key]=(outer,holes)
+            continue
+        outer=_loop(outer)
         holes=[_loop(h) for h in holes]
         validate_polygon(outer,holes)
         material=Polygon(outer,holes)
@@ -55,10 +68,14 @@ def extrude_regions(sketch,ids,distance):
     solids=[]
     for outer,holes in selected_regions(sketch,ids):
         wp=cq.Workplane(sketch.get('plane','XY')).workplane(offset=float(sketch.get('offset',0)))
-        wp=wp.polyline(outer).close()
-        for hole in holes:
-            wp=wp.polyline(hole).close()
-        solid=wp.extrude(distance,combine=False).val()
+        if isinstance(outer,dict) or any(isinstance(h,dict) for h in holes):
+            from .region_curves import curved_solid
+            solid=curved_solid(outer,holes,wp.plane,distance)
+        else:
+            wp=wp.polyline(outer).close()
+            for hole in holes:
+                wp=wp.polyline(hole).close()
+            solid=wp.extrude(distance,combine=False).val()
         if not solid.isValid() or len(solid.Solids())!=1 or solid.Volume()<=1e-9:
             raise ValueError('Region extrusion did not produce one valid solid')
         solids.append(solid)
