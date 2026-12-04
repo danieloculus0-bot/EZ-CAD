@@ -259,6 +259,18 @@ def execute(req):
     neutral=req.get('neutral_indices')
     if not isinstance(neutral,list) or len(neutral)<3 or any(type(i) is not int or not 0<=i<len(rows) for i in neutral) or len(set(neutral))!=len(neutral):
         raise ValueError('Select at least three same-expression, static-shape views')
+    closeup_specs=req.get('detail_closeups',[])
+    if not isinstance(closeup_specs,list) or len(closeup_specs)>12:raise ValueError('Choose at most twelve detail close-ups')
+    closeups={}
+    for spec in closeup_specs:
+        if not isinstance(spec,dict):raise ValueError('Invalid close-up specification')
+        i=spec.get('view')
+        if type(i) is not int or not 0<=i<len(rows) or i in neutral or i in closeups:
+            raise ValueError('Close-up indices must be distinct from canonical surface views')
+        if spec.get('hand_side') not in (None,'left','right'):raise ValueError('Invalid close-up hand side')
+        closeups[i]=spec
+    auto_detail=req.get('auto_detail',False)
+    if type(auto_detail) is not bool:raise ValueError('Invalid automatic detail option')
     from .body_observations import LABELS as BODY_LABELS
     stable=req.get('stable_labels',list(BODY_LABELS) if scope=='body' else None)
     if not isinstance(stable,list) or not 12<=len(stable)<=64 or any(not isinstance(k,str) or not k for k in stable) or len(set(stable))!=len(stable):
@@ -284,6 +296,7 @@ def execute(req):
               (len(set(o)&set(stable))>=8 and rows[i]['hint']['focal_px_prior'] is not None)]
     # Unlike head expression changes, arbitrary limb movement invalidates a
     # global rigid-pose solve. Only the reviewed same-pose group seeds body cameras.
+    eligible=[i for i in eligible if i not in closeups]
     if scope=='body':eligible=[i for i in eligible if i in neutral]
     if len(eligible)<3:raise ValueError('Fewer than three views have adequate stable landmark evidence')
     views=[{**rows[i]['hint'],'observations':observations[i]} for i in eligible]
@@ -311,15 +324,34 @@ def execute(req):
         if 'anatomical_prior' in req:
             from .body_prior_candidate import optional_candidate
             reference_candidate=optional_candidate(req['anatomical_prior'],report,masks,matrices,req.get('confirmed_absent_regions'))
-    if 'detail_observations' in req:
+    if 'detail_observations' in req or auto_detail or closeups:
         from .anatomical_features import reconstruct
         from .body_prior_fit import silhouette_scores
         from .body_contour_refine import refine
         selected=stage['hull_views']
         projections={v['view']:np.asarray(v['projection'],float) for v in report['views'] if v['accepted']}
         extent=float(max(mesh.extents))
-        features=reconstruct(req['detail_observations'],projections,[r['mask'] for r in rows],
-                             selected,extent,req.get('max_error_px',2.))
+        detail=req.get('detail_observations',[{} for _ in photos])
+        if not isinstance(detail,list) or len(detail)!=len(photos) or any(not isinstance(r,dict) for r in detail):
+            raise ValueError('Supply fine-feature dictionaries for every capture')
+        if auto_detail:
+            from .fine_feature_observations import detect
+            detected,detector_receipt=detect(photos,observations,[*selected,*closeups],
+                {i:s['hand_side'] for i,s in closeups.items() if s.get('hand_side')})
+            detail=[{**a,**b} for a,b in zip(detected,detail)]
+            stage['fine_feature_detection']=detector_receipt
+        if closeups:
+            from .detail_closeup import fuse
+            # Optional close-ups without masks cannot invalidate a full-body reconstruction.
+            missing=[i for i in closeups if rows[i]['mask'] is None]
+            if missing:
+                try:_segment(rows,photos,missing)
+                except (ValueError,cv2.error):pass
+            features=fuse(detail,projections,[r['mask'] for r in rows],selected,extent,
+                          closeups,report['fixed_anchors'],req.get('max_error_px',2.))
+        else:
+            features=reconstruct(detail,projections,[r['mask'] for r in rows],
+                                 selected,extent,req.get('max_error_px',2.))
         stage['fine_anatomical_features']=features
         # Fine observations never change the global pose solve. Return a separate
         # optional surface candidate only if the contour gates accept the trial.
