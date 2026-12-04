@@ -102,7 +102,12 @@ renderForm();draw();
 const genGroup=document.createElement('div');genGroup.className='group';genGroup.innerHTML='<button class="tool" id="mesh_import">Import Mesh</button><button class="tool" id="mesh_base">Add Base</button><button class="tool" id="mesh_combine">Combine Mesh</button><button class="tool" id="insert_image">Insert Image</button><button class="tool" id="auto_sketch">Auto Sketch</button><button class="tool" id="pdf_to_cad">PDF to CAD</button><button class="tool" id="image_to_mesh">Image to Mesh</button><button class="tool" id="multi_view">Multi-View Reconstruction</button><button class="tool" id="text_to_cad">Text to CAD</button>';document.querySelector('.ribbon').append(genGroup);$('mesh_import').onclick=importMeshPanel;$('mesh_base').onclick=addMeshBase;$('mesh_combine').onclick=combineMeshPanel;$('insert_image').onclick=insertSketchImage;$('auto_sketch').onclick=()=>generationPanel('trace');$('pdf_to_cad').onclick=()=>generationPanel('pdf');$('image_to_mesh').onclick=()=>generationPanel('photo');$('multi_view').onclick=multiViewPanel;$('text_to_cad').onclick=textGenerationPanel;
 const smGroup=document.createElement('div');smGroup.className='group';smGroup.innerHTML='<button class="tool" id="sm_face">Face</button><button class="tool" id="sm_flange">Flange</button><button class="tool" id="sm_tab">Tab</button><button class="tool" id="sm_slot">Slot</button><button class="tool" id="sm_hole">Hole</button><button class="tool" id="sm_cut">Cut</button><button class="tool" id="sm_unfold">Unfold</button><button class="tool" id="sm_refold">Refold</button><button class="tool" id="sm_flat">Flat Pattern</button>';document.querySelector('.ribbon').append(smGroup);for(const key of ['face','flange','tab','slot','hole','cut'])$('sm_'+key).onclick=()=>startSheetFeature(key);$('sm_unfold').onclick=()=>sheetView(true);$('sm_refold').onclick=()=>sheetView(false);$('sm_flat').onclick=sheetPatternPanel;
 const wbGroup=document.createElement('div');wbGroup.className='group';wbGroup.innerHTML='<button class="tool" id="wb_fair">FAI Report</button><button class="tool" id="wb_cam">Facing Preview</button><button class="tool" id="wb_parameters">Parameters</button>';document.querySelector('.ribbon').append(wbGroup);$('wb_fair').onclick=()=>window.EZWorkbenches?.fair();$('wb_cam').onclick=()=>window.EZWorkbenches?.cam();$('wb_parameters').onclick=()=>window.EZWorkbenches?.parameters();
+const surfaceCommands=[['surface_patch','Patch'],['surface_extrude','Surface Extrude'],['surface_revolve','Surface Revolve'],['surface_sweep','Surface Sweep'],['surface_loft','Surface Loft'],['surface_trim','Trim'],['surface_extend','Extend'],['surface_stitch','Stitch'],['surface_thicken','Thicken']];
+for(const [id,label] of surfaceCommands){const b=document.createElement('button');b.id=id+'_cmd';b.className='tool';b.textContent=label;wbGroup.append(b);b.onclick=()=>startNativeSurface(id,label)}
+const inspectCommand=document.createElement('button');inspectCommand.id='inspect_native_cmd';inspectCommand.className='tool';inspectCommand.textContent='Inspect Geometry';wbGroup.append(inspectCommand);inspectCommand.onclick=()=>inspectNativeGeometry();
 const specs=[
+...surfaceCommands.map(([id,label])=>['#'+id+'_cmd',label,'Native B-rep surface','surface', ['surface_trim','surface_extend','surface_stitch','surface_thicken'].includes(id)?'Modify':'Create',label+' using exact native B-rep geometry.','rect']),
+['#inspect_native_cmd','Inspect Geometry','Measure distance area volume interference','modify','Inspect','Read exact edge lengths, face areas, solid bounds and body interference.','scale'],
 ['#wb_parameters','Parameters','Named dimension equations','solid','Design','Edit dimensions and equations with automatic regeneration.','sheet'],
 ['#wb_fair','FAI Report','Inspection balloons and workbook','fair','Inspection','Extract, review and export first article characteristics.','sheet'],
 ['#wb_cam','Facing Preview','Local machining workbench','cam','Machining','Plan a facing operation from the active solid.','flat'],
@@ -177,7 +182,7 @@ gear:'<path d="M17 3H23L24 8 28 10 33 8 37 14 33 17 33 23 37 26 33 32 28 30 24 3
 sketch:'<path d="M4 11 26 3 36 16 14 25Z" fill="#526977" stroke="#a9bbc4"/><path d="M8 12 21 7 29 17 16 22Z" stroke="#bcf36b" fill="none"/><path d="M15 29 31 13 35 17 19 33 13 35Z" fill="#bcf36b"/>',
 };
 const css=document.createElement('style');css.textContent=' .cad-nav{display:flex;align-items:center;gap:5px;padding:7px 12px;background:#141a1e;border-bottom:1px solid var(--border);flex-wrap:wrap}.cad-nav button{font-size:12px;background:transparent;border-color:transparent;padding:7px 11px}.cad-nav button[aria-selected=true]{background:#293729;color:var(--accent);border-color:#506746}.cad-nav input{margin-left:auto;width:215px;padding:7px 10px}.cad-ribbon{display:flex;flex-wrap:wrap;align-content:flex-start;gap:6px 10px;max-height:180px;min-height:102px;overflow:auto;padding:8px 12px;background:#1a2024;border-bottom:1px solid var(--border)}.cad-ribbon .group{gap:3px;flex-wrap:wrap;align-content:flex-start;padding-bottom:16px}.cad-ribbon .tool{min-width:76px;width:92px;height:72px;gap:4px;white-space:normal;font-size:11px;line-height:13px;padding:4px 3px}.cad-ribbon .tool .cad-title{font-weight:650;text-align:center}.cad-ribbon .tool .cad-sub{font-size:10px;color:#a0adb3;text-align:center;line-height:11px}.cad-ribbon .tool svg{width:40px;height:40px;stroke:#a6bac4;fill:none;stroke-width:1.3;stroke-linejoin:round;stroke-linecap:round;flex-shrink:0}.cad-ribbon .tool:disabled{opacity:.45}.cad-ribbon .tool[aria-disabled=true]:not(:disabled){opacity:.54}.cad-ribbon .tool:focus-visible,.cad-nav button:focus-visible{outline:2px solid var(--accent);outline-offset:2px}.cad-ribbon [hidden]{display:none!important}.cad-guidance{display:flex;align-items:center;gap:10px;padding:7px 14px;min-height:40px;background:#111719;border-bottom:1px solid var(--border);font-size:12px;line-height:1.35}.cad-guidance strong{color:var(--accent);white-space:nowrap}.cad-guidance span{color:#b4c0c6}.cad-guidance button{margin-left:auto;white-space:nowrap;padding:5px 9px;font-size:11px}.cad-ribbon #finish_sketch:not(:disabled) .cad-sub{color:#283823}.cad-ribbon #finish_sketch:not(:disabled) svg{stroke:#182113}.cad-noresults{color:var(--muted);padding:20px}.cad-noresults[hidden]{display:none}.cad-nav .cad-help{margin-left:0}.field[hidden]{display:none!important}';document.head.append(css);
-const original=[...document.querySelectorAll('.ribbon')];const nav=document.createElement('nav');nav.className='cad-nav';nav.setAttribute('aria-label','CAD tool categories');const tabs=[['solid','3D Model'],['sketch','Sketch'],['modify','Modify'],['fabricate','Sheet Metal'],['assembly','Assembly & Motion'],['output','Drawings & Export'],['generation','Model Generation'],['fair','EZ FAIR'],['cam','EZ CAM'],['all','All Tools']];nav.innerHTML=tabs.map(([k,l])=>'<button data-cad-tab="'+k+'" aria-selected="false">'+l+'</button>').join('')+'<input id="cad_search" type="search" placeholder="Search commands" aria-label="Find a CAD tool"><button class="cad-help" id="cad_help">Help</button>';
+const original=[...document.querySelectorAll('.ribbon')];const nav=document.createElement('nav');nav.className='cad-nav';nav.setAttribute('aria-label','CAD tool categories');const tabs=[['solid','3D Model'],['surface','Surface'],['sketch','Sketch'],['modify','Modify'],['fabricate','Sheet Metal'],['assembly','Assembly & Motion'],['output','Drawings & Export'],['generation','Model Generation'],['fair','EZ FAIR'],['cam','EZ CAM'],['all','All Tools']];nav.innerHTML=tabs.map(([k,l])=>'<button data-cad-tab="'+k+'" aria-selected="false">'+l+'</button>').join('')+'<input id="cad_search" type="search" placeholder="Search commands" aria-label="Find a CAD tool"><button class="cad-help" id="cad_help">Help</button>';
 const ribbon=document.createElement('div');ribbon.className='cad-ribbon';const guide=document.createElement('div');guide.className='cad-guidance';guide.innerHTML='<strong id="cad_step"></strong><span id="cad_tip" role="status"></span><button id="cad_next"></button>';document.querySelector('.main').before(nav,ribbon,guide);const groups={};const commands=[];
 for(const spec of specs){const [sel,title,sub,cat,group,description,icon]=spec,b=document.querySelector(sel);if(!b)continue;const g=groups[group]||(()=>{const g=document.createElement('div');g.className='group';const label=document.createElement('small');label.textContent=group;g.append(label);ribbon.append(g);groups[group]=g;return g})();b.innerHTML='<svg viewBox="0 0 40 40" aria-hidden="true">'+(engineeringIcons[icon]||'<g transform="translate(3 3) scale(1.4)"><path d="'+icons[icon]+'"/></g>')+'</svg><span class="cad-title">'+title+'</span>';b.title=title+' · '+description;b.setAttribute('aria-label',title);g.insertBefore(b,g.lastElementChild);commands.push({b,sel,title,sub,cat,description,g});}
 for(const el of original){for(const file of el.querySelectorAll('input[type=file]'))document.body.append(file);el.remove()}
@@ -865,5 +870,75 @@ function multiViewPanel(){
     $('mv_export').onclick=()=>{if(result&&active())download(new Blob([Uint8Array.from(atob(result.glb),c=>c.charCodeAt(0))],{type:'model/gltf-binary'}),'multi-view.glb')};
     $('mv_report').onclick=()=>{if(result&&active()){const {glb,...receipt}=result;download(new Blob([JSON.stringify(receipt,null,2)],{type:'application/json'}),'multi-view-receipt.json')}};
     $('mv_insert').onclick=async()=>{if(!result?.native_import||!active())return;const d=result;await insertMeshData(d.glb,'glb','Multi-View Mesh',d.artifact_sha256,d.source_sha256);if(draft?.type==='mesh_body'&&draft.source_sha256===d.artifact_sha256){const {glb,...receipt}=d;draft.reconstruction=receipt}};
+}
+renderForm();draw();
+
+/* Native surface document tools. Coordinate inputs use the active document units. */
+function startNativeSurface(type,label){
+    if(draft){status('Finish or cancel the active command first',true);return}
+    if(model.features.some(f=>!f.suppressed&&!f.type.startsWith('surface_'))){status('Start a new surface document first',true);return}
+    const points=[[0,0,0],[25.4,0,0]],defaults={
+        surface_patch:{points:[[0,0,0],[25.4,0,0],[25.4,25.4,0],[0,25.4,0]]},
+        surface_extrude:{points,direction:[0,0,25.4]},
+        surface_revolve:{points:[[12.7,0,0],[25.4,0,0]],axis_origin:[0,0,0],axis_direction:[0,0,1],angle:90},
+        surface_sweep:{points,path:[[0,0,0],[0,0,25.4]]},
+        surface_loft:{sections:[points,[[0,0,25.4],[38.1,0,25.4]]],ruled:true},
+        surface_trim:{source:'',margins:[2.54,2.54,2.54,2.54]},
+        surface_extend:{source:'',margins:[2.54,2.54,2.54,2.54]},
+        surface_stitch:{sources:[],tolerance:1e-5,make_solid:false},
+        surface_thicken:{source:'',thickness:2.54}
+    };
+    draft={id:uid(),type,name:label+' '+(model.features.filter(f=>f.type===type).length+1),...defaults[type]};
+    mode='model';renderForm();draw();
+}
+const surfaceRender=renderForm;
+renderForm=function(){
+    const f=draft;
+    if(!f?.type.startsWith('surface_')){surfaceRender();return}
+    const host=$('form'),index=model.features.findIndex(x=>x.id===f.id);
+    const earlier=model.features.slice(0,index<0?model.features.length:index).filter(x=>!x.suppressed&&x.type.startsWith('surface_'));
+    const choices=[['','Select source'],...earlier.map(x=>[x.id,x.name])];
+    const asUnits=v=>Array.isArray(v)?v.map(asUnits):displayLength(v);
+    const jsonField=(key,label,units=true)=>field(label+(units?' ('+lengthUnit()+')':''),'surf_'+key,JSON.stringify(units?asUnits(f[key]):f[key]),'text');
+    const lenKeys=[],rawKeys=[];
+    let html='<h3>'+escape(f.name)+'</h3><p>Native surfaces have area but no solid volume until explicitly closed or thickened.</p>';
+    for(const key of ['points','direction','path','sections','axis_origin','margins'])if(f[key]!=null){lenKeys.push(key);html+=jsonField(key,key.replaceAll('_',' '))}
+    if(f.axis_direction){rawKeys.push('axis_direction');html+=jsonField('axis_direction','Axis direction (unitless)',false)+field('Angle (degrees)','surf_angle',f.angle)}
+    if('source' in f)html+=select('Source surface','surf_source',choices,f.source);
+    if(f.type==='surface_stitch'){
+        html+='<p>Select surfaces to stitch:</p>'+earlier.map(x=>'<label><input type="checkbox" data-stitch-source="'+escape(x.id)+'" '+(f.sources.includes(x.id)?'checked':'')+'> '+escape(x.name)+'</label>').join('')+field('Sewing tolerance (mm)','surf_tolerance',f.tolerance)+ '<label><input type="checkbox" id="surf_make_solid" '+(f.make_solid?'checked':'')+'> Convert closed shell to solid</label>';
+    }
+    if(f.type==='surface_thicken')html+=jsonField('thickness','Signed thickness');
+    if(f.type==='surface_loft')html+='<label><input type="checkbox" id="surf_ruled" '+(f.ruled?'checked':'')+'> Ruled loft</label>';
+    host.innerHTML=html+'<div class="actions"><button class="primary" id="apply">Apply</button><button id="cancel">Cancel</button></div>';
+    const parse=v=>Array.isArray(v)?v.map(parse):(()=>{const d=parseLength(v);if(!Number.isFinite(d))throw Error('Invalid length');return d})();
+    $('apply').onclick=()=>{try{
+        const next=copy(f);
+        for(const key of lenKeys)next[key]=parse(JSON.parse($('surf_'+key).value));
+        for(const key of rawKeys)next[key]=JSON.parse($('surf_'+key).value);
+        if($('surf_angle'))next.angle=Number($('surf_angle').value);
+        if($('surf_source'))next.source=$('surf_source').value;
+        if(f.type==='surface_stitch'){next.sources=[...host.querySelectorAll('[data-stitch-source]:checked')].map(x=>x.dataset.stitchSource);next.tolerance=Number($('surf_tolerance').value);next.make_solid=$('surf_make_solid').checked}
+        if(f.type==='surface_thicken')next.thickness=parse(JSON.parse($('surf_thickness').value));
+        if(f.type==='surface_loft')next.ruled=$('surf_ruled').checked;
+        apply(next);
+    }catch(e){status(e.message,true)}};
+    $('cancel').onclick=cancel;
+};
+async function inspectNativeGeometry(){
+    if(draft){status('Finish or cancel the active command first',true);return}
+    const base=model,rev=requestId,host=$('form');
+    host.innerHTML='<h3>Inspect Geometry</h3><p id="native_inspection_result">Measuring native geometry…</p><button id="back">Back</button>';
+    $('back').onclick=renderForm;const result=$('native_inspection_result');
+    try{
+        const response=await fetch('/api/inspect-native',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({model:base})});
+        const data=await response.json();if(!response.ok)throw Error(data.error);
+        if(model!==base||requestId!==rev||!result.isConnected)return;
+        const n=(v,power=1)=>Number((v/lengthScale()**power).toPrecision(8))+' '+lengthUnit()+(power===2?'²':power===3?'³':'');
+        result.textContent=(data.valid?'Valid':'Invalid')+' B-rep · '+data.solid_count+' solids · '+data.face_count+' faces · '+data.edge_count+' edges. Volume '+n(data.volume,3)+' · area '+n(data.area,2);
+        const details=document.createElement('pre');details.style.whiteSpace='pre-wrap';
+        details.textContent=['Bounds: '+data.bounds.map(v=>n(v)).join(' × '),...data.bodies.map(b=>'Body '+b.body+': '+n(b.volume,3)),...data.pairs.map(p=>'Bodies '+p.a+' / '+p.b+': '+p.status+' · distance '+n(p.distance)+' · overlap '+n(p.overlap,3)),...data.edge_lengths.map(e=>'Edge '+e.edge+' '+e.kind+': '+n(e.length)),...data.face_areas.map(f=>'Face '+f.face+' '+f.kind+': '+n(f.area,2))].join('\n');
+        result.after(details);
+    }catch(e){if(result.isConnected)result.textContent=e.message}
 }
 renderForm();draw();
