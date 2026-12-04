@@ -77,19 +77,23 @@ def sweep_profile(wp, f):
 
 def materialize_constrained_regions(sketch):
     """Re-evaluate persistent constraints before using cached region geometry."""
-    if not sketch.get('region_constraints'):
+    if not sketch.get('region_constraints') and not sketch.get('region_patterns'):
         return sketch
     from .entity_constraints import solve_entities
     from .region_arrangement import detect_regions
-    entities, report = solve_entities(sketch['region_entities'], sketch['region_constraints'])
-    if any(isinstance(e,dict) for e in entities):
+    entities=sketch['region_entities']
+    if sketch.get('region_constraints'):
+        entities, report = solve_entities(entities, sketch['region_constraints'])
+    from .sketch_patterns import expand_patterns
+    expanded=expand_patterns(entities,sketch.get('region_patterns',[]))
+    if any(isinstance(e,dict) for e in expanded):
         from .curved_arrangement import detect_curved_regions
-        rows=detect_curved_regions(entities)
+        rows=detect_curved_regions(expanded)
     else:
-        rows=detect_regions(entities)
+        rows=detect_regions(expanded)
     from .region_identity import retain_line_region_ids
-    rows=retain_line_region_ids(sketch['region_entities'],sketch['regions'],entities,rows)
-    return {**sketch,'region_entities':entities,'regions':rows,'region_partition':True}
+    rows=retain_line_region_ids(sketch.get('region_materialized_entities',sketch['region_entities']),sketch['regions'],expanded,rows)
+    return {**sketch,'region_entities':entities,'region_materialized_entities':expanded,'regions':rows,'region_partition':True}
 
 def rebuild(model):
     from .parameters import resolve as resolve_parameters

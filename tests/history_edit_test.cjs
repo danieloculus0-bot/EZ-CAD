@@ -145,3 +145,14 @@ console.log(patternTests(vm.runInNewContext(gestureCode+'\npatternSketchGroup'))
 function splinePreviewTests(sample){let n=0;const check=v=>{if(!v)throw Error("spline assertion "+n);n++},p=[[0,0],[10,0],[10,10],[0,10]],s=sample(p,24);check(s.length===97);check(s[0]===s.at(-1));check(s.every(q=>q.every(v=>v>=0&&v<=10)));check(Math.abs(s[0][0]-25/3)<1e-9);check(sample(p.slice(0,3)).length===3);return n}
 const splineCode=html.split('<script id="spline-profile-script">')[1].split('(function(){')[0];
 console.log(splinePreviewTests(vm.runInNewContext(splineCode+'\nsamplePeriodicSpline'))+' periodic spline preview assertions passed');
+
+function persistentPatternTests(expand){
+  let n=0;const check=v=>{if(!v)throw Error("persistent pattern assertion "+n);n++};
+  const e=[{circle:[1,0,.2]}],p=[{indices:[0],options:{type:"rectangular",nx:3,ny:1,dx:5,dy:0}}];
+  const a=expand(e,p);check(a.length===3);check(a[2].circle[0]===11);
+  const b=expand([{circle:[2,0,.5]}],p);check(b[2].circle.join(",")==="12,0,0.5");
+  const q=JSON.parse(JSON.stringify(p));q[0].options.dx=7;check(expand(e,q)[2].circle[0]===15);check(expand(e,p)[2].circle[0]===11);
+  q[0].indices=[1];let bad=false;try{expand(e,q)}catch{bad=true}check(bad);
+  return n;
+}
+console.log(persistentPatternTests(vm.runInNewContext(gestureCode+'\nexpandSketchPatterns'))+' persistent pattern assertions passed');

@@ -175,16 +175,18 @@ class Handler(BaseHTTPRequestHandler):
                     if data.get('constraints'):
                         from .entity_constraints import solve_entities
                         entities,report=solve_entities(entities,data['constraints'])
-                    if isinstance(entities,list) and any(isinstance(e,dict) for e in entities):
+                    from .sketch_patterns import expand_patterns
+                    expanded=expand_patterns(entities,data.get('patterns',[])) if data.get('patterns') else entities
+                    if isinstance(expanded,list) and any(isinstance(e,dict) for e in expanded):
                         from .curved_arrangement import detect_curved_regions
-                        rows=detect_curved_regions(entities)
+                        rows=detect_curved_regions(expanded)
                     else:
-                        rows=detect_regions(entities)
+                        rows=detect_regions(expanded)
                     previous=data.get('previous')
                     if isinstance(previous,dict):
                         from .region_identity import retain_line_region_ids
-                        rows=retain_line_region_ids(previous.get('entities'),previous.get('regions'),entities,rows)
-                    self.send(200,json.dumps({'regions':rows,'entities':entities,'report':report},allow_nan=False).encode(),'application/json')
+                        rows=retain_line_region_ids(previous.get('entities'),previous.get('regions'),expanded,rows)
+                    self.send(200,json.dumps({'regions':rows,'entities':entities,'expanded':expanded,'report':report},allow_nan=False).encode(),'application/json')
                 elif self.path == '/api/rebuild':
                     result = preview(data['model'], before_feature=data.get('before_feature'), history_before=data.get('history_before'))
                     self.send(200, json.dumps(result).encode(), 'application/json')
