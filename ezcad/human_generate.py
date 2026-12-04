@@ -260,6 +260,17 @@ def execute(req):
     neutral=req.get('neutral_indices')
     if not isinstance(neutral,list) or len(neutral)<3 or any(type(i) is not int or not 0<=i<len(rows) for i in neutral) or len(set(neutral))!=len(neutral):
         raise ValueError('Select at least three same-expression, static-shape views')
+    joint_groups=req.get('joint_pose_groups',[])
+    if not isinstance(joint_groups,list) or len(joint_groups)>12:raise ValueError('Choose at most twelve articulated segment groups')
+    joint_extras=set()
+    for group in joint_groups:
+        if not isinstance(group,dict) or not isinstance(group.get('posed_views'),list):
+            raise ValueError('Invalid articulated segment group')
+        for view in group['posed_views']:
+            i=view.get('view') if isinstance(view,dict) else None
+            if type(i) is not int or not 0<=i<len(rows) or i in neutral:
+                raise ValueError('Articulated pose views must be separate from canonical views')
+            joint_extras.add(i)
     closeup_specs=req.get('detail_closeups',[])
     if not isinstance(closeup_specs,list) or len(closeup_specs)>12:raise ValueError('Choose at most twelve detail close-ups')
     closeups={}
@@ -310,7 +321,7 @@ def execute(req):
               (len(set(o)&set(stable))>=8 and rows[i]['hint']['focal_px_prior'] is not None)]
     # Unlike head expression changes, arbitrary limb movement invalidates a
     # global rigid-pose solve. Only the reviewed same-pose group seeds body cameras.
-    eligible=[i for i in eligible if i not in closeups and i not in pose_extras]
+    eligible=[i for i in eligible if i not in closeups and i not in pose_extras and i not in joint_extras]
     if scope=='body' or normalize_pose:eligible=[i for i in eligible if i in neutral]
     if len(eligible)<3:raise ValueError('Fewer than three views have adequate stable landmark evidence')
     views=[{**rows[i]['hint'],'observations':observations[i]} for i in eligible]
@@ -428,6 +439,17 @@ def execute(req):
             except (ValueError,TypeError,KeyError,np.linalg.LinAlgError,cv2.error) as exc:
                 features['surface_refinement']={'accepted':False,'reason':str(exc)}
         features['observed_reconstruction_replaced']=False
+    if joint_groups:
+        from .joint_pose_groups import evaluate
+        missing=[i for i in sorted(joint_extras) if rows[i]['mask'] is None]
+        if missing:
+            try:_segment(rows,photos,missing)
+            except (ValueError,cv2.error):pass
+        canonical=stage['hull_views']
+        projections={v['view']:np.asarray(v['projection'],float) for v in report['views'] if v['accepted']}
+        anchors={**report['fixed_anchors'],**stage.get('fine_anatomical_features',{}).get('landmarks',{})}
+        stage['joint_pose_evidence']=evaluate(joint_groups,anchors,canonical,projections,
+                                             [r['mask'] for r in rows],req.get('max_error_px',2.))
     if not mesh.is_volume:raise ValueError('No closed positive-volume model generated')
     from .generation import reconstruction_quality
     from .hybrid import MAX_MESH_BYTES
