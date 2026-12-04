@@ -46,6 +46,20 @@ jobs:
           $root=Join-Path $env:RUNNER_TEMP 'EZ-CAD-bootstrap-gui'
           & dist/bootstrap/EZ-CAD-Bootstrap.exe --root "$root" gui --smoke
           if($LASTEXITCODE){throw 'Standalone bootstrap UI failed'}
+      - name: Verify stable Start menu shortcut on Windows
+        shell: pwsh
+        run: |
+          $root=Join-Path $env:RUNNER_TEMP 'EZ-CAD-shortcut-smoke'
+          $env:APPDATA=Join-Path $root 'appdata'
+          & dist/bootstrap/EZ-CAD-Bootstrap.exe --root "$root" shortcut
+          if($LASTEXITCODE){throw 'Shortcut creation failed'}
+          $link=Join-Path $env:APPDATA 'Microsoft/Windows/Start Menu/Programs/EZ-CAD (Bootstrap).lnk'
+          $s=(New-Object -ComObject WScript.Shell).CreateShortcut($link)
+          $expected=Join-Path $root 'EZ-CAD-Bootstrap.exe'
+          if($s.TargetPath -ne $expected -or $s.Arguments -ne ('--root "'+$root+'" gui')){throw 'Shortcut target mismatch'}
+          if((Get-FileHash $expected).Hash -ne (Get-FileHash dist/bootstrap/EZ-CAD-Bootstrap.exe).Hash){throw 'Bootstrap copy mismatch'}
+          & $expected --root "$root" gui --smoke
+          if($LASTEXITCODE){throw 'Stable shortcut target failed GUI smoke'}
       - name: Verify standalone bootstrap staged installation, update and rollback
         shell: pwsh
         run: python -m installer.bootstrap_smoke --bootstrap-exe dist/bootstrap/EZ-CAD-Bootstrap.exe
