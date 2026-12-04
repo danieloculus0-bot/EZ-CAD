@@ -1,6 +1,11 @@
 name: Windows installer
 on:
   workflow_dispatch:
+    inputs:
+      publish_bootstrap_preview:
+        description: 'Publish a verified development prerelease for hosted updater testing (not beta)'
+        type: boolean
+        default: false
   push:
     branches: [main]
     paths: ['installer/**','assets/ezcad.svg','.github/workflows/windows-installer.yml','ezcad/**','requirements.txt','pyproject.toml']
@@ -24,6 +29,40 @@ jobs:
       - run: choco install innosetup --no-progress -y
       - shell: pwsh
         run: ./installer/build-windows.ps1
+      - name: Build standalone Windows bootstrap
+        shell: pwsh
+        run: |
+          python -m pip install 'PyInstaller==6.11.1'
+          if($LASTEXITCODE){throw 'Bootstrap freezer installation failed'}
+          python -m PyInstaller --noconfirm --clean --onefile --name EZ-CAD-Bootstrap --paths . --distpath dist/bootstrap --workpath build/bootstrap-freeze --specpath build installer/bootstrap.py
+          if($LASTEXITCODE){throw 'Bootstrap compilation failed'}
+          & dist/bootstrap/EZ-CAD-Bootstrap.exe --help
+          if($LASTEXITCODE){throw 'Standalone bootstrap did not start'}
+          $hash=(Get-FileHash 'dist/bootstrap/EZ-CAD-Bootstrap.exe' -Algorithm SHA256).Hash.ToLowerInvariant()
+          "$hash  EZ-CAD-Bootstrap.exe" | Set-Content -Encoding ascii 'dist/bootstrap/EZ-CAD-Bootstrap.exe.sha256'
+      - name: Verify first-run bootstrap interface on Windows
+        shell: pwsh
+        run: |
+          $root=Join-Path $env:RUNNER_TEMP 'EZ-CAD-bootstrap-gui'
+          & dist/bootstrap/EZ-CAD-Bootstrap.exe --root "$root" gui --smoke
+          if($LASTEXITCODE){throw 'Standalone bootstrap UI failed'}
+      - name: Verify stable Start menu shortcut on Windows
+        shell: pwsh
+        run: |
+          $root=Join-Path $env:RUNNER_TEMP 'EZ-CAD-shortcut-smoke'
+          $env:APPDATA=Join-Path $root 'appdata'
+          & dist/bootstrap/EZ-CAD-Bootstrap.exe --root "$root" shortcut
+          if($LASTEXITCODE){throw 'Shortcut creation failed'}
+          $link=Join-Path $env:APPDATA 'Microsoft/Windows/Start Menu/Programs/EZ-CAD (Bootstrap).lnk'
+          $s=(New-Object -ComObject WScript.Shell).CreateShortcut($link)
+          $expected=Join-Path $root 'EZ-CAD-Bootstrap.exe'
+          if($s.TargetPath -ne $expected -or $s.Arguments -ne ('--root "'+$root+'" gui')){throw 'Shortcut target mismatch'}
+          if((Get-FileHash $expected).Hash -ne (Get-FileHash dist/bootstrap/EZ-CAD-Bootstrap.exe).Hash){throw 'Bootstrap copy mismatch'}
+          & $expected --root "$root" gui --smoke
+          if($LASTEXITCODE){throw 'Stable shortcut target failed GUI smoke'}
+      - name: Verify standalone bootstrap staged installation, update and rollback
+        shell: pwsh
+        run: python -m installer.bootstrap_smoke --bootstrap-exe dist/bootstrap/EZ-CAD-Bootstrap.exe
       - name: Install and exercise packaged CAD runtime
         shell: pwsh
         run: |
@@ -64,6 +103,33 @@ jobs:
         run: |
           $hash=(Get-FileHash 'dist/EZ-CAD-Setup-x64.exe' -Algorithm SHA256).Hash.ToLowerInvariant()
           "$hash  EZ-CAD-Setup-x64.exe" | Set-Content -Encoding ascii 'dist/EZ-CAD-Setup-x64.exe.sha256'
+      - name: Assemble release candidate assets
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          $sha=$env:GITHUB_SHA
+          $tag="bootstrap-preview-$($sha.Substring(0,12))"
+          python -m installer.split_payloads --build build --license LICENSE --output dist/bootstrap --version $sha --tag $tag
+          if($LASTEXITCODE){throw 'Split payload packaging failed'}
+          $manifest=Get-Content -Raw dist/bootstrap/EZ-CAD-manifest.json | ConvertFrom-Json
+          foreach($p in $manifest.packages){
+            $file=Get-Item (Join-Path dist/bootstrap $p.name)
+            if($file.Length -ne $p.size){throw "Package size mismatch: $($p.name)"}
+            if((Get-FileHash $file.FullName -Algorithm SHA256).Hash.ToLowerInvariant() -ne $p.sha256){throw "Package digest mismatch: $($p.name)"}
+          }
+          $hash=(Get-FileHash 'dist/bootstrap/EZ-CAD-manifest.json' -Algorithm SHA256).Hash.ToLowerInvariant()
+          "$hash  EZ-CAD-manifest.json" | Set-Content -Encoding ascii 'dist/bootstrap/EZ-CAD-manifest.json.sha256'
+      - uses: actions/upload-artifact@v4
+        with:
+          name: EZ-CAD-Bootstrap-candidate
+          path: |
+            dist/bootstrap/EZ-CAD-Bootstrap.exe
+            dist/bootstrap/EZ-CAD-Bootstrap.exe.sha256
+            dist/bootstrap/EZ-CAD-manifest.json
+            dist/bootstrap/EZ-CAD-manifest.json.sha256
+            dist/bootstrap/EZ-CAD-application.zip
+            dist/bootstrap/EZ-CAD-runtime.zip
+          if-no-files-found: error
       - uses: actions/upload-artifact@v4
         with:
           name: EZ-CAD-Windows-x64
@@ -99,3 +165,45 @@ jobs:
           gh release create "$tag" EZ-CAD-Setup-x64.exe EZ-CAD-Setup-x64.exe.sha256 \
             --target "$GITHUB_SHA" --title "EZ-CAD Windows x64 preview ($short_sha)" --latest \
             --notes "Development preview from exact commit $GITHUB_SHA. Bundled runtime geometry tests, silent install, installed local API geometry smoke, and silent uninstall passed. Unsigned installer. Optional AI model runtimes and weights are installed separately."
+  publish-bootstrap-preview:
+    needs: build
+    if: github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch' && inputs.publish_bootstrap_preview == true
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      actions: read
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12.10'
+      - uses: actions/download-artifact@v4
+        with:
+          name: EZ-CAD-Windows-x64
+          path: dist
+      - uses: actions/download-artifact@v4
+        with:
+          name: EZ-CAD-Bootstrap-candidate
+          path: dist
+      - name: Require exact-head main CAD verification and verify all release bytes
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -eu
+          gh api "repos/$GH_REPO/actions/workflows/ci.yml/runs?head_sha=$GITHUB_SHA&branch=main&per_page=100" > "$RUNNER_TEMP/cad-runs.json"
+          python -c 'import json,os; runs=json.load(open(os.path.join(os.environ["RUNNER_TEMP"],"cad-runs.json")))["workflow_runs"]; eligible=[r for r in runs if r["head_sha"]==os.environ["GITHUB_SHA"] and r["head_branch"]=="main" and r["event"]=="push"]; assert eligible and eligible[0]["conclusion"]=="success", "Exact-head main CAD push verification not green"'
+          tag="bootstrap-preview-$(printf '%.12s' "$GITHUB_SHA")"
+          python -m installer.verify_release dist --tag "$tag" --version "$GITHUB_SHA"
+      - name: Publish immutable development prerelease
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -eu
+          tag="bootstrap-preview-$(printf '%.12s' "$GITHUB_SHA")"
+          if gh release view "$tag" >/dev/null 2>&1; then
+            echo 'Existing release; refusing to overwrite assets'
+            exit 1
+          fi
+          gh release create "$tag" dist/EZ-CAD-Bootstrap.exe dist/EZ-CAD-Bootstrap.exe.sha256 dist/EZ-CAD-manifest.json dist/EZ-CAD-manifest.json.sha256 dist/EZ-CAD-application.zip dist/EZ-CAD-runtime.zip dist/EZ-CAD-Setup-x64.exe dist/EZ-CAD-Setup-x64.exe.sha256 --target "$GITHUB_SHA" --title "EZ-CAD hosted updater development preview" --prerelease --latest=false --notes "Development prerelease only, not an approved beta. Exact commit $GITHUB_SHA passed Windows offline bootstrap acceptance and main CAD verification. Hosted network update acceptance remains separate. Unsigned executables."
