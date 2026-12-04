@@ -24,16 +24,59 @@ def _K(f,w,h):
     return np.array([[f,0,(w-1)/2],[0,f,(h-1)/2],[0,0,1.]])
 
 
+def _fit_prior_pose(xyz,uv,dimensions,prior,tolerance):
+    """Use a supplied focal prior only when independent holdouts support it.
+
+    Sparse views cannot reliably estimate a new focal length. Preserve their
+    surface coverage if a metadata-derived focal passes an independent pose
+    test. Never infer a new focal from sparse observations.
+    """
+    if prior is None or not np.isfinite(prior) or not 20 <= prior <= 20000 or len(xyz)<8:
+        return None
+    w,h=dimensions
+    K=_K(prior,w,h)
+    test=np.arange(len(xyz))%5==0
+    train=~test
+    if train.sum()<6 or test.sum()<2:
+        return None
+    if np.linalg.matrix_rank(xyz[train]-xyz[train].mean(0),tol=1e-3)<3:
+        return None
+    try:
+        ok,rv,tv,ids=cv2.solvePnPRansac(xyz[train],uv[train],K,None,
+            iterationsCount=300,reprojectionError=float(tolerance),confidence=.999,flags=cv2.SOLVEPNP_EPNP)
+        minimum=max(6,int(np.ceil(.75*train.sum())))
+        if not ok or ids is None or len(ids)<minimum:
+            return None
+        idx=np.flatnonzero(train)[ids.ravel()]
+        ok,rv,tv=cv2.solvePnP(xyz[idx],uv[idx],K,None,rv,tv,True,flags=cv2.SOLVEPNP_ITERATIVE)
+        if not ok:
+            return None
+        depths=(xyz@cv2.Rodrigues(rv)[0].T+tv.ravel())[:,2]
+        projected=cv2.projectPoints(xyz,rv,tv,K,None)[0].reshape(-1,2)
+        err=np.linalg.norm(projected-uv,axis=1)
+        keep=(depths>0)&(err<=tolerance)
+        if keep[train].sum()<minimum or keep[test].sum()<max(2,int(np.ceil(.75*test.sum()))):
+            return None
+        return {'intrinsics':K.tolist(),'focal_px':float(prior),'inliers':int(keep.sum()),
+                'held_out_inliers':int(keep[test].sum()),'held_out_count':int(test.sum()),
+                'rms_px':float(np.sqrt(np.mean(err[keep]**2))),
+                'focal_method':'metadata_prior_pose_consensus','calibrated':False}
+    except (cv2.error,ValueError,OverflowError):
+        return None
+
+
 def fit_focal(anchors, observations, dimensions, prior=None, tolerance=2.):
     """Independent focal and pose fit, with a held-out stable landmark check."""
     a=_points(anchors,3);obs=_points(observations,2)
     keys=sorted(set(a)&set(obs))
-    if len(keys)<12:return None
+    if len(keys)<8:return None
     xyz=np.array([a[k] for k in keys]);uv=np.array([obs[k] for k in keys])
+    if len(keys)<12:
+        return _fit_prior_pose(xyz,uv,dimensions,prior,tolerance)
     w,h=dimensions;size=max(w,h)
     train=np.arange(len(keys))%5!=0;test=~train
     s=np.linalg.svd(xyz[train]-xyz[train].mean(0),compute_uv=False)
-    if s[0]<=1e-9 or s[-1]/s[0]<.04:return None
+    if s[0]<=1e-9 or s[-1]/s[0]<.04:return _fit_prior_pose(xyz,uv,dimensions,prior,tolerance)
     low=max(20,.25*size);high=min(20000,5*size)
     if low>=high:return None
     starts=[.5*size,.8*size,1.2*size,2*size,3.5*size]
@@ -70,7 +113,7 @@ def fit_focal(anchors, observations, dimensions, prior=None, tolerance=2.):
                     'inliers':int(keep.sum()),'held_out_inliers':int(keep[test].sum()),
                     'held_out_count':int(test.sum()),'rms_px':float(np.sqrt(np.mean(err[keep]**2)))})
         except (cv2.error,ValueError,OverflowError):continue
-    return None if best is None else best[1]
+    return _fit_prior_pose(xyz,uv,dimensions,prior,tolerance) if best is None else best[1]
 
 
 def auto_bootstrap(views,stable_labels,neutral_indices,stable_extra_labels=None,max_error_px=2.):

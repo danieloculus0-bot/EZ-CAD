@@ -33,6 +33,26 @@ class AutoCamera(unittest.TestCase):
         flat={k:[p[0],p[1],0.] for k,p in anchors.items()}
         self.assertIsNone(fit_focal(flat,obs,[800,600]))
 
+    def test_sparse_metadata_views_preserve_coverage_without_inventing_focal(self):
+        xyz,anchors=self.fixture()
+        for count in (8,9,10,11):
+            with self.subTest(count=count):
+                f=890.
+                q=cv2.projectPoints(xyz[:count],np.array([.1,.3,-.05]),
+                    np.array([5.,-8.,240.]),_K(f,800,600),None)[0].reshape(-1,2)
+                obs={f'{i:02d}':p.tolist() for i,p in enumerate(q)}
+                result=fit_focal(anchors,obs,[800,600],f,1.)
+                self.assertIsNotNone(result)
+                self.assertEqual(result['focal_method'],'metadata_prior_pose_consensus')
+                self.assertEqual(result['focal_px'],f)
+                self.assertEqual(result['inliers'],count)
+                self.assertEqual(result['held_out_inliers'],result['held_out_count'])
+                self.assertFalse(result['calibrated'])
+                self.assertIsNone(fit_focal(anchors,obs,[800,600],None,1.))
+                bad=dict(obs)
+                bad['00']=[q[0,0]+40,q[0,1]]
+                self.assertIsNone(fit_focal(anchors,bad,[800,600],f,1.))
+
     def test_twenty_photos_mixed_metadata(self):
         xyz,anchors=self.fixture()
         xyz=np.vstack([xyz,[2.,9.,26.]])
