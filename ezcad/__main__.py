@@ -9,6 +9,15 @@ from .kernel import preview, export_model
 import threading
 
 LOCK = threading.Lock()
+# Bound concurrent request payloads before allocating or decoding them.
+POST_SLOTS = threading.BoundedSemaphore(4)
+GENERATION_SLOT = threading.BoundedSemaphore(1)
+GENERATION_ROUTES = ('/api/generation', '/api/multiview')
+# Native sketch fitting, reviewed mechanical plans and PDF-to-solid operations
+# share the OCCT lock. Local neural inference itself does not hold that lock.
+NON_CAD_GENERATION = frozenset(('photo_mesh', 'status', 'image_info',
+    'mechanical_dimensions', 'mechanical_scale_inference', 'photo_reference',
+    'pdf_inspect'))
 HTML = Path(__file__).with_name('index.html')
 
 class Handler(BaseHTTPRequestHandler):
@@ -59,22 +68,64 @@ class Handler(BaseHTTPRequestHandler):
             self.send(200, HTML.read_bytes(), 'text/html; charset=utf-8')
         else:
             self.send(404, b'Not found', 'text/plain')
+    def busy(self):
+        self.close_connection = True
+        self.send(429, b'{"error":"Local workspace is busy; retry after the current request finishes"}',
+                  'application/json')
+
     def do_POST(self):
         if not self.require_local_origin():
             return
+        if not POST_SLOTS.acquire(blocking=False):
+            self.busy()
+            return
+        generation = self.path in GENERATION_ROUTES
+        admitted = False
+        try:
+            if generation:
+                admitted = GENERATION_SLOT.acquire(blocking=False)
+                if not admitted:
+                    self.busy()
+                    return
+            self.handle_local_post()
+        finally:
+            if admitted:
+                GENERATION_SLOT.release()
+            POST_SLOTS.release()
+
+    def handle_local_post(self):
         try:
             if self.headers.get('Content-Type','').split(';')[0] != 'application/json':
                 raise ValueError('Expected JSON')
-            n = int(self.headers.get('Content-Length','0'))
+            lengths = self.headers.get_all('Content-Length', [])
+            if (len(lengths) != 1 or not lengths[0].isascii()
+                    or not lengths[0].isdigit() or len(lengths[0]) > 9
+                    or self.headers.get_all('Transfer-Encoding', [])):
+                raise ValueError('Invalid request framing')
+            n = int(lengths[0])
             if not 0 < n < (35_000_000 if self.path=='/api/fair' else 90_000_000 if self.path=='/api/multiview' else 14_000_000 if self.path=='/api/generation' else 16_000_000 if self.path in ('/api/rebuild','/api/export') else 4_000_000):
                 raise ValueError('Invalid request size')
-            data = json.loads(self.rfile.read(n))
+            previous_timeout = self.connection.gettimeout()
+            try:
+                self.connection.settimeout(30)
+                raw = self.rfile.read(n)
+            finally:
+                self.connection.settimeout(previous_timeout)
+            if len(raw) != n:
+                raise ValueError('Incomplete request body')
+            data = json.loads(raw)
+            del raw
             if self.path=='/api/multiview':
                 from .multiview import execute
                 self.send(200,json.dumps(execute(data),allow_nan=False).encode(),'application/json');return
             if self.path=='/api/generation':
                 from .generation import execute
-                self.send(200,json.dumps(execute(data)).encode(),'application/json');return
+                if data.get('operation') in NON_CAD_GENERATION:
+                    result = execute(data)
+                else:
+                    with LOCK:
+                        result = execute(data)
+                self.send(200,json.dumps(result).encode(),'application/json');return
             with LOCK:
                 if self.path in ('/api/fair','/api/cam'):
                     from .workbenches import fair, cam
@@ -116,8 +167,14 @@ class Handler(BaseHTTPRequestHandler):
                         self.send(200, p.read_bytes(), 'application/octet-stream', name)
                 else:
                     self.send(404, b'Not found', 'text/plain')
+        except (BrokenPipeError, ConnectionResetError):
+            self.close_connection = True
         except Exception as exc:
-            self.send(400, json.dumps({'error': str(exc)}).encode(), 'application/json')
+            self.close_connection = True
+            try:
+                self.send(400, json.dumps({'error': str(exc)}).encode(), 'application/json')
+            except (BrokenPipeError, ConnectionResetError):
+                pass
 
 def main():
     p=argparse.ArgumentParser()
