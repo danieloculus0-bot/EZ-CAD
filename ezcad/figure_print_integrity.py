@@ -95,7 +95,7 @@ def _first_hits(engine,origins,directions):
     return best*engine.scale,face
 
 
-def thickness(mesh,minimum_mm=.8,budget=4096):
+def thickness(mesh,minimum_mm=.8,budget=4096,*,repair_samples=None):
     if not .1<=minimum_mm<=5 or not 128<=budget<=8192:raise ValueError('Invalid thickness options')
     area=np.asarray(mesh.area_faces,float);n=len(area)
     if n==0 or not np.isfinite(area).all() or np.any(area<=0):raise ValueError('Degenerate thickness surface')
@@ -111,6 +111,14 @@ def thickness(mesh,minimum_mm=.8,budget=4096):
     valid=good&opposed&np.isfinite(distance)
     values=distance[valid]+offset;thin=values<minimum_mm
     thin_ids=ids[valid][thin];thin_values=values[thin];order=np.argsort(thin_values)[:24]
+    if repair_samples is not None:
+        # Internal full sample records for a bounded repair proposal. Never
+        # reconstruct a target from just the 24 displayed diagnostic examples.
+        if not isinstance(repair_samples,list):raise ValueError('Invalid repair sample sink')
+        for face_id,opposite,value in zip(thin_ids,hit[valid][thin],thin_values):
+            start=np.asarray(mesh.triangles_center[face_id],float)
+            end=start-normals[face_id]*value
+            repair_samples.append((int(face_id),int(opposite),float(value),start,end))
     examples=[{'face':int(i),'point_mm':np.asarray(mesh.triangles_center[i]).tolist(),'thickness_mm':float(t)}
               for i,t in zip(thin_ids[order],thin_values[order])]
     return {'status':'thin_features_detected' if thin.any() else ('no_thin_features_detected' if valid.mean()>=.65 else 'insufficient_samples'),
