@@ -316,6 +316,11 @@ def execute(req):
         raise ValueError('Supply 12–64 stable anatomical landmark labels')
     _segment(rows,photos,neutral)
     observations=req.get('observations')
+    reviewed_detail=None
+    if 'landmark_review' in req:
+        if observations is not None or 'detail_observations' in req:raise ValueError('Choose reviewed or separately supplied landmarks, not both')
+        from .landmark_review import validate as validate_review
+        observations,reviewed_detail=validate_review(req['landmark_review'],rows,scope)
     if observations is None:
         if scope=='body':
             from .body_observations import detect
@@ -325,7 +330,7 @@ def execute(req):
             origin='automatic_local_landmark_candidates'
         detected=detect({'images':photos,'allow_estimate':True})['views']
         observations=[{k:p for k,p in v['candidates'].items() if k in stable} for v in detected]
-    else:origin='supplied_observations'
+    else:origin='manual_reviewed_observations' if reviewed_detail is not None else 'supplied_observations'
     if not isinstance(observations,list) or len(observations)!=len(rows) or any(not isinstance(o,dict) for o in observations):
         raise ValueError('Supply one landmark dictionary per image')
     # Metadata-backed sparse views can now pass the independent pose
@@ -387,17 +392,17 @@ def execute(req):
             except (ValueError,cv2.error):pass
         stage['skeletal_pose_normalization']=evaluate_groups(groups,report['fixed_anchors'],observations,
             [r['mask'] for r in rows],allowed,float(max(mesh.extents)),req.get('max_error_px',2.))
-    if 'detail_observations' in req or auto_detail or closeups or normalize_pose:
+    if reviewed_detail is not None or 'detail_observations' in req or auto_detail or closeups or normalize_pose:
         from .anatomical_features import reconstruct
         from .body_prior_fit import silhouette_scores
         from .body_contour_refine import refine
         selected=stage['hull_views']
         projections={v['view']:np.asarray(v['projection'],float) for v in report['views'] if v['accepted']}
         extent=float(max(mesh.extents))
-        detail=req.get('detail_observations',[{} for _ in photos])
+        detail=reviewed_detail if reviewed_detail is not None else req.get('detail_observations',[{} for _ in photos])
         if not isinstance(detail,list) or len(detail)!=len(photos) or any(not isinstance(r,dict) for r in detail):
             raise ValueError('Supply fine-feature dictionaries for every capture')
-        if auto_detail or auto_closeups or normalize_pose:
+        if reviewed_detail is None and (auto_detail or auto_closeups or normalize_pose):
             from .fine_feature_observations import detect
             try:
                 detected,detector_receipt=detect(photos,observations,[*selected,*closeups,*pose_extras],
@@ -437,6 +442,7 @@ def execute(req):
                 features['pose_normalization']={'accepted':False,'reason':str(exc),
                     'canonical_landmarks_modified':False,'alternate_pose_used_for_global_hull':False}
         stage['fine_anatomical_features']=features
+        if reviewed_detail is not None:stage['landmark_review']={'applied':True,'coarse_counts':[len(o) for o in observations],'detail_counts':[len(o) for o in reviewed_detail],'automatic_reinsertion':False}
         # Fine observations never change the global pose solve. Return a separate
         # optional surface candidate only if the contour gates accept the trial.
         if len(features['landmarks'])>=2:
