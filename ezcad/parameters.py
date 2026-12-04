@@ -43,14 +43,16 @@ def dimension_target(feature, field):
     elif category=="pattern":
         rows=feature.get("region_patterns",[])
     else:raise ValueError("Invalid parameter target")
+    if not isinstance(rows,list):raise ValueError("Invalid named sketch dimension records")
     matches=[r for r in rows if isinstance(r,dict) and r.get("parameter_id")==identity]
     if len(matches)!=1:raise ValueError("Named sketch dimension is missing or ambiguous; repair parameter binding")
     row=matches[0]
-    if category=="constraint" and row.get("type") in ("length","radius") and key=="value":
+    if category=="constraint" and row.get("type") in ("length","radius") and key=="value" and key in row:
         return row,key
     if category=="pattern":
         options=row.get("options",{})
-        if options.get("type")=="rectangular" and key in ("dx","dy"):
+        if not isinstance(options,dict):raise ValueError("Invalid pattern options")
+        if options.get("type")=="rectangular" and key in ("dx","dy") and key in options:
             return options,key
         if options.get("type")=="circular" and key in ("cx","cy") and isinstance(options.get("center"),list) and len(options["center"])==2:
             return options["center"],0 if key=="cx" else 1
@@ -107,7 +109,10 @@ def resolve(model):
                 return "(" + function + "(" + str(int(whole or 0)) + ")+" + function + "(" + str(int(numerator)) + ")/" + str(int(denominator)) + ")"
             raw = FRACTION_LITERAL.sub(fraction_literal, raw)
             raw = LITERAL.sub(lambda m: ("inch" if m[2] == "in" else "millimetre") + "(" + m[1] + ")", raw)
-            expressions[name] = ast.parse(raw, mode="eval").body
+            try:
+                expressions[name] = ast.parse(raw, mode="eval").body
+            except (SyntaxError, ValueError) as exc:
+                raise ValueError("Parameter "+name+": invalid equation syntax") from exc
     values, visiting = {}, set()
 
     def finite(value):
