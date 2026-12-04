@@ -84,6 +84,17 @@ def native_rows(result):
             excluded.append({'id':d['id'], 'requirement':d['label'],
                              'reason':'basic or reference dimension; not independently toleranced'})
             continue
+        if d.get('members'):
+            for i,member in enumerate(d['members'],1):
+                reference=f"{d['view']} {member['feature_id']} {member['role']} (hole {i} of {d['quantity']})"
+                add('DIAMETER',d['id'],reference,float(d['nominal_text']),float(d['lower_text']),
+                    float(d['upper_text']),d['label'],_point_rect(*member['center'],page_size),
+                    {'tolerance_status':'explicit','tolerance_source':'native_drawing',
+                     'notation':d['notation'],'nominal_text':d['nominal_text'],
+                     'lower_text':d['lower_text'],'upper_text':d['upper_text'],
+                     'group_id':d['id'],'member_feature_id':member['feature_id'],
+                     'member_index':i,'group_quantity':d['quantity']})
+            continue
         kind=d.get('kind','LINEAR')
         if kind.startswith('HOLE_') or kind=='PROJECTED_LINEAR':
             reference=d['reference']

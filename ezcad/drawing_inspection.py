@@ -32,6 +32,11 @@ def inspection_csv(dimensions, annotations):
             review='MANUAL DRAWING POINT - REVIEW REQUIRED'
         kind=d.get('kind','ENVELOPE')
         reference=d.get('reference') or ((d['view']+' '+d['feature_id']+' '+d['role']) if kind in ('DIAMETER','RADIUS') else ((d['component_id'] or 'ALL')+' '+d['axis']))
+        if d.get('members'):
+            for i,member in enumerate(d['members'],1):
+                member_ref=f"{d['view']} {member['feature_id']} {member['role']} (hole {i} of {d['quantity']})"
+                writer.writerow([safe(f"{d['id']}:{i}"),'DIAMETER',safe(member_ref),safe(d['label']),low,high,review,'',''] + (['','','in'] if angular else []))
+            continue
         is_angle = kind == 'ANGULAR'
         writer.writerow([safe(d['id']),kind,safe(reference),safe(d['label']),
                          '' if is_angle else low,'' if is_angle else high,review,'',''] +
