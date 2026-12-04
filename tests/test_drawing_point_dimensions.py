@@ -140,3 +140,34 @@ class PointDimensionsTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError,'Stale projected edge'):
                 render_sheet(m,pose,scale=scale,drawing_sketch=[stale])
         self.assertEqual(virtual_intersection(((0,0),(1,0)),((2,1),(2,2))),(2,0))
+
+
+    def test_centerline_bolt_circle_and_tangent_targets(self):
+        import cadquery as cq
+        import math
+        from ezcad.drawing_sheet import render_sheet
+        from ezcad.drawing_point_dimensions import circumcircle, parallel_centerline
+        from xml.etree import ElementTree as ET
+        self.assertEqual(parallel_centerline(((0,0),(10,0)),((2,4),(8,4))),[(2,2),(8,2)])
+        center,radius=circumcircle([(10,0),(0,10),(-10,0)])
+        self.assertEqual(center,(0,0));self.assertEqual(radius,10)
+        with self.assertRaises(ValueError):circumcircle([(0,0),(1,0),(2,0)])
+        with self.assertRaises(ValueError):parallel_centerline(((0,0),(10,0)),((0,1),(1,3)))
+        part=cq.Workplane('XY').box(50.8,38.1,6.35).faces('>Z').workplane().pushPoints([(10,0),(0,10),(-10,0)]).hole(3).val()
+        m={'version':1,'features':[]};pose={'part':part}
+        base=render_sheet(m,pose,scale=1)
+        targets=[r for r in base['point_targets'] if r['view']=='TOP']
+        centers=[r for r in targets if r['kind']=='circle_center']
+        self.assertEqual(len(centers),3)
+        tangents=[r for r in targets if r['kind']=='tangent_right']
+        self.assertEqual(len(tangents),3)
+        for t in tangents:
+            c=next(c for c in centers if c['arc']==t['arc'])
+            self.assertAlmostEqual(t['point'][0]-c['point'][0],1.5/25.4,places=6)
+            self.assertAlmostEqual(t['point'][1],c['point'][1],places=6)
+        refs=lambda r:{'arc':r['arc'],'t':r['t']}
+        circle=dict(id='bc',view='TOP',kind='bolt_circle',refs=list(map(refs,centers)))
+        result=render_sheet(m,pose,scale=1,drawing_sketch=[circle])
+        e=ET.fromstring(result['svg']).find(".//*[@data-bolt-circle='true']")
+        self.assertAlmostEqual(float(e.get('r')),10/25.4,places=6)
+        self.assertEqual(len([r for r in result['point_targets'] if r.get('sketch')=='bc']),5)

@@ -113,6 +113,7 @@ def drawing_dxf(result):
     doc.header['$MEASUREMENT']=0
     doc.header['$LTSCALE']=1
     doc.linetypes.new('EZ_HIDDEN',dxfattribs={'description':'Hidden edges','pattern':[.135,.09,-.045]})
+    doc.linetypes.new('EZ_CENTER',dxfattribs={'description':'Centerline','pattern':[.265,.16,-.035,.035,-.035]})
     doc.linetypes.new('EZ_CUT',dxfattribs={'description':'Cutting plane','pattern':[.265,.16,-.035,.035,-.035]})
     for layer in ('SHEET','VISIBLE','HIDDEN','WIREFRAME','DIMENSIONS','GDT','TITLE_BLOCK',
                   'HATCH','CUTTING_PLANE','DETAIL','BREAK','BOM','NOTES','DRAWING_SKETCH'):
@@ -136,7 +137,7 @@ def drawing_dxf(result):
         f=lambda k,default='0':float(a.get(k,default))
         attr={'layer':layer}
         if a.get('stroke-dasharray'):
-            attr['linetype']='EZ_CUT' if layer=='CUTTING_PLANE' else 'EZ_HIDDEN'
+            attr['linetype']='EZ_CUT' if layer=='CUTTING_PLANE' else 'EZ_CENTER' if layer=='DRAWING_SKETCH' and a['stroke-dasharray']=='.16 .035 .035 .035' else 'EZ_HIDDEN'
         def points(s):
             vals=_numbers(s)
             if len(vals)%2: raise ValueError('Invalid drawing polyline')

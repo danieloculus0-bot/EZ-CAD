@@ -22,6 +22,19 @@ class ProjectedSemicircle(list):
         self.apex=tuple(round(v,7) for v in apex)
 
 
+class ProjectedCircle(list):
+    """Exact complete projected circle, independent of seam and tessellation."""
+    def __init__(self, points, center, radius):
+        super().__init__(points)
+        x,y=center
+        west=(x-radius,y);east=(x+radius,y);north=(x,y+radius);south=(x,y-radius)
+        rounded=lambda p:tuple(round(v,7) for v in p)
+        self.signature=tuple(map(rounded,(west,north,east)))
+        self.snap_points={k:rounded(p) for k,p in zip(
+            ('circle_center','tangent_left','tangent_top','tangent_right','tangent_bottom'),
+            (center,west,north,east,south))}
+
+
 def _semicircle(edge, points):
     if edge.geomType()!='CIRCLE':
         return points
@@ -29,7 +42,13 @@ def _semicircle(edge, points):
     radius=circle.Radius()
     loc=circle.Location()
     center=(loc.X(),loc.Y())
-    if radius<=1e-6 or abs(edge.Length()-math.pi*radius)>max(1e-6,radius*1e-7):
+    if radius<=1e-6:
+        return points
+    tol=max(1e-6,radius*1e-7)
+    if abs(edge.Length()-2*math.pi*radius)<=tol and math.dist(points[0],points[-1])<=tol:
+        if all(abs(math.dist(center,p)-radius)<=tol for p in points):
+            return ProjectedCircle(points,center,radius)
+    if abs(edge.Length()-math.pi*radius)>tol:
         return points
     # Exact kernel arc midpoint, not a bounding box or tessellation extremum.
     apex=edge.positionAt(.5).toTuple()[:2]
