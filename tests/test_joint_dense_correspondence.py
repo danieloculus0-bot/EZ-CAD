@@ -60,6 +60,21 @@ class JointDenseCorrespondence(unittest.TestCase):
         duplicate=[(i,camera(a)) for i,a in enumerate([0,12,0,12])]
         self.assertFalse(_pairs(duplicate,np.zeros(3)))
 
+    def test_pair_quality_and_image_shape_qualification(self):
+        K=np.array([[500.,0,250],[0,500.,250],[0,0,1.]])
+        views=[]
+        for i,angle in enumerate([0,12,24,60,72,84]):
+            r=np.deg2rad(angle);C=40*np.array([np.sin(r),0.,-np.cos(r)])
+            z=-C/40;x=np.cross([0,1.,0],z);y=np.cross(z,x)
+            R=np.stack([x,y,z])
+            views.append((i,K@np.column_stack((R,-R@C))))
+        quality={i:(.1 if i in (0,3) else .9) for i in range(6)}
+        shapes={i:(500,500) for i in range(6)}
+        pairs=_pairs(views,np.zeros(3),quality,shapes)
+        self.assertEqual({i for p in pairs for i in p[1:3]},{1,2,4,5})
+        shapes={i:(500+i,500) for i in range(6)}
+        self.assertFalse(_pairs(views,np.zeros(3),quality,shapes))
+
     def test_manual_evidence_precedence(self):
         m,v,n,c=self.fixture()
         group={'dense_surface_auto':True}
