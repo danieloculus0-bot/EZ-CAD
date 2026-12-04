@@ -187,8 +187,8 @@ def extract(mesh,groups,records,anchors,projections,rows,extent):
                     patches.append(_region(cloud,a,b));pair_receipts.append(receipt)
                     # Conservative projected sample footprint, including stereo stride.
                     for P in pair[3:5]:
-                        K,R,C=_camera(P)
-                        depth=float((R@(center_i-C))[2])
+                        K,camera_rotation,C=_camera(P)
+                        depth=float((camera_rotation@(center_i-C))[2])
                         if depth<=0:raise ValueError('Segment behind stereo camera')
                         spacing.append(4*depth/min(K[0,0],K[1,1]))
                 agreed,q=consensus(*patches,.01*span,pixel_spacing=max(spacing),span=span)
