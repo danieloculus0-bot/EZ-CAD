@@ -164,6 +164,9 @@ def rebuild(model):
                     raise ValueError('Components belong in an assembly document')
                 components.append(component_solid(f, rebuild))
                 shape = cq.Compound.makeCompound(components)
+            elif t == 'move_copy':
+                from .modeling import move_copy
+                shape=move_copy(shape,f)
             elif t == 'scale':
                 if shape is None:
                     raise ValueError('Scale requires a solid')

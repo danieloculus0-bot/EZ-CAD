@@ -50,6 +50,20 @@ try:
         page.locator('#component_file').set_input_files({'name':'part.ezcad','mimeType':'application/json','buffer':json.dumps(part).encode()});apply();assert abs(volume()-1000)<.02
         page.locator('#component_file').set_input_files({'name':'part2.ezcad','mimeType':'application/json','buffer':json.dumps(part).encode()});page.locator('#f_tx').fill('20');apply();assert abs(volume()-2000)<.02
         assert page.locator('#solids').inner_text()=='2'
+        page.locator('#new').click();ready()
+        page.evaluate("model.units='mm'")
+        page.locator('[data-tool="rectangle"]').click();page.locator('#f_w').fill('40');page.locator('#f_h').fill('20');apply()
+        page.locator('[data-feature="extrude"]').click();apply()
+        page.locator('#native_move_copy').click()
+        page.locator('#f_tx').fill('60');page.locator('#move_action').select_option('copy');apply()
+        assert page.locator('#solids').inner_text()=='2'
+        assert abs(volume()-16000)<.02
+        page.locator('#edit').click();page.locator('#f_tx').fill('20')
+        page.locator('#apply').click()
+        page.wait_for_function("document.querySelector('#status').classList.contains('err')")
+        assert abs(volume()-16000)<.02
+        page.locator('#cancel').click();page.locator('#undo').click();ready()
+        assert abs(volume()-8000)<.02
         assert not errors, errors
         browser.close();print('PASS: hole, pattern, mirror, drawing, sheet-metal, flat DXF, assembly placement')
 finally:

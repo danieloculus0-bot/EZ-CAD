@@ -79,3 +79,51 @@ class Geometry(unittest.TestCase):
 
     def test_suppression(self):self.assertIsNone(rebuild(model(rect(),ext(suppressed=True))))
 if __name__=='__main__':unittest.main()
+
+class NativeRigidPlacement(unittest.TestCase):
+    def move(self,**kw):
+        return dict(type='move_copy',id='m',action='move',pivot='origin',tx=0,ty=0,tz=0,rx=0,ry=0,rz=0)|kw
+
+    def test_move_rotate_equation_edit_and_step(self):
+        import json
+        doc=model(rect(),ext(),self.move(rz=90,ty=50))
+        doc['units']='in'
+        doc['parameters']={'width':{'feature':'s','field':'w','expression':'1 1/2 in'},
+                           'shift':{'feature':'m','field':'tx','expression':'=width*2'}}
+        solid=rebuild(json.loads(json.dumps(doc)))
+        self.assertTrue(solid.isValid())
+        self.assertAlmostEqual(solid.Volume(),38.1*20*10,places=5)
+        self.assertAlmostEqual(solid.Center().x,76.2,places=5)
+        self.assertAlmostEqual(solid.Center().y,50,places=5)
+        self.assertAlmostEqual(solid.BoundingBox().xlen,20,places=5)
+        self.assertAlmostEqual(solid.BoundingBox().ylen,38.1,places=5)
+        with tempfile.TemporaryDirectory() as tmp:
+            path=Path(tmp)/'moved.step'
+            export_model(doc,path,'STEP')
+            imported=cq.importers.importStep(str(path)).val()
+            self.assertAlmostEqual(imported.Volume(),solid.Volume(),places=5)
+            self.assertAlmostEqual(imported.Center().x,76.2,places=5)
+        doc['parameters']['width']['expression']='2 in'
+        self.assertAlmostEqual(rebuild(doc).Center().x,101.6,places=5)
+
+    def test_copy_is_independent_and_rejects_overlap_touching(self):
+        doc=model(rect(),ext(),self.move(action='copy',tx=60))
+        solid=rebuild(doc)
+        self.assertEqual(len(solid.Solids()),2)
+        self.assertAlmostEqual(solid.Volume(),16000,places=5)
+        self.assertEqual(sorted(round(b.Center().x,6) for b in solid.Solids()),[0,60])
+        for shift in (0,20,40):
+            with self.subTest(shift=shift),self.assertRaisesRegex(ValueError,'separated|overlaps'):
+                rebuild(model(rect(),ext(),self.move(action='copy',tx=shift)))
+        doc['features'].append(self.move(id='m2',action='copy',tx=200))
+        with self.assertRaisesRegex(ValueError,'exactly one'):
+            rebuild(doc)
+
+    def test_center_rotation_and_suppress(self):
+        doc=model(rect(x=10,y=20),ext(),self.move(pivot='center',rz=90))
+        shape=rebuild(doc)
+        self.assertAlmostEqual(shape.Center().x,10)
+        self.assertAlmostEqual(shape.Center().y,20)
+        self.assertAlmostEqual(shape.BoundingBox().xlen,20)
+        doc['features'][-1]['suppressed']=True
+        self.assertAlmostEqual(rebuild(doc).BoundingBox().xlen,40)

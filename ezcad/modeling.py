@@ -101,3 +101,47 @@ def component_solid(f,rebuild):
     for a,key in [('X','rx'),('Y','ry'),('Z','rz')]:
         s=s.rotate((0,0,0),axis(a),val(f.get(key,0)))
     return s.translate(tuple(val(f.get(k,0)) for k in ('tx','ty','tz')))
+
+def move_copy(shape, feature):
+    """Rigid placement of the current native result, without tessellation.
+
+    Copy is deliberately restricted to a single input solid and a strictly
+    disjoint destination. Neither overlapping nor touching copies are silently
+    fused, and multibody copies never guess which body the user meant.
+    """
+    import math
+    import cadquery as cq
+    from OCP.BRepExtrema import BRepExtrema_DistShapeShape
+    if shape is None or not shape.Solids():
+        raise ValueError('Move/Copy requires native solid geometry')
+    operation=feature.get('action','move')
+    pivot=feature.get('pivot','origin')
+    if operation not in ('move','copy') or pivot not in ('origin','center'):
+        raise ValueError('Invalid Move/Copy operation or pivot')
+    def number(key):
+        v=float(feature.get(key,0))
+        if not math.isfinite(v) or abs(v)>1e6:
+            raise ValueError('Invalid Move/Copy dimension: '+key)
+        return v
+    origin=shape.Center() if pivot=='center' else cq.Vector(0,0,0)
+    result=shape
+    # Fixed world axes, X then Y then Z, then world translation.
+    for key,axis in zip(('rx','ry','rz'),((1,0,0),(0,1,0),(0,0,1))):
+        a=number(key)%360
+        if a:
+            result=result.rotate(origin,origin+cq.Vector(*axis),a)
+    result=result.translate(cq.Vector(*(number(key) for key in ('tx','ty','tz'))))
+    if not result.isValid() or len(result.Solids())!=len(shape.Solids()):
+        raise ValueError('Invalid rigid transformation')
+    if operation=='move':
+        return result
+    if len(shape.Solids())!=1:
+        raise ValueError('Copy requires exactly one input solid; use a body-specific workflow for multibody parts')
+    separation=BRepExtrema_DistShapeShape(shape.wrapped,result.wrapped)
+    separation.Perform()
+    if not separation.IsDone() or separation.Value()<=1e-6 or separation.InnerSolution():
+        raise ValueError('Copy must be separated from its source; overlapping or touching solids are not copied')
+    # Containment is rejected even if the nearest boundary is separated.
+    if shape.intersect(result).Volume()>1e-9:
+        raise ValueError('Copy overlaps its source')
+    return cq.Compound.makeCompound([shape,result])

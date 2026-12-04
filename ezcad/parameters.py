@@ -16,6 +16,7 @@ FIELDS = {
     "sheet_face": {"thickness", "width", "length"},
     "sheet_flange": {"length", "radius"},
     "component": {"tx", "ty", "tz"},
+    "move_copy": {"tx", "ty", "tz"},
     "linear_pattern": {"spacing"},
     "mirror": {"offset"},
 }
