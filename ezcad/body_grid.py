@@ -26,7 +26,7 @@ def remove_subvoxel_shells(mesh,coarse_count,spacing):
     return result,removed
 
 
-def tight_reconstruction(masks,projections,bounds,resolution):
+def tight_reconstruction(masks,projections,bounds,resolution,anchors=None):
     from .visual_hull import reconstruct
     bounds=np.asarray(bounds,dtype=float)
     # Coarse pass uses the exact selected view set, AFTER view rejection.
@@ -40,6 +40,10 @@ def tight_reconstruction(masks,projections,bounds,resolution):
     # generous margin. The final solver independently rejects clipped fields.
     gain=(bounds[1]-bounds[0])/(candidate[1]-candidate[0])
     applied=False;reason=None;removed=[];failure_detail=None
+    regional=None
+    if anchors:
+        from .body_region_coverage import evaluate,regressions
+        regional={'coarse':evaluate(coarse,masks,projections,anchors)}
     if resolution==64 or float(np.max(gain))<1.1:
         mesh,receipt=(coarse,coarse_receipt) if resolution==64 else reconstruct(masks,projections,bounds,resolution)
         final=bounds
@@ -50,10 +54,19 @@ def tight_reconstruction(masks,projections,bounds,resolution):
             mesh,removed=remove_subvoxel_shells(mesh,coarse.body_count,(candidate[1]-candidate[0])/(resolution-1))
             if mesh.body_count!=coarse.body_count or np.any(mesh.bounds[0]>coarse.bounds[0]+old_step) or np.any(mesh.bounds[1]<coarse.bounds[1]-old_step):
                 raise ValueError('Tight hull changed coarse coverage')
+            if regional is not None:
+                regional['candidate']=evaluate(mesh,masks,projections,anchors)
+                regional['regressed_regions']=regressions(regional['coarse'],regional['candidate'])
+                if regional['regressed_regions']:
+                    raise ValueError('Tight hull lost regional silhouette coverage: '+', '.join(regional['regressed_regions']))
             final=candidate;applied=True
         except ValueError as exc:
             mesh,receipt=reconstruct(masks,projections,bounds,resolution)
             final=bounds;reason='tight_bounds_failed_coverage_or_solver';failure_detail=str(exc);removed=[]
+    if regional is not None:
+        regional['final']=regional['candidate'] if applied else evaluate(mesh,masks,projections,anchors)
+        regional['physical_accuracy_verified']=False
+        receipt['regional_silhouette_coverage']=regional
     receipt.update(triangles=len(mesh.faces),bounds_mm=mesh.bounds.tolist(),volume_mm3=float(mesh.volume),watertight=bool(mesh.is_watertight))
     receipt.update(grid_allocation={
         'method':'selected_silhouette_coarse_bounds',

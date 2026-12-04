@@ -190,7 +190,7 @@ def build_surface(rows,report,neutral_indices,resolution=128,detail=True,coheren
                 masks,matrices=all_masks,all_matrices
             if scope=='body':
                 from .body_grid import tight_reconstruction
-                result,hull=tight_reconstruction(masks,matrices,bounds,resolution)
+                result,hull=tight_reconstruction(masks,matrices,bounds,resolution,report['fixed_anchors'])
             else:
                 result,hull=reconstruct(masks,matrices,bounds,resolution)
             break

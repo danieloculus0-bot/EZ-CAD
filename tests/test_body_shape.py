@@ -61,6 +61,9 @@ class BodyShape(unittest.TestCase):
         self.assertLess(allocation['final_spacing'][2],allocation['initial_spacing'][2]*.5)
         self.assertLess(allocation['final_spacing'][1],allocation['initial_spacing'][1])
         self.assertEqual(receipt['hull']['triangles'],len(mesh.faces))
+        regions=receipt['hull']['regional_silhouette_coverage']
+        self.assertEqual(regions.get('regressed_regions',[]),[])
+        self.assertTrue(all(row['views']>=2 and row['recall']>.70 for row in regions['final'].values()),regions)
         self.assertTrue(all(s['triangles']<=12 for s in allocation['removed_subvoxel_shells']))
         # Real overall anatomical geometry checks, not only mesh validity.
         self.assertGreater(mesh.extents[1],280)
