@@ -82,6 +82,27 @@ class PackageCacheTests(unittest.TestCase):
                 cache.acquire(m, tmp, opener=lambda *a, **k: Response(b"3456", 206, {"Content-Range": "bytes 1-4/6"}))
             self.assertEqual(next(Path(tmp).iterdir()).read_bytes(), b"12")
 
+    def test_production_redirect_rejects_untrusted_origins(self):
+        from urllib.request import Request
+        redirect = cache.AssetRedirect()
+        request = Request(cache.ORIGIN + "beta-1/cad.zip")
+        for url in ("http://github.com/file", "https://github.com.evil.example/file",
+                    "https://user@github.com/file", "https://github.com:444/file",
+                    "https://example.com/file"):
+            with self.subTest(url=url), self.assertRaisesRegex(ValueError, "Unapproved"):
+                redirect.redirect_request(request, None, 302, "Found", {}, url)
+        for host in ("release-assets.githubusercontent.com", "objects.githubusercontent.com"):
+            url = "https://" + host + "/asset"
+            self.assertEqual(redirect.redirect_request(request, None, 302, "Found", {}, url).full_url, url)
+
+    def test_production_open_rejects_untrusted_initial_url(self):
+        from urllib.request import Request
+        from unittest.mock import patch
+        with patch.object(cache, "build_opener") as build:
+            with self.assertRaisesRegex(ValueError, "Unapproved"):
+                cache.open_asset(Request("https://example.com/file"), timeout=1)
+            build.assert_not_called()
+
     def test_manifest_validation_before_network(self):
         m = manifest(b"good")
         m["packages"][0]["url"] = "https://example.com/file"
