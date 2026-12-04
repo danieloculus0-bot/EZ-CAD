@@ -52,6 +52,29 @@ class BodyPriorFit(unittest.TestCase):
         with self.assertRaisesRegex(ValueError,'variation'):
             fit(mesh,src,dst,holdout,masks,P,['left_arm'],[])
 
+    def test_exact_alignment_accepts_without_deformation(self):
+        mesh,src,_,holdout,_,P=self.fixture()
+        masks=[raster(mesh,p,(192,192)) for p in P]
+        candidate,r=fit(mesh,src,src,holdout,masks,P)
+        self.assertTrue(r['accepted'],r)
+        self.assertTrue(r['alignment_only'])
+        self.assertLess(r['holdout_max_relative'],1e-6)
+        self.assertLess(r['max_displacement_relative'],1e-6)
+        np.testing.assert_allclose(candidate.vertices,mesh.vertices,atol=1e-10)
+
+    def test_improvement_alone_does_not_pass_large_absolute_error(self):
+        mesh,src,_,holdout,masks,P=self.fixture()
+        dst={k:list(v) for k,v in src.items()}
+        for k in holdout:
+            dst[k][0]+=5
+        with patch('ezcad.body_prior_fit._warp',return_value=lambda p:np.asarray(p)+[2,0,0]),patch('ezcad.body_prior_fit.silhouette_scores') as score:
+            candidate,r=fit(mesh,src,dst,holdout,masks,P)
+        self.assertIsNone(candidate)
+        self.assertEqual(r['reason'],'absolute_holdout_error_exceeds_bound')
+        self.assertLess(r['holdout_rms_after'],r['holdout_rms_before'])
+        self.assertGreater(r['holdout_max_relative'],.08)
+        score.assert_not_called()
+
     def test_no_candidate_without_authorized_reference(self):
         from ezcad.multiview import execute
         with self.assertRaisesRegex(ValueError,'authorization'):
