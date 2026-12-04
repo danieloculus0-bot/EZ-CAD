@@ -31,36 +31,32 @@ def point_world(point,steps):
             p=origin+r*math.cos(q)+np.cross(n,r)*math.sin(q)+n*np.dot(n,r)*(1-math.cos(q))
     return p
 
-def inverse_kinematics(a,tip,point,target,joints,tolerance=.01):
-    from .motion import vector
-    if tip not in a.parts or not 1<=len(joints)<=12 or len(set(joints))!=len(joints): raise ValueError('Invalid IK tip or joints')
-    p,t=vector(point),np.array(vector(target)); tol=pos(tolerance)
-    lo=[];hi=[];q=[]
-    for j in joints:
-        if j not in a.parts or j in a.couplings or a.parts[j][2]=='fixed': raise ValueError('IK requires independent movable joints')
-        item=a.parts[j]; lower,upper=a.travel_limits(j)
-        lo.append(lower);hi.append(upper);q.append(min(upper,max(lower,item[5])))
-        if lo[-1]>=hi[-1]:raise ValueError('IK joint has no travel')
-    def res(x):
-        frames,_=a.frames(dict(zip(joints,x)));return point_world(p,frames[tip])-t
-    fit=least_squares(res,q,bounds=(lo,hi),max_nfev=300,ftol=1e-10,xtol=1e-10,gtol=1e-10)
-    err=float(np.linalg.norm(res(fit.x)))
-    return {'passed':err<=tol,'joint_values':dict(zip(joints,map(float,fit.x))),'position_mm':(t+res(fit.x)).tolist(),'error_mm':err,'local_solution_only':True}
+def inverse_kinematics(a,tip,point,target,joints,tolerance=.01,orientation_deg=None,
+                       orientation_tolerance_deg=.1,orientation_weight_mm=10.):
+    from .joint_ik import solve
+    return solve(a,tip,point,target,joints,tolerance,point_world,orientation_deg,
+                 orientation_tolerance_deg,orientation_weight_mm)
 
-def sequence(a,keyframes,samples_per_segment=10,tolerance=1e-6):
+def sequence(a,keyframes,samples_per_segment=10,tolerance=1e-6,minimum_clearance_mm=0.,clearance_pairs=None,trace_component=None):
     from .motion import collisions
+    from .cylindrical_joint import interpolate
+    from .motion_clearance import validate,measure
+    minimum,pairs=validate(a,minimum_clearance_mm,clearance_pairs,trace_component)
     if not isinstance(keyframes,list) or not 2<=len(keyframes)<=20 or type(samples_per_segment) is not int or not 2<=samples_per_segment<=101: raise ValueError('Invalid keyframe count or sample count')
     total=(len(keyframes)-1)*(samples_per_segment-1)+1;n=len(a.parts)
     if total>201 or n>30 or total*n*(n-1)//2>10000:raise ValueError('Sequence exceeds motion budget')
     keys=set(keyframes[0]['joints']); times=[val(k['time']) for k in keyframes]
     if not keys or any(set(k['joints'])!=keys for k in keyframes) or any(b<=a for a,b in zip(times,times[1:])):raise ValueError('Keyframes need identical joint IDs and increasing times')
+    for k in keyframes:a.frames(k['joints'])
     frames=[]
     for i in range(len(keyframes)-1):
         left,right=keyframes[i:i+2]
         for k in range(samples_per_segment if i==len(keyframes)-2 else samples_per_segment-1):
-            u=k/(samples_per_segment-1);q={j:val(left['joints'][j])*(1-u)+val(right['joints'][j])*u for j in keys};shapes=a.pose(q)
-            frames.append({'time':times[i]*(1-u)+times[i+1]*u,'joints':q,'interferences':collisions(shapes,tolerance)})
-    return {'frames':frames,'passed':not any(f['interferences'] for f in frames),'sampled_only':True}
+            u=k/(samples_per_segment-1);q={j:interpolate(left['joints'][j],right['joints'][j],u) if a.parts[j][2]=='cylindrical' else val(left['joints'][j])*(1-u)+val(right['joints'][j])*u for j in keys};shapes=a.pose(q)
+            frame={'time':times[i]*(1-u)+times[i+1]*u,'joints':q,'interferences':collisions(shapes,tolerance),**measure(shapes,minimum,pairs)}
+            if trace_component is not None:frame['trace_mm']=list(shapes[trace_component].Center().toTuple())
+            frames.append(frame)
+    return {'frames':frames,'passed':not any(f['interferences'] or f['clearance_violations'] for f in frames),'sampled_only':True,'required_clearance_mm':minimum,'clearance_pairs':[list(p) for p in pairs],'trace_component':trace_component}
 
 def swept_envelope(a,component,poses,obstacles=(),tolerance=1e-6):
     if component not in a.parts or not 2<=len(poses)<=25 or len(obstacles)>20 or component in obstacles:raise ValueError('Invalid sweep component, sample count or obstacles')

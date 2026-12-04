@@ -133,6 +133,18 @@ def execute(req, output_dir=None):
     if op=='motion_scan':
         result.update(scan(Assembly(model,rebuild),req['driver'],req['start'],req['end'],req['samples'],req.get('volume_tolerance_mm3',1e-6)))
         return result
+    if op=='closed_loop_scan':
+        from .loop_closure import scan as loop_scan
+        result.update(loop_scan(Assembly(model,rebuild),**req['parameters']));return result
+    if op=='timed_trajectory':
+        from .timed_trajectory import timed
+        result.update(timed(Assembly(model,rebuild),**req['parameters']));return result
+    if op=='trajectory_plan':
+        from .trajectory_plan import plan
+        result.update(plan(Assembly(model,rebuild),**req['parameters']));return result
+    if op=='cartesian_path':
+        from .cartesian_motion import follow
+        result.update(follow(Assembly(model,rebuild),**req['parameters']));return result
     if op in ('inverse_kinematics','motion_sequence','swept_envelope'):
         a=Assembly(model,rebuild); args=req['parameters']
         fn={'inverse_kinematics':inverse_kinematics,'motion_sequence':sequence,'swept_envelope':swept_envelope}[op]

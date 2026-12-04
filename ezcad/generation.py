@@ -539,6 +539,20 @@ def text_edit_plan(prompt, model, feature_id):
 
 def execute(req):
     op=req['operation']
+    if op=='mechanical_joint_conversion':
+        from .mechanical_joint_conversion import convert
+        return convert(req.get('model'),req.get('joint'))
+    if op=='mechanical_assembly_motion_preview':
+        from .mechanical_motion_preview import motion_preview
+        return motion_preview(req.get('model'),req.get('motion'))
+    if op=='mechanical_assembly_mate_preview':
+        from .mechanical_assembly_preview import inspect
+        return inspect(req.get('model'))
+    if op=='mechanical_face_datums':
+        from .mechanical_face_datums import catalog
+        from .kernel import rebuild
+        from .parameters import resolve
+        return catalog(req.get('document'),rebuild,resolve)
     if op=='text_plan':return text_plan(req.get('prompt'))
     if op=='text_edit_plan':return text_edit_plan(req.get('prompt'),req.get('model'),req.get('feature_id'))
     if op=='status':
@@ -556,6 +570,15 @@ def execute(req):
         validate_polygon(solved,holes)
         return {'points':solved,'constraints':constraints,'constraint_report':report}
     raw=decode_source(req['source'])
+    if op=='mechanical_turned_profile':
+        from .mechanical_turned import reconstruct
+        return reconstruct(raw,req)
+    if op=='mechanical_native_candidates':
+        from .mechanical_candidate_native import reconstruct
+        return reconstruct(raw,req)
+    if op=='mechanical_component_candidates':
+        from .mechanical_segment import inspect
+        return inspect(raw,req.get('foreground','auto'),req.get('threshold'),req.get('minimum_area_px',64))
     if op=='mechanical_scale_inference':
         info=image_info(raw)
         from PIL import Image
@@ -575,7 +598,26 @@ def execute(req):
     if op=='auto_sketch':
         from .auto_sketch import trace
         return trace(raw,**req['parameters'])
-    if op=='pdf_inspect':return pdf_profiles(raw,req.get('page',0))
+    if op=='pdf_inspect':
+        info=pdf_profiles(raw,req.get('page',0))
+        if req.get('hole_patterns') is not None:
+            from .vector_hole_patterns import proposals
+            options=req['hole_patterns']
+            if not isinstance(options,dict):raise ValueError('Invalid hole pattern options')
+            info['hole_patterns']=proposals(info['profiles'],info['text'],options.get('outer_id'),
+                options.get('reference_width_mm'),options.get('drawing_units'),options.get('tolerance_mm',.1),options.get('reference_length_mm'),options.get('reviewed_associations'))
+        return info
+    if op=='pdf_native_plate':
+        from .vector_hole_patterns import proposals,native_plate_plan
+        from .mechanical_reconstruct import compile_assembly
+        info=pdf_profiles(raw,req.get('page',0))
+        p=proposals(info['profiles'],info['text'],req.get('outer_id'),req.get('reference_width_mm'),
+                    req.get('drawing_units'),req.get('tolerance_mm',.1),req.get('reference_length_mm'),req.get('reviewed_associations'))
+        result=compile_assembly(native_plate_plan(p,req.get('thickness_mm'),req.get('reviewed')),sha(raw))
+        result['vector_evidence']={'page':info['page'],'outer_id':req.get('outer_id'),
+                                   'scale_check':p['scale_check'],'scale_mm_per_pt':p['scale_mm_per_pt'],
+                                   'proposals':p['proposals']}
+        return result
     if op=='pdf_model':return blueprint(raw,req.get('page',0),req['outer_id'],req.get('holes',[]),req['reference_width_mm'],req['thickness_mm'])
     if op=='photo_reference':data=photo_reference(raw,req['width_mm'])
     elif op=='photo_mesh' and req.get('engine')=='triposg':
