@@ -43,16 +43,21 @@ def status():
         return {"launch_available": False, "reason": str(exc), "scope": "STEP handoff"}
     return {"launch_available": True, "scope": "Configured launcher only; solver readiness is not verified"}
 
-def _export(model, target):
+def native_properties(model):
     from .hybrid import active as hybrid_active
-    from .kernel import preview, export_model
+    from .kernel import preview
     if not isinstance(model, dict) or not isinstance(model.get("features"), list):
         raise ValueError("Expected a native CAD document.")
-    if hybrid_active(model) or any(f.get("type") == "component" and not f.get("suppressed") for f in model["features"]):
-        raise ValueError("EZ FEA beta handoff supports one native solid part, not mesh or assembly documents.")
+    if model.get("sheet_flat_view") or hybrid_active(model) or any(f.get("type") == "component" and not f.get("suppressed") for f in model["features"]):
+        raise ValueError("Use one formed native solid part, not a flat-view, mesh or assembly document.")
     properties = preview(model).get("properties")
     if not properties or properties.get("solids") != 1 or not properties.get("volume", 0) > 0:
         raise ValueError("Create one closed native solid before starting EZ FEA.")
+    return properties
+
+def _export(model, target):
+    from .kernel import export_model
+    native_properties(model)
     export_model(model, target, "STEP")
 
 def handle(data):
@@ -61,6 +66,9 @@ def handle(data):
     operation = data.get("operation")
     if operation == "status" and set(data) == {"operation"}:
         return status()
+    if operation == "beam" and set(data) == {"operation", "model", "setup"}:
+        from .beam_preview import solve
+        return solve(native_properties(data["model"]), data["setup"])
     if operation not in ("export", "launch") or set(data) != {"operation", "model"}:
         raise ValueError("Unsupported EZ FEA operation.")
     if operation == "export":

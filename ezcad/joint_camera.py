@@ -35,6 +35,7 @@ from .canonical_photo_fusion import _points
 GRID = tuple(np.geomspace(.5, 3.5, 9))   # focal / longest image side
 PRIOR_AGREEMENT = 1.05                   # metadata priors within 5% => one lens
 HOLD_OUT_EVERY = 5
+HELD_OUT_SIGMAS = 3.0                     # held-out median limit, in measured noise sigmas
 
 
 def _K(f, w, h):
@@ -298,6 +299,18 @@ def refine(views, stable_labels, max_error_px=2.):
             per_view.setdefault(i, {'train': [], 'test': []})['train'].append(e if d > 0 else np.inf)
         for (i, _), e, d in zip(te_pairs, te_err, te_depth):
             per_view.setdefault(i, {'train': [], 'test': []})['test'].append(e if d > 0 else np.inf)
+        # Robust noise scale from all fitted residuals (2D Gaussian: median
+        # norm = 1.1774 sigma). Held-out points reproject through anchors
+        # estimated without them, so their errors exceed fitted ones even for a
+        # correct pose; judge them against the measured noise, not only the
+        # caller's absolute tolerance. Systematic errors still fail.
+        finite = tr_err[np.isfinite(tr_err) & (tr_err <= 3*max_error_px)]
+        sigma = float(np.median(finite)/1.1774) if len(finite) else 0.
+        # Fitted residuals are biased low: the adjustment absorbed part of the
+        # noise. Correct by sqrt(m/(m-p)) for m residuals and p parameters.
+        m, n_params = 2*len(finite), len(fit.x)
+        sigma *= float(np.sqrt(m/(m-n_params))) if m > 2*n_params else 2.
+        held_limit = max(max_error_px, HELD_OUT_SIGMAS*sigma)
         reports = {}
         for i, r in per_view.items():
             tr = np.array(r['train']); te = np.array(r['test'])
@@ -307,9 +320,10 @@ def refine(views, stable_labels, max_error_px=2.):
             # noise sigma = tolerance/2, while a wrong pose still fails because
             # most of its held-out errors exceed the tolerance.
             accepted = (keep_tr.sum() >= max(6, int(np.ceil(.75*len(tr)))) and
-                        (len(te) < 2 or float(np.median(te)) <= max_error_px))
+                        (len(te) < 2 or float(np.median(te)) <= held_limit))
             inl = np.r_[tr[keep_tr], te[keep_te]]
             reports[i] = {'accepted': bool(accepted), 'inliers': int(keep_tr.sum()+keep_te.sum()),
+                          'held_out_median_px': float(np.median(te)) if len(te) else None, 'held_out_limit_px': held_limit,
                           'held_out_inliers': int(keep_te.sum()), 'held_out_count': int(len(te)),
                           'rms_px': float(np.sqrt(np.mean(inl**2))) if len(inl) else None}
         accepted = [i for i, r in reports.items() if r['accepted']]
@@ -321,7 +335,7 @@ def refine(views, stable_labels, max_error_px=2.):
         score = (len(accepted), held, -rms)
         if best is None or score > best['score']:
             _, _, pts = problem.unpack(fit.x)
-            best = {'score': score, 'focal_px': f, 'focal_std_px': _focal_std(fit, max(rms, 1e-3)),
+            best = {'score': score, 'focal_px': f, 'noise_sigma_px': sigma, 'focal_std_px': _focal_std(fit, max(rms, 1e-3)),
                     'anchors': {k: pts[problem.lindex[k]] for k in problem.labels},
                     'reports': reports, 'residual_rms_px': rms}
     if best is None or best['score'][0] < max(3, int(np.ceil(.6*len(views)))):
@@ -332,5 +346,5 @@ def refine(views, stable_labels, max_error_px=2.):
     anchors = {k: ((p-centre)*100/radius).tolist() for k, p in best['anchors'].items()}
     distinct = sorted({round(t['focal_px'], -1) for t in tried if t['outcome'] == 'adjusted'})
     return {'focal_px': best['focal_px'], 'focal_std_px': best['focal_std_px'], 'intrinsics': _K(best['focal_px'], w, h).tolist(),
-            'anchors': anchors, 'view_reports': best['reports'], 'residual_rms_px': best['residual_rms_px'],
+            'anchors': anchors, 'view_reports': best['reports'], 'residual_rms_px': best['residual_rms_px'], 'noise_sigma_px': best['noise_sigma_px'],
             'hypotheses': tried, 'distinct_adjusted_focals_px': distinct}, None

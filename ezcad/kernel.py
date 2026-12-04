@@ -106,6 +106,9 @@ def rebuild(model, projection_receipts=None, holes=None):
     """Regenerate the model. ``holes``, if a dict, receives each hole
     feature resolved to the concrete entry offset and depth actually cut."""
     from .parameters import resolve as resolve_parameters
+    if model.get('closed_loop') is not None:
+        from .closed_loop import refresh_loop
+        model=refresh_loop(model)
     if model.get('assembly_mates'):
         from .persistent_mates import refresh_mates
         model=refresh_mates(model)

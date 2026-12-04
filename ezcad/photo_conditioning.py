@@ -16,10 +16,17 @@ def prepare_photo_input(raw, foreground_ratio=.85, remove_background=True):
         oriented = ImageOps.exif_transpose(source)
         rgba = oriented.convert('RGBA')
         alpha = rgba.getchannel('A')
-        masked = alpha.getextrema() != (255,255)
+        amin,amax=alpha.getextrema()
+        if amax==0:raise ValueError('Transparent image has no visible foreground')
+        # An alpha channel alone does not prove it separates the subject.
+        # Uniform translucency and full-canvas weak opacity need the normal
+        # background-removal path instead of bypassing segmentation.
+        masked = amin < max(1,math.ceil(amax*.08))
+        ambiguous_alpha = not masked and (amin,amax)!=(255,255)
         receipt = {'source_sha256':digest(raw), 'original_unchanged':True,
                    'source_dimensions':list(source.size), 'oriented_dimensions':list(oriented.size),
-                   'exif_orientation_applied':orientation in (2,3,4,5,6,7,8)}
+                   'exif_orientation_applied':orientation in (2,3,4,5,6,7,8),
+                   'alpha_does_not_separate_foreground':ambiguous_alpha}
         if masked:
             # A single barely visible pixel can inflate getbbox() to the
             # whole source canvas and starve the actual object of model pixels.
@@ -49,9 +56,9 @@ def prepare_photo_input(raw, foreground_ratio=.85, remove_background=True):
                            requires_background_removal=False)
         elif remove_background:
             receipt.update(method='original_rgb',requires_background_removal=True)
-            if receipt['exif_orientation_applied']:
+            if receipt['exif_orientation_applied'] or ambiguous_alpha:
                 canvas = oriented.convert('RGB')
-                receipt['method']='exif_oriented_rgb'
+                receipt['method']='exif_oriented_rgb' if receipt['exif_orientation_applied'] else 'unsegmented_alpha_to_rgb'
             else:
                 receipt.update(inference_sha256=digest(raw),inference_dimensions=list(source.size))
                 return raw,receipt

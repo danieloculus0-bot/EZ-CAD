@@ -38,10 +38,23 @@ def execute(req, output_dir=None):
     if op=='fourbar': return {'version':VERSION,'operation':op,**fourbar(**req['parameters'])}
     if op=='gear_dimensions': return {'version':VERSION,'operation':op,**gear_dimensions(req['gear'])}
     if op=='gear_pair': return {'version':VERSION,'operation':op,**gear_pair(req['gear'],req['mate'])}
+    if op in ('loop_drive_info','loop_drive'):
+        from .loop_drive import info,drive
+        fn=info if op=='loop_drive_info' else drive
+        return {'version':VERSION,'operation':op,**fn(req['model'],**req.get('parameters',{}))}
+    if op in ('loop_save','loop_refresh','loop_remove'):
+        from .closed_loop import solve_loop,refresh_loop,remove_loop
+        if op=='loop_refresh':return {'version':VERSION,'operation':op,'model':refresh_loop(req['model'])}
+        fn=solve_loop if op=='loop_save' else remove_loop
+        return {'version':VERSION,'operation':op,**fn(req['model'],**req.get('parameters',{}))}
     if op in ('mate_save','mate_remove','mate_refresh'):
         from .persistent_mates import set_mates,remove_mates,refresh_mates
         if op=='mate_refresh':return {'version':VERSION,'operation':op,'model':refresh_mates(req['model'])}
         fn=set_mates if op=='mate_save' else remove_mates
+        return {'version':VERSION,'operation':op,**fn(req['model'],**req['parameters'])}
+    if op in ('mate_motion_info','mate_motion_move'):
+        from .mate_motion import info,move
+        fn=info if op=='mate_motion_info' else move
         return {'version':VERSION,'operation':op,**fn(req['model'],**req['parameters'])}
     if op=='mate_pick_geometry':
         from .assembly_mates import pick_geometry
@@ -120,6 +133,18 @@ def execute(req, output_dir=None):
     if op=='motion_scan':
         result.update(scan(Assembly(model,rebuild),req['driver'],req['start'],req['end'],req['samples'],req.get('volume_tolerance_mm3',1e-6)))
         return result
+    if op=='closed_loop_scan':
+        from .loop_closure import scan as loop_scan
+        result.update(loop_scan(Assembly(model,rebuild),**req['parameters']));return result
+    if op=='timed_trajectory':
+        from .timed_trajectory import timed
+        result.update(timed(Assembly(model,rebuild),**req['parameters']));return result
+    if op=='trajectory_plan':
+        from .trajectory_plan import plan
+        result.update(plan(Assembly(model,rebuild),**req['parameters']));return result
+    if op=='cartesian_path':
+        from .cartesian_motion import follow
+        result.update(follow(Assembly(model,rebuild),**req['parameters']));return result
     if op in ('inverse_kinematics','motion_sequence','swept_envelope'):
         a=Assembly(model,rebuild); args=req['parameters']
         fn={'inverse_kinematics':inverse_kinematics,'motion_sequence':sequence,'swept_envelope':swept_envelope}[op]

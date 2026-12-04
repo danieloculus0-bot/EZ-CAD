@@ -266,6 +266,128 @@ try:
         for mode in ('faceted','planar','cylinder'):
             assert page.locator('#region_convert_'+mode).is_disabled()
         assert page.locator('#region_open').is_enabled()
+        # Pick actual visible component faces, preview, cancel, apply and undo.
+        page.evaluate("""async () => {
+            function part(id,x,z){return {id,type:'component',name:id,tx:x,ty:0,tz:z,rx:0,ry:0,rz:0,joint:{kind:'fixed'},
+                document:{version:1,units:'mm',features:[{id:'s',type:'sketch',kind:'circle',plane:'XY',x:0,y:0,r:8},
+                {id:'e',type:'extrude',sketch:'s',distance:12,operation:'join'}]}}}
+            await commit({version:1,units:'mm',features:[part('A',-25,0),part('B',25,20)]},null);fit()
+        }""");ready()
+        page.locator('[data-cad-tab=assembly]').click()
+        original=page.evaluate('JSON.stringify(model)')
+        def pick_mate_faces():
+            page.locator('#assembly_mates').click()
+            page.wait_for_function("assemblyMateSession && !assemblyMateSession.busy")
+            for component in ('A','B'):
+                xy=page.evaluate("""id=>{
+                    const data={face_meshes:assemblyMateSession.faces};
+                    for(const f of data.face_meshes.filter(f=>f.component===id&&f.kind==='CYLINDER'))
+                        for(const t of f.triangles){
+                            const vs=t.map(i=>project(f.vertices[i]));
+                            const x=vs.reduce((a,p)=>a+p[0],0)/3,y=vs.reduce((a,p)=>a+p[1],0)/3;
+                            if(x>1&&y>1&&x<c.clientWidth-1&&y<c.clientHeight-1&&frontFace(x,y,data).hit===f)return [x,y]
+                        }
+                    return null
+                }""",component)
+                assert xy is not None
+                page.locator('#canvas').click(position={'x':xy[0],'y':xy[1]})
+            page.locator('#mate_kind').select_option('coaxial')
+            page.locator('#mate_add').click()
+            page.locator('#mate_preview').click()
+            page.wait_for_function("document.querySelector('#mate_result')?.textContent.includes('Remaining DOF: 2')")
+            assert 'T1 / R1' in page.locator('#mate_diagnostics').inner_text()
+            assert 'Grounded' in page.locator('#mate_diagnostics').inner_text()
+        pick_mate_faces()
+        assert page.evaluate('JSON.stringify(model)')==original
+        page.locator('#mate_cancel').click()
+        assert page.evaluate('JSON.stringify(model)')==original
+        pick_mate_faces()
+        page.locator('#mate_apply').click();ready()
+        assert page.evaluate('model.mechanical_relationships.simultaneous.constraints.length')==1
+        page.locator('#undo').click();ready()
+        assert page.evaluate('JSON.stringify(model)')==original
+        # Synchronized graphical keyframes with separate cylindrical coordinates.
+        page.evaluate("""async () => {
+            const d={version:1,units:'mm',features:[{id:'s',type:'sketch',kind:'circle',plane:'XY',x:0,y:0,r:1},{id:'e',type:'extrude',sketch:'s',distance:2}]};
+            const a={id:'Base',name:'Base',type:'component',document:d};
+            const b={id:'Cylinder',name:'Cylinder',type:'component',document:d,parent:'Base',tz:10,joint:{kind:'cylindrical',axis:[0,0,1],pivot:[0,0,10],min:{translation_mm:0,rotation_deg:0},max:{translation_mm:20,rotation_deg:90},value:{translation_mm:0,rotation_deg:0}}};
+            const c={id:'Slider',name:'Slider',type:'component',document:d,parent:'Cylinder',tx:10,joint:{kind:'slider',axis:[1,0,0],min:0,max:10,value:0}};
+            await commit({version:1,units:'mm',features:[a,b,c]},null)
+        }""");ready()
+        page.locator('[data-cad-tab=assembly]').click()
+        original=page.evaluate('JSON.stringify(model)')
+        page.locator('#motion_sequence_editor').click()
+        page.get_by_label('Keyframe 2 Cylinder translation (mm)',exact=True).fill('7')
+        page.get_by_label('Keyframe 2 Cylinder rotation (deg)',exact=True).fill('60')
+        page.get_by_label('Keyframe 2 Slider (mm)',exact=True).fill('5')
+        page.locator('#seq_check').click()
+        page.wait_for_function("sequenceSession?.index===0")
+        assert '0 / 5 sampled poses interfere' in page.locator('#seq_status').inner_text()
+        page.locator('#seq_scrub').evaluate("(e)=>{e.value='4';e.dispatchEvent(new Event('input'))}")
+        page.wait_for_function("sequenceSession?.index===4")
+        assert page.evaluate('JSON.stringify(model)')==original
+        page.locator('#seq_apply').click();ready()
+        assert page.evaluate("model.features[1].joint.value.rotation_deg")==60
+        assert page.evaluate("model.features[2].joint.value")==5
+        assert page.evaluate("model.motion_program.keyframes.length")==2
+        page.locator('#motion_sequence_editor').click()
+        assert page.get_by_label('Keyframe 2 Cylinder rotation (deg)',exact=True).input_value()=='60'
+        page.locator('#seq_close').click()
+        page.locator('#undo').click();ready()
+        assert page.evaluate('JSON.stringify(model)')==original
+        # Native obstacle detour imported and rechecked in the graphical timeline.
+        page.evaluate("""async () => {
+            function part(id,w,h,d,t,parent=null,joint={kind:'fixed'}) {
+                return {id,name:id,type:'component',parent,tx:t[0],ty:t[1],tz:t[2],joint,document:{version:1,units:'mm',features:[{id:'s',type:'sketch',kind:'rectangle',plane:'XY',x:0,y:0,w,h},{id:'e',type:'extrude',sketch:'s',distance:d}]}};
+            }
+            const slide=(axis,min,max)=>({kind:'slider',axis,min,max,value:0});
+            await commit({version:1,units:'mm',features:[part('Base',1,1,1,[0,0,-20]),part('X',1,1,1,[0,0,10],'Base',slide([1,0,0],0,12)),part('Tip',2,2,2,[0,0,10],'X',slide([0,1,0],-6,6)),part('Obstacle',4,4,4,[6,0,0])]},null)
+        }""");ready()
+        page.locator('[data-cad-tab=assembly]').click()
+        original=page.evaluate('JSON.stringify(model)')
+        page.locator('#motion_sequence_editor').click()
+        page.get_by_label('Keyframe 2 X (mm)',exact=True).fill('12')
+        page.locator('#seq_clearance').fill('2')
+        page.locator('#seq_clear_a').select_option('Tip')
+        page.locator('#seq_clear_b').select_option('Obstacle')
+        page.locator('#seq_trace').select_option('Tip')
+        page.locator('#seq_plan').click()
+        page.wait_for_function("sequenceSession?.report?.passed && sequenceSession?.index===0",timeout=120000)
+        assert page.evaluate('sequenceSession.rows.length')>=3
+        assert page.evaluate('sequenceSession.report.frames.every(f=>f.minimum_clearance_mm>=2-1e-7 && f.trace_mm.length===3)')
+        assert page.evaluate('JSON.stringify(model)')==original
+        page.locator('#seq_save').click();ready()
+        assert page.evaluate('model.motion_program.minimum_clearance_mm')==2
+        assert page.evaluate('model.motion_program.trace_component')=='Tip'
+        page.locator('#undo').click();ready()
+        assert page.evaluate('JSON.stringify(model)')==original
+        # Time-limited program: checked preview, persistence, recheck and undo.
+        page.locator('#motion_sequence_editor').click()
+        page.get_by_label('Keyframe 2 X (mm)',exact=True).fill('2')
+        page.locator('#seq_timed').check()
+        for name in ('X','Tip'):
+            page.get_by_label(name+' Maximum velocity (mm/s)',exact=True).fill('6')
+            page.get_by_label(name+' Maximum acceleration (mm/s²)',exact=True).fill('12')
+        page.locator('#seq_check').click()
+        page.wait_for_function("sequenceSession?.report?.profile==='quintic_rest_to_rest' && sequenceSession?.index===0",timeout=120000)
+        assert page.evaluate("sequenceSession.report.frames.every(f=>Math.abs(f.velocity.X)<=6+1e-9 && Math.abs(f.acceleration.X)<=12+1e-9)")
+        assert 's synchronized duration' in page.locator('#seq_status').inner_text()
+        assert page.evaluate('JSON.stringify(model)')==original
+        page.locator('#seq_save').click();ready()
+        assert page.evaluate('model.motion_program.timing.velocity_limits.X')==6
+        page.locator('#motion_sequence_editor').click()
+        assert page.locator('#seq_timed').is_checked()
+        assert page.get_by_label('X Maximum acceleration (mm/s²)',exact=True).input_value()=='12'
+        assert page.locator('#seq_save').is_disabled()
+        page.locator('#seq_check').click()
+        page.wait_for_function("sequenceSession?.report?.profile==='quintic_rest_to_rest' && sequenceSession?.index===0",timeout=120000)
+        page.locator('#seq_scrub').evaluate("(e)=>{e.value=e.max;e.dispatchEvent(new Event('input'))}")
+        page.wait_for_function("sequenceSession?.index===sequenceSession.report.frames.length-1")
+        page.locator('#seq_apply').click();ready()
+        assert page.evaluate("model.features.find(f=>f.id==='X').joint.value")==2
+        page.locator('#undo').click();ready()
+        page.locator('#undo').click();ready()
+        assert page.evaluate('JSON.stringify(model)')==original
         assert not errors,errors
         # Desktop shell: use a fresh page so prior fixture tabs do not affect assertions.
         desktop=browser.new_page(viewport={'width':1440,'height':900},accept_downloads=True)

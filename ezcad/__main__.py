@@ -73,6 +73,8 @@ class Handler(BaseHTTPRequestHandler):
             self.send(200, HTML.with_name('polish.js').read_bytes(), 'application/javascript; charset=utf-8')
         elif self.path == '/desktop-shell.js':
             self.send(200, HTML.with_name('desktop-shell.js').read_bytes(), 'application/javascript; charset=utf-8')
+        elif self.path == '/assembly-mates.js':
+            self.send(200, HTML.with_name('assembly-mates.js').read_bytes(), 'application/javascript; charset=utf-8')
         elif self.path == '/workshop.js':
             self.send(200, HTML.with_name('workshop.js').read_bytes(), 'application/javascript; charset=utf-8')
         elif self.path == '/':
@@ -157,7 +159,7 @@ class Handler(BaseHTTPRequestHandler):
             with LOCK:
                 if self.path=='/api/hardware':
                     from .agent import execute
-                    if data.get('operation') not in ('hardware_stack_plan','hardware_stack_place','bolt_pattern_place','gear_pair_place','hardware_mate_detach','radial_support_plan','radial_support_place','mate_faces','mate_suggest','mate_solve','mate_save','mate_remove','mate_refresh','mate_pick_geometry'):
+                    if data.get('operation') not in ('hardware_stack_plan','hardware_stack_place','bolt_pattern_place','gear_pair_place','hardware_mate_detach','radial_support_plan','radial_support_place','mate_faces','mate_suggest','mate_solve','mate_save','mate_remove','mate_refresh','mate_pick_geometry','mate_motion_info','mate_motion_move','loop_save','loop_refresh','loop_remove','loop_drive_info','loop_drive'):
                         raise ValueError('Unsupported hardware operation')
                     self.send(200,json.dumps(execute(data),allow_nan=False).encode(),'application/json')
                 elif self.path == '/api/fea':
@@ -236,15 +238,18 @@ class Handler(BaseHTTPRequestHandler):
                     self.send(200,json.dumps({'regions':rows,'entities':entities,'expanded':expanded,'report':report},allow_nan=False).encode(),'application/json')
                 elif self.path == '/api/rebuild':
                     model=data['model']
+                    if model.get('closed_loop') is not None:
+                        from .closed_loop import refresh_loop
+                        model=refresh_loop(model)
                     if model.get('assembly_mates'):
                         from .persistent_mates import refresh_mates
                         model=refresh_mates(model)
                     if model.get('hardware_mates'):
                         from .hardware import refresh_hardware
                         model=refresh_hardware(model)
-                    geometry_model={k:v for k,v in model.items() if k not in ('hardware_mates','assembly_mates')}
+                    geometry_model={k:v for k,v in model.items() if k not in ('hardware_mates','assembly_mates','closed_loop')}
                     result = preview(geometry_model, before_feature=data.get('before_feature'), history_before=data.get('history_before'))
-                    if model.get('hardware_mates') or model.get('assembly_mates'):
+                    if model.get('hardware_mates') or model.get('assembly_mates') or model.get('closed_loop'):
                         result['resolved_model']=model
                     self.send(200, json.dumps(result).encode(), 'application/json')
                 elif self.path == '/api/gear':
@@ -253,7 +258,7 @@ class Handler(BaseHTTPRequestHandler):
                     self.send(200,json.dumps(result).encode(),'application/json')
                 elif self.path == '/api/motion':
                     from .agent import execute
-                    if data.get('operation') not in ('motion_scan','fourbar','inverse_kinematics','motion_sequence','swept_envelope'): raise ValueError('Unsupported motion operation')
+                    if data.get('operation') not in ('motion_scan','fourbar','inverse_kinematics','motion_sequence','swept_envelope','cartesian_path','closed_loop_scan','trajectory_plan','timed_trajectory'): raise ValueError('Unsupported motion operation')
                     self.send(200, json.dumps(execute(data)).encode(), 'application/json')
                 elif self.path == '/api/export':
                     fmt = data['format']

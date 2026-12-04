@@ -135,11 +135,11 @@ def _shared_bootstrap(views,stable_labels,neutral_indices,stable_extra_labels,ma
         accepted=bool(r['accepted'] and i in posed)
         row={'view':i,'accepted':accepted,'prior_px':v.get('focal_px_prior'),'intrinsics':K,'focal_px':solution['focal_px'],
              'focal_std_px':solution['focal_std_px'],'focal_method':'shared_intrinsics_bundle_adjustment','calibrated':False,
-             **{k:r[k] for k in ('inliers','held_out_inliers','held_out_count','rms_px')}}
+             **{k:r.get(k) for k in ('inliers','held_out_inliers','held_out_count','held_out_median_px','held_out_limit_px','rms_px')}}
         if not accepted:row['reason']='held-out reprojection failed' if not r['accepted'] else 'canonical pose consensus failed'
         reports.append(row)
     return {**result,'camera_estimates':reports,'camera_model':'shared_intrinsics',
-            'shared_focal':{k:solution[k] for k in ('focal_px','focal_std_px','residual_rms_px','hypotheses','distinct_adjusted_focals_px')}},None
+            'shared_focal':{k:solution[k] for k in ('focal_px','focal_std_px','residual_rms_px','noise_sigma_px','hypotheses','distinct_adjusted_focals_px')}},None
 
 
 def auto_bootstrap(views,stable_labels,neutral_indices,stable_extra_labels=None,max_error_px=2.,shared_focal='auto'):

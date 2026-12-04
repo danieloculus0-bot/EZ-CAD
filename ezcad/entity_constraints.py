@@ -160,20 +160,53 @@ def solve_entities(entities,constraints,drag=None,projected=None):
             if k=='line':solved.append([q[:2].tolist(),q[2:].tolist()])
             elif k=='circle':solved.append({'circle':q.tolist()})
             else:solved.append({'arc':[point(x,i,r).tolist() for r in ('start','mid','end')]})
-    # Only explicit coincident endpoints are merged for exact closed profiles.
+    # Merge a complete coincidence equivalence class, rather than applying
+    # pairwise snaps in constraint order. This keeps a multi-edge vertex
+    # exactly shared even for redundant or reordered constraints.
+    parent={}
+    def find(key):
+        parent.setdefault(key,key)
+        while parent[key]!=key:
+            parent[key]=parent[parent[key]];key=parent[key]
+        return key
     for c in constraints:
         if c['type'] not in ('coincident','tangent'):continue
         i,j=idx(c,'a'),idx(c,'b');a,b=c.get('point_a','start'),c.get('point_b','start')
-        if c['type']=='tangent' and 'circle' in (kinds[i],kinds[j]):continue
-        if a not in ('start','end') or b not in ('start','end'):continue
-        if kinds[i]=='circle' or kinds[j]=='circle':continue
-        ea=solved[i] if kinds[i]=='line' else solved[i]['arc'];eb=solved[j] if kinds[j]=='line' else solved[j]['arc']
-        eb[0 if b=='start' else -1]=list(ea[0 if a=='start' else -1])
-    # Report only persistent constraints, not the temporary drag target.
+        if a not in ('start','end') or b not in ('start','end') or 'circle' in (kinds[i],kinds[j]):continue
+        p,q=find((i,a)),find((j,b))
+        if p!=q:parent[max(p,q)]=min(p,q)
+    classes={}
+    for key in list(parent):classes.setdefault(find(key),[]).append(key)
+    def endpoint(key):
+        i,role=key;arr=solved[i] if kinds[i]=='line' else solved[i]['arc']
+        return arr,0 if role=='start' else -1
+    for keys in classes.values():
+        xy=np.mean([endpoint(key)[0][endpoint(key)[1]] for key in keys],axis=0).tolist()
+        for key in keys:
+            arr,i=endpoint(key);arr[i]=xy[:]
+    # Validate the actual serialized sketch, not the optimizer's pre-snap
+    # vector. In particular, snapping arc endpoints can change its radius.
+    actual=[]
+    for e,k in zip(solved,kinds):
+        if k=='line':
+            if _norm(np.asarray(e[1])-e[0])<TOL:raise ValueError('Constraint snapping collapsed a line')
+            actual.extend([*e[0],*e[1]])
+        elif k=='circle':actual.extend(e['circle'])
+        else:actual.extend(_arc(e['arc']))
+    x=np.asarray(actual,float)
+    final=residual(x)
+    if not np.isfinite(final).all() or np.max(np.abs(final),initial=0)>TOL:
+        raise ValueError('Conflicting constraints after exact endpoint snapping')
     constraints=persistent
     f=residual(x)
     if len(f):
-        jac=np.column_stack([(residual(x+np.eye(1,len(x),i)[0]*1e-6)-f)/1e-6 for i in range(len(x))])
+        # Central differences reduce one-sided rank bias; reuse vectors
+        # rather than allocating an identity matrix for each variable.
+        jac=np.empty((len(f),len(x)))
+        for i in range(len(x)):
+            step=max(1e-6,abs(x[i])*1e-8)
+            plus=x.copy();minus=x.copy();plus[i]+=step;minus[i]-=step
+            jac[:,i]=(residual(plus)-residual(minus))/(2*step)
         _,singular,vh=np.linalg.svd(jac,full_matrices=True)
         rank=int(np.sum(singular>1e-5))
         null=vh[rank:]

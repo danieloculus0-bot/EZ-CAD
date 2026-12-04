@@ -43,9 +43,63 @@ def nominal_candidates(raw_mm, low_mm, high_mm, profile):
             'nominal_candidates': options[:16], 'status': 'ambiguous_nominal' if ambiguous else 'nominal_candidate' if preferred is not None else 'no_nominal_in_interval'}
 
 
+def equal_dimension_hypotheses(groups, measurements):
+    """Intersect bounds of explicitly reviewed equal-size features.
+
+    Groups are evidence about nominal equality, not an automatic constraint
+    or proof that as-built dimensions are identical. Keep individual evidence.
+    """
+    if not isinstance(groups,list) or len(groups)>32:
+        raise ValueError('Supply up to 32 reviewed equal-dimension groups')
+    by_id={m['id']:m for m in measurements}
+    assigned=set(); group_ids=set(); results=[]
+    for group in groups:
+        if not isinstance(group,dict) or set(group)!={'id','members'}:
+            raise ValueError('Each equal-dimension group needs an ID and member IDs')
+        gid=group['id']; members=group['members']
+        if not isinstance(gid,str) or not re.fullmatch(r'[A-Za-z][A-Za-z0-9_-]{0,47}',gid) or gid in group_ids or gid in by_id:
+            raise ValueError('Invalid or duplicate group ID')
+        if not isinstance(members,list) or not 2<=len(members)<=64 or any(not isinstance(k,str) or k not in by_id for k in members) or len(set(members))!=len(members) or assigned.intersection(members):
+            raise ValueError('Equal-dimension groups require distinct, nonoverlapping target IDs')
+        group_ids.add(gid); assigned.update(members)
+        rows=[by_id[k] for k in members]
+        profile=rows[0]['profile']; feature=rows[0].get('feature')
+        if any(m['profile']!=profile or m.get('feature')!=feature for m in rows):
+            raise ValueError('Equal-dimension groups must use the same nominal profile and feature kind')
+        lo=max(m['interval_mm'][0] for m in rows)
+        hi=min(m['interval_mm'][1] for m in rows)
+        result={'id':gid,'members':list(members),'profile':profile,
+                'review_required':True,'measurement_proposal':None,
+                'member_raw_mm':{m['id']:m['raw_mm'] for m in rows},
+                'interval_mm':None,'suggested_nominal':None,'nominal_candidates':[]}
+        if lo>hi:
+            result.update(status='conflicting_equal_dimensions',gap_mm=lo-hi)
+        else:
+            raw=min(hi,max(lo,median(m['raw_mm'] for m in rows)))
+            ranking=nominal_candidates(raw,lo,hi,profile)
+            result.update(interval_mm=[lo,hi],consensus_mm=raw,**ranking)
+            suggestion=ranking['suggested_nominal']
+            if suggestion is not None:
+                result['measurement_proposal']={'value':suggestion['value'],'unit':suggestion['unit'],
+                    'basis':'inferred','note':'Common nominal hypothesis from reviewed equal-size image spans; not an observed dimension.'}
+            if feature=='hole_diameter':
+                from .hole_standards import match_hole_diameter
+                result['hole_standard']=match_hole_diameter(raw,lo,hi,'metric' if profile=='metric' else 'inch')
+        results.append(result)
+    return results
+
 def infer(req, width, height, source_digest):
     if req.get('reviewed_planar_geometry') is not True:
         raise ValueError('Confirm reviewed endpoints on the same orthographic or metric-rectified plane')
+    if 'components' in req:
+        from .mechanical_photo_assembly import infer_components
+        return infer_components(req,width,height,source_digest)
+    if 'planes' in req:
+        from .mechanical_multiplane import infer_planes
+        return infer_planes(req,width,height,source_digest)
+    if 'rectification' in req:
+        from .mechanical_rectify import infer_rectified
+        return infer_rectified(req,width,height,source_digest)
     anchors, targets = req.get('anchors'), req.get('targets')
     if not isinstance(anchors, list) or not 1 <= len(anchors) <= 8 or not isinstance(targets, list) or not 1 <= len(targets) <= 64:
         raise ValueError('Provide 1–8 scale anchors and 1–64 target measurements')
@@ -93,5 +147,6 @@ def infer(req, width, height, source_digest):
             entry['hole_standard']=match_hole_diameter(raw,lo,hi,'metric' if target_profile=='metric' else 'inch')
         results.append(entry)
     return {'kind':'mechanical_scale_inference','source_sha256':source_digest,'image_size_px':[width,height],
-            'anchors':evidence,'scale_mm_per_px':scale,'scale_interval_mm_per_px':[lower,upper],'measurements':results,'review_required':True,
+            'anchors':evidence,'scale_mm_per_px':scale,'scale_interval_mm_per_px':[lower,upper],'measurements':results,
+            'equal_dimension_groups':equal_dimension_hypotheses(req.get('equal_dimension_groups',[]),results),'review_required':True,
             'limitations':'Same metric-rectified plane only; no unmeasured depth, hidden features or manufacturing tolerance inferred. Intervals propagate supplied endpoint and anchor bounds, not statistical confidence. Nominals and standard hole sizes are hypotheses, never replacements for observed dimensions.'}

@@ -66,32 +66,36 @@ function cam(){
         const i=input(Number(v.toFixed(5)),'number');i.step='any';i.min='0';fields[k]=i;grid.append(add(el('label',label),i));
     }
     const origin=el('select');for(const v of ['front-left','center'])origin.append(el('option',v,{value:v}));grid.append(add(el('label','G54 XY origin'),origin));
-    const canvas=el('canvas',undefined,{width:'1000',height:'380'}),slider=input('100','range');slider.min=0;slider.max=100;let result=null;
+    const canvas=el('canvas',undefined,{width:'1000',height:'380'}),slider=input('100','range');slider.min=0;slider.max=100;let result=null, revision=0, resultModel=null;
     const n=k=>{const v=Number(fields[k].value);if(!fields[k].value||!Number.isFinite(v)||v<=0)throw Error('Enter positive values for all fields');return v};
     function draw(){
         const ctx=canvas.getContext('2d');ctx.clearRect(0,0,canvas.width,canvas.height);if(!result)return;
-        const moves=result.moves;if(!moves.length)return;let xmin=0,ymin=0,xmax=0,ymax=0;
+        const moves=result.moves;if(!moves.length)return;const [sx,sy,sw,sh]=result.stock_xy_mm;let xmin=sx,ymin=sy,xmax=sx+sw,ymax=sy+sh;
         for(const m of moves){xmin=Math.min(xmin,m.x);xmax=Math.max(xmax,m.x);ymin=Math.min(ymin,m.y);ymax=Math.max(ymax,m.y)}
         const scale=Math.min(920/Math.max(1,xmax-xmin),300/Math.max(1,ymax-ymin)),px=x=>40+(x-xmin)*scale,py=y=>340-(y-ymin)*scale;
-        ctx.strokeStyle='#657781';ctx.strokeRect(px(0),py(n('h')*25.4),n('w')*25.4*scale,n('h')*25.4*scale);
+        ctx.strokeStyle='#657781';ctx.strokeRect(px(sx),py(sy+sh),sw*scale,sh*scale);
         for(let i=1;i<Math.ceil(moves.length*Number(slider.value)/100);i++){ctx.strokeStyle=moves[i].mode==='rapid'?'#71818b':'#bcf36b';ctx.beginPath();ctx.moveTo(px(moves[i-1].x),py(moves[i-1].y));ctx.lineTo(px(moves[i].x),py(moves[i].y));ctx.stroke()}
     }
-    const invalidate=()=>{result=null;json.disabled=true;txt.disabled=true;draw()};slider.oninput=draw;
-    const json=button('Export review JSON',()=>download(new Blob([result.plan_json],{type:'application/json'}),'EZ-CAM-review.json'));
-    const txt=button('Export review TXT',()=>download(new Blob([result.review_text],{type:'text/plain'}),'EZ-CAM-review.txt'));json.disabled=txt.disabled=true;
+    const invalidate=()=>{revision++;result=null;resultModel=null;json.disabled=txt.disabled=csv.disabled=true;draw()};slider.oninput=draw;
+    const exportReview=(key,name,type)=>{if(!result||JSON.stringify(model)!==resultModel){invalidate();message.textContent='CAD model changed; rebuild preview.';return}download(new Blob([result[key]],{type}),name)};
+    const json=button('Export review JSON',()=>exportReview('plan_json','EZ-CAM-review.json','application/json'));
+    const txt=button('Export review TXT',()=>exportReview('review_text','EZ-CAM-review.txt','text/plain'));
+    const csv=button('Export motion CSV',()=>exportReview('move_csv','EZ-CAM-moves.csv','text/csv'));json.disabled=txt.disabled=csv.disabled=true;
     for(const i of [...Object.values(fields),origin])i.oninput=invalidate;
     const build=button('Build facing preview',async()=>{
-        invalidate();build.disabled=true;
+        invalidate();build.disabled=true;const token=revision;
         try{
+            if(draft)throw Error('Finish or cancel the active CAD command.');
             await requireModule('cam');
             const requestBody={model:JSON.parse(JSON.stringify(model)),setup:{width_mm:n('w')*25.4,height_mm:n('h')*25.4,facing_allowance_mm:n('a')*25.4,origin:origin.value},tool:{diameter_mm:n('d')*25.4,stepover_ratio:n('s')/100,stepdown_mm:n('z')*25.4,feed_mm_min:n('f')*25.4,plunge_mm_min:n('p')*25.4,clearance_mm:n('c')*25.4}};
-            const r=await request('/api/cam',requestBody);result=await r.json();
-            if(JSON.stringify(model)!==JSON.stringify(requestBody.model)){invalidate();throw Error('CAD model changed; rebuild preview')}
-            message.textContent=result.moves.length+' moves, '+result.passes+' depth levels. '+result.scope;
-            json.disabled=txt.disabled=false;draw();
+            const r=await request('/api/cam',requestBody);const candidate=await r.json();
+            if(token!==revision||JSON.stringify(model)!==JSON.stringify(requestBody.model)){invalidate();throw Error('Setup or CAD model changed; rebuild preview')}
+            result=candidate;resultModel=JSON.stringify(requestBody.model);
+            message.textContent=result.moves.length+' moves, '+result.passes+' depth levels. Feed travel '+(result.feed_distance_mm/25.4).toFixed(2)+' in; rapid travel '+(result.rapid_distance_mm/25.4).toFixed(2)+' in; programmed feed time '+result.feed_minutes.toFixed(2)+' min. '+result.time_scope+' '+result.scope;
+            json.disabled=txt.disabled=csv.disabled=false;draw();
         }catch(e){message.textContent=e.message}finally{build.disabled=false}
     });
-    add(dialog,grid,add(el('div',undefined,{class:'wb-row'}),build,json,txt),canvas,add(el('label','Toolpath playback'),slider));
+    add(dialog,grid,add(el('div',undefined,{class:'wb-row'}),build,json,txt,csv),canvas,add(el('label','Toolpath playback'),slider));
 }
 
 function sketchDimensionTargets(feature){
@@ -194,10 +198,38 @@ function fea(){
     });
     launch.disabled=true;
     add(dialog,instructions,link,add(el('div',undefined,{class:'wb-row'}),send,launch));
+    quickBeam(dialog,snapshot);
     request('/api/fea',{operation:'status'}).then(r=>r.json()).then(d=>{
         launchReady=d.launch_available===true;launch.disabled=!launchReady;
         message.textContent=launchReady?'Local solver launcher configured.':'STEP handoff available. '+d.reason;
     }).catch(e=>{message.textContent=e.message});
+}
+function quickBeam(parent,snapshot){
+    const section=el('section'),grid=el('div',undefined,{class:'wb-grid'}),output=el('pre','',{class:'wb-status'});
+    output.style.whiteSpace='pre-wrap';
+    section.append(el('h3','Quick Beam FEA'),el('p','Local one-element cantilever analysis for a straight rectangular solid. Fixed root, transverse end load, linear elastic. No external solver required. Imperial input and output.'));
+    const axis=el('select'),load=el('select');
+    for(const a of ['X','Y','Z']){axis.append(el('option',a,{value:a}));load.append(el('option',a,{value:a}))}
+    const bounds=mesh?.properties?.bounds||[0,0,0],idx=bounds.indexOf(Math.max(...bounds));
+    axis.value=['X','Y','Z'][idx]||'X';load.value=axis.value==='Y'?'Z':'Y';
+    const force=input(100,'number'),young=input(29000000,'number'),yieldValue=input(36000,'number');
+    for(const i of [force,young,yieldValue])i.step='any';
+    add(grid,add(el('label','Beam length axis'),axis),add(el('label','Load direction axis'),load),add(el('label','Tip force (lbf)'),force),add(el('label',"Young's modulus (psi)"),young),add(el('label','Yield strength (psi)'),yieldValue));
+    let result=null,version=0,source=null;
+    const invalidate=()=>{version++;result=null;source=null;save.disabled=true;output.textContent=''};
+    const save=button('Export beam receipt',()=>{if(!result||JSON.stringify(model)!==source){invalidate();output.textContent='Model changed; solve again.';return}download(new Blob([JSON.stringify(result,null,2)],{type:'application/json'}),'EZ-FEA-beam.json')});save.disabled=true;
+    for(const field of [axis,load,force,young,yieldValue])field.oninput=invalidate;
+    const solve=button('Solve beam',async()=>{
+        invalidate();const token=version;solve.disabled=true;
+        try{
+            const m=snapshot(),setup={axis:axis.value,load_axis:load.value,force_n:Number(force.value)*4.4482216152605,youngs_mpa:Number(young.value)*0.006894757293168,yield_mpa:Number(yieldValue.value)*0.006894757293168};
+            const r=await request('/api/fea',{operation:'beam',model:m,setup}),d=await r.json();
+            if(token!==version||JSON.stringify(model)!==JSON.stringify(m))throw Error('Inputs changed; solve again.');
+            result=d;source=JSON.stringify(m);save.disabled=false;
+            output.textContent='Tip deflection: '+(d.tip_displacement_mm/25.4).toFixed(6)+' in\nRoot bending stress: '+(d.root_bending_stress_mpa/0.006894757293168).toFixed(1)+' psi\nNominal yield ratio: '+d.nominal_yield_ratio.toFixed(3)+'\nRoot reaction: '+(d.root_reaction_n/4.4482216152605).toFixed(2)+' lbf\n'+d.scope+'\n'+d.flags.join('\n');
+        }catch(e){output.textContent=e.message}finally{solve.disabled=false}
+    });
+    add(section,grid,add(el('div',undefined,{class:'wb-row'}),solve,save),output);parent.append(section);
 }
 window.EZWorkbenches={fair,cam,fea,parameters};
 })();

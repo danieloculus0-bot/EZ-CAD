@@ -208,6 +208,19 @@ def build_surface(rows,report,neutral_indices,resolution=128,detail=True,coheren
     # Preserve the original hull as a valid, explicitly labeled lower-detail
     # result if the supplied capture cannot support dense stereo.
     if detail:
+        # Try photo-consistency only on coherent, unclipped views; retain the
+        # existing normalized stereo path when evidence is insufficient.
+        from .photo_refine import refine as photo_refine
+        try:
+            improved,receipt=photo_refine(result,[{'gray':rows[i]['gray'],'mask':rows[i]['mask'],'projection':projections[i]} for i in ids])
+            evidence=receipt.pop('vertex_evidence')
+            result=improved
+            stage.update(dense_status='accepted',dense_method='multi_view_photo_consistency',dense_refinement=receipt,
+                         surface_evidence={'observed_vertices':int((evidence=='observed').sum()),'inferred_vertices':int((evidence=='inferred').sum())})
+            detail=False
+        except (ValueError,cv2.error,np.linalg.LinAlgError) as exc:
+            stage['multi_view_dense_reason']=str(exc)[:400]
+    if detail:
         from .human_stereo_inputs import normalize_pair,pair_candidates,next_pair
         options=pair_candidates(ids,cameras,center)
         used=set();left_used=set();accepted=[];pairs=[]
@@ -360,17 +373,25 @@ def execute(req):
     shared_focal=req.get('shared_focal','auto')
     if shared_focal not in ('auto',True,False):raise ValueError('Invalid shared focal option')
     local_neutral=[j for j,i in enumerate(eligible) if i in neutral]
+    body_fallback=req.get('body_reference_fallback',True)
+    if type(body_fallback) is not bool:raise ValueError('Invalid body reference fallback option')
     try:
         report=auto_bootstrap(views,stable,local_neutral,[],req.get('max_error_px',2.),shared_focal)
     except (ValueError,cv2.error) as exc:
-        if scope!='head' or not reference_fallback or shared_focal is True:raise
-        from .face_reference_camera import initialize
+        if shared_focal is True or not (reference_fallback if scope=='head' else body_fallback):raise
+        if scope=='body':
+            from .body_reference_camera import initialize
+        else:
+            from .face_reference_camera import initialize
         try:
             report=initialize(views,stable,local_neutral,req.get('max_error_px',2.))
         except (ValueError,cv2.error,np.linalg.LinAlgError) as failure:
             raise ValueError(str(exc)+'; reference initialization: '+str(failure)) from failure
         report['reference_initialization']['original_failure']=str(exc)[:800]
         report['reference_initialization']['selected_views']=[eligible[j] for j in report['reference_initialization']['selected_views']]
+        if 'rejected_views' in report['reference_initialization']:
+            report['reference_initialization']['rejected_views']={str(eligible[int(j)]):reason
+                for j,reason in report['reference_initialization']['rejected_views'].items()}
     # A shared-focal view can pass canonical PnP but fail independent camera
     # consensus. It must not re-enter via pose, fine features or the receipt.
     accepted_cameras={v['view'] for v in report['camera_estimates'] if v['accepted']}
@@ -397,7 +418,9 @@ def execute(req):
     pose=None
     if scope=='body':
         from .body_observations import screen,joint_candidates
-        pose=screen(observations,report,neutral,req.get('max_error_px',2.))
+        # Reference-seeded body cameras report the detector-scale tolerance
+        # they were validated at; regional screening must use the same scale.
+        pose=screen(observations,report,neutral,max(req.get('max_error_px',2.),report.get('effective_tolerance_px',0.)))
         neutral=[i for i in neutral if i not in pose['rejected_surface_views']]
     mesh,stage=build_surface(rows,report,neutral,req.get('resolution',128),req.get('dense_detail',True) is True,coherence,scope)
     if expression is not None:stage['expression_consistency']=expression
@@ -425,6 +448,30 @@ def execute(req):
         if missing:
             try:_segment(rows,photos,missing)
             except (ValueError,cv2.error):pass
+        if isinstance(groups,list) and len(groups)<=4:
+            from .body_reference_camera import register_group
+            prepared_groups=[]
+            for group in groups:
+                if not isinstance(group,dict) or 'projections' in group or group.get('same_alternate_pose_reviewed') is not True:
+                    prepared_groups.append(group);continue
+                # No supplied cameras: solve the group independently and
+                # register it to the canonical subject by its torso.
+                ids=group.get('views')
+                if not isinstance(ids,list) or not 3<=len(ids)<=12 or any(type(i) is not int or i not in allowed for i in ids) or len(set(ids))!=len(ids):
+                    raise ValueError('Require distinct noncanonical alternate pose views')
+                hinted=[{**rows[i]['hint'],'observations':observations[i]} for i in range(len(rows))]
+                try:
+                    cams,receipt=register_group(hinted,stable,ids,report['fixed_anchors'],req.get('max_error_px',2.))
+                except (ValueError,cv2.error,np.linalg.LinAlgError) as exc:
+                    stage.setdefault('skeletal_pose_camera_failures',[]).append({'views':ids,'reason':str(exc)[:400]})
+                    continue
+                kept=[i for i in ids if i in cams]
+                if len(kept)<3:
+                    stage.setdefault('skeletal_pose_camera_failures',[]).append({'views':ids,'reason':'fewer than three registered views'})
+                    continue
+                prepared_groups.append({**group,'views':kept,'projections':[cams[i] for i in kept],
+                    'effective_tolerance_px':receipt['effective_tolerance_px'],'camera_estimation':receipt})
+            groups=prepared_groups
         stage['skeletal_pose_normalization']=evaluate_groups(groups,report['fixed_anchors'],observations,
             [r['mask'] for r in rows],allowed,float(max(mesh.extents)),req.get('max_error_px',2.))
     if reviewed_detail is not None or 'detail_observations' in req or auto_detail or closeups or normalize_pose:

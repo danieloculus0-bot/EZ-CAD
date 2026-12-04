@@ -28,4 +28,39 @@ class EngineeringScale(unittest.TestCase):
         req['targets'][0]['endpoints_px']=[[0,0],[1,0]]
         with self.assertRaises(ValueError):infer(req,2000,500,'fixture')
 
+    def test_equal_dimension_consensus_preserves_individual_evidence(self):
+        req=self.fixture()
+        req['targets']=[{'id':'a','endpoints_px':[[100,200],[150,200]],'endpoint_error_px':2},
+                        {'id':'b','endpoints_px':[[100,300],[157.5,300]],'endpoint_error_px':2}]
+        # Metric profile and 1 mm/px reference make the intersection analytic.
+        req['anchors'][0].update(value=1000,unit='mm',endpoint_error_px=.01)
+        baseline=infer(req,2000,500,'fixture')
+        req['equal_dimension_groups']=[{'id':'same_width','members':['a','b']}]
+        out=infer(req,2000,500,'fixture')
+        self.assertEqual(out['measurements'],baseline['measurements'])
+        g=out['equal_dimension_groups'][0]
+        self.assertEqual(g['status'],'nominal_candidate')
+        self.assertEqual(g['suggested_nominal']['value'],54)
+        self.assertEqual(g['measurement_proposal']['basis'],'inferred')
+        self.assertAlmostEqual(g['interval_mm'][0],53.5,places=2)
+        self.assertAlmostEqual(g['interval_mm'][1],54,places=2)
+        self.assertTrue(g['review_required'])
+        self.assertEqual(g['member_raw_mm'],{'a':50.,'b':57.5})
+
+    def test_equal_dimension_conflict_and_invalid_members(self):
+        req=self.fixture()
+        req['targets'].append({'id':'other','endpoints_px':[[100,300],[500,300]],'endpoint_error_px':.75})
+        req['equal_dimension_groups']=[{'id':'equal','members':['length','other']}]
+        g=infer(req,2000,500,'fixture')['equal_dimension_groups'][0]
+        self.assertEqual(g['status'],'conflicting_equal_dimensions')
+        self.assertIsNone(g['measurement_proposal'])
+        self.assertGreater(g['gap_mm'],0)
+        for members in (['length','length'],['length','missing'],['length',{}]):
+            req['equal_dimension_groups'][0]['members']=members
+            with self.assertRaises(ValueError):infer(req,2000,500,'fixture')
+        req['equal_dimension_groups'][0]['members']=['length','other']
+        req['targets'][1]['profile']='metric'
+        with self.assertRaisesRegex(ValueError,'same nominal profile'):
+            infer(req,2000,500,'fixture')
+
 if __name__=='__main__':unittest.main()
