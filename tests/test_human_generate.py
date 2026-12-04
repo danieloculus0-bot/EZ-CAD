@@ -68,6 +68,37 @@ class HumanGenerate(unittest.TestCase):
         self.assertEqual(result['reconstruction']['hull_views'],receipt['hull_views'])
         self.assertEqual(result['source_hashes'],[hashlib.sha256(base64.b64decode(x)).hexdigest() for x in photos])
 
+    def test_shared_camera_mode_and_rejection_reach_surface_and_receipt(self):
+        photos,observations,report,_=fixture()
+        report['camera_model']='shared_intrinsics'
+        report['shared_focal']={'focal_px':300.,'focal_std_px':2.}
+        report['camera_estimates'][5]['accepted']=False
+        # The canonical pose is intentionally still accepted; the orchestration
+        # must honor the stricter camera consensus. Real hull and GLB export.
+        req={'operation':'human_generate','allow_estimate':True,'images':photos,
+             'observations':observations,'neutral_indices':list(range(6)),
+             'stable_labels':list(report['fixed_anchors']),'resolution':64,
+             'dense_detail':False,'shared_focal':True,'silhouette_coherence':False}
+        with patch('ezcad.auto_camera.auto_bootstrap',return_value=report) as solve:
+            result=multiview_execute(req)
+        self.assertIs(solve.call_args.args[-1],True)
+        receipt=result['reconstruction']
+        self.assertEqual(receipt['camera_model'],'shared_intrinsics')
+        self.assertEqual(receipt['shared_focal']['focal_std_px'],2.)
+        self.assertNotIn(5,receipt['accepted_pose_views'])
+        self.assertNotIn(5,receipt['hull_views'])
+        self.assertTrue(result['native_import'])
+
+    def test_forced_shared_camera_failure_does_not_use_reference_fallback(self):
+        photos,observations,report,_=fixture()
+        req={'allow_estimate':True,'images':photos,'observations':observations,
+             'neutral_indices':list(range(6)),'stable_labels':list(report['fixed_anchors']),
+             'shared_focal':True}
+        with patch('ezcad.auto_camera.auto_bootstrap',side_effect=ValueError('shared camera failed')),patch('ezcad.face_reference_camera.initialize') as fallback:
+            with self.assertRaisesRegex(ValueError,'shared camera failed'):
+                execute(req)
+            fallback.assert_not_called()
+
     def test_rejected_silhouette_does_not_carve_neutral_mesh(self):
         photos,_,report,_=fixture()
         rows=_load(photos,None)

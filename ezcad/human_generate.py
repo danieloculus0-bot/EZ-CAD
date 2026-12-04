@@ -371,7 +371,14 @@ def execute(req):
             raise ValueError(str(exc)+'; reference initialization: '+str(failure)) from failure
         report['reference_initialization']['original_failure']=str(exc)[:800]
         report['reference_initialization']['selected_views']=[eligible[j] for j in report['reference_initialization']['selected_views']]
-    for v in report['views']:v['view']=eligible[v['view']]
+    # A shared-focal view can pass canonical PnP but fail independent camera
+    # consensus. It must not re-enter via pose, fine features or the receipt.
+    accepted_cameras={v['view'] for v in report['camera_estimates'] if v['accepted']}
+    for v in report['views']:
+        if v['accepted'] and v['view'] not in accepted_cameras:
+            v['accepted']=False
+            v['reason']='camera consensus rejected view'
+        v['view']=eligible[v['view']]
     for v in report['camera_estimates']:v['view']=eligible[v['view']]
     coherence=req.get('silhouette_coherence',True)
     if type(coherence) is not bool:raise ValueError('Invalid silhouette coherence option')
