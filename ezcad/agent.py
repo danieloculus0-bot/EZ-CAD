@@ -81,6 +81,9 @@ def execute(req, output_dir=None):
     if op=='motion_scan':
         result.update(scan(Assembly(model,rebuild),req['driver'],req['start'],req['end'],req['samples'],req.get('volume_tolerance_mm3',1e-6)))
         return result
+    if op=='closed_loop_scan':
+        from .loop_closure import scan as loop_scan
+        result.update(loop_scan(Assembly(model,rebuild),**req['parameters']));return result
     if op=='cartesian_path':
         from .cartesian_motion import follow
         result.update(follow(Assembly(model,rebuild),**req['parameters']));return result

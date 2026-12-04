@@ -19,6 +19,7 @@ def frame_rotation(steps):
 def solve(a,tip,point,target,joints,tolerance,point_world,orientation_deg=None,
           orientation_tolerance_deg=.1,orientation_weight_mm=10.,seed=None,target_rotation=None):
     from .motion import vector
+    if getattr(a,'closure',None) is not None:raise ValueError('IK on closed-loop mechanisms is not supported yet')
     if tip not in a.parts or not isinstance(joints,list) or not 1<=len(joints)<=12 or any(not isinstance(j,str) for j in joints) or len(set(joints))!=len(joints):
         raise ValueError('Invalid IK tip or joints')
     p,t=vector(point),np.array(vector(target));tol=pos(tolerance)

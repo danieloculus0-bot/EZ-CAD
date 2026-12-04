@@ -75,8 +75,17 @@ class Assembly:
             base.append(('translate',tuple(val(f.get(k,0)) for k in ('tx','ty','tz')),None,None))
             self.parts[f['id']]=(s,parent,kind,p,d,q,lo,hi,base)
         if not self.parts: raise ValueError('Empty assembly')
+        self.closure=None
+        if 'loop_closure' in model:
+            from .loop_closure import Closure
+            self.closure=Closure(self,model['loop_closure'])
 
     def frames(self, overrides=None):
+        if self.closure is not None:
+            frames,values,_=self.closure.solve(overrides);return frames,values
+        return self._tree_frames(overrides)
+
+    def _tree_frames(self, overrides=None):
         overrides=overrides or {}; frames={}; values={}
         if set(overrides)-self.parts.keys(): raise ValueError('Unknown driven component')
         for fid,(s,parent,kind,p,d,q,lo,hi,base) in self.parts.items():
