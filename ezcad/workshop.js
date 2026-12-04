@@ -107,6 +107,165 @@ const mechButton=document.createElement('button');mechButton.className='tool';me
 mechButton.onclick=()=>{if(draft){status('Finish the current command first',true);return}closeMotion();const host=$('form');const movable=model.features.filter(f=>f.type==='component'&&!f.suppressed&&['slider','revolute'].includes(f.joint?.kind)&&!f.joint.coupling);const id=movable[0]?.id||'joint-id';const presets={fourbar:{ground:40,crank:10,coupler:40,rocker:10,angle:60,branch:1},inverse_kinematics:{tip:id,point:[0,0,0],target:[0,20,0],joints:[id],tolerance:.01},motion_sequence:{keyframes:[{time:0,joints:{[id]:0}},{time:1,joints:{[id]:10}}],samples_per_segment:5},swept_envelope:{component:id,poses:[{[id]:0},{[id]:10}],obstacles:[]}};host.innerHTML='<h3>Mechanism analysis</h3><p>Four-bar closure, position IK, synchronized keyframes and sampled swept volume.</p>'+select('Analysis','mech_op',[['fourbar','Four-bar linkage'],['inverse_kinematics','Inverse kinematics'],['motion_sequence','Motion sequence'],['swept_envelope','Swept envelope']],'fourbar')+'<label for="mech_params">Parameters · JSON</label><textarea id="mech_params" rows="10" style="width:100%;background:#101719;color:inherit;border:1px solid #394849;font:11px monospace"></textarea><div class="actions"><button class="primary" id="mech_run">Analyze</button><button id="mech_close">Close</button></div><pre id="mech_result" style="white-space:pre-wrap;overflow-wrap:anywhere;font:11px monospace"></pre>';function preset(){$('mech_params').value=JSON.stringify(presets[$('mech_op').value],null,2);$('mech_result').textContent=''}$('mech_op').onchange=preset;preset();$('mech_close').onclick=renderForm;$('mech_run').onclick=async()=>{const out=$('mech_result');try{out.textContent='Calculating…';const r=await fetch('/api/motion',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({version:1,operation:$('mech_op').value,model,parameters:JSON.parse($('mech_params').value)})});const d=await r.json();if(!r.ok)throw Error(d.error);out.textContent=JSON.stringify(d,null,2)}catch(e){out.textContent=e.message}}};
 renderForm();draw();
 
+// Assembly hardware and explicit optional library management.
+function hardwarePanel(libraryOnly=false){
+    if(draft){status('Finish or cancel the active command first',true);return}
+    closeMotion();
+    const base=model,host=$('form');
+    const parts=base.features.filter(f=>f.type==='component'&&!f.suppressed);
+    let reviewed=null, serial=0;
+    let panel;
+    const same=()=>model===base&&panel&&$('hw_panel')===panel&&panel.parentElement===host;
+    const request=async(path,body)=>{const r=await fetch(path,body===undefined?undefined:{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});const d=await r.json();if(!r.ok)throw Error(d.error||'Request failed');return d};
+    host.innerHTML='<div id="hw_panel"><h3>'+ (libraryOnly?'Component Library':'Place Hardware') +'</h3><p>Native editable geometry. Starter hardware is built in; optional packs download only on request.</p><div id="hw_packs"></div><div id="hw_catalog"></div><div id="hw_options"></div><p id="hw_result" role="status"></p><button id="hw_close">Close</button></div>';
+    panel=$('hw_panel');
+    $('hw_close').onclick=()=>{serial++;renderForm()};
+    if(!libraryOnly&&(base.hardware_mates||[]).length){
+        const box=document.createElement('div');
+        const heading=document.createElement('h3');heading.textContent='Associative stacks';box.append(heading);
+        for(const mate of base.hardware_mates){
+            const line=document.createElement('div'),label=document.createElement('span');
+            label.textContent=(mate.catalog?.thread_label||'Hardware')+' · '+mate.component_id+' ';
+            line.append(label);
+            for(const remove of [false,true]){
+                const b=document.createElement('button');b.textContent=remove?'Remove stack':'Detach';
+                b.onclick=async()=>{if(!same())return;invalidate();const current=serial;
+                    try{const d=await request('/api/hardware',{version:1,operation:'hardware_mate_detach',model:base,parameters:{prefix:mate.prefix,remove}});
+                        if(same()&&current===serial)await commit(d.model,null)
+                    }catch(e){if(same()&&current===serial)report(e.message)}};
+                line.append(b)
+            }
+            box.append(line)
+        }
+        panel.insertBefore(box,$('hw_close'))
+    }
+    const report=t=>{if(same())$('hw_result').textContent=t};
+    function invalidate(){reviewed=null;serial++;if($('hw_apply'))$('hw_apply').disabled=true;report('Review required before placement.')}
+    function options(data){
+        if(libraryOnly||!parts.length){$('hw_options').textContent=libraryOnly?'Installed hardware is available in Place Hardware.':'Insert two components with matching through holes first.';return}
+        const out=$('hw_options');
+        out.innerHTML=select('Entry component','hw_component',parts.map(f=>[f.id,f.name||f.id]),parts.find(f=>f.id===selected)?.id||parts[0].id)+
+            '<div class="field"><label for="hw_hole">Entry hole</label><select id="hw_hole"></select></div>'+
+            select('Standard','hw_system',[['inch','Imperial'],['metric','Metric']],base.units==='mm'?'metric':'inch')+
+            '<div class="field"><label for="hw_size">Fastener size</label><select id="hw_size"></select></div>'+
+            '<label><input id="hw_head" type="checkbox" checked> Head washer</label><label><input id="hw_nut" type="checkbox" checked> Nut washer</label>'+
+            '<div class="field"><label for="hw_pitches">Minimum protrusion (thread pitches)</label><input id="hw_pitches" type="number" value="2" min="0" max="10" step="1"></div>'+
+            '<div class="actions"><button id="hw_review">Review stack</button><button id="hw_apply" class="primary" disabled>Place hardware</button></div>';
+        function fill(el,items){el.replaceChildren();for(const [v,t] of items){const o=document.createElement('option');o.value=v;o.textContent=t;el.append(o)}}
+        function holes(){const part=parts.find(f=>f.id===$('hw_component').value);const fs=part?.document?.features||[];
+            const hs=fs.filter(f=>f.type==='hole'&&!f.suppressed&&(f.hole_kind||'plain')==='plain');
+            const ids=hs.map(f=>[f.id,f.name||f.id]);
+            for(const p of fs.filter(f=>['linear_pattern','circular_pattern'].includes(f.type)&&!f.suppressed&&hs.some(h=>h.id===f.source))){
+                const n=Number(p.count);if(Number.isInteger(n)&&n>=2&&n<=100)for(let i=1;i<n;i++)ids.push([p.id+'@'+i,(p.name||p.id)+' · '+(i+1)]);
+            }
+            fill($('hw_hole'),ids.length?ids:[['','No eligible hole feature']]);invalidate()}
+        function sizes(){fill($('hw_size'),[['','Automatic (unique match)'],...data.catalog.entries.filter(e=>e.system===$('hw_system').value).map(e=>[e.designation,e.thread_label])]);invalidate()}
+        $('hw_component').onchange=holes;$('hw_system').onchange=sizes;
+        for(const id of ['hw_hole','hw_size','hw_head','hw_nut','hw_pitches'])$(id).onchange=invalidate;
+        holes();sizes();
+        function args(){if(!$('hw_hole').value)throw Error('Select an entry hole');return {component_id:$('hw_component').value,feature_id:$('hw_hole').value,system:$('hw_system').value,fastener:$('hw_size').value||null,head_washer:$('hw_head').checked,nut_washer:$('hw_nut').checked,protrusion_pitches:Number($('hw_pitches').value)}}
+        $('hw_review').onclick=async()=>{invalidate();const token=++serial;try{const parameters=args();report('Checking hole stack…');const d=await request('/api/hardware',{version:1,operation:'hardware_stack_plan',model:base,parameters});if(!same()||token!==serial)return;reviewed=parameters;$('hw_apply').disabled=false;report(d.hardware.thread_label+' · grip '+fmt(displayLength(d.grip_mm))+' '+lengthUnit()+' · bolt '+fmt(displayLength(d.length_mm))+' '+lengthUnit()+' · protrusion '+fmt(displayLength(d.protrusion_mm))+' '+lengthUnit())}catch(e){if(same()&&token===serial)report(e.message)}};
+        $('hw_apply').onclick=async()=>{if(!reviewed||!same())return;if(JSON.stringify(args())!==JSON.stringify(reviewed)){invalidate();return}const parameters={...reviewed,hardware_prefix:uid()},token=++serial;$('hw_apply').disabled=true;report('Generating and checking hardware…');try{const d=await request('/api/hardware',{version:1,operation:'hardware_stack_place',model:base,parameters});if(!same()||token!==serial)return;await commit(d.model,d.hardware_ids.bolt)}catch(e){if(same()&&token===serial){report(e.message);$('hw_apply').disabled=false}}};
+    }
+    function render(data){if(!same())return;const list=$('hw_packs');list.replaceChildren();const starter=document.createElement('p');starter.textContent='Starter Hardware · 4 sizes · built in';list.append(starter);
+        for(const pack of data.packs){const line=document.createElement('div'),label=document.createElement('span'),button=document.createElement('button');label.textContent=pack.name+' · '+pack.state+' ';button.textContent=pack.state==='installed'?'Remove':'Download';line.append(label,button);list.append(line);
+            button.onclick=async()=>{invalidate();const token=++serial;for(const b of list.querySelectorAll('button'))b.disabled=true;report('Updating library…');try{const d=await request('/api/component-library',{operation:pack.state==='installed'?'remove':'install',pack_id:pack.id});if(same()&&token===serial){render(d);report('Library updated. Existing assemblies retain embedded hardware.')}}catch(e){if(same()&&token===serial){report(e.message);for(const b of list.querySelectorAll('button'))b.disabled=false}}};
+        }
+        $('hw_catalog').textContent=data.catalog.entries.map(e=>e.thread_label).join(' · ');options(data)
+    }
+    request('/api/component-library').then(render).catch(e=>report(e.message))
+}
+
+
+// Assembly picks use the same depth convention as rasterSolid/frontFace.
+function matePickPoint(x,y,data){
+    const hit=frontFace(x,y,data);
+    if(!hit.hit)return null;
+    const b=basis(),u=(x-W()/2-view.px)/view.zoom,v=(H()/2+view.py-y)/view.zoom;
+    return {face:hit.hit,point:view.center.map((c,i)=>c+u*b[0][i]+v*b[1][i]+hit.z*b[2][i])};
+}
+let mateViewportSession=null;
+c.addEventListener('click',e=>{
+    const s=mateViewportSession;
+    if(!s||!s.active()||!s.role||e.button!==0||keyMode||draft||mode!=='model')return;
+    e.stopImmediatePropagation();
+    s.pick(...loc(e))
+},true);
+const matePreviousDraw=draw;
+draw=function(){
+    matePreviousDraw();
+    const s=mateViewportSession;
+    if(!s||!s.active()||mode!=='model'||draft)return;
+    for(const [role,mark] of Object.entries(s.marks)){
+        const p=project(mark.point),front=frontFace(p[0],p[1],s.data);
+        if(front.z>p[2]+Math.max(.15,1/view.zoom))continue;
+        ctx.save();ctx.strokeStyle=role==='moving'?'#bcf36b':'#7fc8e6';
+        ctx.fillStyle=ctx.strokeStyle;ctx.lineWidth=2;
+        ctx.beginPath();ctx.arc(p[0],p[1],7,0,2*Math.PI);ctx.stroke();
+        ctx.font='bold 12px sans-serif';ctx.fillText(role==='moving'?'M':'R',p[0]+10,p[1]-8);ctx.restore()
+    }
+};
+function assemblyMatePanel(){
+    if(draft){status('Finish or cancel the active command first',true);return}
+    closeMotion();
+    const base=model,parts=base.features.filter(f=>f.type==='component'&&!f.suppressed);
+    if(parts.length<2){status('Insert at least two components first',true);return}
+    const host=$('form');
+    host.innerHTML='<div id="am_panel"><h3>Assembly Constraints</h3><p>Select two component-local faces. Add constraints, review all saved mates, then apply atomically.</p><div id="am_select"></div><div id="am_queue"></div><label><input type="checkbox" id="am_free"> Accept remaining degrees of freedom</label><div class="actions"><button id="am_review">Review</button><button id="am_apply" disabled class="primary">Apply mates</button><button id="am_remove">Remove saved mates</button><button id="am_close">Close</button></div><p id="am_status" role="status"></p></div>';
+    const panel=$('am_panel');
+    let serial=0,faceCache={},queue=[],candidate=null;
+    const active=()=>model===base&&$('am_panel')===panel;
+    const say=s=>{if(active())$('am_status').textContent=s};
+    const request=async(op,parameters)=>{const r=await fetch('/api/hardware',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({version:1,operation:op,model:base,parameters})});const d=await r.json();if(!r.ok)throw Error(d.error||'Mate request failed');return d};
+    const options=(el,rows)=>{el.replaceChildren();for(const [v,label] of rows){const o=document.createElement('option');o.value=v;o.textContent=label;el.append(o)}};
+    const invalidate=()=>{serial++;candidate=null;$('am_apply').disabled=true};
+    const choices=parts.map(f=>[f.id,f.name||f.id]);
+    $('am_select').innerHTML=select('Moving component','am_moving',choices,parts.find(f=>f.id===selected)?.id||parts[1].id)+select('Reference component','am_fixed',choices,parts[0].id)+
+        '<div class="field"><label for="am_mface">Moving face (local coordinates)</label><select id="am_mface"></select><button id="am_pick_moving" type="button">Pick moving face on model</button></div><div class="field"><label for="am_fface">Reference face (local coordinates)</label><select id="am_fface"></select><button id="am_pick_fixed" type="button">Pick reference face on model</button></div><div class="field"><label for="am_kind">Suggested constraint</label><select id="am_kind"></select></div>'+
+        '<label><input type="checkbox" id="am_opposed"> Opposite axis direction</label><div class="field" id="am_offset_row"><label for="am_offset">Offset ('+lengthUnit()+')</label><input type="number" id="am_offset" value="0" step="any"></div><div class="field" id="am_angle_row"><label for="am_angle">Angle (degrees)</label><input type="number" id="am_angle" value="90" min="0" max="180" step="any"></div><button id="am_add" disabled>Add constraint</button>';
+    const session={active,data:null,role:null,marks:{},pick:null};
+    mateViewportSession=session;
+    const clearPicks=()=>{session.role=null;session.marks={};draw()};
+    async function arm(role){
+        if(!active())return;
+        session.role=role;
+        say('Loading selectable faces…');
+        try{
+            if(!session.data)session.data=await request('mate_pick_geometry',{});
+            if(!active()||session.role!==role)return;
+            say('Click the visible '+role+' face on the selected component.');
+        }catch(e){if(active()){session.role=null;say(e.message)}}
+    }
+    session.pick=(x,y)=>{
+        if(!session.data){say('Face geometry is still loading.');return}
+        const role=session.role,hit=matePickPoint(x,y,session.data);
+        if(!hit){say('No visible face at that point.');return}
+        const id=$(role==='moving'?'am_moving':'am_fixed').value;
+        if(hit.face.component_id!==id){say('Clicked another component. Select it in the component list first.');return}
+        if(!hit.face.ref){say('This surface does not support assembly mates.');return}
+        const ix=(faceCache[id]||[]).findIndex(r=>same(r.reference,hit.face.ref));
+        if(ix<0){say('Face reference changed or is unavailable. Reload constraints.');return}
+        $(role==='moving'?'am_mface':'am_fface').value=String(ix);
+        session.marks[role]={point:hit.point};session.role=null;
+        draw();suggestions()
+    };
+    $('am_pick_moving').onclick=()=>arm('moving');$('am_pick_fixed').onclick=()=>arm('fixed');
+    const label=r=>r.geometry.kind+' · center '+r.geometry.point.map(x=>fmt(displayLength(x))).join(', ')+' · axis '+r.geometry.axis.map(x=>fmt(x)).join(', ')+(r.geometry.radius?' · R '+fmt(displayLength(r.geometry.radius)):'');
+    async function getFaces(id){if(!faceCache[id])faceCache[id]=(await request('mate_faces',{component_id:id})).faces;return faceCache[id]}
+    function drawQueue(){const list=$('am_queue');list.replaceChildren();for(let i=0;i<queue.length;i++){const row=document.createElement('div'),text=document.createElement('span'),b=document.createElement('button');text.textContent=queue[i].kind+' · '+(parts.find(f=>f.id===queue[i].fixed_id)?.name||queue[i].fixed_id)+' ';b.textContent='Remove';b.onclick=()=>{queue.splice(i,1);invalidate();drawQueue()};row.append(text,b);list.append(row)}$('am_review').disabled=!queue.length;$('am_remove').disabled=!(base.assembly_mates||[]).some(r=>r.moving_id===$('am_moving').value)}
+    function picked(){const m=$('am_moving').value,f=$('am_fixed').value;return {moving_id:m,moving_ref:faceCache[m]?.[Number($('am_mface').value)]?.reference,fixed_id:f,fixed_ref:faceCache[f]?.[Number($('am_fface').value)]?.reference}}
+    function kindFields(){const k=$('am_kind').value;$('am_offset_row').hidden=k!=='offset';$('am_angle_row').hidden=k!=='angle';$('am_opposed').checked=k==='coincident';$('am_opposed').disabled=['perpendicular','angle','tangent'].includes(k)}
+    async function suggestions(){invalidate();const token=serial;$('am_add').disabled=true;options($('am_kind'),[]);try{const p=picked();if(!p.moving_ref||!p.fixed_ref||p.moving_id===p.fixed_id)return;const d=await request('mate_suggest',p);if(!active()||token!==serial)return;options($('am_kind'),d.suggestions.map(k=>[k,k]));kindFields();$('am_add').disabled=!d.suggestions.length;say('Select a compatible constraint.')}catch(e){if(active()&&token===serial)say(e.message)}}
+    async function loadFaces(){clearPicks();invalidate();const token=serial;$('am_add').disabled=true;const m=$('am_moving').value,f=$('am_fixed').value;options($('am_mface'),[]);options($('am_fface'),[]);try{const a=await getFaces(m),b=await getFaces(f);if(!active()||token!==serial)return;options($('am_mface'),a.map((r,i)=>[String(i),label(r)]));options($('am_fface'),b.map((r,i)=>[String(i),label(r)]));await suggestions()}catch(e){if(active()&&token===serial)say(e.message)}}
+    function loadSaved(){const id=$('am_moving').value,r=(base.assembly_mates||[]).find(x=>x.moving_id===id);queue=copy(r?.mates||[]);$('am_free').checked=!!r?.accept_underconstrained;const fixed=choices.filter(x=>x[0]!==id);options($('am_fixed'),fixed);drawQueue();loadFaces()}
+    $('am_moving').onchange=loadSaved;$('am_fixed').onchange=loadFaces;$('am_mface').onchange=()=>{delete session.marks.moving;draw();suggestions()};$('am_fface').onchange=()=>{delete session.marks.fixed;draw();suggestions()};$('am_kind').onchange=kindFields;$('am_free').onchange=invalidate;
+    $('am_add').onclick=()=>{const p=picked(),k=$('am_kind').value;if(!p.moving_ref||!p.fixed_ref||!k)return;delete p.moving_id;const spec={...p,kind:k};if(!['perpendicular','angle','tangent'].includes(k))spec.opposed=$('am_opposed').checked;if(k==='offset')spec.offset_mm=Number($('am_offset').value)*lengthScale();if(k==='angle')spec.angle_deg=Number($('am_angle').value);if(queue.length>=12){say('Maximum 12 constraints per component');return}queue.push(spec);invalidate();drawQueue();say('Constraint added. Review before applying.')};
+    $('am_review').onclick=async()=>{invalidate();const token=serial;try{say('Solving saved constraint graph…');const d=await request('mate_save',{moving_id:$('am_moving').value,mates:copy(queue),accept_underconstrained:$('am_free').checked});if(!active()||token!==serial)return;candidate=d.model;$('am_apply').disabled=false;const r=d.diagnostics.find(x=>x.moving_id===$('am_moving').value);say('Reviewed: '+r.remaining_dof+' remaining DOF · '+d.record_count+' constrained component(s) · no interference')}catch(e){if(active()&&token===serial)say(e.message)}};
+    $('am_apply').onclick=async()=>{if(!active()||!candidate)return;const next=candidate;invalidate();await commit(next,$('am_moving').value)};
+    $('am_remove').onclick=async()=>{invalidate();const token=serial;try{const d=await request('mate_remove',{moving_id:$('am_moving').value});if(active()&&token===serial)await commit(d.model,$('am_moving').value)}catch(e){if(active()&&token===serial)say(e.message)}};
+    $('am_close').onclick=()=>{invalidate();mateViewportSession=null;renderForm();draw()};loadSaved();
+}
+
 // Task-oriented ribbon. Move existing buttons, preserving their original handlers and IDs.
 (()=>{
 const genGroup=document.createElement('div');genGroup.className='group';genGroup.innerHTML='<button class="tool" id="mesh_import">Import Mesh</button><button class="tool" id="mesh_base">Add Base</button><button class="tool" id="mesh_combine">Combine Mesh</button><button class="tool" id="insert_image">Insert Image</button><button class="tool" id="auto_sketch">Auto Sketch</button><button class="tool" id="pdf_to_cad">PDF to CAD</button><button class="tool" id="image_to_mesh">Image to Mesh</button><button class="tool" id="human_reconstruction">Human Reconstruction</button><button class="tool" id="multi_view">Multi-View Reconstruction</button><button class="tool" id="text_to_cad">Text to CAD</button>';document.querySelector('.ribbon').append(genGroup);$('mesh_import').onclick=importMeshPanel;$('mesh_base').onclick=addMeshBase;$('mesh_combine').onclick=combineMeshPanel;$('insert_image').onclick=insertSketchImage;$('auto_sketch').onclick=()=>generationPanel('trace');$('pdf_to_cad').onclick=()=>generationPanel('pdf');$('image_to_mesh').onclick=()=>generationPanel('photo');$('human_reconstruction').onclick=humanGeneratePanel;$('multi_view').onclick=multiViewPanel;$('text_to_cad').onclick=textGenerationPanel;
@@ -127,7 +286,11 @@ for(const [id,label,kind] of [['native_rib','Rib','rib'],['native_web','Web','we
     const button=document.createElement('button');button.id=id;button.className='tool';button.textContent=label;wbGroup.append(button);button.onclick=()=>startReinforce(kind);
 }
 const moveCommand=document.createElement('button');moveCommand.className='tool';moveCommand.id='native_move_copy';moveCommand.textContent='Move / Copy';wbGroup.append(moveCommand);moveCommand.onclick=()=>startNativeMoveCopy();
+const hardwareGroup=document.createElement('div');hardwareGroup.className='group';hardwareGroup.innerHTML='<button class="tool" id="hardware_place">Place Hardware</button><button class="tool" id="component_library">Component Library</button><button class="tool" id="assembly_constraints">Assembly Constraints</button>';document.querySelector('.ribbon').append(hardwareGroup);$('hardware_place').onclick=()=>hardwarePanel(false);$('component_library').onclick=()=>hardwarePanel(true);$('assembly_constraints').onclick=assemblyMatePanel;
 const specs=[
+['#assembly_constraints','Constraints','Assembly mates','assembly','Assemble','Save geometry-driven constraints and review remaining freedom.','assembly'],
+['#hardware_place','Place Hardware','Bolt nut washer stack','assembly','Assemble','Review a native through-hole stack and place compatible hardware.','hole'],
+['#component_library','Component Library','Optional downloads','assembly','Assemble','Manage built-in and downloadable hardware catalogs.','assembly'],
 ['#native_move_copy','Move / Copy','Translate rotate rigid placement duplicate','modify','Modify','Move the current native solid result, or create a separated copy of one solid.','scale'],
 ['#native_rib','Rib','Straight finite reinforcement','solid','Create','Create a connected finite-width straight rib.','rect'],
 ['#native_web','Web','Multiple straight reinforcing segments','solid','Create','Create a connected network of finite-width reinforcing segments.','rect'],

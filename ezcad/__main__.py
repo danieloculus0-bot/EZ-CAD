@@ -53,7 +53,11 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         if not self.require_local_origin():
             return
-        if self.path == '/api/workbenches':
+        if self.path == '/api/component-library':
+            from .component_library import status
+            from .hardware import available_catalog
+            self.send(200,json.dumps({**status(),'catalog':available_catalog()},allow_nan=False).encode(),'application/json')
+        elif self.path == '/api/workbenches':
             from .workbenches import status
             self.send(200, json.dumps(status()).encode(), 'application/json')
         elif self.path == '/workbenches.js':
@@ -137,8 +141,21 @@ class Handler(BaseHTTPRequestHandler):
                 # observes completion, including when sending a large mesh.
                 self.send(200,body,'application/json')
                 return
+            if self.path=='/api/component-library':
+                from .component_library import install,remove
+                from .hardware import available_catalog
+                if set(data)!={'operation','pack_id'} or data['operation'] not in ('install','remove'):
+                    raise ValueError('Unsupported library operation')
+                fn=install if data['operation']=='install' else remove
+                result=fn(data['pack_id'])
+                self.send(200,json.dumps({**result,'catalog':available_catalog()},allow_nan=False).encode(),'application/json');return
             with LOCK:
-                if self.path in ('/api/fair','/api/cam'):
+                if self.path=='/api/hardware':
+                    from .agent import execute
+                    if data.get('operation') not in ('hardware_stack_plan','hardware_stack_place','bolt_pattern_place','gear_pair_place','hardware_mate_detach','radial_support_plan','radial_support_place','mate_faces','mate_suggest','mate_solve','mate_save','mate_remove','mate_refresh','mate_pick_geometry'):
+                        raise ValueError('Unsupported hardware operation')
+                    self.send(200,json.dumps(execute(data),allow_nan=False).encode(),'application/json')
+                elif self.path in ('/api/fair','/api/cam'):
                     from .workbenches import fair, cam
                     result = fair(data) if self.path == '/api/fair' else cam(data)
                     if isinstance(result, bytes):
@@ -206,7 +223,17 @@ class Handler(BaseHTTPRequestHandler):
                         rows=retain_line_region_ids(previous.get('entities'),previous.get('regions'),expanded,rows)
                     self.send(200,json.dumps({'regions':rows,'entities':entities,'expanded':expanded,'report':report},allow_nan=False).encode(),'application/json')
                 elif self.path == '/api/rebuild':
-                    result = preview(data['model'], before_feature=data.get('before_feature'), history_before=data.get('history_before'))
+                    model=data['model']
+                    if model.get('assembly_mates'):
+                        from .persistent_mates import refresh_mates
+                        model=refresh_mates(model)
+                    if model.get('hardware_mates'):
+                        from .hardware import refresh_hardware
+                        model=refresh_hardware(model)
+                    geometry_model={k:v for k,v in model.items() if k not in ('hardware_mates','assembly_mates')}
+                    result = preview(geometry_model, before_feature=data.get('before_feature'), history_before=data.get('history_before'))
+                    if model.get('hardware_mates') or model.get('assembly_mates'):
+                        result['resolved_model']=model
                     self.send(200, json.dumps(result).encode(), 'application/json')
                 elif self.path == '/api/gear':
                     from .gears import dimensions, pair

@@ -104,6 +104,12 @@ def materialize_constrained_regions(sketch):
 
 def rebuild(model, projection_receipts=None):
     from .parameters import resolve as resolve_parameters
+    if model.get('assembly_mates'):
+        from .persistent_mates import refresh_mates
+        model=refresh_mates(model)
+    if model.get('hardware_mates'):
+        from .hardware import refresh_hardware
+        model=refresh_hardware(model)
     model, _ = resolve_parameters(model)
     from .surfaces import active as surface_active, rebuild as surface_rebuild
     if surface_active(model):return surface_rebuild(model)
