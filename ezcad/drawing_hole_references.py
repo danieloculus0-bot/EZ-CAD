@@ -91,10 +91,10 @@ def manufacturing_geometry(feature,bore,solids,head=None):
                 continue
             # Confirm disk vs annular boundary through actual face topology.
             from OCP.BRepClass import BRepClass_FaceClassifier
-            from OCP.TopAbs import TopAbs_IN
+            from OCP.TopAbs import TopAbs_IN, TopAbs_OUT
             p=origin+direction*depth
             cls=BRepClass_FaceClassifier(face.wrapped,p.toPnt(),TOL)
-            if (cls.State()==TopAbs_IN)==filled:
+            if cls.State()==(TopAbs_IN if filled else TopAbs_OUT):
                 return True
         return False
     extra={}
@@ -135,6 +135,7 @@ def manufacturing_geometry(feature,bore,solids,head=None):
         bb=solid.BoundingBox()
         end=max(axial(cq.Vector(x,y,z)) for x in (bb.xmin,bb.xmax) for y in (bb.ymin,bb.ymax) for z in (bb.zmin,bb.zmax))
         if end>hi+TOL:
+            if radius<=1e-6:raise ValueError('Bore too small to verify exit')
             tool=cq.Solid.makeCylinder(radius-1e-6,end-hi+1,origin+direction*(hi+TOL),direction)
             if solid.intersect(tool).Volume()>1e-9:
                 raise ValueError('Bore exit has downstream material')

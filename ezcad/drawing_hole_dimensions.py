@@ -92,9 +92,12 @@ def render_holes(root, model, pose, specs, projected, transforms, slots, scale, 
                 spec=manufacturing[k]
                 if not isinstance(spec,dict) or set(spec)-{'precision','plus','minus'}:
                     raise ValueError('Invalid independent hole requirement tolerance')
-                value=format_size(geo[k],spec)
                 if k=='included_angle_deg':
-                    value['label']=value['label'].replace(' (REF)','')+'°'+(' (REF)' if value['label'].endswith(' (REF)') else '')
+                    from .drawing_angles import resolve_angle
+                    radians=math.radians(geo[k])
+                    value=resolve_angle((0,0),(1,0),(math.cos(radians),math.sin(radians)),spec)
+                else:
+                    value=format_size(geo[k],spec)
                 additional.append({**value,'requirement':k,'kind':'ANGULAR' if k=='included_angle_deg' else 'DIAMETER' if k=='head_diameter_in' else 'LINEAR','label':prefix+(' ' if not prefix.endswith('Ø') else '')+value['label']})
             if geo['kind']=='counterbore':
                 head_key=(key[0],'head')
@@ -112,6 +115,8 @@ def render_holes(root, model, pose, specs, projected, transforms, slots, scale, 
         dx,dy=tx-cx,ty-.045-cy
         distance=math.hypot(dx,dy)
         radius=radius_mm*scale/25.4
+        if manufacturing is not None and 'head_diameter_in' in ref['manufacturing']:
+            radius=ref['manufacturing']['head_diameter_in']*scale/2
         if distance<radius+.10:
             raise ValueError('Move hole callout outside the rim')
         ux,uy=dx/distance,dy/distance

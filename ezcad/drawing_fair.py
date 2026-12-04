@@ -90,6 +90,8 @@ def native_rows(result):
                          tooling='', comments='', metadata={**title, **extra,
                          'native_drawing_id':ident, 'units':units}))
     for d in expanded_hole_requirements(result['dimensions']):
+        if d.get('manufacturing',{}).get('termination')=='through':
+            excluded.append({'id':d['id']+':termination','requirement':'THRU','reason':'categorical hole termination; manual verification required, no numeric limits'})
         if d['notation'] == 'basic' or d['label'].endswith(' (REF)'):
             excluded.append({'id':d['id'], 'requirement':d['label'],
                              'reason':'basic or reference dimension; not independently toleranced'})

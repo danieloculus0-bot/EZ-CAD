@@ -248,11 +248,12 @@ function openEditor(){
     snapSession={cleanup(){svg.removeEventListener('pointermove',move);svg.removeEventListener('pointerdown',down,true);svg.removeEventListener('click',click,true);document.removeEventListener('keydown',key,true);layer.remove();controls.remove();svg.style.cursor=cursor;}};
     note.textContent=kind==='section'?'Click cutting line in '+cut[direction.value][0]+' view':kind==='detail'?'Click detail circle center in a base view':'Click first break line in a base view';
   }
-  function toleranceInput(old,angular=false){
-    const precision=prompt('Decimal places (0 to 6)',String(old?.precision??(angular?2:3)));
+  function toleranceInput(old,angular=false,requirement=''){
+    const prefix=requirement?requirement+': ':'';
+    const precision=prompt(prefix+'Decimal places (0 to 6)',String(old?.precision??(angular?2:3)));
     if(precision===null)return null;
     if(!/^[0-6]$/.test(precision))throw Error('Invalid precision');
-    const raw=prompt('Plus, minus tolerances in '+(angular?'degrees':'inches')+' (blank for reference only)',old&&('plus' in old||'minus' in old)?[old.plus??0,old.minus??0].join(','):'');
+    const raw=prompt(prefix+'Plus, minus tolerances in '+(angular?'degrees':'inches')+' (blank for reference only)',old&&('plus' in old||'minus' in old)?[old.plus??0,old.minus??0].join(','):'');
     if(raw===null)return null;
     const out={precision:Number(precision)};
     if(raw.trim()){const a=raw.split(',').map(v=>v.trim());if(a.length!==2||a.some(v=>!v||!Number.isFinite(Number(v))||Number(v)<0))throw Error('Enter two nonnegative tolerances');[out.plus,out.minus]=a.map(Number);}
@@ -302,9 +303,9 @@ function openEditor(){
   function beginSnap(kind,id=null){
     if(!last||busy||closed)return;
     cancelSnap();closeMenu();
-    const diameter=kind==='diameter'||kind==='radius',old=(diameter?holeDimensions:holeLocations).find(d=>d.id===id);
+    const manufacturing=kind==='manufacturing',diameter=kind==='diameter'||kind==='radius'||manufacturing,old=(diameter?holeDimensions:holeLocations).find(d=>d.id===id);
     const svg=paper.querySelector('svg');
-    const refs=(last.snap_targets||[]).filter(r=>diameter?!holeDimensions.some(d=>d.id!==id&&(d.role||'bore')===r.role&&(d.members||[d.feature_id]).includes(r.feature_id)):r.role==='bore');
+    const refs=(last.snap_targets||[]).filter(r=>diameter?(!manufacturing||r.role==='bore'&&r.manufacturing)&&!holeDimensions.some(d=>d.id!==id&&(d.members||[d.feature_id]).includes(r.feature_id)&&((d.role||'bore')===r.role||r.role==='head'&&d.manufacturing||manufacturing&&r.manufacturing?.kind==='counterbore'&&(d.role||'bore')==='head')):r.role==='bore');
     if(!refs.length){note.textContent='No eligible visible hole references. Choose a hidden-line or visible-edge drawing.';return;}
     const layer=document.createElementNS(NS,'g');layer.dataset.snapOverlay='true';svg.append(layer);
     const cursor=svg.style.cursor;svg.style.cursor='crosshair';
@@ -370,7 +371,18 @@ function openEditor(){
         try{
           const tol=toleranceInput(old);if(!tol){note.textContent='Dimension cancelled';return;}
           const d={id:id||(globalThis.crypto?.randomUUID?.()||'snap-'+Date.now()),feature_id:first.feature_id,role:first.role,...tol};
-          if(diameter){d.at=placement;if(kind==='radius')d.measure='radius';refresh(block,sheet,dimensions,ledger,annotations,scale,displayMode,section,detail,breakView,[...holeDimensions.filter(v=>v.id!==id),d]);}
+          if(diameter){
+            d.at=placement;if(kind==='radius')d.measure='radius';
+            if(manufacturing){
+              d.manufacturing={};
+              for(const [k,label] of [['depth_in','Bore depth'],['head_diameter_in','Head diameter'],['head_depth_in','Counterbore depth'],['included_angle_deg','Countersink included angle']]){
+                if(!(k in first.manufacturing))continue;
+                const angular=k==='included_angle_deg',value=first.manufacturing[k];
+                const limits=toleranceInput(old?.manufacturing?.[k],angular,label+' ('+value.toFixed(angular?2:4)+(angular?' deg':' in')+')');
+                if(!limits){note.textContent='Manufacturing callout cancelled';return;}d.manufacturing[k]=limits;
+              }
+            }
+            refresh(block,sheet,dimensions,ledger,annotations,scale,displayMode,section,detail,breakView,[...holeDimensions.filter(v=>v.id!==id),d]);}
           else{d.kind=kind;d.axis=axis;d.line_in=placement[1-first.axes.indexOf(axis)];if(target){d.target_id=target.feature_id;d.target_role=target.role;}else d.datum=edge.datum;
             refresh(block,sheet,dimensions,ledger,annotations,scale,displayMode,section,detail,breakView,holeDimensions,[...holeLocations.filter(v=>v.id!==id),d]);}
         }catch(err){note.textContent=err.message;}
@@ -611,7 +623,7 @@ function openEditor(){
     if(old?.members)for(const fid of old.members){const r=refs.find(r=>r.feature_id===fid);if(r&&eligible(r))selected.push(r);}
     redraw();note.textContent='Select equal-diameter holes in one view, then Place group callout. First selected hole anchors the leader.';
   }
-  function holeDialog(id=null){const old=holeDimensions.find(d=>d.id===id);if(old?.members)beginHoleGroup(id);else beginSnap(old?.measure||'diameter',id);}
+  function holeDialog(id=null){const old=holeDimensions.find(d=>d.id===id);if(old?.members)beginHoleGroup(id);else beginSnap(old?.manufacturing?'manufacturing':old?.measure||'diameter',id);}
   function locationDialog(id=null){
     const old=holeLocations.find(d=>d.id===id);
     const choice=prompt('Dimension type: baseline, ordinate, or spacing',old?.kind||'baseline');
@@ -993,7 +1005,7 @@ function openEditor(){
     finally{busy=false;syncHistory();}
   }
   const close=()=>{if(busy){note.textContent='Drawing operation in progress';return;}if(!canDiscard())return;cancelSnap();closed=true;request++;window.removeEventListener('beforeunload',guardUnload);overlay.remove();};
-  bar.append(undoBtn,redoBtn,select,scaleSelect,modeSelect,btn('Reset view positions',()=>moveViews({})),btn('Reset BOM balloons',()=>moveBalloon(null,null)),sectionBtn,removeSection,detailBtn,removeDetail,breakBtn,removeBreak,btn('Add section (multi)',()=>beginAuxiliary('section',true)),btn('Add detail (multi)',()=>beginAuxiliary('detail',true)),btn('Clear auxiliary views',()=>changeAuxiliary([])),toggle,btn('Add dimension',()=>dimensionDialog()),btn('Point dimension',()=>pointDialog()),btn('Angular dimension',()=>pointDialog(null,'angular')),btn('Hole diameter',()=>holeDialog()),btn('Grouped hole callout',()=>beginHoleGroup()),btn('Hole radius',()=>beginSnap('radius')),btn('Hole location / spacing',()=>locationDialog()),btn('GD&T frame',()=>gdtDialog('frame')),btn('Datum',()=>gdtDialog('datum')),btn('Manufacturing note',()=>gdtDialog('note')),btn('General tolerances',()=>gdtDialog('general_tolerance')),btn('Surface finish',()=>gdtDialog('surface_finish')),btn('Save template',saveTemplate),btn('Save drawing setup',saveSetup),btn('Load template / setup',()=>loadInput.click()),btn('Export SVG',()=>exportFile('ANSI_'+sheet+'_SVG')),btn('Export PDF',()=>exportFile('ANSI_'+sheet+'_PDF')),btn('Export DXF',()=>exportFile('ANSI_'+sheet+'_DXF')),btn('Export BOM CSV',()=>exportFile('BOM_CSV')),btn('Export inspection CSV',()=>exportFile('INSPECTION_CSV')),btn('Export native FAI',()=>exportFile('FAIR_NATIVE_ZIP')),btn('Close',close));
+  bar.append(undoBtn,redoBtn,select,scaleSelect,modeSelect,btn('Reset view positions',()=>moveViews({})),btn('Reset BOM balloons',()=>moveBalloon(null,null)),sectionBtn,removeSection,detailBtn,removeDetail,breakBtn,removeBreak,btn('Add section (multi)',()=>beginAuxiliary('section',true)),btn('Add detail (multi)',()=>beginAuxiliary('detail',true)),btn('Clear auxiliary views',()=>changeAuxiliary([])),toggle,btn('Add dimension',()=>dimensionDialog()),btn('Point dimension',()=>pointDialog()),btn('Angular dimension',()=>pointDialog(null,'angular')),btn('Hole diameter',()=>holeDialog()),btn('Grouped hole callout',()=>beginHoleGroup()),btn('Manufacturing hole callout',()=>beginSnap('manufacturing')),btn('Hole radius',()=>beginSnap('radius')),btn('Hole location / spacing',()=>locationDialog()),btn('GD&T frame',()=>gdtDialog('frame')),btn('Datum',()=>gdtDialog('datum')),btn('Manufacturing note',()=>gdtDialog('note')),btn('General tolerances',()=>gdtDialog('general_tolerance')),btn('Surface finish',()=>gdtDialog('surface_finish')),btn('Save template',saveTemplate),btn('Save drawing setup',saveSetup),btn('Load template / setup',()=>loadInput.click()),btn('Export SVG',()=>exportFile('ANSI_'+sheet+'_SVG')),btn('Export PDF',()=>exportFile('ANSI_'+sheet+'_PDF')),btn('Export DXF',()=>exportFile('ANSI_'+sheet+'_DXF')),btn('Export BOM CSV',()=>exportFile('BOM_CSV')),btn('Export inspection CSV',()=>exportFile('INSPECTION_CSV')),btn('Export native FAI',()=>exportFile('FAIR_NATIVE_ZIP')),btn('Close',close));
   const sketchToolbar=document.createElement('div');sketchToolbar.dataset.drawingSketchToolbar='true';sketchToolbar.setAttribute('role','toolbar');sketchToolbar.setAttribute('aria-label','Drawing sketch');sketchToolbar.style.cssText='display:flex;align-items:center;gap:6px';
   sketchToolbar.append('Drawing sketch',btn('Sketch point',()=>beginDrawingSketch('point')),btn('Construction line',()=>beginDrawingSketch('line')),btn('Virtual sharp',()=>beginDrawingSketch('virtual_sharp')),btn('Centerline',()=>beginDrawingSketch('centerline')),btn('Bolt circle',()=>beginDrawingSketch('bolt_circle')),btn('Construction circle',()=>beginDrawingSketch('construction_circle')),btn('Circle diameter',()=>pointDialog(null,'circle_diameter')),constructionButton);bar.append(sketchToolbar);
   bar.append(savedState);overlay.append(bar,paper,note,logoInput,loadInput,menu);overlay.addEventListener('click',e=>{if(!menu.contains(e.target))closeMenu();});

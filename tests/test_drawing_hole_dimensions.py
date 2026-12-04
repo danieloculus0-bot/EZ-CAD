@@ -79,3 +79,34 @@ class HoleCalloutTests(unittest.TestCase):
                 execute(dict(bad,format='DRAWING_PREVIEW'))
         spec.pop('plus');spec.pop('minus')
         self.assertEqual(native_rows(execute(dict(req,format='DRAWING_PREVIEW')))[0],[])
+
+
+    def test_manufacturing_callouts_independent_tolerances(self):
+        for kind in ('plain','counterbore','countersink'):
+            for through in (False,True):
+                with self.subTest(kind=kind,through=through):
+                    req=self.fixture()
+                    req['model']['features'][-1].update(hole_kind=kind,head_diameter=7,
+                        head_depth=1,included_angle=90,depth=8 if through else 3)
+                    spec=req['drawing']['hole_dimensions'][0]
+                    fields=[] if through else ['depth_in']
+                    if kind!='plain':fields.append('head_diameter_in')
+                    if kind=='counterbore':fields.append('head_depth_in')
+                    if kind=='countersink':fields.append('included_angle_deg')
+                    spec['manufacturing']={k:dict(precision=2 if k.endswith('_deg') else 3,plus=.25 if k.endswith('_deg') else .001,minus=.25 if k.endswith('_deg') else .001) for k in fields}
+                    result=execute(dict(req,format='DRAWING_PREVIEW'))
+                    d=result['dimensions'][0]
+                    self.assertEqual('THRU' in d['label'],through)
+                    self.assertEqual([a['requirement'] for a in d['additional']],fields)
+                    rows,excluded=native_rows(result)
+                    self.assertEqual(len(rows),1+len(fields))
+                    self.assertEqual((rows[0]['lsl'],rows[0]['usl']),(.155,.162))
+                    self.assertEqual(len(excluded),int(through))
+                    root=ET.fromstring(result['svg'])
+                    self.assertEqual(len(root.findall(".//*[@data-hole-requirement]")),len(fields))
+                    if kind=='countersink':
+                        angle=rows[-1]
+                        self.assertEqual((angle['type'],angle['nominal'],angle['lsl'],angle['usl']),('ANGULAR',90,89.75,90.25))
+                    if fields:
+                        spec['manufacturing'][fields[0]]={}
+                        self.assertEqual(len(native_rows(execute(dict(req,format='DRAWING_PREVIEW')))[0]),len(fields))
