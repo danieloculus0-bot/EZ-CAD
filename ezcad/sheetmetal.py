@@ -34,7 +34,7 @@ def layout(model):
             if not math.radians(1)<=abs(a)<=math.radians(165) or not 0<=kk<=1:raise ValueError('Bend angle must be ±1–165° and K factor 0–1')
             prev=panels[-1];th=prev['theta'];p=add(prev['p'],mul(direction(th),prev['length']));sign=1 if a>0 else -1;R=r+t/2
             center=add(p,mul(normal(th),sign*R));end=add(center,mul(normal(th+a),-sign*R));start=prev['flat']+prev['length'];ba=abs(a)*(r+kk*t)
-            bends.append({'p':p,'center':center,'theta':th,'angle':a,'radius':r,'k_factor':kk,'allowance':ba,'flat_start':start,'flat_end':start+ba})
+            bends.append({'id':f['id'],'p':p,'center':center,'theta':th,'angle':a,'radius':r,'k_factor':kk,'allowance':ba,'flat_start':start,'flat_end':start+ba,'angle_deg':math.degrees(a),'direction':'UP' if a>0 else 'DOWN','outside_setback':(r+t)*math.tan(abs(a)/2),'bend_deduction':2*(r+t)*math.tan(abs(a)/2)-ba,'flat_center':start+ba/2})
             panels.append({'id':f['id'],'length':pos(f['length']),'p':end,'theta':th+a,'flat':start+ba,'ops':[]})
         elif typ=='sheet_face':raise ValueError('Only one base Face')
         else:
@@ -95,13 +95,32 @@ def info(model):
     return {'thickness':t,'width':w,'developed_length':p[-1]['flat']+p[-1]['length'],'bounds':[bb.xlen,bb.ylen],'area':flat.Volume()/t,'panels':[{'id':v['id'],'length':v['length'],'flat_start':v['flat']} for v in p],'bends':[{k:v for k,v in x.items() if k not in ('p','center','theta')} for x in b]}
 
 def export_flat(model,path,bend_lines=False):
-    # Export only the top planar face wires, not both sides of the thickness.
-    shape=build(model,True);face=max((f for f in shape.Faces() if f.geomType()=='PLANE' and f.normalAt().z>.99),key=lambda f:f.Area())
-    exporters.export(cq.Workplane('XY').newObject(face.Wires()),str(path),exportType='DXF')
-    if bend_lines:
-        import ezdxf
-        doc=ezdxf.readfile(path);m=doc.modelspace();t,w,p,b=layout(model)
-        doc.layers.new('BEND_UP',dxfattribs={'color':3});doc.layers.new('BEND_DOWN',dxfattribs={'color':1})
-        for v in b:
-            x=(v['flat_start']+v['flat_end'])/2;m.add_line((x,-w/2),(x,w/2),dxfattribs={'layer':'BEND_UP' if v['angle']>0 else 'BEND_DOWN'})
-        doc.saveas(path)
+    # Only accept a complete continuous top face. Exporting the largest face
+    # alone can silently omit planar material or cutouts if the kernel failed
+    # to unify the developed surface.
+    import ezdxf
+    from pathlib import Path
+    import tempfile
+    import os
+    shape=build(model,True);t,w,p,b=layout(model)
+    faces=[f for f in shape.Faces() if f.geomType()=='PLANE' and f.normalAt().z>.99]
+    if len(faces)!=1 or not math.isclose(faces[0].Area(),shape.Volume()/t,rel_tol=1e-7,abs_tol=1e-6):
+        raise ValueError('Developed sheet top face is incomplete; refusing partial DXF')
+    target=Path(path)
+    # Stage and validate before replacing the user's existing output.
+    with tempfile.TemporaryDirectory(dir=target.parent) as tmp:
+        staged=Path(tmp)/'flat.dxf'
+        exporters.export(cq.Workplane('XY').newObject(faces[0].Wires()),str(staged),exportType='DXF')
+        doc=ezdxf.readfile(staged);m=doc.modelspace()
+        doc.units=ezdxf.units.MM
+        if not list(m):raise ValueError('Developed DXF contains no geometry')
+        if bend_lines:
+            doc.layers.new('BEND_UP',dxfattribs={'color':3});doc.layers.new('BEND_DOWN',dxfattribs={'color':1})
+            for v in b:
+                x=v['flat_center'];m.add_line((x,-w/2),(x,w/2),dxfattribs={'layer':'BEND_'+v['direction']})
+        doc.saveas(staged)
+        checked=ezdxf.readfile(staged)
+        if checked.units!=ezdxf.units.MM:raise ValueError('Developed DXF unit verification failed')
+        if bend_lines and sum(e.dxf.layer in ('BEND_UP','BEND_DOWN') for e in checked.modelspace())!=len(b):
+            raise ValueError('Developed DXF bend table does not match bend lines')
+        os.replace(staged,target)
