@@ -333,6 +333,11 @@ def execute(req):
         if not RUN_LOCK.acquire(blocking=False):raise ValueError('A multi-view job is already running')
         try:return detect(req)
         finally:RUN_LOCK.release()
+    if op=='human_landmark_review':
+        from .landmark_review import execute as review
+        if not RUN_LOCK.acquire(blocking=False):raise ValueError('A multi-view job is already running')
+        try:return review(req)
+        finally:RUN_LOCK.release()
     if op=='human_generate':
         from .human_generate import execute as generate
         if not RUN_LOCK.acquire(blocking=False):raise ValueError('A multi-view job is already running')
