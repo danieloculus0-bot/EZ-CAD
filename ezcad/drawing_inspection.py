@@ -28,6 +28,8 @@ def inspection_csv(dimensions, annotations):
                 low = str(nominal + Decimal(d['minus_text']))
                 high = str(nominal + Decimal(d['plus_text']))
             review = 'REVIEW REQUIRED'
+        if d.get('manual_reference'):
+            review='MANUAL DRAWING POINT - REVIEW REQUIRED'
         kind=d.get('kind','ENVELOPE')
         reference=d.get('reference') or ((d['view']+' '+d['feature_id']+' '+d['role']) if kind in ('DIAMETER','RADIUS') else ((d['component_id'] or 'ALL')+' '+d['axis']))
         is_angle = kind == 'ANGULAR'

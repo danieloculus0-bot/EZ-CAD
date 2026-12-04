@@ -97,7 +97,8 @@ def native_rows(result):
             reference = view+' '+d['axis']+' '+(d['component_id'] or 'ALL')
         add(kind,d['id'],reference,float(d['nominal_text']),float(d['lower_text']),
             float(d['upper_text']),d['label'],_dimension_rect(dims[d['id']],page_size),
-            {'tolerance_status':'explicit','tolerance_source':'native_drawing',
+            {'tolerance_status':'review_required' if d.get('manual_reference') else 'explicit','tolerance_source':'native_drawing',
+             **({'review_required':True,'manual_reference':True} if d.get('manual_reference') else {}),
              'notation':d['notation'],'nominal_text':d['nominal_text'],
              'lower_text':d['lower_text'],'upper_text':d['upper_text']},
             units='deg' if kind=='ANGULAR' else 'in')

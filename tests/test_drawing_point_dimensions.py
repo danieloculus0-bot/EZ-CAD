@@ -65,3 +65,43 @@ class PointDimensionsTests(unittest.TestCase):
                 stale[0]['first']['arc'][0][0]+=1
                 with self.assertRaisesRegex(ValueError,'Stale projected semicircle'):
                     render_sheet(m,pose,scale=1,point_dimensions=stale)
+
+
+    def test_drawing_sketch_exact_edge_fraction_and_manual_point(self):
+        import cadquery as cq
+        import csv
+        import io
+        from ezcad.drawing_sheet import render_sheet
+        from ezcad.drawing_inspection import inspection_csv
+        from ezcad.drawing_vector_export import drawing_dxf
+        import ezdxf
+        m={'version':1,'features':[]}
+        part=cq.Workplane('XY').box(25.4,12.7,6.35).val()
+        pose={'part':part}
+        base=render_sheet(m,pose,scale=1)
+        edge=next(r['edge'] for r in base['point_targets'] if r['view']=='TOP' and abs(r['edge'][1][0]-r['edge'][0][0]-25.4)<1e-6)
+        entities=[dict(id='guide',view='TOP',kind='line',refs=[dict(edge=edge,t=.2),dict(edge=edge,t=.8)]),
+                  dict(id='manual',view='TOP',kind='point',refs=[dict(point_in=[0,0])])]
+        f=base['view_frames']['TOP']
+        dims=[dict(id='exact',view='TOP',direction='aligned',first=dict(sketch='guide',t=0),
+                   second=dict(sketch='guide',t=1),at=[f['origin'][0],f['origin'][1]+.65],plus=.005,minus=.005),
+              dict(id='manual-dim',view='TOP',direction='horizontal',first=dict(sketch='guide',t=0),
+                   second=dict(sketch='manual',t=0),at=[f['origin'][0],f['origin'][1]-.65],plus=.01,minus=.01)]
+        result=render_sheet(m,pose,scale=1,drawing_sketch=entities,point_dimensions=dims)
+        self.assertEqual(result['dimensions'][0]['nominal_text'],'0.600')
+        self.assertEqual(result['dimensions'][1]['nominal_text'],'0.300')
+        self.assertFalse(result['dimensions'][0].get('manual_reference'))
+        self.assertTrue(result['dimensions'][1]['manual_reference'])
+        rows,_=native_rows(result)
+        self.assertTrue(rows[1]['metadata']['review_required'])
+        self.assertIn('MANUAL DRAWING POINT',rows[1]['reference_location'])
+        records=list(csv.DictReader(io.StringIO(inspection_csv(result['dimensions'],[]))))
+        self.assertIn('MANUAL DRAWING POINT',records[1]['REVIEW'])
+        dxf=ezdxf.read(io.StringIO(drawing_dxf(result).decode()))
+        self.assertTrue(dxf.modelspace().query('LINE[layer=="DRAWING_SKETCH"]'))
+        self.assertEqual(result['drawing_sketch'],entities)
+        self.assertAlmostEqual(part.Volume(),25.4*12.7*6.35)
+        with self.assertRaisesRegex(ValueError,'Stale drawing sketch'):
+            render_sheet(m,pose,scale=1,drawing_sketch=entities[1:],point_dimensions=dims)
+        with self.assertRaisesRegex(ValueError,'Stale projected edge'):
+            render_sheet(m,{'part':cq.Workplane('XY').box(30,12.7,6.35).val()},scale=1,drawing_sketch=entities)

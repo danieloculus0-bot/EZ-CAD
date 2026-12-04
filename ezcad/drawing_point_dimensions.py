@@ -31,7 +31,7 @@ def _arcs(projected,view):
     return result
 
 
-def point_targets(projected,transforms,display_mode):
+def point_targets(projected,transforms,display_mode,sketch=None):
     if display_mode=='wireframe':
         return []
     targets=[]
@@ -47,10 +47,22 @@ def point_targets(projected,transforms,display_mode):
             for kind,point in points.items():
                 targets.append({'view':view,'arc':[list(p) for p in signature],'t':kind,'kind':kind,
                                 'point':list(transforms[view](point))})
+        for ident,entity in (sketch or {}).items():
+            if entity['view']!=view:
+                continue
+            for i,point in enumerate(entity['points']):
+                targets.append({'view':view,'sketch':ident,'t':i,'kind':'sketch_point',
+                                'manual':entity['manual'][i],'point':list(transforms[view](point))})
     return targets
 
 
-def _resolve(ref,edges,arcs=None):
+def _resolve(ref,edges,arcs=None,sketch=None,view=None):
+    if isinstance(ref,dict) and set(ref)=={'sketch','t'}:
+        ident=ref['sketch'];i=ref['t']
+        entity=(sketch or {}).get(ident) if isinstance(ident,str) else None
+        if not entity or entity['view']!=view or type(i) is not int or not 0<=i<len(entity['points']):
+            raise ValueError('Stale drawing sketch point reference')
+        return entity['points'][i]
     if isinstance(ref,dict) and set(ref)=={'arc','t'}:
         raw=ref['arc'];kind=ref['t']
         if kind not in ('arc_center','arc_apex') or not isinstance(raw,list) or len(raw)!=3 or any(not isinstance(p,list) or len(p)!=2 or any(type(v) not in (int,float) or not math.isfinite(v) for v in p) for p in raw):
@@ -62,7 +74,7 @@ def _resolve(ref,edges,arcs=None):
     if not isinstance(ref,dict) or set(ref)!={'edge','t'}:
         raise ValueError('Invalid projected point reference')
     t=ref['t'];raw=ref['edge']
-    if type(t) not in (int,float) or t not in (0,.5,1) or not isinstance(raw,list) or len(raw)!=2:
+    if type(t) not in (int,float) or not math.isfinite(t) or not 0<=t<=1 or not isinstance(raw,list) or len(raw)!=2:
         raise ValueError('Invalid projected point reference')
     if any(not isinstance(p,list) or len(p)!=2 or any(type(v) not in (int,float) or not math.isfinite(v) for v in p) for p in raw):
         raise ValueError('Invalid projected edge coordinates')
@@ -72,7 +84,50 @@ def _resolve(ref,edges,arcs=None):
     return tuple(a+(b-a)*t for a,b in zip(*edge))
 
 
-def render_points(root,specs,projected,transforms,slots,mode,occupied):
+def render_sketch(root,specs,projected,transforms,slots,mode):
+    """Drawing-only, view-local construction geometry. Free points are manual."""
+    if not isinstance(specs,list) or len(specs)>150:
+        raise ValueError('Expected up to 150 drawing sketch entities')
+    if specs and mode=='wireframe':
+        raise ValueError('Drawing sketches require visible-edge projection')
+    entities={}
+    for item in specs:
+        if not isinstance(item,dict) or set(item)!={'id','view','kind','refs'}:
+            raise ValueError('Invalid drawing sketch entity')
+        ident,view,kind,refs=(item[k] for k in ('id','view','kind','refs'))
+        if not isinstance(ident,str) or not ident or len(ident)>100 or ident in entities or view not in AXES or kind not in ('point','line') or not isinstance(refs,list) or len(refs)!=(1 if kind=='point' else 2):
+            raise ValueError('Invalid or duplicate drawing sketch entity')
+        points=[];manual=[]
+        for ref in refs:
+            if isinstance(ref,dict) and set(ref)=={'point_in'}:
+                raw=ref['point_in']
+                if not isinstance(raw,list) or len(raw)!=2 or any(type(v) not in (int,float) or not math.isfinite(v) or abs(v)>1e6 for v in raw):
+                    raise ValueError('Invalid free drawing sketch point')
+                point=tuple(v*25.4 for v in raw);is_manual=True
+            elif isinstance(ref,dict) and 'sketch' not in ref:
+                point=_resolve(ref,_edges(projected,view),_arcs(projected,view));is_manual=False
+            else:
+                raise ValueError('Drawing sketch endpoints must reference native geometry or explicit free points')
+            x,y=transforms[view](point);sx,sy,w,h=slots[view]
+            if not sx+.04<=x<=sx+w-.04 or not sy+.04<=y<=sy+h-.04:
+                raise ValueError('Drawing sketch point outside its parent view')
+            points.append(point);manual.append(is_manual)
+        if kind=='line' and math.dist(*points)<=1e-6:
+            raise ValueError('Drawing sketch line has zero length')
+        entities[ident]={'view':view,'points':points,'manual':manual}
+        g=ET.SubElement(root,NS+'g',{'data-drawing-sketch':ident,'data-view':view,'data-sketch-kind':kind})
+        def line(a,b,dashed=False):
+            attrs={'x1':str(a[0]),'y1':str(a[1]),'x2':str(b[0]),'y2':str(b[1]),'stroke':'black','stroke-width':'.006'}
+            if dashed:attrs['stroke-dasharray']='.08 .04'
+            ET.SubElement(g,NS+'line',attrs)
+        paper=[transforms[view](p) for p in points]
+        if kind=='line':line(*paper,dashed=True)
+        for x,y in paper:
+            line((x-.035,y),(x+.035,y));line((x,y-.035),(x,y+.035))
+    return entities
+
+
+def render_points(root,specs,projected,transforms,slots,mode,occupied,sketch=None):
     if not isinstance(specs,list) or len(specs)>80:
         raise ValueError('Expected up to 80 projected point dimensions')
     if specs and mode=='wireframe':
@@ -86,14 +141,16 @@ def render_points(root,specs,projected,transforms,slots,mode,occupied):
             raise ValueError('Invalid or duplicate projected point dimension')
         edges=_edges(projected,view)
         arcs=_arcs(projected,view)
-        a,b=(_resolve(s.get(k),edges,arcs) for k in ('first','second'))
+        a,b=(_resolve(s.get(k),edges,arcs,sketch,view) for k in ('first','second'))
+        refs=[s.get(k) for k in ('first','second','vertex') if k in s]
+        manual=any(isinstance(ref,dict) and 'sketch' in ref and (sketch or {}).get(ref['sketch'],{}).get('manual',[False,False])[ref['t']] for ref in refs if isinstance(ref,dict) and 'sketch' in ref and ref.get('t') in (0,1) and isinstance(ref.get('sketch'),str) and ref['sketch'] in (sketch or {}) and ref['t']<len(sketch[ref['sketch']]['manual']))
         if direction == 'angular':
-            vertex = _resolve(s.get('vertex'),edges,arcs)
+            vertex = _resolve(s.get('vertex'),edges,arcs,sketch,view)
             d = resolve_angle(vertex,a,b,s)
             render_angle(root,ident,view,d,list(map(transforms[view],(vertex,a,b))),s.get('at'),slots[view])
             occupied.add(ident)
             rows.append({**d,'id':ident,'view':view,'direction':direction,
-                         'reference':f'{view} INCLUDED ANGLE','component_id':None})
+                         'reference':f'{view} INCLUDED ANGLE'+(' - MANUAL DRAWING POINT' if manual else ''),'component_id':None,**({'manual_reference':True} if manual else {})})
             continue
         if 'vertex' in s:
             raise ValueError('Vertex is only valid for angular dimensions')
@@ -139,5 +196,5 @@ def render_points(root,specs,projected,transforms,slots,mode,occupied):
         # Distinguish inspection intent without asserting that arbitrary arcs form a slot.
         description='ARC APEX TO APEX' if kinds==['arc_apex']*2 else 'ARC CENTER TO CENTER' if kinds==['arc_center']*2 else 'POINT TO POINT'
         rows.append({**d,'id':ident,'kind':'PROJECTED_LINEAR','view':view,'direction':direction,
-                     'reference':f'{view} {direction.upper()} {description}','component_id':None})
+                     'reference':f'{view} {direction.upper()} {description}'+(' - MANUAL DRAWING POINT' if manual else ''),'component_id':None,**({'manual_reference':True} if manual else {})})
     return rows
