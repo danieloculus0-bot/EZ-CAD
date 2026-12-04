@@ -93,6 +93,32 @@ class NativeFairMappingTests(unittest.TestCase):
 @unittest.skipUnless(importlib.util.find_spec('fai_template_writer') is not None,
                      'Pinned FAIR writer not installed; dedicated native FAI CI required')
 class NativeFairWorkbookTests(unittest.TestCase):
+    def test_angular_workbook_preserves_degree_requirements(self):
+        from openpyxl import load_workbook
+        from test_drawing_angles import angular_request
+        request=angular_request()
+        package,_,_=execute(dict(request,format='FAIR_NATIVE_ZIP'))
+        with zipfile.ZipFile(io.BytesIO(package)) as archive:
+            receipt=json.loads(archive.read('review.json'))
+            row=receipt['rows'][0]
+            self.assertEqual(row['metadata']['units'],'deg')
+            self.assertEqual(row['type'],'ANGULAR')
+            self.assertEqual(row['nominal'],90)
+            book=load_workbook(io.BytesIO(archive.read('drawing_FAI.xlsx')),data_only=False)
+            try:
+                ws=book['FAI FORM']
+                self.assertEqual(ws['D24'].value,90)
+                self.assertEqual(ws['F24'].value,'ANGULAR')
+                self.assertIn('(deg)',ws['B24'].value)
+                self.assertEqual(ws['C24'].value,'=D24-0.25')
+                self.assertEqual(ws['E24'].value,'=D24+0.5')
+                for col in 'CDE':
+                    self.assertEqual(ws[f'{col}24'].number_format,'0.00"°"')
+                self.assertIsNone(ws['J24'].value)
+                self.assertIn('NOT(ISNUMBER(J24))',ws['K24'].value)
+            finally:
+                book.close()
+
     def test_radius_workbook_preserves_six_decimal_requirements(self):
         from openpyxl import load_workbook
         from test_drawing_native_export import model
