@@ -11,10 +11,12 @@ concurrency:
   cancel-in-progress: false
 env:
   GH_REPO: ${{ github.repository }}
-  PREVIOUS_SHA: c3472ce6f4fb98290bb72d0b93ea03d41bcb1e64
-  CURRENT_SHA: 918aa26bf4f728e7a84cdfd01e8cd13666bada9d
-  PREVIOUS_TAG: bootstrap-preview-c3472ce6f4fb
-  CURRENT_TAG: bootstrap-preview-918aa26bf4f7
+  PREVIOUS_HEAD: c3472ce6f4fb98290bb72d0b93ea03d41bcb1e64
+  PREVIOUS_SHA: f3d043edd6e0b42fc6c7e7e44d9d15568bf6c647
+  CURRENT_HEAD: 918aa26bf4f728e7a84cdfd01e8cd13666bada9d
+  CURRENT_SHA: a29534eea97c44014c10551334175ef7dc7a89cc
+  PREVIOUS_TAG: bootstrap-preview-f3d043edd6e0
+  CURRENT_TAG: bootstrap-preview-a29534eea97c
 jobs:
   publish-test-pair:
     runs-on: ubuntu-latest
@@ -36,17 +38,20 @@ jobs:
         run: |
           set -euo pipefail
           verify() {
-            local sha="$1" branch="$2" tag="$3" cad="$4" win="$5" dest="$6"
+            local sha="$1" head="$2" branch="$3" tag="$4" cad="$5" win="$6" dest="$7"
             for id in "$cad" "$win"; do
               gh api "repos/$GH_REPO/actions/runs/$id" > "$RUNNER_TEMP/run-$id.json"
-              python -c 'import json,sys; r=json.load(open(sys.argv[1])); assert r["head_sha"]==sys.argv[2] and r["head_branch"]==sys.argv[3] and r["event"]=="pull_request" and r["status"]=="completed" and r["conclusion"]=="success",r' "$RUNNER_TEMP/run-$id.json" "$sha" "$branch"
+              python -c 'import json,sys; r=json.load(open(sys.argv[1])); assert r["head_sha"]==sys.argv[2] and r["head_branch"]==sys.argv[3] and r["event"]=="pull_request" and r["status"]=="completed" and r["conclusion"]=="success",r' "$RUNNER_TEMP/run-$id.json" "$head" "$branch"
             done
+            gh api "repos/$GH_REPO/git/commits/$sha" > "$RUNNER_TEMP/merge-$win.json"
+            gh api "repos/$GH_REPO/git/commits/$head" > "$RUNNER_TEMP/head-$win.json"
+            python -c 'import json,sys; m,h=map(lambda p:json.load(open(p)),sys.argv[1:3]); assert m["tree"]["sha"]==h["tree"]["sha"] and h["sha"] in [p["sha"] for p in m["parents"]]' "$RUNNER_TEMP/merge-$win.json" "$RUNNER_TEMP/head-$win.json"
             gh run download "$win" -R "$GH_REPO" -n EZ-CAD-Bootstrap-candidate -D "$dest"
             gh run download "$win" -R "$GH_REPO" -n EZ-CAD-Windows-x64 -D "$dest"
             python -m installer.verify_release "$dest" --tag "$tag" --version "$sha"
           }
-          verify "$PREVIOUS_SHA" fix/beta-local-origin "$PREVIOUS_TAG" 47343568549 47343568739 previous
-          verify "$CURRENT_SHA" fix/beta-request-admission "$CURRENT_TAG" 47344044796 47344044767 current
+          verify "$PREVIOUS_SHA" "$PREVIOUS_HEAD" fix/beta-local-origin "$PREVIOUS_TAG" 47343568549 47343568739 previous
+          verify "$CURRENT_SHA" "$CURRENT_HEAD" fix/beta-request-admission "$CURRENT_TAG" 47344044796 47344044767 current
       - name: Require identical runtime bytes and changed CAD bytes before publication
         run: |
           python - <<'PY'
@@ -55,11 +60,36 @@ jobs:
           def packages(folder):
               return {p["group"]:p for p in json.loads(Path(folder,"EZ-CAD-manifest.json").read_text())["packages"]}
           a,b=packages("previous"),packages("current")
+          import hashlib, zipfile
+          def members(folder):
+              with zipfile.ZipFile(Path(folder,"EZ-CAD-runtime.zip")) as z:
+                  result={}
+                  for item in z.infolist():
+                      with z.open(item) as stream:
+                          digest=hashlib.file_digest(stream,"sha256").hexdigest()
+                      result[item.filename]={"sha256":digest,"size":item.file_size,
+                          "crc":item.CRC,"date":item.date_time,"external_attr":item.external_attr,
+                          "compress_type":item.compress_type,"compress_size":item.compress_size}
+                  return result
+          before,after=members("previous"),members("current")
+          changed=[{"path":k,"before":before.get(k),"after":after.get(k)}
+                   for k in sorted(before.keys()|after.keys()) if before.get(k)!=after.get(k)]
+          report={"runtime_before":a["runtime"],"runtime_after":b["runtime"],
+                  "file_count_before":len(before),"file_count_after":len(after),
+                  "changed_count":len(changed),"changed_members":changed}
+          Path("runtime-diff.json").write_text(json.dumps(report,indent=2))
+          print(json.dumps({"changed_count":len(changed),"first_changes":changed[:20]},indent=2))
           assert a["runtime"]["sha256"]==b["runtime"]["sha256"], "Runtime digests differ; no publication"
           assert a["runtime"]["size"]==b["runtime"]["size"]
           assert a["cad"]["sha256"]!=b["cad"]["sha256"], "CAD payload did not change"
           print(json.dumps({"runtime_sha256":b["runtime"]["sha256"],"runtime_bytes":b["runtime"]["size"],"changed_cad_bytes":b["cad"]["size"]},indent=2))
           PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: runtime-package-diff
+          path: runtime-diff.json
+          if-no-files-found: warn
       - name: Publish clearly marked development test pair, never latest
         run: |
           set -euo pipefail
