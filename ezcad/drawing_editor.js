@@ -992,7 +992,7 @@ function openEditor(){
       const source_sha256=await fingerprint();
       if(closed)return;
       download(new Blob([JSON.stringify({...state,source_sha256},null,2)],{type:'application/json'}),'drawing-setup.json');
-      markClean();note.textContent='Drawing setup download requested. Keep it with the source model.';
+      cleanSnapshot=canonical(state);updateSavedState();note.textContent='Drawing setup download requested. Keep it with the source model.';
     }catch(err){note.textContent=err.message;}
     finally{busy=false;syncHistory();}
   }
