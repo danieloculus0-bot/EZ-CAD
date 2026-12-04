@@ -277,6 +277,11 @@ def execute(req):
         for i in range(len(rows)):
             if i not in neutral and i not in closeups and len(closeups)<12:
                 closeups[i]={'view':i,'same_pose_reviewed':True,'automatic':True}
+    normalize_pose=req.get('normalize_pose',False)
+    if type(normalize_pose) is not bool:raise ValueError('Invalid regional pose normalization option')
+    if normalize_pose and (auto_closeups or closeups):
+        raise ValueError('Choose same-pose close-up fusion or alternate-pose regional fusion')
+    pose_extras=[i for i in range(len(rows)) if i not in neutral][:12] if normalize_pose else []
     auto_detail=req.get('auto_detail',False)
     if type(auto_detail) is not bool:raise ValueError('Invalid automatic detail option')
     from .body_observations import LABELS as BODY_LABELS
@@ -304,7 +309,7 @@ def execute(req):
               (len(set(o)&set(stable))>=8 and rows[i]['hint']['focal_px_prior'] is not None)]
     # Unlike head expression changes, arbitrary limb movement invalidates a
     # global rigid-pose solve. Only the reviewed same-pose group seeds body cameras.
-    eligible=[i for i in eligible if i not in closeups]
+    eligible=[i for i in eligible if i not in closeups and i not in pose_extras]
     if scope=='body':eligible=[i for i in eligible if i in neutral]
     if len(eligible)<3:raise ValueError('Fewer than three views have adequate stable landmark evidence')
     views=[{**rows[i]['hint'],'observations':observations[i]} for i in eligible]
@@ -332,7 +337,7 @@ def execute(req):
         if 'anatomical_prior' in req:
             from .body_prior_candidate import optional_candidate
             reference_candidate=optional_candidate(req['anatomical_prior'],report,masks,matrices,req.get('confirmed_absent_regions'))
-    if 'detail_observations' in req or auto_detail or closeups:
+    if 'detail_observations' in req or auto_detail or closeups or normalize_pose:
         from .anatomical_features import reconstruct
         from .body_prior_fit import silhouette_scores
         from .body_contour_refine import refine
@@ -342,10 +347,10 @@ def execute(req):
         detail=req.get('detail_observations',[{} for _ in photos])
         if not isinstance(detail,list) or len(detail)!=len(photos) or any(not isinstance(r,dict) for r in detail):
             raise ValueError('Supply fine-feature dictionaries for every capture')
-        if auto_detail or auto_closeups:
+        if auto_detail or auto_closeups or normalize_pose:
             from .fine_feature_observations import detect
             try:
-                detected,detector_receipt=detect(photos,observations,[*selected,*closeups],
+                detected,detector_receipt=detect(photos,observations,[*selected,*closeups,*pose_extras],
                     {i:s['hand_side'] for i,s in closeups.items() if s.get('hand_side')})
                 detail=[{**a,**b} for a,b in zip(detected,detail)]
                 stage['fine_feature_detection']=detector_receipt
@@ -368,6 +373,19 @@ def execute(req):
         else:
             features=reconstruct(detail,projections,[r['mask'] for r in rows],
                                  selected,extent,req.get('max_error_px',2.))
+        if normalize_pose:
+            from .region_pose_normalize import fuse_regions
+            missing=[i for i in pose_extras if rows[i]['mask'] is None]
+            if missing:
+                try:_segment(rows,photos,missing)
+                except (ValueError,cv2.error):pass
+            try:
+                features=fuse_regions(features,detail,observations,projections,
+                    [r['mask'] for r in rows],selected,pose_extras,report['fixed_anchors'],
+                    [r['hint']['focal_px_prior'] for r in rows],extent,req.get('max_error_px',2.))
+            except (ValueError,TypeError,KeyError,np.linalg.LinAlgError,cv2.error) as exc:
+                features['pose_normalization']={'accepted':False,'reason':str(exc),
+                    'canonical_landmarks_modified':False,'alternate_pose_used_for_global_hull':False}
         stage['fine_anatomical_features']=features
         # Fine observations never change the global pose solve. Return a separate
         # optional surface candidate only if the contour gates accept the trial.
