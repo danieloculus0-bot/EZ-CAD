@@ -41,11 +41,13 @@ def proposals(profiles, text, outer_id, reference_width_mm, drawing_units, toler
         raise ValueError('Confirm physical reference width')
     if type(tolerance_mm) not in (int,float) or not math.isfinite(tolerance_mm) or not 0<tolerance_mm<=10:
         raise ValueError('Invalid association tolerance')
+    if not isinstance(profiles,list) or any(not isinstance(p,dict) or type(p.get('id')) is not int for p in profiles) or len({p['id'] for p in profiles})!=len(profiles):
+        raise ValueError('Invalid or duplicate vector profile identities')
     outer=next((p for p in profiles if p['id']==outer_id),None)
     if outer is None or outer['kind']!='rectangle':
         raise ValueError('Select rectangular plate outline')
     x0,y0,x1,y1=outer['bounds_pt']
-    if x1<=x0 or y1<=y0:raise ValueError('Invalid plate outline')
+    if not all(math.isfinite(v) for v in (x0,y0,x1,y1)) or x1<=x0 or y1<=y0:raise ValueError('Invalid plate outline')
     scale=reference_width_mm/(x1-x0)
     inferred_length=(y1-y0)*scale
     scale_check={'status':'single_reference','reference_width_mm':reference_width_mm,
@@ -62,8 +64,11 @@ def proposals(profiles, text, outer_id, reference_width_mm, drawing_units, toler
     for p in profiles:
         if p['kind']!='circle' or p['id']==outer_id:continue
         a,b,c,d=p['bounds_pt']
+        if not all(math.isfinite(v) for v in (a,b,c,d)) or c<=a or d<=b:raise ValueError('Invalid circular profile bounds')
         if a<=x0 or b<=y0 or c>=x1 or d>=y1:continue
-        circles.append({'profile_id':p['id'],'diameter_mm':(c-a)*scale,
+        if abs((c-a)-(d-b))*scale>tolerance_mm:
+            raise ValueError('Circular profile is distorted or not orthographic; verify drawing scale')
+        circles.append({'profile_id':p['id'],'diameter_mm':((c-a)+(d-b))*.5*scale,
             'center_mm':[((a+c)/2-cx)*scale,(cy-(b+d)/2)*scale]})
     results=[]
     for line in text.splitlines()[:500]:
