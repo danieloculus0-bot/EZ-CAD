@@ -46,6 +46,7 @@ def match_targets(model, part=None):
     sketches = {f["id"]: f for f in fs if f["type"] == "sketch"}
     paths = {f["id"]: f for f in fs if f["type"] == "path"}
     hits = {}
+    sources = {}
     for f in extrudes + converted:
         try:
             kind = f["type"]
@@ -63,6 +64,7 @@ def match_targets(model, part=None):
             if single is None or len(single.Solids()) != 1:
                 continue
             v = single.Volume()
+            sources[f["id"]] = single
             tol = max(1e-8, v * 1e-8)
             matched = []
             for i, solid in enumerate(solids):
@@ -78,8 +80,34 @@ def match_targets(model, part=None):
         except (ValueError, RuntimeError, KeyError, TypeError):
             # A target which cannot be proven identical is never exposed.
             continue
+    # A contained Join can leave the final solid identical to its first
+    # source, but that does not make the feature an independent body.
+    # Reject any candidate with positive-volume contribution from another
+    # native source, including sources too small to match a final solid.
+    def independent(fid, index):
+        if len(sources) != len(extrudes) + len(converted):
+            return False
+        if list(hits.values()).count(index) != 1:
+            return False
+        target = solids[index]
+        box = bounds(target)
+        for other_id, other in sources.items():
+            if other_id == fid:
+                continue
+            other_box = bounds(other)
+            if any(min(box[k+3], other_box[k+3]) <=
+                   max(box[k], other_box[k]) for k in range(3)):
+                continue
+            try:
+                common = target.intersect(other).Volume()
+                if not math.isfinite(common) or common > 1e-8:
+                    return False
+            except (ValueError, RuntimeError, TypeError):
+                return False
+        return True
+
     return {fid: (i, solids[i]) for fid, i in hits.items()
-            if list(hits.values()).count(i) == 1}
+            if independent(fid, i)}
 
 
 def options(model, part=None):
