@@ -1,0 +1,71 @@
+name: Installed Windows neural roundtrip
+on:
+  push:
+    branches: [verify/beta-installed-neural-roundtrip]
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  installed-neural:
+    runs-on: windows-latest
+    timeout-minutes: 90
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      CANDIDATE_SHA: a06abae424dd92f60ced3abcd7ce58192439a47f
+      NEURAL_RUN: '47339031196'
+      WINDOWS_RUN: '47339031091'
+    steps:
+      - uses: actions/checkout@v4
+      - name: Require completed exact-head Windows and real neural acceptance
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          $deadline=[DateTime]::UtcNow.AddMinutes(65)
+          foreach($id in @($env:WINDOWS_RUN,$env:NEURAL_RUN)){
+            while($true){
+              $raw=gh api "repos/$env:GH_REPO/actions/runs/$id"
+              if($LASTEXITCODE){throw "Unable to read workflow $id"}
+              $run=$raw | ConvertFrom-Json
+              if($run.head_sha -ne $env:CANDIDATE_SHA -or $run.head_branch -ne 'release/beta-2026-12-04' -or $run.event -ne 'pull_request'){throw "Wrong candidate workflow: $id"}
+              if($run.status -eq 'completed'){
+                if($run.conclusion -ne 'success'){throw "Candidate workflow $id concluded $($run.conclusion)"}
+                break
+              }
+              if([DateTime]::UtcNow -ge $deadline){throw "Timed out awaiting workflow $id"}
+              Start-Sleep -Seconds 30
+            }
+          }
+      - name: Retrieve exact tested installer and actual neural output
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          gh run download $env:WINDOWS_RUN -R $env:GH_REPO -n EZ-CAD-Windows-x64 -D installer-input
+          if($LASTEXITCODE){throw 'Installer artifact unavailable'}
+          gh run download $env:NEURAL_RUN -R $env:GH_REPO -n TripoSR-real-CPU-result -D inference-input
+          if($LASTEXITCODE){throw 'Neural artifact unavailable'}
+          $expected=(Get-Content 'installer-input/EZ-CAD-Setup-x64.exe.sha256' -Raw).Trim().Split(' ',[StringSplitOptions]::RemoveEmptyEntries)[0]
+          $actual=(Get-FileHash 'installer-input/EZ-CAD-Setup-x64.exe' -Algorithm SHA256).Hash.ToLowerInvariant()
+          if($expected -ne $actual){throw 'Installer digest mismatch'}
+      - name: Install exact candidate and verify real neural geometry through installed API
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          $dest=Join-Path $env:RUNNER_TEMP 'EZ-CAD-neural-acceptance'
+          $setup=Resolve-Path 'installer-input/EZ-CAD-Setup-x64.exe'
+          $p=Start-Process -FilePath $setup -ArgumentList @('/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART',"/DIR=""$dest""") -Wait -PassThru
+          if($p.ExitCode -ne 0){throw 'Windows installation failed'}
+          try {
+            & (Join-Path $dest 'runtime/python.exe') -I tools/accept_installed_neural.py --install $dest --fixture inference-input/256 --output installed-neural-result
+            if($LASTEXITCODE){throw 'Installed real-neural roundtrip failed'}
+          } finally {
+            $u=Start-Process -FilePath (Join-Path $dest 'unins000.exe') -ArgumentList @('/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART') -Wait -PassThru
+            if($u.ExitCode -ne 0){throw 'Uninstall failed'}
+          }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: installed-windows-real-neural-roundtrip
+          path: installed-neural-result/
+          if-no-files-found: warn
