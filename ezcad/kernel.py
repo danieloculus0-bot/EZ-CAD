@@ -228,11 +228,11 @@ def preview(model, before_feature=None):
             _, receipt = convert_mesh(f)
             conversions.append({'id': f['id'], **receipt})
     bb = shape.BoundingBox()
+    context = prism_context(model.get('features', []), shape) if not model.get('sheet_flat_view') else None
     verts, faces = shape.tessellate(0.12, 0.15)
     edges = []
     edge_refs = []
     face_meshes = []
-    context = prism_context(model.get('features', []), shape) if not model.get('sheet_flat_view') else None
     for face in shape.Faces():
         v,t = face.tessellate(0.12, 0.15)
         face_meshes.append({'vertices':[list(p.toTuple()) for p in v], 'triangles':[list(i) for i in t], 'ref':persistent_reference(face, context)})
