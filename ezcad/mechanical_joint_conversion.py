@@ -1,4 +1,4 @@
-"""Convert verified grounded-pair mobility into native scalar joints."""
+"""Convert verified grounded-pair mobility into native joints."""
 import copy
 import math
 import warnings
@@ -17,7 +17,7 @@ def candidate(receipt):
     axis=np.asarray(axis,dtype=float);axis/=np.linalg.norm(axis)
     if axis[np.argmax(abs(axis))]<0:axis=-axis
     return {'kind':kind,'component':m['component'],'parent':receipt['grounded'][0],
-            'axis_world':axis.tolist(),'convertible':kind!='cylindrical'}
+            'axis_world':axis.tolist(),'convertible':True}
 
 
 def convert(model, request):
@@ -32,8 +32,18 @@ def convert(model, request):
     if not isinstance(request,dict) or set(request)!={'kind','min','max','samples'}:
         raise ValueError('Supply joint kind, explicit limits and sample count')
     kind,lo,hi,n=(request[k] for k in ('kind','min','max','samples'))
-    if kind not in ('slider','revolute') or any(type(v) not in (float,int) or not math.isfinite(v) for v in (lo,hi)) or not lo<=0<=hi or hi-lo<=1e-6 or max(abs(lo),abs(hi))>(360 if kind=='revolute' else 10000) or type(n) is not int or not 3<=n<=21:
-        raise ValueError('Invalid joint limits or sample count')
+    def valid_bounds(a,b,limit):
+        return all(type(v) in (float,int) and math.isfinite(v) for v in (a,b)) and a<=0<=b and b-a>1e-6 and max(abs(a),abs(b))<=limit
+    if kind=='cylindrical':
+        from .cylindrical_joint import coordinates
+        lo,hi=coordinates(lo),coordinates(hi)
+        if not valid_bounds(lo['translation_mm'],hi['translation_mm'],10000) or not valid_bounds(lo['rotation_deg'],hi['rotation_deg'],360) or type(n) is not int or not 3<=n<=7:
+            raise ValueError('Invalid cylindrical limits or grid sample count')
+        zero={'translation_mm':0.,'rotation_deg':0.}
+    else:
+        if kind not in ('slider','revolute') or not valid_bounds(lo,hi,360 if kind=='revolute' else 10000) or type(n) is not int or not 3<=n<=21:
+            raise ValueError('Invalid joint limits or sample count')
+        zero=0.
     solved,receipts=apply(model)
     c=candidate(next((r for r in receipts if r['kind']=='simultaneous_placement'),None))
     if not c or c['kind']!=kind:raise ValueError('Requested joint does not match local mobility')
@@ -52,7 +62,7 @@ def convert(model, request):
     result=copy.deepcopy(model);result.pop('mechanical_relationships')
     by_id={f['id']:f for f in result['features']};a,b=by_id[parent],by_id[child]
     write(a,pt,pr);write(b,local_t,local_r)
-    b['parent']=parent;b['joint']={'kind':kind,'axis':local_axis.tolist(),'pivot':local_t.tolist(),'value':0.,'min':lo,'max':hi}
+    b['parent']=parent;b['joint']={'kind':kind,'axis':local_axis.tolist(),'pivot':local_t.tolist(),'value':zero,'min':lo,'max':hi}
     result['features']=[a,b]
     assembly=Assembly(result,rebuild)
     seed=copy.deepcopy(model);sb=next(f for f in seed['features'] if f['id']==child)
@@ -64,10 +74,15 @@ def convert(model, request):
             elif q:
                 p=np.array(p);v=np.asarray(d)-p;delta=Rotation.from_rotvec(v/np.linalg.norm(v)*math.radians(q));t=p+delta.apply(t-p);r=delta*r
         return t,r
-    values=sorted(set([float(q) for q in np.linspace(lo,hi,n)]+[0.]))
+    def grid(a,b):return sorted(set([float(q) for q in np.linspace(a,b,n)]+[0.]))
+    if kind=='cylindrical':
+        values=[{'translation_mm':t,'rotation_deg':r} for t in grid(lo['translation_mm'],hi['translation_mm']) for r in grid(lo['rotation_deg'],hi['rotation_deg'])]
+    else:values=grid(lo,hi)
     for q in values:
-        t=ct+axis*q if kind=='slider' else ct
-        r=Rotation.from_rotvec(axis*math.radians(q))*cr if kind=='revolute' else cr
+        travel=q['translation_mm'] if kind=='cylindrical' else q if kind=='slider' else 0.
+        angle=q['rotation_deg'] if kind=='cylindrical' else q if kind=='revolute' else 0.
+        t=ct+axis*travel
+        r=Rotation.from_rotvec(axis*math.radians(angle))*cr
         write(sb,t,r);verified,_=apply(seed);actual=next(f for f in verified['features'] if f['id']==child);vt,vr=pose(actual)
         native,_=assembly.frames({child:q});nt,nr=frame_pose(native[child])
         position=float(max(np.linalg.norm(vt-t),np.linalg.norm(nt-t)));angle=float(max((vr*r.inv()).magnitude(),(nr*r.inv()).magnitude()))

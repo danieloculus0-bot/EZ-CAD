@@ -40,7 +40,7 @@ class Assembly:
             if parent is not None and parent not in self.parts: raise ValueError('Parent must be an earlier active component')
             joint = f.get('joint') or {'kind':'fixed'}
             kind = joint.get('kind','fixed')
-            if kind not in ('fixed','revolute','slider'): raise ValueError('Unsupported joint type')
+            if kind not in ('fixed','revolute','slider','cylindrical'): raise ValueError('Unsupported joint type')
             if kind != 'fixed' and parent is None: raise ValueError('Moving joint requires a parent')
             p = vector(joint.get('pivot',[0,0,0])); d = vector(joint.get('axis',[0,0,1])); length=math.hypot(*d)
             if length < 1e-9: raise ValueError('Joint axis cannot be zero')
@@ -49,11 +49,17 @@ class Assembly:
             # travel is unconstrained within the kernel's numeric domain.
             # Explicit limits from existing documents retain their meaning.
             default_limit = 1e6 if kind == 'slider' else 180 if kind == 'revolute' else 0
-            q=val(joint.get('value',0))
-            lo=val(joint.get('min',-default_limit))
-            hi=val(joint.get('max',default_limit))
-            if lo>hi or not lo<=q<=hi: raise ValueError('Joint value outside limits')
-            if kind=='fixed' and q!=0: raise ValueError('Fixed joint must have zero value')
+            if kind=='cylindrical':
+                from .cylindrical_joint import coordinates,checked
+                if joint.get('coupling'):raise ValueError('Cylindrical joints do not support scalar coupling')
+                lo=coordinates(joint.get('min'));hi=coordinates(joint.get('max'))
+                q=checked(joint.get('value'),lo,hi)
+            else:
+                q=val(joint.get('value',0))
+                lo=val(joint.get('min',-default_limit))
+                hi=val(joint.get('max',default_limit))
+                if lo>hi or not lo<=q<=hi: raise ValueError('Joint value outside limits')
+                if kind=='fixed' and q!=0: raise ValueError('Fixed joint must have zero value')
             coupling=joint.get('coupling')
             if coupling:
                 from .mechanisms import coupling_factor
@@ -74,6 +80,14 @@ class Assembly:
         overrides=overrides or {}; frames={}; values={}
         if set(overrides)-self.parts.keys(): raise ValueError('Unknown driven component')
         for fid,(s,parent,kind,p,d,q,lo,hi,base) in self.parts.items():
+            if kind=='cylindrical':
+                from .cylindrical_joint import checked
+                q=checked(overrides.get(fid,q),lo,hi);values[fid]=q
+                local=list(base)
+                local.append(('rotate',p,tuple(a+b for a,b in zip(p,d)),q['rotation_deg']))
+                local.append(('translate',tuple(x*q['translation_mm'] for x in d),None,None))
+                frames[fid]=local+frames.get(parent,[])
+                continue
             if fid in self.couplings:
                 if fid in overrides: raise ValueError('Cannot independently drive a coupled joint')
                 source,factor,offset=self.couplings[fid]; q=val(values[source]*factor+offset)
@@ -107,7 +121,7 @@ def collisions(shapes,tolerance=1e-6):
 
 
 def scan(assembly,driver,start,end,samples,tolerance=1e-6):
-    if driver not in assembly.parts or assembly.parts[driver][2]=='fixed': raise ValueError('Select a movable joint')
+    if driver not in assembly.parts or assembly.parts[driver][2] not in ('slider','revolute'): raise ValueError('Select a movable joint')
     if type(samples) is not int or not 2<=samples<=101: raise ValueError('Choose 2–101 samples')
     if len(assembly.parts)>30 or samples*len(assembly.parts)*(len(assembly.parts)-1)//2>10000: raise ValueError('Motion scan exceeds pair budget')
     start,end=val(start),val(end); frames=[]

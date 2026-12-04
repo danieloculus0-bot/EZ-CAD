@@ -81,20 +81,22 @@ function renderMateMotion(s,d){
     const joint=d.joint_candidate;
     if(!joint)return;
     const note=document.createElement('p');note.textContent='Detected joint candidate: '+joint.kind;panel.append(note);
-    if(!joint.convertible){const p=document.createElement('p');p.textContent='Cylindrical joints require two independent coordinates. Keep the current constraints.';panel.append(p);return}
+    if(!joint.convertible)return;
     const rel=s.next.mechanical_relationships;
     if(s.next.features.length!==2||s.next.parameters&&Object.keys(s.next.parameters).length||rel?.axes?.length||rel?.dimensions?.length||rel?.placements?.length)return;
-    const unit=joint.kind==='slider'?lengthUnit():'degrees';
-    const bounds=['Minimum','Maximum'].map(label=>{const input=document.createElement('input');input.type='number';input.step='any';input.placeholder=label+' ('+unit+')';input.setAttribute('aria-label','Joint '+label.toLowerCase());panel.append(input);return input});
+    const cylindrical=joint.kind==='cylindrical',unit=joint.kind==='slider'?lengthUnit():'degrees';
+    const labels=cylindrical?['Translation minimum ('+lengthUnit()+')','Translation maximum ('+lengthUnit()+')','Rotation minimum (degrees)','Rotation maximum (degrees)']:['Minimum ('+unit+')','Maximum ('+unit+')'];
+    const bounds=labels.map(label=>{const input=document.createElement('input');input.type='number';input.step='any';input.placeholder=label;input.setAttribute('aria-label','Joint '+label.toLowerCase());panel.append(input);return input});
     const convert=document.createElement('button');convert.id='mate_convert_joint';convert.textContent='Preview native '+joint.kind+' joint';
     const warning=document.createElement('p');warning.textContent='Conversion replaces the active mate constraints with a native joint at this zero pose. Enter travel limits containing zero; applying is explicit.';
     convert.onclick=async()=>{
         if(!mateSessionActive(s)||s.busy||!s.next||bounds.some(b=>!b.value.trim()))return;
-        const factor=joint.kind==='slider'?lengthScale():1,lo=Number(bounds[0].value)*factor,hi=Number(bounds[1].value)*factor;
+        const factor=joint.kind==='slider'||cylindrical?lengthScale():1;
+        const lo=cylindrical?{translation_mm:Number(bounds[0].value)*factor,rotation_deg:Number(bounds[2].value)}:Number(bounds[0].value)*factor,hi=cylindrical?{translation_mm:Number(bounds[1].value)*factor,rotation_deg:Number(bounds[3].value)}:Number(bounds[1].value)*factor;
         s.busy=true;const serial=++s.serial;convert.disabled=true;run.disabled=true;$('mate_apply').disabled=true;$('mate_reset').disabled=true;
         result.textContent='Checking joint conversion…';
         try{
-            const data=await generationCall({operation:'mechanical_joint_conversion',model:copy(s.next),joint:{kind:joint.kind,min:lo,max:hi,samples:11}});
+            const data=await generationCall({operation:'mechanical_joint_conversion',model:copy(s.next),joint:{kind:joint.kind,min:lo,max:hi,samples:cylindrical?3:11}});
             if(!mateSessionActive(s)||serial!==s.serial)return;
             s.next=data.model;s.previewFaces=[];s.mobility=[];s.interferences=[];showMesh(data.mesh);
             $('mate_diagnostics').replaceChildren();panel.replaceChildren();const summary=document.createElement('p');
@@ -155,3 +157,38 @@ function drawMateMobility(s){
 new MutationObserver(()=>{const s=assemblyMateSession;if(s&&!mateSessionActive(s))closeAssemblyMates(s,model===s.base)}).observe($('form'),{childList:true});
 document.addEventListener('keydown',e=>{const s=assemblyMateSession;if(s&&mateSessionActive(s)&&e.key==='Escape'&&!s.busy){e.preventDefault();e.stopImmediatePropagation();closeAssemblyMates(s)}},true);
 $('assembly_mates').onclick=openAssemblyMates;
+
+// Cylindrical joint positions are edited independently; scalar joint controls do not reinterpret objects.
+const cylinderRenderForm=renderForm;
+renderForm=function(){
+    cylinderRenderForm();
+    if(draft?.type!=='component'||draft.joint?.kind!=='cylindrical')return;
+    const f=draft,j=f.joint;
+    const kind=$('joint_kind');
+    if(!kind)return;
+    const opt=document.createElement('option');opt.value='cylindrical';opt.textContent='Cylindrical (translation + rotation)';kind.append(opt);kind.value='cylindrical';kind.disabled=true;
+    for(const id of ['joint_min','joint_max','joint_value','c_kind','c_source','c_driver_teeth','c_driven_teeth','c_pitch_radius','c_lead','c_ratio','c_sign','c_offset']){
+        const input=$(id);if(input)input.closest('.field')?.setAttribute('hidden','');
+    }
+    const actions=$('form').querySelector('.actions'),box=document.createElement('div');box.id='cylindrical_coordinates';
+    const inputs={};
+    for(const [k,label,factor] of [['translation_mm','Translation ('+lengthUnit()+')',lengthScale()],['rotation_deg','Rotation (degrees)',1]]){
+        for(const [key,title] of [['min','Minimum'],['max','Maximum'],['value','Position']]){
+            const line=document.createElement('label');line.textContent=label+' '+title;
+            const input=document.createElement('input');input.type='number';input.step='any';input.value=String(j[key][k]/factor);input.setAttribute('aria-label',label+' '+title);line.append(input);box.append(line);
+            inputs[key+'_'+k]={input,factor};
+        }
+    }
+    actions.before(box);
+    $('apply').onclick=()=>{
+        try{
+            formValues();f.parent=$('joint_parent').value||null;
+            const joint={kind:'cylindrical',axis:JSON.parse($('joint_axis').value),pivot:JSON.parse($('joint_pivot').value)};
+            for(const key of ['min','max','value']){
+                joint[key]={};
+                for(const k of ['translation_mm','rotation_deg']){const {input,factor}=inputs[key+'_'+k];if(!input.value.trim()||!Number.isFinite(Number(input.value)))throw Error('Enter finite cylindrical coordinates');joint[key][k]=Number(input.value)*factor}
+            }
+            f.joint=joint;apply(copy(f));
+        }catch(e){status(e.message,true)}
+    };
+};
