@@ -33,6 +33,11 @@ def sketch_workplane(s):
 def profile(s):
     wp=sketch_workplane(s)
     kind = s['kind']
+    if kind == 'spline':
+        from .sketch_spline import spline_profile
+        return spline_profile(wp,s.get('spline_poles'))
+    if kind == 'regions':
+        raise ValueError('Multiple regions require explicit Extrude profile selection')
     if kind == 'rectangle':
         return wp.center(number(s['x']), number(s['y'])).rect(positive(s['w']), positive(s['h']))
     if kind == 'circle':
@@ -77,6 +82,26 @@ def sweep_profile(wp, f):
     wire = path_wire(wp.plane, f)
     return wp.sweep(wire, makeSolid=True, combine=False, transition=transition).val()
 
+def materialize_constrained_regions(sketch):
+    """Re-evaluate persistent constraints before using cached region geometry."""
+    if not sketch.get('region_constraints') and not sketch.get('region_patterns'):
+        return sketch
+    from .entity_constraints import solve_entities
+    from .region_arrangement import detect_regions
+    entities=sketch['region_entities']
+    if sketch.get('region_constraints'):
+        entities, report = solve_entities(entities, sketch['region_constraints'], projected=sketch.get('region_projected_entities') if sketch.get('region_edge_source') else None)
+    from .sketch_patterns import expand_patterns
+    expanded=expand_patterns(entities,sketch.get('region_patterns',[]))
+    if any(isinstance(e,dict) for e in expanded):
+        from .curved_arrangement import detect_curved_regions
+        rows=detect_curved_regions(expanded)
+    else:
+        rows=detect_regions(expanded)
+    from .region_identity import retain_line_region_ids
+    rows=retain_line_region_ids(sketch.get('region_materialized_entities',sketch['region_entities']),sketch['regions'],expanded,rows)
+    return {**sketch,'region_entities':entities,'region_materialized_entities':expanded,'regions':rows,'region_partition':True}
+
 def rebuild(model, projection_receipts=None):
     from .parameters import resolve as resolve_parameters
     model, _ = resolve_parameters(model)
@@ -97,6 +122,8 @@ def rebuild(model, projection_receipts=None):
     sketches = {}
     paths = {}
     projection_sources={}
+    region_source_ids={f.get('region_edge_source') for f in features if f.get('region_edge_source') and not f.get('suppressed')}
+    projection_states={}
     requested={key for f in features if f.get('type')=='sketch' and not f.get('suppressed')
                for key in (f.get('projection_source'),f.get('face_source')) if key}
     def dependency(mapping, key, kind):
@@ -151,7 +178,24 @@ def rebuild(model, projection_receipts=None):
                         f=linked_profile(f,curves)
                     if projection_receipts is not None:
                         projection_receipts[fid]={'curves':curves,'profile':f}
-                profile(f)
+                if f.get('region_edge_source'):
+                    from .solid_edge_projection import materialize_edge_projection
+                    if f.get('region_projection_source') or f.get('projection_profile') or f.get('projected_edges'):
+                        raise ValueError('Choose only one linked projection source')
+                    source_shape,prefix=dependency(projection_states,f['region_edge_source'],'Projected solid')
+                    f=materialize_edge_projection(source_shape,prefix,f)
+                if f.get('kind')=='regions':
+                    from .regions import validate_regions
+                    if f.get('region_projection_source'):
+                        from .sketch_projection import project_profile
+                        if f.get('projection_profile') or f.get('profile_ref'):raise ValueError('Choose only one linked projection source')
+                        f=project_profile(dependency(sketches,f['region_projection_source'],'Projected sketch'),f)
+                    elif f.get('region_edge_mode')!='profile':
+                        f=materialize_constrained_regions(f)
+                    validate_regions(f)
+                    sketch_workplane(f)
+                else:
+                    profile(f)
                 if projection_receipts is not None and fid not in projection_receipts:
                     projection_receipts[fid]={'curves':[],'profile':f}
                 sketches[fid] = f
@@ -162,7 +206,10 @@ def rebuild(model, projection_receipts=None):
                 continue
             if t in ('extrude', 'revolve', 'sweep', 'loft'):
                 if t != 'loft':
-                    wp = profile(dependency(sketches, f.get('sketch'), 'Sketch'))
+                    source_sketch=dependency(sketches,f.get('sketch'),'Sketch')
+                    if t!='extrude' or source_sketch.get('kind')!='regions':
+                        if f.get('region_ids') is not None:raise ValueError('Selected regions require a multi-region sketch; reselect profiles')
+                        wp=profile(source_sketch)
                 if t == 'loft':
                     solid = loft_solid([dependency(sketches, k, 'Loft section') for k in f['sections']], profile, f.get('ruled', False))
                 elif t == 'extrude':
@@ -173,7 +220,22 @@ def rebuild(model, projection_receipts=None):
                         while prefix and (prefix[-1].get('suppressed') or prefix[-1]['type'] in ('sketch','path','datum_plane','datum_axis','datum_point')):
                             prefix=prefix[:-1]
                         context=prism_context(prefix,shape)
-                    solid=extrusion_solid(wp,f,shape,context)
+                    if source_sketch.get('kind')=='regions':
+                        from .regions import extrude_regions
+                        if f.get('taper',0) or f.get('extent','one_side') in ('to_face','through_all'):
+                            raise ValueError('Selected regions currently support one-sided, symmetric and two-sided untapered extrusion')
+                        extent=f.get('extent','one_side')
+                        if extent=='one_side':
+                            distance=number(f['distance']);back=0
+                        elif extent=='symmetric':
+                            distance=positive(f['distance']);back=distance/2
+                        elif extent=='two_sided':
+                            back=positive(f['back_distance']);distance=positive(f['distance'])+back
+                        else:raise ValueError('Unknown extrusion extent')
+                        solid=extrude_regions(source_sketch,f.get('region_ids'),distance)
+                        if back:solid=solid.translate(sketch_workplane(source_sketch).plane.zDir.multiply(-back))
+                    else:
+                        solid=extrusion_solid(wp,f,shape,context)
                 elif t == 'sweep':
                     path = dependency(paths, f['path_id'], 'Sweep path') if f.get('path_id') else {}
                     solid = sweep_profile(wp, {**f, **{k: path[k] for k in ('path', 'curve') if k in path}})
@@ -322,15 +384,34 @@ def rebuild(model, projection_receipts=None):
                 raise ValueError('Unsupported feature type')
             if not shape.isValid() or not shape.Solids() or shape.Volume() <= 1e-9:
                 raise ValueError('Operation did not produce a valid positive-volume solid')
+            if fid in region_source_ids:projection_states[fid]=(shape,features[:i+1])
             if fid in requested:
                 projection_sources[fid]=(shape,prism_context(features[:i+1],shape))
         except Exception as exc:
             raise ValueError(f"Feature {i+1} ({f.get('name', f.get('type', '?'))}): {exc}") from exc
     return shape
 
-def preview(model, before_feature=None):
+def history_prefix(model, feature_id):
+    """Return an unsuppressed-history slice of an already resolved native part.
+    
+    No document flags or suppression states are changed.
+    """
+    features = model.get('features', [])
+    unsupported = {'component', 'mesh_body', 'sheet_face', 'sheet_flange',
+                   'sheet_tab', 'sheet_slot', 'sheet_cut', 'sheet_hole', 'sheet_metal'}
+    if model.get('sheet_flat_view') or any(f.get('type') in unsupported or f.get('type','').startswith('surface_') for f in features):
+        raise ValueError('History preview requires a native solid part')
+    ids = [i for i, f in enumerate(features) if f['id'] == feature_id]
+    if len(ids) != 1:
+        raise ValueError('Unknown or ambiguous history marker')
+    return {**model, 'features': features[:ids[0]]}
+
+def preview(model, before_feature=None, history_before=None):
     from .parameters import resolve as resolve_parameters
     model, _ = resolve_parameters(model)
+    if history_before is not None:
+        if before_feature is not None:raise ValueError('Choose only one history preview position')
+        model=history_prefix(model,history_before)
     if before_feature is not None:
         # Resolve the complete parameter graph before slicing feature history:
         # an earlier dimension may depend on a later named dimension.

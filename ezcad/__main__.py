@@ -161,8 +161,50 @@ class Handler(BaseHTTPRequestHandler):
                     if active(data['model']):raise ValueError('Native inspection excludes mesh documents')
                     result=inspect(data['model'],rebuild)
                     self.send(200,json.dumps(result,allow_nan=False).encode(),'application/json')
+                elif self.path == '/api/sketch-chain-offset':
+                    from .sketch_chain import offset_closed_chain
+                    result=offset_closed_chain(data['segments'],data['distance'],data.get('side',1))
+                    self.send(200,json.dumps({'entities':result},allow_nan=False).encode(),'application/json')
+                elif self.path == '/api/sketch-projection':
+                    from .sketch_projection import projection_preview
+                    result=projection_preview(data['model'],data['target'],data['source'])
+                    self.send(200,json.dumps({'regions':result['regions'],'region_partition':result['region_partition']},allow_nan=False).encode(),'application/json')
+                elif self.path == '/api/sketch-edge-projection':
+                    from .solid_edge_projection import projection_source,edge_candidates,materialize_edge_projection
+                    target=data['target']
+                    shape,prefix=projection_source(data['model'],target,data['source'])
+                    if 'refs' in data:
+                        target={**target,'region_edge_refs':data['refs'],'region_edge_mode':data.get('mode','reference')}
+                        result=materialize_edge_projection(shape,prefix,target)
+                        payload={'entities':result['region_projected_entities'],'regions':result.get('regions',[])}
+                    else:
+                        payload={'candidates':edge_candidates(shape,prefix,target)}
+                    self.send(200,json.dumps(payload,allow_nan=False).encode(),'application/json')
+                elif self.path == '/api/sketch-constraints':
+                    from .entity_constraints import solve_entities
+                    entities,report=solve_entities(data['segments'],data['constraints'],drag=data.get('drag'),projected=data.get('projected'))
+                    self.send(200,json.dumps({'entities':entities,'report':report},allow_nan=False).encode(),'application/json')
+                elif self.path == '/api/sketch-regions':
+                    from .region_arrangement import detect_regions
+                    entities=data['segments']
+                    report=None
+                    if data.get('constraints'):
+                        from .entity_constraints import solve_entities
+                        entities,report=solve_entities(entities,data['constraints'],projected=data.get('projected'))
+                    from .sketch_patterns import expand_patterns
+                    expanded=expand_patterns(entities,data.get('patterns',[])) if data.get('patterns') else entities
+                    if isinstance(expanded,list) and any(isinstance(e,dict) for e in expanded):
+                        from .curved_arrangement import detect_curved_regions
+                        rows=detect_curved_regions(expanded)
+                    else:
+                        rows=detect_regions(expanded)
+                    previous=data.get('previous')
+                    if isinstance(previous,dict):
+                        from .region_identity import retain_line_region_ids
+                        rows=retain_line_region_ids(previous.get('entities'),previous.get('regions'),expanded,rows)
+                    self.send(200,json.dumps({'regions':rows,'entities':entities,'expanded':expanded,'report':report},allow_nan=False).encode(),'application/json')
                 elif self.path == '/api/rebuild':
-                    result = preview(data['model'], before_feature=data.get('before_feature'))
+                    result = preview(data['model'], before_feature=data.get('before_feature'), history_before=data.get('history_before'))
                     self.send(200, json.dumps(result).encode(), 'application/json')
                 elif self.path == '/api/gear':
                     from .gears import dimensions, pair
