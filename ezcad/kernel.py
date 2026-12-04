@@ -27,7 +27,8 @@ def sketch_workplane(s):
     from .datum import from_frame
     if s.get('_frame'):
         return cq.Workplane(from_frame(s['_frame']))
-    return cq.Workplane(PLANES[s.get('plane','XY')]).workplane(offset=number(s.get('offset',0)))
+    plane=cq.Plane.named(PLANES[s.get('plane','XY')]).rotated((number(s.get('tilt_x',0)),number(s.get('tilt_y',0)),0))
+    return cq.Workplane(plane).workplane(offset=number(s.get('offset',0)))
 
 def profile(s):
     wp=sketch_workplane(s)
@@ -165,10 +166,14 @@ def rebuild(model, projection_receipts=None):
                 if t == 'loft':
                     solid = loft_solid([dependency(sketches, k, 'Loft section') for k in f['sections']], profile, f.get('ruled', False))
                 elif t == 'extrude':
-                    d = number(f['distance'])
-                    if d == 0:
-                        raise ValueError('Extrusion distance cannot be zero')
-                    solid = wp.extrude(d, combine=False).val()
+                    from .modeling import extrusion_solid
+                    context=None
+                    if f.get('extent')=='to_face':
+                        prefix=features[:i]
+                        while prefix and (prefix[-1].get('suppressed') or prefix[-1]['type'] in ('sketch','path','datum_plane','datum_axis','datum_point')):
+                            prefix=prefix[:-1]
+                        context=prism_context(prefix,shape)
+                    solid=extrusion_solid(wp,f,shape,context)
                 elif t == 'sweep':
                     path = dependency(paths, f['path_id'], 'Sweep path') if f.get('path_id') else {}
                     solid = sweep_profile(wp, {**f, **{k: path[k] for k in ('path', 'curve') if k in path}})
@@ -263,6 +268,9 @@ def rebuild(model, projection_receipts=None):
                     raise ValueError('Components belong in an assembly document')
                 components.append(component_solid(f, rebuild))
                 shape = cq.Compound.makeCompound(components)
+            elif t == 'move_copy':
+                from .modeling import move_copy
+                shape=move_copy(shape,f)
             elif t == 'scale':
                 if shape is None:
                     raise ValueError('Scale requires a solid')
@@ -299,7 +307,12 @@ def rebuild(model, projection_receipts=None):
                     edges = wp.newObject([resolve_persistent(shape.Edges(), r, context) for r in f['edge_refs']]) if f.get('edge_refs') else (wp.edges(sel) if sel else wp.edges())
                     if not edges.size():
                         raise ValueError('No edges match selector')
-                    if t=='fillet' and f.get('fillet_mode')=='variable':
+                    if t=='chamfer' and f.get('chamfer_mode','equal')=='two_distance':
+                        from .modeling import unequal_chamfer
+                        if len(f.get('edge_refs',[]))!=1:raise ValueError('Two-distance chamfer requires one explicitly selected edge')
+                        face=resolve_persistent(shape.Faces(),f.get('chamfer_face'),context)
+                        shape=unequal_chamfer(shape,edges.val(),face,f['size'],f['second_size'])
+                    elif t=='fillet' and f.get('fillet_mode')=='variable':
                         from .modeling import variable_fillet
                         if len(f.get('edge_refs',[]))!=1:raise ValueError('Variable fillet requires one explicitly selected edge')
                         shape=variable_fillet(shape,edges.val(),f['size'],f['end_radius'],f.get('flip_radius',False))
@@ -322,7 +335,7 @@ def preview(model, before_feature=None):
         # Resolve the complete parameter graph before slicing feature history:
         # an earlier dimension may depend on a later named dimension.
         ids = [i for i, f in enumerate(model.get('features', []))
-               if f['id'] == before_feature and f['type'] in ('fillet', 'chamfer', 'shell', 'sketch','press_pull','offset_face')]
+               if f['id'] == before_feature and f['type'] in ('fillet', 'chamfer', 'shell', 'sketch','press_pull','offset_face','extrude')]
         if len(ids) != 1:
             raise ValueError('Unknown edge or face treatment feature')
         model = {**model, 'features': model['features'][:ids[0]]}

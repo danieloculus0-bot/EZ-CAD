@@ -261,3 +261,114 @@ def variable_fillet(shape, edge, radius, end_radius, flip=False):
     if not result.isValid() or len(result.Solids())!=1 or result.Volume()>=shape.Volume():
         raise ValueError('Invalid variable-radius fillet')
     return result
+
+def move_copy(shape, feature):
+    """Rigid placement of the current native result, without tessellation.
+
+    Copy is deliberately restricted to a single input solid and a strictly
+    disjoint destination. Neither overlapping nor touching copies are silently
+    fused, and multibody copies never guess which body the user meant.
+    """
+    import math
+    import cadquery as cq
+    from OCP.BRepExtrema import BRepExtrema_DistShapeShape
+    if shape is None or not shape.Solids():
+        raise ValueError('Move/Copy requires native solid geometry')
+    operation=feature.get('action','move')
+    pivot=feature.get('pivot','origin')
+    if operation not in ('move','copy') or pivot not in ('origin','center'):
+        raise ValueError('Invalid Move/Copy operation or pivot')
+    def number(key):
+        v=float(feature.get(key,0))
+        if not math.isfinite(v) or abs(v)>1e6:
+            raise ValueError('Invalid Move/Copy dimension: '+key)
+        return v
+    origin=shape.Center() if pivot=='center' else cq.Vector(0,0,0)
+    result=shape
+    # Fixed world axes, X then Y then Z, then world translation.
+    for key,axis in zip(('rx','ry','rz'),((1,0,0),(0,1,0),(0,0,1))):
+        a=number(key)%360
+        if a:
+            result=result.rotate(origin,origin+cq.Vector(*axis),a)
+    result=result.translate(cq.Vector(*(number(key) for key in ('tx','ty','tz'))))
+    if not result.isValid() or len(result.Solids())!=len(shape.Solids()):
+        raise ValueError('Invalid rigid transformation')
+    if operation=='move':
+        return result
+    if len(shape.Solids())!=1:
+        raise ValueError('Copy requires exactly one input solid; use a body-specific workflow for multibody parts')
+    separation=BRepExtrema_DistShapeShape(shape.wrapped,result.wrapped)
+    separation.Perform()
+    if not separation.IsDone() or separation.Value()<=1e-6 or separation.InnerSolution():
+        raise ValueError('Copy must be separated from its source; overlapping or touching solids are not copied')
+    # Containment is rejected even if the nearest boundary is separated.
+    if shape.intersect(result).Volume()>1e-9:
+        raise ValueError('Copy overlaps its source')
+    return cq.Compound.makeCompound([shape,result])
+
+def extrusion_solid(wp, feature, shape=None, context=None):
+    """Build one exact prism across the selected sketch plane.
+
+    Legacy signed one-sided depth remains unchanged. Symmetric distance is
+    total thickness; two-sided distances are positive extents on each side.
+    """
+    mode=feature.get('extent','one_side')
+    taper=val(feature.get('taper',0))
+    if abs(taper)>=89:raise ValueError('Taper angle must be between -89 and 89 degrees')
+    if taper and mode!='one_side':
+        raise ValueError('Taper currently supports one-sided distance only')
+    if mode=='one_side':
+        d=val(feature['distance'])
+        if d==0:raise ValueError('Extrusion distance cannot be zero')
+        return wp.extrude(d,combine=False,taper=taper).val()
+    if mode in ('through_all','to_face'):
+        if shape is None:raise ValueError('Termination requires existing native solid geometry')
+        if mode=='through_all':
+            if feature.get('operation')!='cut':raise ValueError('Through All currently supports cuts only')
+            from itertools import product
+            from .topology import _bounds
+            lo,hi=_bounds(shape)
+            normal=wp.plane.zDir
+            direction=feature.get('direction','forward')
+            if direction not in ('forward','reverse','both'):raise ValueError('Unknown Through All direction')
+            values=[(cq.Vector(*xyz)-wp.plane.origin).dot(normal) for xyz in product(*zip(lo,hi))]
+            margin=1.0
+            front=max(0,max(values)+margin)
+            back=max(0,-min(values)+margin)
+            if direction=='forward':return wp.extrude(pos(front),combine=False).val()
+            if direction=='reverse':return wp.extrude(-pos(back),combine=False).val()
+            return wp.extrude(pos(front+back),combine=False).val().translate(normal.multiply(-back))
+        from .topology import resolve_persistent
+        face=resolve_persistent(shape.Faces(),feature.get('termination_face'),context)
+        if face.geomType()!='PLANE' or abs(abs(face.normalAt().dot(wp.plane.zDir))-1)>1e-7:
+            raise ValueError('To Face requires a planar face parallel to the sketch')
+        d=(face.Center()-wp.plane.origin).dot(wp.plane.zDir)
+        if abs(d)<1e-6:raise ValueError('Termination face lies on the sketch plane')
+        # Explicit planar extension, not a claim of arbitrary curved-face trimming.
+        return wp.extrude(val(d),combine=False).val()
+    if mode=='symmetric':
+        d=pos(feature['distance'])
+        back=d/2
+    elif mode=='two_sided':
+        front=pos(feature['distance'])
+        back=pos(feature['back_distance'])
+        d=pos(front+back)
+    else:
+        raise ValueError('Unknown extrusion extent')
+    return wp.extrude(d,combine=False).val().translate(wp.plane.zDir.multiply(-back))
+
+def unequal_chamfer(shape, edge, face, size, second):
+    """Exact two-distance chamfer with explicit adjacent planar reference face."""
+    from OCP.BRepFilletAPI import BRepFilletAPI_MakeChamfer
+    if edge.geomType()!='LINE' or face.geomType()!='PLANE':
+        raise ValueError('Two-distance chamfer requires a straight edge and planar reference face')
+    adjacent=[f for f in shape.Faces() if any(e.isSame(edge) for e in f.Edges())]
+    if len(adjacent)!=2 or any(f.geomType()!='PLANE' for f in adjacent) or not any(f.isSame(face) for f in adjacent):
+        raise ValueError('Select one of the two adjacent planar faces for the chamfer')
+    maker=BRepFilletAPI_MakeChamfer(shape.wrapped)
+    maker.Add(pos(size),pos(second),edge.wrapped,face.wrapped)
+    maker.Build()
+    if not maker.IsDone():raise ValueError('Two-distance chamfer could not be built')
+    result=cq.Shape.cast(maker.Shape())
+    if not result.isValid():raise ValueError('Two-distance chamfer produced invalid geometry')
+    return result

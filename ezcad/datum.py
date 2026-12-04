@@ -83,7 +83,7 @@ def materialize(features):
                         or source.get('face_source') or f.get('face_source')):
                     raise ValueError('Projected profile requires an earlier active parallel rectangle or circle of the same kind')
                 def plane_of(s):
-                    return from_frame(s['_frame']) if s.get('_frame') else offset_plane(cq.Plane.named(s.get('plane','XY')),s.get('offset',0))
+                    return from_frame(s['_frame']) if s.get('_frame') else offset_plane(cq.Plane.named(s.get('plane','XY')).rotated((length(s.get('tilt_x',0)),length(s.get('tilt_y',0)),0)),s.get('offset',0))
                 src,dst=plane_of(source),plane_of(f)
                 if (src.xDir-dst.xDir).Length>1e-7 or (src.yDir-dst.yDir).Length>1e-7:
                     raise ValueError('Linked profile planes must have the same orientation; use Project Geometry instead')

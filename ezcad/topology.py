@@ -29,7 +29,10 @@ def _simple_context(features, shape):
     if (sketch.get('type') != 'sketch' or kind not in ('rectangle','circle')
             or extrusion.get('type') != 'extrude'
             or extrusion.get('sketch') != sketch.get('id')
-            or extrusion.get('operation','join') != 'join'):
+            or extrusion.get('operation','join') != 'join'
+            or sketch.get('tilt_x',0) or sketch.get('tilt_y',0) or sketch.get('_frame')
+            or extrusion.get('taper',0)
+            or extrusion.get('extent','one_side') in ('to_face','through_all')):
         return None
     bounds = _bounds(shape)
     lengths = [b-a for a,b in zip(*bounds)]
@@ -55,7 +58,8 @@ def _simple_context(features, shape):
         return None
     return {'source': {'sketch':sketch['id'], 'extrusion':extrusion['id'],
                        'plane':plane,
-                       'direction':1 if float(extrusion['distance']) > 0 else -1},
+                       'direction':1 if float(extrusion['distance']) > 0 else -1,
+                       **({'extent':extrusion['extent']} if extrusion.get('extent','one_side')!='one_side' else {})},
             'bounds':bounds, 'scheme':scheme}
 
 
@@ -71,7 +75,9 @@ def prism_context(features, shape):
     first, extrusion = active[:2]
     if (first.get('type') != 'sketch' or first.get('datum_ref') or first.get('profile_ref') or first.get('face_source')
             or extrusion.get('type') != 'extrude' or extrusion.get('operation','join')!='join'
-            or first.get('kind') not in ('rectangle','circle')):
+            or first.get('kind') not in ('rectangle','circle')
+            or first.get('tilt_x',0) or first.get('tilt_y',0)
+            or extrusion.get('taper',0) or extrusion.get('extent','one_side')!='one_side'):
         return None
     from .kernel import profile
     from .modeling import hole_tool, copies
