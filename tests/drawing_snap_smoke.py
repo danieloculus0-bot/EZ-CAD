@@ -98,7 +98,10 @@ try:
         click(b['point'])
         page.mouse.move(*svg.evaluate('(s,p)=>{const q=new DOMPoint(...p).matrixTransform(s.getScreenCTM());return [q.x,q.y]}',place))
         assert overlay.locator('text').text_content()=='90.00°'
-        click(place)
+        with page.expect_response(lambda r:'/api/drawing' in r.url and r.request.method=='POST') as created:
+            click(place)
+        assert created.value.ok
+        before=created.value.request.post_data_json['drawing']['point_dimensions'][-1]
         angle=editor.locator('[data-angle-dimension]')
         angle.wait_for()
         assert angle.locator('text').text_content()=='90.00° +0.50°/-0.25°'
@@ -113,13 +116,20 @@ try:
             dialog_form.get_by_role('button',name='Apply tolerance').click()
         assert edited.value.ok
         changed=edited.value.request.post_data_json['drawing']['point_dimensions'][-1]
-        assert changed['vertex']['edge']==va['edge'] or changed['vertex']['edge']==vb['edge']
-        assert changed['vertex']['t'] in (0,1)
+        # Every non-tolerance field must survive editing, not just the vertex.
+        assert {k:v for k,v in changed.items() if k not in ('precision','plus','minus')}=={k:v for k,v in before.items() if k not in ('precision','plus','minus')}
         assert changed['direction']=='angular'
         assert changed['plus']==changed['minus']==.25
         assert abs(changed['at'][0]-place[0])<.02 and abs(changed['at'][1]-place[1])<.02
         assert editor.locator('[data-snap-overlay]').count()==0
         page.wait_for_function("document.querySelector('[data-angle-dimension] text')?.textContent==='90.00° ±0.25°'")
+        # Cancelling a prospective tolerance change leaves the approved value intact.
+        angle.focus()
+        page.keyboard.press('Enter')
+        dialog_form.get_by_label('Tolerance',exact=True).select_option('reference')
+        dialog_form.get_by_role('button',name='Cancel',exact=True).click()
+        dialog_form.wait_for(state='detached')
+        assert angle.locator('text').text_content()=='90.00° ±0.25°'
         with page.expect_download() as ev:
             editor.get_by_role('button',name='Save drawing setup',exact=True).click()
         saved=json.loads(Path(ev.value.path()).read_text(encoding='utf-8'))

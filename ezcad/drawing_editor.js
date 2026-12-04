@@ -129,7 +129,8 @@ function openEditor(){
     const title=document.createElement('h3');title.textContent='Edit dimension tolerance';form.append(title);
     const measured=last.dimensions.find(d=>d.id===id);
     const summary=document.createElement('div');summary.textContent=measured?.label||'Geometry reference retained';form.append(summary);
-    function field(label,el){const row=document.createElement('label');row.style.cssText='display:grid;gap:4px';row.append(document.createTextNode(label),el);form.append(row);return el;}
+    // Explicit names keep select option text out of the accessible field label.
+    function field(label,el){const row=document.createElement('label');row.style.cssText='display:grid;gap:4px';el.setAttribute('aria-label',label);row.append(document.createTextNode(label),el);form.append(row);return el;}
     function select(name,items,value){const el=document.createElement('select');el.name=name;for(const [v,t] of items){const o=document.createElement('option');o.value=v;o.textContent=t;el.append(o);}el.value=value;return el;}
     const explicit='plus' in existing||'minus' in existing;
     const mode=field('Tolerance',select('tolerance',[['reference','Reference only'],['symmetric','Symmetric ±'],['bilateral','Asymmetric + / −']],!explicit?'reference':(existing.plus??0)===(existing.minus??0)?'symmetric':'bilateral'));
