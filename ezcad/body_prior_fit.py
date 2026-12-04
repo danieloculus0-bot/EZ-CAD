@@ -1,0 +1,158 @@
+"""Fit an explicitly supplied, locally licensed anatomical reference.
+
+Produces a separately labelled estimated reference candidate, never a hidden
+surface replacement for the observed reconstruction. Skeletal landmarks can
+lie inside the mesh; fitting does not snap them to surface vertices.
+"""
+import numpy as np
+from scipy.spatial.distance import cdist
+from .human_fidelity import similarity_transform,apply_transform
+
+
+def _points(values):
+    if not isinstance(values,dict) or not 8<=len(values)<=64:raise ValueError('Supply 8–64 labelled reference landmarks')
+    out={}
+    for k,p in values.items():
+        p=np.asarray(p,float)
+        if not isinstance(k,str) or not k or len(k)>64 or p.shape!=(3,) or not np.isfinite(p).all() or np.max(abs(p))>1e6:
+            raise ValueError('Invalid anatomical landmark')
+        out[k]=p
+    return out
+
+
+def _warp(source,target,extent):
+    # Gaussian radial basis displacement. Regularization suppresses
+    # oscillation and interior anatomical anchors need no mesh vertex match.
+    distances=cdist(source,source)
+    d=distances.copy();np.fill_diagonal(d,np.inf)
+    if np.min(d)<extent*1e-6:raise ValueError('Coincident reference landmarks')
+    width=max(float(np.median(d.min(1)))*2,extent*.08)
+    K=np.exp(-.5*(distances/width)**2)
+    weights=np.linalg.solve(K+.015*np.eye(len(source)),target-source)
+    def move(points):
+        points=np.asarray(points,float);out=np.empty_like(points)
+        for i in range(0,len(points),8192):
+            q=points[i:i+8192]
+            out[i:i+8192]=q+np.exp(-.5*(cdist(q,source)/width)**2)@weights
+        return out
+    return move
+
+
+def silhouette_scores(mesh,masks,projections):
+    from .body_region_coverage import raster
+    from .visual_hull import prepare_views
+    if not 3<=len(masks)==len(projections)<=12:raise ValueError('Require 3–12 reviewed silhouettes')
+    prepare_views(masks,projections,mesh.bounds)
+    out=[]
+    for m,P in zip(masks,projections):
+        m=np.asarray(m,bool);P=np.asarray(P,float)
+        if P.shape!=(3,4):raise ValueError('Require perspective reference fitting views')
+        # Limit fitting verification to a bounded raster. Camera parameters
+        # follow the identical pixel center transform used for the mask.
+        import cv2
+        h,w=m.shape;s=min(1.,512/max(h,w));nw,nh=round(w*s),round(h*s)
+        if (nh,nw)!=(h,w):
+            sx,sy=nw/w,nh/h
+            m=cv2.resize(m.astype(np.uint8),(nw,nh),interpolation=cv2.INTER_NEAREST_EXACT)>0
+            P=np.array([[sx,0,(sx-1)/2],[0,sy,(sy-1)/2],[0,0,1.]])@P
+        q=raster(mesh,P,m.shape)
+        intersection=int((m&q).sum());union=int((m|q).sum())
+        out.append({'iou':intersection/union,'missing_fraction':int((m&~q).sum())/int(m.sum()),
+                    'excess_fraction':int((q&~m).sum())/int(m.sum())})
+    return out
+
+
+def fit(mesh,source,target,holdout,masks,projections,confirmed_absent_regions=None,reference_absent_regions=None):
+    if not mesh.is_volume or not 4<=len(mesh.faces)<=250000 or not np.isfinite(mesh.vertices).all():
+        raise ValueError('Require a closed positive-volume reference within native limits')
+    source,target=_points(source),_points(target)
+    from .anatomy_reference import REGIONS
+    for v in (confirmed_absent_regions,reference_absent_regions):
+        if v is not None and (not isinstance(v,list) or any(not isinstance(k,str) or k not in REGIONS for k in v) or len(set(v))!=len(v)):
+            raise ValueError('Invalid reference anatomical variation')
+    if set(confirmed_absent_regions or [])!=set(reference_absent_regions or []):
+        raise ValueError('Reference anatomical variation does not match the reviewed subject')
+    labels=sorted(set(source)&set(target))
+    if not isinstance(holdout,list) or len(holdout)<3 or len(set(holdout))!=len(holdout) or not set(holdout)<=set(labels):
+        raise ValueError('Choose at least three independent landmark holdouts')
+    train=[k for k in labels if k not in holdout]
+    if len(train)<6:raise ValueError('Require at least six fitting landmarks in addition to holdouts')
+    transform=similarity_transform(source,target,train)
+    aligned=mesh.copy();aligned.vertices=apply_transform(transform,mesh.vertices)
+    extent=float(max(aligned.extents))
+    if extent<=1e-8:raise ValueError('Degenerate reference')
+    a=apply_transform(transform,[source[k] for k in train]);b=np.array([target[k] for k in train])
+    q=apply_transform(transform,[source[k] for k in holdout]);truth=np.array([target[k] for k in holdout])
+    move=_warp(a,b,extent)
+    before=np.linalg.norm(q-truth,axis=1);after=np.linalg.norm(move(q)-truth,axis=1)
+    receipt={'method':'similarity_and_regularized_anatomical_reference_fit',
+             'fit_labels':train,'holdout_labels':holdout,'alignment':transform,
+             'holdout_rms_before':float(np.sqrt(np.mean(before**2))),
+             'holdout_rms_after':float(np.sqrt(np.mean(after**2))),
+             'reference_source':'explicit_local_mesh','learned_shape_prior':False,
+             'physical_accuracy_verified':False,'observed_reconstruction_replaced':False,
+             'accepted':False,'reason':None}
+    if not (after.mean()<before.mean()-extent*1e-6 and after.max()<=before.max()+extent*.002):
+        receipt['reason']='independent_landmark_fit_not_improved';return None,receipt
+    vertices=move(aligned.vertices)
+    shifts=np.linalg.norm(vertices-aligned.vertices,axis=1)
+    f=np.asarray(aligned.faces)
+    def normals(v):
+        a,b,c=np.moveaxis(v[f],1,0);return np.cross(b-a,c-a)
+    base=normals(aligned.vertices);nextn=normals(vertices)
+    if np.any(np.einsum('ij,ij->i',base,nextn)<.1*np.einsum('ij,ij->i',base,base)) or shifts.max()>extent*.2:
+        receipt['reason']='deformation_bound_or_triangle_orientation';return None,receipt
+    candidate=aligned.copy();candidate.vertices=vertices
+    if not candidate.is_volume or candidate.body_count!=aligned.body_count or candidate.euler_number!=aligned.euler_number or not .5<=candidate.volume/aligned.volume<=1.75:
+        receipt['reason']='deformation_topology_or_volume';return None,receipt
+    old=silhouette_scores(aligned,masks,projections);new=silhouette_scores(candidate,masks,projections)
+    receipt.update(silhouette_before=old,silhouette_after=new,max_displacement_relative=float(shifts.max()))
+    if (min(v['iou'] for v in new)<.70 or
+        np.mean([v['iou'] for v in new])<np.mean([v['iou'] for v in old])-.001 or
+        any(b['iou']<a['iou']-.025 or b['excess_fraction']>a['excess_fraction']+.025 or b['missing_fraction']>a['missing_fraction']+.025 for a,b in zip(old,new))):
+        receipt['reason']='silhouette_evidence_conflict';return None,receipt
+    receipt.update(accepted=True,reason='estimated_reference_candidate_only',
+                   limitations='Supplied reference and estimated landmarks; held-out landmark and silhouette agreement do not validate hidden surface anatomy, exact likeness or self-intersections. Candidate is not a replacement for observed geometry.')
+    return candidate,receipt
+
+
+def execute(req):
+    import base64,hashlib,io
+    from PIL import Image
+    from .hybrid import load_body,MAX_MESH_BYTES
+    from .generation import reconstruction_quality
+    import trimesh
+    if req.get('allow_estimate') is not True or req.get('reference_authorized') is not True:
+        raise ValueError('Confirm estimated reference geometry and authorization to use the local reference mesh')
+    prior=req.get('prior')
+    if not isinstance(prior,dict) or not {'source','format','size_mm','tx','ty','tz','rx','ry','rz'}<=set(prior):
+        raise ValueError('Supply reference mesh with explicit CAD placement and corresponding reference coordinates')
+    mesh,digest=load_body(prior)
+    masks=req.get('masks');P=req.get('cameras')
+    if not isinstance(masks,list) or not isinstance(P,list) or not 3<=len(masks)==len(P)<=12:
+        raise ValueError('Supply 3–12 matched masks and cameras')
+    decoded=[];total=0;pixels=0
+    for encoded in masks:
+        if not isinstance(encoded,str) or len(encoded)>5_600_000:raise ValueError('Mask exceeds byte budget')
+        raw=base64.b64decode(encoded,validate=True);total+=len(raw)
+        if total>24_000_000:raise ValueError('Masks exceed byte budget')
+        with Image.open(io.BytesIO(raw)) as im:
+            if im.format!='PNG' or im.mode not in ('1','L') or min(im.size)<16 or max(im.size)>2048:raise ValueError('Use binary PNG masks')
+            pixels+=im.width*im.height
+            if pixels>24_000_000:raise ValueError('Masks exceed pixel budget')
+            a=np.asarray(im.convert('L'))
+        if not np.isin(a,[0,255]).all():raise ValueError('Mask must be binary')
+        decoded.append(a==255)
+    result,receipt=fit(mesh,req.get('source_landmarks'),req.get('target_landmarks'),req.get('holdout_labels'),
+                       decoded,P,req.get('confirmed_absent_regions'),req.get('reference_absent_regions'))
+    receipt['reference_sha256']=digest
+    if result is None:return {'kind':'human_fit_reference','estimated':True,'native_import':False,'reconstruction':receipt}
+    result.visual=trimesh.visual.ColorVisuals(mesh=result)
+    result.apply_transform(trimesh.transformations.rotation_matrix(-np.pi/2,[1,0,0]))
+    data=result.export(file_type='glb')
+    if len(data)>MAX_MESH_BYTES:raise ValueError('Reference candidate exceeds native byte budget')
+    quality=reconstruction_quality(data)
+    if not quality['watertight'] or quality['volume_mm3'] is None:raise ValueError('Reference failed native mesh reload')
+    return {'kind':'human_fit_reference','glb':base64.b64encode(data).decode(),
+            'artifact_sha256':hashlib.sha256(data).hexdigest(),'estimated':True,'geometry_only':True,
+            'native_import':True,'scale_calibrated':False,'quality':quality,'reconstruction':receipt}
