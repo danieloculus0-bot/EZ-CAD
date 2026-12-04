@@ -42,3 +42,61 @@ class DrawingAngleTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError,'fit'):
             render_angle(root,'bad','TOP',d,((1,1),(2,1),(1,2)),(5,1),(0,0,3,3))
         self.assertEqual(len(root),1)
+
+
+def angular_request():
+    """Build three exact projected endpoint references from the live CAD preview."""
+    from ezcad.drawing_export import execute
+    model = {'version':1,'units':'in','features':[
+        dict(id='s',type='sketch',kind='rectangle',x=0,y=0,w=50.8,h=25.4),
+        dict(id='e',type='extrude',sketch='s',distance=6.35)]}
+    request = dict(model=model,drawing=dict(scale=1))
+    preview = execute(dict(request,format='DRAWING_PREVIEW'))
+    targets = [t for t in preview['point_targets'] if t['view']=='TOP' and t['t'] in (0,1)]
+    def ref(t):
+        return dict(edge=t['edge'],t=t['t'])
+    pair = None
+    for a in targets:
+        for b in targets:
+            if a['point']==b['point'] and a['edge']!=b['edge']:
+                pair=(a,b)
+                break
+        if pair:
+            break
+    if pair is None:
+        raise AssertionError('No shared projected rectangle vertex')
+    a,b=pair
+    first=dict(edge=a['edge'],t=1-a['t'])
+    second=dict(edge=b['edge'],t=1-b['t'])
+    x,y=a['point']
+    request['drawing']['point_dimensions']=[dict(id='angle',view='TOP',direction='angular',
+        vertex=ref(a),first=first,second=second,at=[x+.3,y],precision=2,plus=.5,minus=.25)]
+    return request
+
+
+class AngularIntegrationTests(unittest.TestCase):
+    def test_real_projection_and_mixed_unit_inspection(self):
+        import csv
+        import io
+        from ezcad.drawing_export import execute
+        from ezcad.drawing_fair import native_rows
+        request=angular_request()
+        request['drawing']['dimensions']=[dict(id='width',axis='X',plus=.005,minus=.002)]
+        preview=execute(dict(request,format='DRAWING_PREVIEW'))
+        angle=preview['dimensions'][-1]
+        self.assertEqual((angle['kind'],angle['nominal_text'],angle['lower_text'],angle['upper_text']),
+                         ('ANGULAR','90.00','89.75','90.50'))
+        self.assertIn('data-angle-dimension="angle"',preview['svg'])
+        payload,_,_=execute(dict(request,format='INSPECTION_CSV'))
+        linear, angular=list(csv.DictReader(io.StringIO(payload.decode())))
+        self.assertEqual((linear['LOWER IN'],linear['LOWER DEG'],linear['UNITS']),('1.998','','in'))
+        self.assertEqual((angular['LOWER IN'],angular['UPPER IN'],angular['LOWER DEG'],angular['UPPER DEG'],angular['UNITS']),
+                         ('','','89.75','90.50','deg'))
+        rows,excluded=native_rows(preview)
+        self.assertFalse(excluded)
+        self.assertEqual(rows[-1]['metadata']['units'],'deg')
+        self.assertEqual((rows[-1]['nominal'],rows[-1]['lsl'],rows[-1]['usl']),(90,89.75,90.5))
+        self.assertEqual(rows[-1]['type'],'ANGULAR')
+        request['drawing']['point_dimensions'][0]['vertex']['edge'][0][0]+=1000
+        with self.assertRaisesRegex(ValueError,'Stale projected edge reference'):
+            execute(dict(request,format='DRAWING_PREVIEW'))
