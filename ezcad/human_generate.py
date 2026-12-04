@@ -297,8 +297,14 @@ def execute(req):
         neutral=[i for i in neutral if i not in pose['rejected_surface_views']]
     mesh,stage=build_surface(rows,report,neutral,req.get('resolution',128),req.get('dense_detail',True) is True,coherence,scope)
     if pose is not None:
+        from .anatomy_reference import reference
         stage['body_pose_consistency']=pose
         stage['articulation_landmark_candidates']=joint_candidates(report)
+        selected=stage['hull_views']
+        projections={v['view']:np.asarray(v['projection'],float) for v in report['views'] if v['accepted']}
+        prepared=[_downsample(rows[i],projections[i]) for i in selected]
+        masks,matrices=zip(*prepared)
+        stage['anatomical_reference']=reference(report['fixed_anchors'],masks,matrices,req.get('confirmed_absent_regions'))
     if not mesh.is_volume:raise ValueError('No closed positive-volume model generated')
     from .generation import reconstruction_quality
     from .hybrid import MAX_MESH_BYTES
