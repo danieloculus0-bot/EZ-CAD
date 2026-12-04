@@ -144,6 +144,7 @@ jobs:
     permissions:
       contents: write
       actions: read
+      pull-requests: read
     timeout-minutes: 25
     steps:
       - name: Wait for exact-head main CAD verification
@@ -167,11 +168,12 @@ jobs:
         with:
           name: EZ-CAD-Windows-x64
           path: dist
-      - name: Publish verified Windows preview installer
+      - name: Publish qualified Windows installer
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: |
+          set -euo pipefail
           cd dist
           sed -i 's/\r$//' EZ-CAD-Setup-x64.exe.sha256
           sha256sum --check EZ-CAD-Setup-x64.exe.sha256
