@@ -63,7 +63,11 @@
     let session=null;
     const originalRender=renderForm, originalDraw=draw;
     const nativeFrontFace=frontFace;
-    frontFace=function(x,y){
+    // Callers such as assembly constraint picking pass their own face set;
+    // dropping it made every component face unpickable. Mesh-body occlusion
+    // applies only to the document's own selection geometry.
+    frontFace=function(x,y,data){
+        if(data!==undefined)return nativeFrontFace(x,y,data);
         const hit=nativeFrontFace(x,y);
         if(!mesh.hybrid?.bodies?.length || (mesh.hybrid.combined && !mesh.hybrid.targeted))return hit;
         const b=basis(),depth=meshOcclusion(mesh.vertices.map(v=>project(v,b)),
