@@ -38,6 +38,10 @@ def execute(req, output_dir=None):
     if op=='fourbar': return {'version':VERSION,'operation':op,**fourbar(**req['parameters'])}
     if op=='gear_dimensions': return {'version':VERSION,'operation':op,**gear_dimensions(req['gear'])}
     if op=='gear_pair': return {'version':VERSION,'operation':op,**gear_pair(req['gear'],req['mate'])}
+    if op in ('loop_drive_info','loop_drive'):
+        from .loop_drive import info,drive
+        fn=info if op=='loop_drive_info' else drive
+        return {'version':VERSION,'operation':op,**fn(req['model'],**req.get('parameters',{}))}
     if op in ('loop_save','loop_refresh','loop_remove'):
         from .closed_loop import solve_loop,refresh_loop,remove_loop
         if op=='loop_refresh':return {'version':VERSION,'operation':op,'model':refresh_loop(req['model'])}

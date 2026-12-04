@@ -163,6 +163,9 @@ def pick_geometry(model):
     be selected as mate references. Never use compound face enumeration IDs.
     """
     from .persistent_mates import refresh_mates
+    if model.get('closed_loop') is not None:
+        from .closed_loop import refresh_loop
+        model=refresh_loop(model)
     if model.get('assembly_mates'):
         model=refresh_mates(model)
     _,resolved,a=_context(model)

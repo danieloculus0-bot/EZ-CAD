@@ -196,7 +196,8 @@ draw=function(){
         ctx.font='bold 12px sans-serif';ctx.fillText(role==='moving'?'M':'R',p[0]+10,p[1]-8);ctx.restore()
     }
 };
-function assemblyMatePanel(){
+function assemblyMatePanel(simultaneous=false){
+    if(simultaneous&&model.closed_loop?.grounded_ids?.length>1){status('This panel edits one grounded component; use the headless interface for multiple grounds',true);return}
     if(draft){status('Finish or cancel the active command first',true);return}
     closeMotion();
     const base=model,parts=base.features.filter(f=>f.type==='component'&&!f.suppressed);
@@ -204,7 +205,7 @@ function assemblyMatePanel(){
     const host=$('form');
     host.innerHTML='<div id="am_panel"><h3>Assembly Constraints</h3><p>Select two component-local faces. Add constraints, review all saved mates, then apply atomically.</p><div id="am_select"></div><div id="am_queue"></div><label><input type="checkbox" id="am_free"> Accept remaining degrees of freedom</label><div class="actions"><button id="am_review">Review</button><button id="am_apply" disabled class="primary">Apply mates</button><button id="am_remove">Remove saved mates</button><button id="am_close">Close</button></div><p id="am_status" role="status"></p></div>';
     const panel=$('am_panel');
-    let serial=0,faceCache={},queue=[],candidate=null;
+    let serial=0,faceCache={},queue=simultaneous?copy(base.closed_loop?.mates||[]):[],candidate=null;
     const active=()=>model===base&&$('am_panel')===panel;
     const say=s=>{if(active())$('am_status').textContent=s};
     const request=async(op,parameters)=>{const r=await fetch('/api/hardware',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({version:1,operation:op,model:base,parameters})});const d=await r.json();if(!r.ok)throw Error(d.error||'Mate request failed');return d};
@@ -214,6 +215,13 @@ function assemblyMatePanel(){
     $('am_select').innerHTML=select('Moving component','am_moving',choices,parts.find(f=>f.id===selected)?.id||parts[1].id)+select('Reference component','am_fixed',choices,parts[0].id)+
         '<div class="field"><label for="am_mface">Moving face (local coordinates)</label><select id="am_mface"></select><button id="am_pick_moving" type="button">Pick moving face on model</button></div><div class="field"><label for="am_fface">Reference face (local coordinates)</label><select id="am_fface"></select><button id="am_pick_fixed" type="button">Pick reference face on model</button></div><div class="field"><label for="am_kind">Suggested constraint</label><select id="am_kind"></select></div>'+
         '<label><input type="checkbox" id="am_opposed"> Opposite axis direction</label><div class="field" id="am_offset_row"><label for="am_offset">Offset ('+lengthUnit()+')</label><input type="number" id="am_offset" value="0" step="any"></div><div class="field" id="am_angle_row"><label for="am_angle">Angle (degrees)</label><input type="number" id="am_angle" value="90" min="0" max="180" step="any"></div><button id="am_add" disabled>Add constraint</button>';
+    if(simultaneous){
+        panel.querySelector('h3').textContent='Closed-loop Constraints';
+        const ground=document.createElement('div');
+        ground.innerHTML=select('Grounded component','am_ground',choices,base.closed_loop?.grounded_ids?.[0]||parts[0].id);
+        panel.insertBefore(ground,$('am_select'));$('am_ground').onchange=invalidate;
+        $('am_remove').textContent='Remove loop graph';
+    }
     const session={active,data:null,role:null,marks:{},pick:null};
     mateViewportSession=session;
     const clearPicks=()=>{session.role=null;session.marks={};draw()};
@@ -243,18 +251,21 @@ function assemblyMatePanel(){
     $('am_pick_moving').onclick=()=>arm('moving');$('am_pick_fixed').onclick=()=>arm('fixed');
     const label=r=>r.geometry.kind+' · center '+r.geometry.point.map(x=>fmt(displayLength(x))).join(', ')+' · axis '+r.geometry.axis.map(x=>fmt(x)).join(', ')+(r.geometry.radius?' · R '+fmt(displayLength(r.geometry.radius)):'');
     async function getFaces(id){if(!faceCache[id])faceCache[id]=(await request('mate_faces',{component_id:id})).faces;return faceCache[id]}
-    function drawQueue(){const list=$('am_queue');list.replaceChildren();for(let i=0;i<queue.length;i++){const row=document.createElement('div'),text=document.createElement('span'),b=document.createElement('button');text.textContent=queue[i].kind+' · '+(parts.find(f=>f.id===queue[i].fixed_id)?.name||queue[i].fixed_id)+' ';b.textContent='Remove';b.onclick=()=>{queue.splice(i,1);invalidate();drawQueue()};row.append(text,b);list.append(row)}$('am_review').disabled=!queue.length;$('am_remove').disabled=!(base.assembly_mates||[]).some(r=>r.moving_id===$('am_moving').value)}
+    function drawQueue(){const list=$('am_queue');list.replaceChildren();for(let i=0;i<queue.length;i++){const row=document.createElement('div'),text=document.createElement('span'),b=document.createElement('button');text.textContent=(simultaneous?queue[i].moving_id+' / ':'')+queue[i].kind+' · '+(parts.find(f=>f.id===queue[i].fixed_id)?.name||queue[i].fixed_id)+' ';b.textContent='Remove';b.onclick=()=>{queue.splice(i,1);invalidate();drawQueue()};row.append(text,b);list.append(row)}$('am_review').disabled=!queue.length;$('am_remove').disabled=simultaneous?!base.closed_loop:!(base.assembly_mates||[]).some(r=>r.moving_id===$('am_moving').value)}
     function picked(){const m=$('am_moving').value,f=$('am_fixed').value;return {moving_id:m,moving_ref:faceCache[m]?.[Number($('am_mface').value)]?.reference,fixed_id:f,fixed_ref:faceCache[f]?.[Number($('am_fface').value)]?.reference}}
     function kindFields(){const k=$('am_kind').value;$('am_offset_row').hidden=k!=='offset';$('am_angle_row').hidden=k!=='angle';$('am_opposed').checked=k==='coincident';$('am_opposed').disabled=['perpendicular','angle','tangent'].includes(k)}
     async function suggestions(){invalidate();const token=serial;$('am_add').disabled=true;options($('am_kind'),[]);try{const p=picked();if(!p.moving_ref||!p.fixed_ref||p.moving_id===p.fixed_id)return;const d=await request('mate_suggest',p);if(!active()||token!==serial)return;options($('am_kind'),d.suggestions.map(k=>[k,k]));kindFields();$('am_add').disabled=!d.suggestions.length;say('Select a compatible constraint.')}catch(e){if(active()&&token===serial)say(e.message)}}
     async function loadFaces(){clearPicks();invalidate();const token=serial;$('am_add').disabled=true;const m=$('am_moving').value,f=$('am_fixed').value;options($('am_mface'),[]);options($('am_fface'),[]);try{const a=await getFaces(m),b=await getFaces(f);if(!active()||token!==serial)return;options($('am_mface'),a.map((r,i)=>[String(i),label(r)]));options($('am_fface'),b.map((r,i)=>[String(i),label(r)]));await suggestions()}catch(e){if(active()&&token===serial)say(e.message)}}
-    function loadSaved(){const id=$('am_moving').value,r=(base.assembly_mates||[]).find(x=>x.moving_id===id);queue=copy(r?.mates||[]);$('am_free').checked=!!r?.accept_underconstrained;const fixed=choices.filter(x=>x[0]!==id);options($('am_fixed'),fixed);drawQueue();loadFaces()}
+    function loadSaved(){const id=$('am_moving').value,r=(base.assembly_mates||[]).find(x=>x.moving_id===id);if(!simultaneous){queue=copy(r?.mates||[]);$('am_free').checked=!!r?.accept_underconstrained;}else if(!queue.length)$('am_free').checked=!!base.closed_loop?.accept_underconstrained;const fixed=choices.filter(x=>x[0]!==id);options($('am_fixed'),fixed);drawQueue();loadFaces()}
     $('am_moving').onchange=loadSaved;$('am_fixed').onchange=loadFaces;$('am_mface').onchange=()=>{delete session.marks.moving;draw();suggestions()};$('am_fface').onchange=()=>{delete session.marks.fixed;draw();suggestions()};$('am_kind').onchange=kindFields;$('am_free').onchange=invalidate;
-    $('am_add').onclick=()=>{const p=picked(),k=$('am_kind').value;if(!p.moving_ref||!p.fixed_ref||!k)return;delete p.moving_id;const spec={...p,kind:k};if(!['perpendicular','angle','tangent'].includes(k))spec.opposed=$('am_opposed').checked;if(k==='offset')spec.offset_mm=Number($('am_offset').value)*lengthScale();if(k==='angle')spec.angle_deg=Number($('am_angle').value);if(queue.length>=12){say('Maximum 12 constraints per component');return}queue.push(spec);invalidate();drawQueue();say('Constraint added. Review before applying.')};
-    $('am_review').onclick=async()=>{invalidate();const token=serial;try{say('Solving saved constraint graph…');const d=await request('mate_save',{moving_id:$('am_moving').value,mates:copy(queue),accept_underconstrained:$('am_free').checked});if(!active()||token!==serial)return;candidate=d.model;$('am_apply').disabled=false;const r=d.diagnostics.find(x=>x.moving_id===$('am_moving').value);say('Reviewed: '+r.remaining_dof+' remaining DOF · '+d.record_count+' constrained component(s) · no interference')}catch(e){if(active()&&token===serial)say(e.message)}};
+    $('am_add').onclick=()=>{const p=picked(),k=$('am_kind').value;if(!p.moving_ref||!p.fixed_ref||!k)return;if(!simultaneous)delete p.moving_id;const spec={...p,kind:k};if(!['perpendicular','angle','tangent'].includes(k))spec.opposed=$('am_opposed').checked;if(k==='offset')spec.offset_mm=Number($('am_offset').value)*lengthScale();if(k==='angle')spec.angle_deg=Number($('am_angle').value);if(queue.length>=(simultaneous?32:12)){say('Constraint limit reached');return}queue.push(spec);invalidate();drawQueue();say('Constraint added. Review before applying.')};
+    $('am_review').onclick=async()=>{invalidate();const token=serial;try{say('Solving saved constraint graph…');const args={mates:copy(queue),accept_underconstrained:$('am_free').checked};
+        const d=await request(simultaneous?'loop_save':'mate_save',simultaneous?{...args,grounded_ids:[$('am_ground').value]}:{...args,moving_id:$('am_moving').value});if(!active()||token!==serial)return;
+        if(!d.model){say('Loop not accepted: '+(d.interferences?.length?'interference':d.requires_underconstrained_acceptance?'accept remaining freedom':('closure residual '+d.max_residual_mm_equivalent)));return}
+        candidate=d.model;$('am_apply').disabled=false;const r=simultaneous?d:d.diagnostics.find(x=>x.moving_id===$('am_moving').value);say('Reviewed: '+r.remaining_dof+' remaining DOF · no interference')}catch(e){if(active()&&token===serial)say(e.message)}};
     $('am_apply').onclick=async()=>{if(!active()||!candidate)return;const next=candidate;invalidate();await commit(next,$('am_moving').value)};
-    $('am_remove').onclick=async()=>{invalidate();const token=serial;try{const d=await request('mate_remove',{moving_id:$('am_moving').value});if(active()&&token===serial)await commit(d.model,$('am_moving').value)}catch(e){if(active()&&token===serial)say(e.message)}};
-    $('am_close').onclick=()=>{invalidate();mateViewportSession=null;renderForm();draw()};loadSaved();
+    $('am_remove').onclick=async()=>{invalidate();const token=serial;try{const d=await request(simultaneous?'loop_remove':'mate_remove',simultaneous?{}:{moving_id:$('am_moving').value});if(active()&&token===serial)await commit(d.model,$('am_moving').value)}catch(e){if(active()&&token===serial)say(e.message)}};
+    $('am_close').onclick=()=>{invalidate();mateViewportSession=null;renderForm();draw()};if(simultaneous)$('am_free').checked=!!base.closed_loop?.accept_underconstrained;loadSaved();
 }
 
 
@@ -288,7 +299,7 @@ c.addEventListener('pointermove',e=>{
     const s=constrainedDragSession,d=s?.drag;
     if(!s?.active()||!d||d.pointer!==e.pointerId)return;
     e.stopImmediatePropagation();
-    const [x,y]=loc(e),limit=d.motion==='rotate'?360:1000;
+    const [x,y]=loc(e),limit=s.limits?.[d.motion]??(d.motion==='rotate'?360:1000);
     d.amount=Math.max(-limit,Math.min(limit,d.delta(x-d.x,y-d.y)));
     $('cm_amount').value=Number((d.motion==='rotate'?d.amount:d.amount/lengthScale()).toFixed(5));
     s.say('Requested motion: '+$('cm_amount').value+' '+(d.motion==='rotate'?'degrees':lengthUnit())+' · release to solve')
@@ -305,6 +316,7 @@ c.addEventListener('pointercancel',e=>{
     if(s?.drag?.pointer===e.pointerId){s.drag=null;s.armed=false;s.say('Drag canceled.')}
 },true);
 function constrainedMotionPanel(){
+    if(model.closed_loop)return loopMotionPanel();
     if(draft){status('Finish or cancel the active command first',true);return}
     closeMotion();
     const base=model,rows=base.assembly_mates||[],host=$('form');
@@ -345,13 +357,49 @@ function constrainedMotionPanel(){
     $('cm_close').onclick=()=>{serial++;s.armed=false;s.drag=null;constrainedDragSession=null;renderForm();draw()};load()
 }
 
+
+function loopMotionPanel(){
+    if(draft){status('Finish or cancel the active command first',true);return}
+    closeMotion();
+    const base=model,host=$('form');
+    host.innerHTML='<div id="cm_panel"><h3>Drive Closed Loop</h3><p>Select a grounded coaxial input. Drag or enter an increment; all other links solve at sampled positions. No continuous collision guarantee.</p><div class="field"><label for="cm_component">Driver</label><select id="cm_component"></select></div><div class="field"><label for="cm_mode">Motion</label><select id="cm_mode"><option value="rotate">Rotate</option><option value="slide">Slide</option></select></div><div class="field"><label id="cm_amount_label" for="cm_amount">Increment (degrees)</label><input id="cm_amount" type="number" step="any" value="15"></div><div class="actions"><button id="cm_apply" disabled>Drive increment</button><button id="cm_drag" disabled>Drag input</button><button id="cm_close">Close</button></div><p id="cm_status" role="status"></p></div>';
+    const panel=$('cm_panel'),active=()=>model===base&&$('cm_panel')===panel&&!draft;
+    let serial=0,drivers=[];
+    const say=text=>{if(active())$('cm_status').textContent=text};
+    const call=async(operation,parameters)=>{const r=await fetch('/api/hardware',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({version:1,operation,model:base,parameters})});const d=await r.json();if(!r.ok)throw Error(d.error||'Loop motion failed');return d};
+    const s={active,say,armed:false,drag:null,info:null,data:null,apply:null,limits:{rotate:90,slide:40}};
+    constrainedDragSession=s;
+    function enable(ok){$('cm_apply').disabled=!ok;$('cm_drag').disabled=!ok;$('cm_component').disabled=!ok;$('cm_mode').disabled=!ok}
+    function choose(){s.armed=false;s.drag=null;s.info=drivers.find(d=>String(d.mate_index)===$('cm_component').value);enable(!!s.info)}
+    s.apply=async(motion,amount)=>{
+        if(!active()||!s.info)return;
+        const token=++serial;s.armed=false;enable(false);say('Solving sampled mechanism motion…');
+        try{const d=await call('loop_drive',{mate_index:s.info.mate_index,mode:motion,amount});
+            if(!active()||token!==serial)return;
+            if(!d.model){say(d.reason+' at sample '+d.blocked_sample);enable(true);return}
+            if(!await commit(d.model,s.info.moving_id)&&active())enable(true)
+        }catch(e){if(active()&&token===serial){say(e.message);enable(true)}}
+    };
+    $('cm_component').onchange=choose;
+    $('cm_mode').onchange=()=>{s.armed=false;$('cm_amount_label').textContent='Increment ('+($('cm_mode').value==='rotate'?'degrees':lengthUnit())+')'};
+    $('cm_apply').onclick=()=>{const m=$('cm_mode').value,n=Number($('cm_amount').value);s.apply(m,m==='rotate'?n:n*lengthScale())};
+    $('cm_drag').onclick=async()=>{
+        const token=++serial;s.armed=false;say('Preparing input geometry…');
+        try{if(!s.data)s.data=await call('mate_pick_geometry',{});if(active()&&token===serial){s.armed=true;say('Grab a visible face of the selected input and drag. Limit 90 degrees or 40 mm per increment.')}}catch(e){if(active()&&token===serial)say(e.message)}
+    };
+    $('cm_close').onclick=()=>{serial++;s.armed=false;s.drag=null;constrainedDragSession=null;renderForm();draw()};
+    enable(false);
+    call('loop_drive_info',{}).then(d=>{if(!active())return;drivers=d.drivers;for(const row of drivers){const o=document.createElement('option');o.value=row.mate_index;o.textContent=row.moving_id+' / '+row.ground_id;$('cm_component').append(o)}choose();say(drivers.length?'Choose motion and drive; all samples must close.':'No grounded coaxial input available.')}).catch(e=>say(e.message))
+}
+
 // Task-oriented ribbon. Move existing buttons, preserving their original handlers and IDs.
 (()=>{
 const genGroup=document.createElement('div');genGroup.className='group';genGroup.innerHTML='<button class="tool" id="mesh_import">Import Mesh</button><button class="tool" id="mesh_base">Add Base</button><button class="tool" id="mesh_combine">Combine Mesh</button><button class="tool" id="insert_image">Insert Image</button><button class="tool" id="auto_sketch">Auto Sketch</button><button class="tool" id="pdf_to_cad">PDF to CAD</button><button class="tool" id="image_to_mesh">Image to Mesh</button><button class="tool" id="multi_view">Multi-View Reconstruction</button><button class="tool" id="text_to_cad">Text to CAD</button>';document.querySelector('.ribbon').append(genGroup);$('mesh_import').onclick=importMeshPanel;$('mesh_base').onclick=addMeshBase;$('mesh_combine').onclick=combineMeshPanel;$('insert_image').onclick=insertSketchImage;$('auto_sketch').onclick=()=>generationPanel('trace');$('pdf_to_cad').onclick=()=>generationPanel('pdf');$('image_to_mesh').onclick=()=>generationPanel('photo');$('multi_view').onclick=multiViewPanel;$('text_to_cad').onclick=textGenerationPanel;
 const smGroup=document.createElement('div');smGroup.className='group';smGroup.innerHTML='<button class="tool" id="sm_face">Face</button><button class="tool" id="sm_flange">Flange</button><button class="tool" id="sm_tab">Tab</button><button class="tool" id="sm_slot">Slot</button><button class="tool" id="sm_hole">Hole</button><button class="tool" id="sm_cut">Cut</button><button class="tool" id="sm_unfold">Unfold</button><button class="tool" id="sm_refold">Refold</button><button class="tool" id="sm_flat">Flat Pattern</button>';document.querySelector('.ribbon').append(smGroup);for(const key of ['face','flange','tab','slot','hole','cut'])$('sm_'+key).onclick=()=>startSheetFeature(key);$('sm_unfold').onclick=()=>sheetView(true);$('sm_refold').onclick=()=>sheetView(false);$('sm_flat').onclick=sheetPatternPanel;
 const wbGroup=document.createElement('div');wbGroup.className='group';wbGroup.innerHTML='<button class="tool" id="wb_fair">FAI Report</button><button class="tool" id="wb_cam">Facing Preview</button><button class="tool" id="wb_parameters">Parameters</button>';document.querySelector('.ribbon').append(wbGroup);$('wb_fair').onclick=()=>window.EZWorkbenches?.fair();$('wb_cam').onclick=()=>window.EZWorkbenches?.cam();$('wb_parameters').onclick=()=>window.EZWorkbenches?.parameters();
-const hardwareGroup=document.createElement('div');hardwareGroup.className='group';hardwareGroup.innerHTML='<button class="tool" id="hardware_place">Place Hardware</button><button class="tool" id="component_library">Component Library</button><button class="tool" id="assembly_constraints">Assembly Constraints</button><button class="tool" id="constrained_motion">Constrained Motion</button>';document.querySelector('.ribbon').append(hardwareGroup);$('hardware_place').onclick=()=>hardwarePanel(false);$('component_library').onclick=()=>hardwarePanel(true);$('assembly_constraints').onclick=assemblyMatePanel;$('constrained_motion').onclick=constrainedMotionPanel;
+const hardwareGroup=document.createElement('div');hardwareGroup.className='group';hardwareGroup.innerHTML='<button class="tool" id="hardware_place">Place Hardware</button><button class="tool" id="component_library">Component Library</button><button class="tool" id="assembly_constraints">Assembly Constraints</button><button class="tool" id="loop_constraints">Closed-loop Constraints</button><button class="tool" id="constrained_motion">Constrained Motion</button>';document.querySelector('.ribbon').append(hardwareGroup);$('hardware_place').onclick=()=>hardwarePanel(false);$('component_library').onclick=()=>hardwarePanel(true);$('assembly_constraints').onclick=()=>assemblyMatePanel(false);$('loop_constraints').onclick=()=>assemblyMatePanel(true);$('constrained_motion').onclick=constrainedMotionPanel;
 const specs=[
+['#loop_constraints','Closed-loop Constraints','Simultaneous mates','assembly','Assemble','Build a simultaneous constraint graph with a grounded component.','assembly'],
 ['#constrained_motion','Constrained Motion','Drag / joint suggestions','assembly','Assemble','Move a saved underconstrained component within an inferred slider or rotary freedom.','motion'],
 ['#assembly_constraints','Constraints','Assembly mates','assembly','Assemble','Save geometry-driven constraints and review remaining freedom.','assembly'],
 ['#hardware_place','Place Hardware','Bolt nut washer stack','assembly','Assemble','Review a native through-hole stack and place compatible hardware.','hole'],
