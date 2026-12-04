@@ -135,7 +135,9 @@ def compile_assembly(req, source_digest):
                 if abs(x)+rad>=dims['width']/2 or abs(y)+rad>=dims['length']/2 or any(math.hypot(x-a,y-b)<=rad+c for a,b,c in circles):raise ValueError('Hole intersects another hole or plate edge')
                 circles.append((x,y,rad))
             features.extend(hole_features);removed+=tool_volume*len(centers);hole_report.append(summary)
-        doc={'version':1,'units':'in','features':features}
+        from .mechanical_parameters import part_parameters
+        doc={'version':1,'units':'in','features':features,
+             'parameters':part_parameters(p,features)}
         solid=rebuild(doc);expected=area*h-removed
         if not solid.isValid() or len(solid.Solids())!=1 or abs(solid.Volume()-expected)>max(1e-7,expected*1e-7):raise ValueError('Part failed native solid volume verification')
         defs[pid]=doc;report.append({'part_id':pid,'name':name,'volume_mm3':solid.Volume(),'expected_volume_mm3':expected,'dimensions_mm':dims,'dimension_references':d.copy(),'holes':hole_report,'quantity':0})
