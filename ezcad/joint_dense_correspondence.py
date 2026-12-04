@@ -126,7 +126,7 @@ def extract(mesh,groups,records,anchors,projections,rows,extent):
     # manual segments processed later in the group list.
     for record in records:
         if record.get('accepted') and record.get('surface_blend_reviewed'):
-            points=np.asarray(list(record['canonical_surface_samples'].values()),float)
+            points=np.asarray(list(record.get('canonical_surface_samples',{}).values()),float)
             if len(points):used.update(map(int,tree.query(points)[1]))
     for group,record in zip(groups,records):
         if group.get('dense_surface_auto') is not True or not record.get('accepted'):continue
