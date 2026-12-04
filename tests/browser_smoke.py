@@ -221,7 +221,7 @@ try:
         page.locator('#construct_plane').click()
         page.locator('#f_offset').fill('1 1/2')
         page.locator('#apply').click();ready()
-        assert page.evaluate('mesh.datums[0].offset')==38.1
+        assert abs(page.evaluate('mesh.datums[0].offset')-38.1)<1e-9
         page.locator('#new_sketch').click()
         page.locator('#use_datum').click()
         page.locator('[data-tool="rectangle"]').click()
@@ -239,6 +239,14 @@ try:
         assert abs(page.evaluate('mesh.properties.center[2]')-57.15)<1e-6
         page.locator('#undo').click();ready()
         assert abs(page.evaluate('mesh.properties.center[2]')-44.45)<1e-6
+        page.get_by_text('Offset Plane 1',exact=True).click()
+        old=page.evaluate('JSON.stringify(model)')
+        page.locator('#suppress').click()
+        page.wait_for_function("document.querySelector('#status').textContent.includes('active construction plane')")
+        assert page.evaluate('JSON.stringify(model)')==old
+        page.locator('#timeline_down').click()
+        assert 'must follow' in page.locator('#status').inner_text()
+        assert page.evaluate('JSON.stringify(model)')==old
         assert not errors,errors
         browser.close()
         print('PASS: sketch edits, sample, sweep creation/edit/undo, native save, STEP export, no JS errors')
