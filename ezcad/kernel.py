@@ -182,6 +182,30 @@ def rebuild(model, projection_receipts=None):
                 shape = apply_tool(shape, solid, op, f.get('body_target'))
                 tools[fid] = (solid, op)
                 targets[fid] = f.get('body_target')
+            elif t in ('rib','web'):
+                from .modeling import reinforcement
+                from .datum import offset_plane
+                if f.get('datum_ref'):
+                    _,_,plane=dependency(datum_planes,f['datum_ref'],'Reinforcement plane')
+                    if not any(x['id']==f['datum_ref'] and not x.get('suppressed') for x in features[:i]):
+                        raise ValueError('Reinforcement plane must precede the feature')
+                else:
+                    plane=cq.Plane.named(PLANES[f.get('plane','XY')])
+                shape=reinforcement(shape,offset_plane(plane,f.get('offset',0)),f)
+            elif t == 'emboss':
+                from .modeling import planar_emboss
+                s=dependency(sketches,f.get('sketch'),'Emboss sketch')
+                if not s.get('face_source') or abs(number(s.get('offset',0)))>1e-7:
+                    raise ValueError('Emboss requires a sketch linked directly to a planar face without offset')
+                shape=planar_emboss(shape,profile(s),f['distance'],f.get('emboss_mode','raise'))
+            elif t == 'boundary_fill':
+                from .modeling import boundary_fill
+                a,op=dependency(tools,f.get('target'),'Boundary Fill target')
+                b,bop=dependency(tools,f.get('tool'),'Boundary Fill tool')
+                if op not in ('join','new_body') or bop not in ('join','new_body'):
+                    raise ValueError('Boundary Fill requires additive bodies')
+                shape,result=boundary_fill(shape,a,b,f['seed'])
+                tools[fid]=(result,'new_body')
             elif t == 'split_body':
                 from .modeling import split_body
                 from .datum import offset_plane
@@ -255,14 +279,30 @@ def rebuild(model, projection_receipts=None):
                     side = f.get('side', 'top')
                     if side not in ('top', 'bottom'):
                         raise ValueError('Shell opening must be top or bottom')
-                    faces = wp.newObject([resolve_persistent(shape.Faces(), f['face_ref'], context)]) if f.get('face_ref') else wp.faces(SELECTORS[side])
-                    shape = faces.shell(-positive(f['size'])).val()
+                    refs=f.get('face_refs')
+                    if refs:
+                        opened=[resolve_persistent(shape.Faces(),r,context) for r in refs]
+                        if len(opened)>20 or any(a.isSame(b) for i,a in enumerate(opened) for b in opened[:i]):
+                            raise ValueError('Shell requires unique opening faces (maximum 20)')
+                        faces=wp.newObject(opened)
+                    else:
+                        faces = wp.newObject([resolve_persistent(shape.Faces(), f['face_ref'], context)]) if f.get('face_ref') else wp.faces(SELECTORS[side])
+                    direction=f.get('shell_direction','inward')
+                    kind=f.get('shell_join','arc')
+                    if direction not in ('inward','outward') or kind not in ('arc','intersection'):
+                        raise ValueError('Invalid shell direction or corner style')
+                    shape = faces.shell(positive(f['size'])*(1 if direction=='outward' else -1),kind=kind).val()
                 else:
                     sel = SELECTORS[f.get('edges', 'all')]
                     edges = wp.newObject([resolve_persistent(shape.Edges(), r, context) for r in f['edge_refs']]) if f.get('edge_refs') else (wp.edges(sel) if sel else wp.edges())
                     if not edges.size():
                         raise ValueError('No edges match selector')
-                    shape = getattr(edges, t)(positive(f['size'])).val()
+                    if t=='fillet' and f.get('fillet_mode')=='variable':
+                        from .modeling import variable_fillet
+                        if len(f.get('edge_refs',[]))!=1:raise ValueError('Variable fillet requires one explicitly selected edge')
+                        shape=variable_fillet(shape,edges.val(),f['size'],f['end_radius'],f.get('flip_radius',False))
+                    else:
+                        shape = getattr(edges, t)(positive(f['size'])).val()
             else:
                 raise ValueError('Unsupported feature type')
             if not shape.isValid() or not shape.Solids() or shape.Volume() <= 1e-9:

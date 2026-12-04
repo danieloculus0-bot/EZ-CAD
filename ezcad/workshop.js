@@ -110,7 +110,14 @@ for(const [id,label,kind] of [['datum_point_cmd','Construction Point','datum_poi
 for(const [id,label,type] of [['split_body_cmd','Split Body','split_body'],['press_pull_cmd','Press Pull','press_pull'],['offset_face_cmd','Offset Face','offset_face']]){
     const button=document.createElement('button');button.id=id;button.className='tool';button.textContent=label;wbGroup.append(button);button.onclick=()=>startNativeFaceOperation(type);
 }
+for(const [id,label,kind] of [['native_rib','Rib','rib'],['native_web','Web','web'],['native_emboss','Emboss','emboss'],['native_boundary_fill','Boundary Fill','boundary_fill']]){
+    const button=document.createElement('button');button.id=id;button.className='tool';button.textContent=label;wbGroup.append(button);button.onclick=()=>startReinforce(kind);
+}
 const specs=[
+['#native_rib','Rib','Straight finite reinforcement','solid','Create','Create a connected finite-width straight rib.','rect'],
+['#native_web','Web','Multiple straight reinforcing segments','solid','Create','Create a connected network of finite-width reinforcing segments.','rect'],
+['#native_emboss','Emboss','Planar raise or recess','solid','Create','Raise or recess a closed sketch linked to a planar face.','rect'],
+['#native_boundary_fill','Boundary Fill','Select bounded solid cell','modify','Modify','Select one exact bounded cell formed by two independent solids.','scale'],
 ['#split_body_cmd','Split Body','Plane split separate solids','modify','Modify','Split one native solid with an origin or construction plane.','scale'],
 ['#press_pull_cmd','Press Pull','Move planar face by signed distance','modify','Modify','Push or pull a prismatic planar face.','scale'],
 ['#offset_face_cmd','Offset Face','Offset planar face','modify','Modify','Apply an exact signed planar face offset to a prismatic solid.','scale'],
@@ -1353,5 +1360,87 @@ drawSketch=function(){
     constructionSnapDraw();
     if(!constructionSnap||draft?.type!=='sketch')return;
     for(const item of constructionCandidates(draft)){const p=sketchProject(item.p);line([p[0]-4,p[1]],[p[0]+4,p[1]],'#f3bf73',1);line([p[0],p[1]-4],[p[0],p[1]+4],'#f3bf73',1)}
+};
+renderForm();draw();
+
+/* Native ribs, webs, planar emboss and bounded-cell fill. */
+const reinforceTypes=['rib','web','emboss','boundary_fill'];
+function startReinforce(type){
+    if(draft){status('Finish or cancel the active command first',true);return}
+    if(mesh.hybrid||mesh.sheet||!mesh.properties||model.features.some(f=>!f.suppressed&&f.type==='component')){status('Create native part solids first',true);return}
+    const defaults=type==='boundary_fill'?{target:'',tool:'',seed:[0,0,0]}:type==='emboss'?{sketch:selectedSketch()?.id||'',distance:2.54,emboss_mode:'raise'}:{plane:'XY',datum_ref:'',offset:0,thickness:2.54,distance:12.7,segments:[[[-12.7,0],[12.7,0]],...(type==='web'?[[[0,-12.7],[0,12.7]]]:[])]};
+    draft={id:uid(),type,name:({rib:'Rib',web:'Web',emboss:'Emboss',boundary_fill:'Boundary Fill'})[type]+' '+(model.features.filter(x=>x.type===type).length+1),...defaults};
+    mode='model';renderForm();draw();
+}
+const reinforceRender=renderForm;
+renderForm=function(){
+    const f=draft;
+    if(f&&reinforceTypes.includes(f.type)){
+        const earlier=earlierFeatures(f),host=$('form');
+        let html='<h3>'+escape(f.name)+'</h3>';
+        if(['rib','web'].includes(f.type)){
+            html+=select('Origin plane','reinforce_plane',[['XY','XY'],['XZ','XZ'],['YZ','YZ']],f.plane)+
+                select('Construction plane','reinforce_datum',[['','Origin plane'],...earlier.filter(x=>x.type==='datum_plane').map(x=>[x.id,x.name])],f.datum_ref||'')+
+                field('Normal offset','f_offset',f.offset)+field('Width','f_thickness',f.thickness)+field('Signed depth','f_distance',f.distance)+
+                field('Segments: [[[x1,y1],[x2,y2]],…] ('+lengthUnit()+')','reinforce_segments',JSON.stringify(f.segments.map(s=>s.map(p=>p.map(displayLength)))),'text')+
+                '<p>Finite straight strips; the result must join the existing solid. Automatic extension to other faces is not implemented.</p>';
+        }else if(f.type==='emboss'){
+            html+=select('Face-linked sketch','emboss_sketch',[['','Select a sketch'],...earlier.filter(x=>x.type==='sketch'&&x.face_source).map(x=>[x.id,x.name])],f.sketch)+select('Operation','emboss_mode',[['raise','Raise'],['recess','Recess']],f.emboss_mode)+field('Depth','f_distance',f.distance)+'<p>Planar emboss or engraving only; complete profile must contact the target body.</p>';
+        }else{
+            const options=[['','Select independent body'],...earlier.filter(x=>['extrude','revolve','sweep','loft','gear','body_boolean','boundary_fill'].includes(x.type)&&x.operation!=='cut').map(x=>[x.id,x.name])];
+            html+=select('First body','fill_target',options,f.target)+select('Second body','fill_tool',options,f.tool)+['X','Y','Z'].map((a,i)=>field('Interior point '+a+' ('+lengthUnit()+')','fill_seed_'+i,displayLength(f.seed[i]),'text')).join('')+'<p>Choose a point strictly inside one of the bounded cells. Both input bodies are consumed; other solids remain.</p>';
+        }
+        host.innerHTML=html+'<div class="actions"><button class="primary" id="apply">Apply</button><button id="cancel">Cancel</button></div>';
+        $('apply').onclick=()=>{try{
+            if(['rib','web'].includes(f.type)){
+                f.plane=$('reinforce_plane').value;f.datum_ref=$('reinforce_datum').value;
+                for(const key of ['offset','thickness','distance']){f[key]=readNumeric('f_'+key);if(!Number.isFinite(f[key]))throw Error('Invalid '+key)}
+                const raw=JSON.parse($('reinforce_segments').value);
+                if(!Array.isArray(raw)||!raw.every(s=>Array.isArray(s)&&s.length===2&&s.every(p=>Array.isArray(p)&&p.length===2)))throw Error('Enter two XY endpoints per segment');
+                f.segments=raw.map(s=>s.map(p=>p.map(v=>{const d=parseLength(v);if(!Number.isFinite(d))throw Error('Invalid segment coordinate');return d})));
+            }else if(f.type==='emboss'){f.sketch=$('emboss_sketch').value;f.emboss_mode=$('emboss_mode').value;f.distance=readNumeric('f_distance');if(!Number.isFinite(f.distance))throw Error('Invalid depth')}
+            else{f.target=$('fill_target').value;f.tool=$('fill_tool').value;f.seed=[0,1,2].map(i=>{const d=parseLength($('fill_seed_'+i).value);if(!Number.isFinite(d))throw Error('Invalid interior point');return d})}
+            apply(copy(f));
+        }catch(e){status(e.message,true)}};
+        $('cancel').onclick=cancel;return;
+    }
+    reinforceRender();
+    if(!f)return;
+    const host=$('form');
+    if(f.type==='fillet'){
+        host.insertAdjacentHTML('beforeend',select('Radius mode','fillet_mode',[['constant','Constant radius'],['variable','Variable radius (linear)']],f.fillet_mode||'constant')+field('End radius','f_end_radius',f.end_radius??f.size)+'<label><input type="checkbox" id="flip_radius" '+(f.flip_radius?'checked':'')+'> Flip radius direction</label><p>Variable mode requires a single picked straight edge. Radius direction follows the kernel contour; use Flip to reverse.</p>');
+        const sync=()=>{$('f_end_radius').disabled=$('fillet_mode').value!=='variable';$('f_end_radius').closest('.field').hidden=$('f_end_radius').disabled};
+        $('fillet_mode').onchange=()=>{f.fillet_mode=$('fillet_mode').value;sync()};
+        const old=$('apply').onclick;
+        $('apply').onclick=()=>{f.fillet_mode=$('fillet_mode').value;f.flip_radius=$('flip_radius').checked;if(f.fillet_mode==='variable'){f.end_radius=readNumeric('f_end_radius');if(!Number.isFinite(f.end_radius)){status('Invalid end radius',true);return}}old()};
+        sync();
+    }
+    if(f.type==='shell'){
+        host.insertAdjacentHTML('beforeend',select('Thickness direction','shell_direction',[['inward','Inward'],['outward','Outward']],f.shell_direction||'inward')+select('Corner style','shell_join',[['arc','Round'],['intersection','Sharp']],f.shell_join||'arc')+'<p id="shell_multi_note">Shift-click opening faces to select multiple. </p>');
+        const sync=()=>{$('shell_multi_note').textContent=(f.face_refs?.length||0)+' multiple opening faces. Shift-click to toggle.'};
+        const old=$('apply').onclick;$('apply').onclick=()=>{f.shell_direction=$('shell_direction').value;f.shell_join=$('shell_join').value;old()};
+        const clear=$('clear_refs');if(clear){const oldClear=clear.onclick;clear.onclick=()=>{delete f.face_refs;oldClear()}}
+        sync();
+    }
+};
+window.addEventListener('click',e=>{
+    if(e.target!==c||e.button!==0||!e.shiftKey||mode!=='model'||draft?.type!=='shell')return;
+    e.preventDefault();e.stopImmediatePropagation();
+    if(model.features.some(x=>x.id===draft.id)&&selectionGeometry()===mesh){status('Reselect on input body first',true);return}
+    const face=frontFace(...loc(e)).hit;if(!face)return;
+    const refs=draft.face_refs||[...(draft.face_ref?[draft.face_ref]:[])],i=refs.findIndex(r=>same(r,face.ref));
+    if(i<0)refs.push(copy(face.ref));else refs.splice(i,1);
+    draft.face_refs=refs;delete draft.face_ref;
+    $('shell_multi_note').textContent=refs.length+' multiple opening faces. Shift-click to toggle.';draw();
+},true);
+const shellMultiDraw=draw;
+draw=function(){
+    shellMultiDraw();
+    if(mode!=='model'||draft?.type!=='shell'||!draft.face_refs?.length)return;
+    const data=selectionGeometry();ctx.save();ctx.fillStyle='#bcf36b55';
+    for(const f of data.face_meshes||[])if(draft.face_refs.some(r=>same(r,f.ref))){
+        for(const t of f.triangles){ctx.beginPath();t.forEach((i,j)=>{const p=project(f.vertices[i]);j?ctx.lineTo(p[0],p[1]):ctx.moveTo(p[0],p[1])});ctx.closePath();ctx.fill()}
+    }
+    ctx.restore();
 };
 renderForm();draw();
