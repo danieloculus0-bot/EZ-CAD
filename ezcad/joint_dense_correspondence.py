@@ -121,6 +121,13 @@ def correspond(mesh,canonical,posed,a,b,extent,used=None):
 
 def extract(mesh,groups,records,anchors,projections,rows,extent):
     receipts=[];used=set()
+    tree=cKDTree(mesh.vertices)
+    # Reserve reviewed vertices before automatic allocation, including
+    # manual segments processed later in the group list.
+    for record in records:
+        if record.get('accepted') and record.get('surface_blend_reviewed'):
+            points=np.asarray(list(record['canonical_surface_samples'].values()),float)
+            if len(points):used.update(map(int,tree.query(points)[1]))
     for group,record in zip(groups,records):
         if group.get('dense_surface_auto') is not True or not record.get('accepted'):continue
         name=record['segment'];info={'segment':name,'accepted':False};receipts.append(info)
