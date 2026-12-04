@@ -1,0 +1,96 @@
+name: Hosted bootstrap baseline preview
+on:
+  push:
+    branches: [verify/beta-hosted-bootstrap-baseline]
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: hosted-bootstrap-baseline-feb685672466
+  cancel-in-progress: false
+env:
+  GH_REPO: ${{ github.repository }}
+  BASELINE_SHA: feb685672466e51f3f7528dd4bbb6b6045ed4072
+  BASELINE_TAG: bootstrap-preview-feb685672466
+  BUILD_RUN: '47337502223'
+  CAD_RUN: '47337502352'
+jobs:
+  publish-development-preview:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: write
+      actions: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: feb685672466e51f3f7528dd4bbb6b6045ed4072
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12.10'
+      - name: Verify exact successful main workflows and download original assets
+        run: |
+          set -euo pipefail
+          for id in "$CAD_RUN" "$BUILD_RUN"; do
+            gh api "repos/$GH_REPO/actions/runs/$id" > "$RUNNER_TEMP/run-$id.json"
+            python -c 'import json,os,sys; r=json.load(open(sys.argv[1])); assert r["head_sha"]==os.environ["BASELINE_SHA"] and r["head_branch"]=="main" and r["event"]=="push" and r["status"]=="completed" and r["conclusion"]=="success",r' "$RUNNER_TEMP/run-$id.json"
+          done
+          gh run download "$BUILD_RUN" -R "$GH_REPO" -n EZ-CAD-Bootstrap-candidate -D dist
+          gh run download "$BUILD_RUN" -R "$GH_REPO" -n EZ-CAD-Windows-x64 -D dist
+          python -m installer.verify_release dist --tag "$BASELINE_TAG" --version "$BASELINE_SHA"
+      - name: Publish immutable development prerelease, never mark it latest
+        run: |
+          set -euo pipefail
+          if gh release view "$BASELINE_TAG" >/dev/null 2>&1; then
+            echo 'Existing preview; refusing to replace any release assets.'
+            exit 1
+          fi
+          gh release create "$BASELINE_TAG" dist/EZ-CAD-Bootstrap.exe dist/EZ-CAD-Bootstrap.exe.sha256 dist/EZ-CAD-manifest.json dist/EZ-CAD-manifest.json.sha256 dist/EZ-CAD-application.zip dist/EZ-CAD-runtime.zip dist/EZ-CAD-Setup-x64.exe dist/EZ-CAD-Setup-x64.exe.sha256 --target "$BASELINE_SHA" --title "EZ-CAD hosted bootstrap development preview" --prerelease --latest=false --notes "Development prerelease only. Not the December 4 BETA. Exact main commit $BASELINE_SHA, verified CAD and Windows installer artifacts. Hosted installation acceptance follows; executables are unsigned."
+          gh api "repos/$GH_REPO/git/ref/tags/$BASELINE_TAG" --jq '.object.sha' | grep -Fx "$BASELINE_SHA"
+          gh release view "$BASELINE_TAG" --json isPrerelease,isDraft,tagName --jq '.isPrerelease and (.isDraft|not)' | grep -Fx true
+  hosted-fresh-install:
+    needs: publish-development-preview
+    runs-on: windows-latest
+    timeout-minutes: 30
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: feb685672466e51f3f7528dd4bbb6b6045ed4072
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12.10'
+      - name: Download published bootstrap and validate checksum
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          gh release download $env:BASELINE_TAG -R $env:GH_REPO -p 'EZ-CAD-Bootstrap.exe' -p 'EZ-CAD-Bootstrap.exe.sha256' -D hosted
+          if($LASTEXITCODE){throw 'Published bootstrap download failed'}
+          $expected=(Get-Content 'hosted/EZ-CAD-Bootstrap.exe.sha256' -Raw).Trim().Split(' ',[StringSplitOptions]::RemoveEmptyEntries)[0]
+          $actual=(Get-FileHash 'hosted/EZ-CAD-Bootstrap.exe' -Algorithm SHA256).Hash.ToLowerInvariant()
+          if($expected -ne $actual){throw 'Published bootstrap digest mismatch'}
+      - name: Exercise actual public HTTPS first install with standalone executable
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          $root=Join-Path $env:RUNNER_TEMP 'ezcad-hosted-baseline'
+          & (Resolve-Path 'hosted/EZ-CAD-Bootstrap.exe') --root $root install --release $env:BASELINE_TAG
+          if($LASTEXITCODE){throw 'Hosted bootstrap install failed'}
+          $state=Get-Content (Join-Path $root 'active.json') -Raw | ConvertFrom-Json
+          if(!$state.current -or $state.previous){throw 'Unexpected fresh activation state'}
+          $active=Join-Path $root ('versions/'+$state.current)
+          if(!(Test-Path (Join-Path $active 'EZ-CAD.exe'))){throw 'Installed launcher missing'}
+          python -c 'from installer.bootstrap import health_check; from pathlib import Path; import sys; assert health_check(Path(sys.argv[1]))' $active
+          if($LASTEXITCODE){throw 'Installed runtime verification failed'}
+          @{tag=$env:BASELINE_TAG; source_sha=$env:BASELINE_SHA; public_https_install=$true; active_runtime_healthy=$true; incremental_update_verified=$false} | ConvertTo-Json | Set-Content 'hosted-acceptance.json' -Encoding utf8
+      - uses: actions/upload-artifact@v4
+        with:
+          name: hosted-bootstrap-first-install-receipt
+          path: hosted-acceptance.json
+          if-no-files-found: error
