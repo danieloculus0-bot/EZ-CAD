@@ -112,14 +112,35 @@ async function openTab(next,name,source=null){
     }finally{changing=false;refresh()}
 }
 function newTab(){return openTab(empty(),'Untitled part')}
+$('file').accept='.ezcad,.json,.ezpt,.ezasm,.step,.stp,.iges,.igs,.brep';
 function openFile(){if(!blocked())$('file').click()}
 async function readFile(file,name=file.name){
     if(blocked())return;
     changing=true;status('Opening document…');refresh();
-    let next;
-    try{next=JSON.parse(await file.text())}catch(e){status(e.message,true);return}
+    let next, imported=false;
+    try{
+        const ext=name.split('.').pop().toLowerCase();
+        if(['step','stp','iges','igs','brep'].includes(ext)){
+            if(!file.size||file.size>8000000)throw Error('CAD source must be 1 byte to 8 MB');
+            const bytes=new Uint8Array(await file.arrayBuffer());
+            let binary='';
+            for(let i=0;i<bytes.length;i+=32768)binary+=String.fromCharCode(...bytes.subarray(i,i+32768));
+            const response=await fetch('/api/interchange',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({format:ext,source:btoa(binary)})});
+            const data=await response.json();
+            if(!response.ok)throw Error(data.error||'CAD import failed');
+            next={version:1,units:'in',features:[{...data.feature,id:uid(),name:'Imported '+ext.toUpperCase()+' solid'}]};
+            name=name.replace(/\.[^.]+$/i,'')+'.ezpt';imported=true;
+        }else{
+            if(file.size>16000000)throw Error('Native document exceeds 16 MB');
+            next=JSON.parse(await file.text());
+            if(ext==='ezasm'&&!next.features?.some(f=>f.type==='component'))throw Error('EZasm must contain assembly components');
+            if(ext==='ezpt'&&next.features?.some(f=>f.type==='component'))throw Error('EZpt must not contain assembly components');
+        }
+    }catch(e){status(e.message,true);return}
     finally{changing=false;refresh()}
-    await openTab(next,name,file);
+    if(await openTab(next,name,imported?null:file)&&imported){
+        active.saved=null;refresh();status('Imported exact solid; save as native part to retain it');
+    }
 }
 function closeTab(doc){
     if(blocked())return;
@@ -137,15 +158,15 @@ function closeTab(doc){
     install(documents[Math.min(index,documents.length-1)]);
 }
 function nativeName(name){
-    const clean=String(name).trim().replace(/\.(ezcad|json)$/i,'');
+    const clean=String(name).trim().replace(/\.(ezcad|json|ezpt|ezasm)$/i,'');
     if(!clean||/[<>:"/\\|?*\x00-\x1f]/.test(clean)||clean.endsWith('.')||clean.length>180)throw Error('Enter a valid document filename');
     if (/^(?:CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(?:\.|$)/i.test(clean)||clean.endsWith(' '))throw Error('Choose a Windows-compatible document filename');
-    return clean+'.ezcad';
+    return clean+(model.features.some(f=>f.type==='component')?'.ezasm':'.ezpt');
 }
 function saveDocument(as=false){
     if(blocked())return false;
     try{
-        let name=documentName==='Untitled part'?'part.ezcad':nativeName(documentName);
+        let name=documentName==='Untitled part'?nativeName('part'):nativeName(documentName);
         if(as){
             const value=prompt('Save native CAD document as',name);
             if(value===null)return false;name=nativeName(value);
@@ -222,7 +243,7 @@ menu('Tools',()=>[
     ['EZ FAIR','',command('wb_fair')]
 ]);
 menu('Help',()=>[
-    ['Command Help','',()=>$('cad_help')?.click()],['Keyboard Shortcuts','',()=>alert('Ctrl+N: New\nCtrl+O: Open\nCtrl+S: Save\nCtrl+Shift+S: Save As\nCtrl+W: Close document\nCtrl+Z: Undo\nCtrl+Y or Ctrl+Shift+Z: Redo\nCtrl+K: Find command\nF2/F3/F4: Pan/Zoom/Orbit')],['About EZ-CAD','',()=>alert('EZ-CAD · Local parametric CAD\nOCCT / CadQuery\nNative .ezcad documents')]
+    ['Command Help','',()=>$('cad_help')?.click()],['Keyboard Shortcuts','',()=>alert('Ctrl+N: New\nCtrl+O: Open\nCtrl+S: Save\nCtrl+Shift+S: Save As\nCtrl+W: Close document\nCtrl+Z: Undo\nCtrl+Y or Ctrl+Shift+Z: Redo\nCtrl+K: Find command\nF2/F3/F4: Pan/Zoom/Orbit')],['About EZ-CAD','',()=>alert('EZ-CAD · Local parametric CAD\nOCCT / CadQuery\nNative .ezpt / .ezasm documents; legacy .ezcad supported')]
 ]);
 document.addEventListener('pointerdown',e=>{if(menuOpen&&!bar.contains(e.target))closeMenu()},true);
 window.addEventListener('keydown',e=>{
