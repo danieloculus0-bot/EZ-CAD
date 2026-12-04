@@ -145,15 +145,23 @@ class Handler(BaseHTTPRequestHandler):
                     from .parameters import resolve
                     _, values = resolve(data['model'])
                     self.send(200, json.dumps(values,allow_nan=False).encode(), 'application/json')
+                elif self.path == '/api/sketch-constraints':
+                    from .entity_constraints import solve_entities
+                    entities,report=solve_entities(data['segments'],data['constraints'])
+                    self.send(200,json.dumps({'entities':entities,'report':report},allow_nan=False).encode(),'application/json')
                 elif self.path == '/api/sketch-regions':
                     from .region_arrangement import detect_regions
                     entities=data['segments']
+                    report=None
+                    if data.get('constraints'):
+                        from .entity_constraints import solve_entities
+                        entities,report=solve_entities(entities,data['constraints'])
                     if isinstance(entities,list) and any(isinstance(e,dict) for e in entities):
                         from .curved_arrangement import detect_curved_regions
                         rows=detect_curved_regions(entities)
                     else:
                         rows=detect_regions(entities)
-                    self.send(200,json.dumps({'regions':rows},allow_nan=False).encode(),'application/json')
+                    self.send(200,json.dumps({'regions':rows,'entities':entities,'report':report},allow_nan=False).encode(),'application/json')
                 elif self.path == '/api/rebuild':
                     result = preview(data['model'], before_feature=data.get('before_feature'), history_before=data.get('history_before'))
                     self.send(200, json.dumps(result).encode(), 'application/json')

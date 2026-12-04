@@ -72,6 +72,20 @@ def sweep_profile(wp, f):
     wire = path_wire(wp.plane, f)
     return wp.sweep(wire, makeSolid=True, combine=False, transition=transition).val()
 
+def materialize_constrained_regions(sketch):
+    """Re-evaluate persistent constraints before using cached region geometry."""
+    if not sketch.get('region_constraints'):
+        return sketch
+    from .entity_constraints import solve_entities
+    from .region_arrangement import detect_regions
+    entities, report = solve_entities(sketch['region_entities'], sketch['region_constraints'])
+    if any(isinstance(e,dict) for e in entities):
+        from .curved_arrangement import detect_curved_regions
+        rows=detect_curved_regions(entities)
+    else:
+        rows=detect_regions(entities)
+    return {**sketch,'region_entities':entities,'regions':rows,'region_partition':True}
+
 def rebuild(model):
     from .parameters import resolve as resolve_parameters
     model, _ = resolve_parameters(model)
@@ -110,6 +124,7 @@ def rebuild(model):
             if t == 'sketch':
                 if f.get('kind') == 'regions':
                     from .regions import validate_regions
+                    f = materialize_constrained_regions(f)
                     validate_regions(f)
                     if f.get('plane','XY') not in PLANES:
                         raise ValueError('Invalid sketch plane')
