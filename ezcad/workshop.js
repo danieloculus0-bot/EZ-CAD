@@ -763,7 +763,8 @@ function metricCapturePanel(){
 function humanGeneratePanel(){
     if(draft){status('Finish or cancel the active command first',true);return}
     const base=model,p=$('form');
-    p.innerHTML='<h3>Human Reconstruction · BETA</h3><p>Upload photos of the same head or subject. Mark photos showing the same neutral shape for surface construction. Other expressions may contribute stable camera evidence. Full unclipped subject silhouettes and varying camera elevations are needed. Local landmark and foreground models must be provisioned unless observations and masks are supplied through the API.</p>'+
+    p.innerHTML='<h3>Human Reconstruction · BETA</h3><p>Upload photos of the same head or full body. Select compatible surface views. For body reconstruction keep the same pose across selected views; other poses are not fused yet. Full unclipped subject silhouettes and varying camera elevations are needed. Local landmark and foreground models must be provisioned unless observations and masks are supplied through the API.</p>'+
+        select('Subject','hg_scope',[['head','Head / face'],['body','Full body / figure']],'head')+
         '<div class="field"><label for="hg_photos">3–48 photographs</label><input id="hg_photos" type="file" accept="image/png,image/jpeg" multiple></div>'+
         '<div class="field"><label for="hg_masks">Optional matching binary PNG masks (same basenames)</label><input id="hg_masks" type="file" accept="image/png" multiple></div>'+
         '<div id="hg_neutral"></div><p id="hg_runtime" role="status">Checking local human reconstruction runtime…</p><button id="hg_setup" hidden>Install local human models</button>'+
@@ -786,30 +787,32 @@ function humanGeneratePanel(){
     };
     for(const id of controls.slice(1,6))$(id).onchange=reset;
     $('hg_back').onclick=()=>{serial++;renderForm();draw()};
-    let runtimeReady=false;
+    let runtimeReady=false,lastRuntime=null;
+    $('hg_scope').onchange=()=>{reset();if(lastRuntime)runtime(lastRuntime)};
     $('hg_run').disabled=true;
     function runtime(d){
         if(!active())return;
         const h=d.human||{};
-        runtimeReady=h.landmarks_ready===true;
+        lastRuntime=d;
+        runtimeReady=$('hg_scope').value==='body'?h.body_landmarks_ready===true:h.landmarks_ready===true;
         $('hg_run').disabled=!runtimeReady;
         $('hg_setup').hidden=!h.can_provision||(runtimeReady&&h.foreground_ready);
         $('hg_setup').textContent='Install local human models ('+Math.ceil((h.download_bytes||0)/1000000)+' MB)';
-        $('hg_runtime').textContent=(runtimeReady?'Local landmark model verified.':'Local landmark model not configured.')
+        $('hg_runtime').textContent=(runtimeReady?'Local '+$('hg_scope').value+' landmark model verified.':'Local '+$('hg_scope').value+' landmark model not configured.')
             +' '+(h.foreground_ready?'Automatic foreground removal available.':'Use transparent photos or matching masks until foreground runtime is configured.');
     }
     multiCall({operation:'status',human:true}).then(runtime).catch(e=>{if(active())$('hg_runtime').textContent='Human runtime check failed: '+e.message});
     $('hg_setup').onclick=async()=>{
         if(!active()||busy)return;
-        busy=true;$('hg_setup').disabled=true;$('hg_run').disabled=true;
+        busy=true;$('hg_setup').disabled=true;$('hg_run').disabled=true;$('hg_scope').disabled=true;
         $('hg_runtime').textContent='Downloading and verifying local models. No photographs are transmitted.';
         try{runtime(await multiCall({operation:'human_provision',confirm_download:true}))}
         catch(e){if(active())$('hg_runtime').textContent=e.message}
-        finally{busy=false;if(active()){$('hg_setup').disabled=false;$('hg_run').disabled=!runtimeReady}}
+        finally{busy=false;if(active()){$('hg_setup').disabled=false;$('hg_scope').disabled=false;$('hg_run').disabled=!runtimeReady}}
     };
     $('hg_run').onclick=async()=>{
         if(!active()||busy||!runtimeReady)return;reset();const id=serial;busy=true;
-        for(const c of controls)$(c).disabled=true;
+        for(const c of [...controls,'hg_scope','hg_setup'])$(c).disabled=true;
         for(const c of $('hg_neutral').querySelectorAll('input'))c.disabled=true;
         try{
             const photos=[...$('hg_photos').files],masks=[...$('hg_masks').files];
@@ -817,12 +820,13 @@ function humanGeneratePanel(){
             if(!$('hg_accept').checked)throw Error('Confirm static surface views and estimated geometry');
             const neutral=[...$('hg_neutral').querySelectorAll('input:checked')].map(c=>Number(c.value));
             if(neutral.length<3)throw Error('Select at least three compatible surface views');
+            const scope=$('hg_scope').value;
             const labels=$('hg_labels').value.split(',').map(s=>s.trim()).filter(Boolean);
-            if(labels.length<12||labels.length>64||new Set(labels).size!==labels.length||labels.some(s=>!/^\d+$/.test(s)||Number(s)>477))throw Error('Choose 12–64 unique landmark IDs between 0 and 477');
+            if(scope==='head'&&(labels.length<12||labels.length>64||new Set(labels).size!==labels.length||labels.some(s=>!/^\d+$/.test(s)||Number(s)>477)))throw Error('Choose 12–64 unique landmark IDs between 0 and 477');
             const stem=f=>f.name.replace(/\.[^.]+$/,'').toLowerCase();
             const byName=new Map(masks.map(f=>[stem(f),f]));
             if(byName.size!==masks.length||new Set(photos.map(stem)).size!==photos.length||masks.some(f=>!photos.some(p=>stem(p)===stem(f))))throw Error('Photo and optional mask basenames must match uniquely');
-            const body={operation:'human_generate',allow_estimate:true,images:[],masks:[],neutral_indices:neutral,stable_labels:labels,resolution:Number($('hg_resolution').value),dense_detail:$('hg_dense').checked};
+            const body={operation:'human_generate',scope,allow_estimate:true,images:[],masks:[],neutral_indices:neutral,...(scope==='head'?{stable_labels:labels}:{}),resolution:Number($('hg_resolution').value),dense_detail:$('hg_dense').checked};
             for(const f of photos){body.images.push(await multiRead(f));body.masks.push(byName.has(stem(f))?await multiRead(byName.get(stem(f))):null)}
             if(!active()||serial!==id)return;
             message.textContent='Estimating cameras, reconstructing geometry and checking surface detail locally…';
@@ -836,7 +840,7 @@ function humanGeneratePanel(){
             $('hg_preview').append(canvas,rotate);result=d;$('hg_actions').hidden=false;
             message.textContent=d.quality.triangles.toLocaleString()+' triangles; '+d.reconstruction.accepted_pose_views.length+' accepted camera poses; '+(d.reconstruction.dense_status==='accepted'?'supported stereo detail accepted':'silhouette-only geometry (dense detail: '+d.reconstruction.dense_status+')')+'. Scale estimated; preview uses 100 mm longest extent. Set desired size when inserting.';
         }catch(e){if(active()&&serial===id)message.textContent=e.message}
-        finally{busy=false;if(active()){for(const c of controls)$(c).disabled=false;$('hg_run').disabled=!runtimeReady;for(const c of $('hg_neutral').querySelectorAll('input'))c.disabled=false}}
+        finally{busy=false;if(active()){for(const c of [...controls,'hg_scope','hg_setup'])$(c).disabled=false;$('hg_run').disabled=!runtimeReady;for(const c of $('hg_neutral').querySelectorAll('input'))c.disabled=false}}
     };
     $('hg_export').onclick=()=>{if(result&&active())download(new Blob([Uint8Array.from(atob(result.glb),c=>c.charCodeAt(0))],{type:'model/gltf-binary'}),'generated-model.glb')};
     $('hg_insert').onclick=async()=>{if(!result||!active())return;const d=result;await insertMeshData(d.glb,'glb','Generated Photo Model',d.artifact_sha256,d.source_sha256);if(draft?.type==='mesh_body'&&draft.source_sha256===d.artifact_sha256){const {glb,...receipt}=d;draft.reconstruction=receipt}};

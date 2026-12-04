@@ -323,6 +323,11 @@ def execute(req):
             receipt=provision()
             return {'human':runtime_status(),'models':receipt}
         finally:RUN_LOCK.release()
+    if op=='human_body_detect':
+        from .body_observations import detect
+        if not RUN_LOCK.acquire(blocking=False):raise ValueError('A multi-view job is already running')
+        try:return detect(req)
+        finally:RUN_LOCK.release()
     if op=='human_generate':
         from .human_generate import execute as generate
         if not RUN_LOCK.acquire(blocking=False):raise ValueError('A multi-view job is already running')

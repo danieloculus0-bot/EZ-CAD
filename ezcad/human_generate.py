@@ -246,20 +246,27 @@ def build_surface(rows,report,neutral_indices,resolution=128,detail=True,coheren
 
 def execute(req):
     if req.get('allow_estimate') is not True:raise ValueError('Confirm estimated reconstruction')
+    scope=req.get('scope','head')
+    if scope not in ('head','body'):raise ValueError('Choose head or full-body reconstruction')
     photos=req.get('images');rows=_load(photos,req.get('masks'))
     neutral=req.get('neutral_indices')
     if not isinstance(neutral,list) or len(neutral)<3 or any(type(i) is not int or not 0<=i<len(rows) for i in neutral) or len(set(neutral))!=len(neutral):
         raise ValueError('Select at least three same-expression, static-shape views')
-    stable=req.get('stable_labels')
+    from .body_observations import LABELS as BODY_LABELS
+    stable=req.get('stable_labels',list(BODY_LABELS) if scope=='body' else None)
     if not isinstance(stable,list) or not 12<=len(stable)<=64 or any(not isinstance(k,str) or not k for k in stable) or len(set(stable))!=len(stable):
         raise ValueError('Supply 12–64 stable anatomical landmark labels')
     _segment(rows,photos,neutral)
     observations=req.get('observations')
     if observations is None:
-        from .face_observations import detect
+        if scope=='body':
+            from .body_observations import detect
+            origin='automatic_local_body_landmark_candidates'
+        else:
+            from .face_observations import detect
+            origin='automatic_local_landmark_candidates'
         detected=detect({'images':photos,'allow_estimate':True})['views']
         observations=[{k:p for k,p in v['candidates'].items() if k in stable} for v in detected]
-        origin='automatic_local_landmark_candidates'
     else:origin='supplied_observations'
     if not isinstance(observations,list) or len(observations)!=len(rows) or any(not isinstance(o,dict) for o in observations):
         raise ValueError('Supply one landmark dictionary per image')
@@ -268,6 +275,9 @@ def execute(req):
     eligible=[i for i,o in enumerate(observations)
               if len(set(o)&set(stable))>=12 or
               (len(set(o)&set(stable))>=8 and rows[i]['hint']['focal_px_prior'] is not None)]
+    # Unlike head expression changes, arbitrary limb movement invalidates a
+    # global rigid-pose solve. Only the reviewed same-pose group seeds body cameras.
+    if scope=='body':eligible=[i for i in eligible if i in neutral]
     if len(eligible)<3:raise ValueError('Fewer than three views have adequate stable landmark evidence')
     views=[{**rows[i]['hint'],'observations':observations[i]} for i in eligible]
     from .auto_camera import auto_bootstrap
@@ -276,7 +286,15 @@ def execute(req):
     for v in report['camera_estimates']:v['view']=eligible[v['view']]
     coherence=req.get('silhouette_coherence',True)
     if type(coherence) is not bool:raise ValueError('Invalid silhouette coherence option')
+    pose=None
+    if scope=='body':
+        from .body_observations import screen,joint_candidates
+        pose=screen(observations,report,neutral,req.get('max_error_px',2.))
+        neutral=[i for i in neutral if i not in pose['rejected_surface_views']]
     mesh,stage=build_surface(rows,report,neutral,req.get('resolution',128),req.get('dense_detail',True) is True,coherence)
+    if pose is not None:
+        stage['body_pose_consistency']=pose
+        stage['articulation_landmark_candidates']=joint_candidates(report)
     if not mesh.is_volume:raise ValueError('No closed positive-volume model generated')
     from .generation import reconstruction_quality
     from .hybrid import MAX_MESH_BYTES
@@ -287,7 +305,7 @@ def execute(req):
     if len(data)>MAX_MESH_BYTES:raise ValueError('Generated mesh exceeds native CAD byte budget')
     quality=reconstruction_quality(data)
     if not quality['watertight'] or quality['volume_mm3'] is None:raise ValueError('Generated model failed native CAD reload')
-    return {'kind':'human_generate','glb':base64.b64encode(data).decode(),'artifact_sha256':_digest(data),
+    return {'kind':'human_generate','scope':scope,'glb':base64.b64encode(data).decode(),'artifact_sha256':_digest(data),
         'source_hashes':[row['sha256'] for row in rows],'source_sha256':_digest(''.join(row['sha256'] for row in rows).encode()),'estimated':True,'native_import':True,'geometry_only':True,
         'scale_calibrated':False,'relative_longest_extent':extent,'relative_bounds':bounds,'quality':quality,
         'reconstruction':{'method':'local_photo_camera_hull_dense_pipeline','observation_origin':origin,

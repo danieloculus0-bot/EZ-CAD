@@ -34,6 +34,10 @@ try:
         assert isinstance(state['landmarks_ready'],bool)
         assert page.locator('#hg_run').is_enabled()==state['landmarks_ready']
         assert page.locator('#hg_photos').get_attribute('multiple') is not None
+        page.locator('#hg_scope').select_option('body')
+        assert isinstance(state['body_landmarks_ready'],bool)
+        assert page.locator('#hg_run').is_enabled()==state['body_landmarks_ready']
+        page.locator('#hg_scope').select_option('head')
         page.locator('#hg_resolution').select_option('192')
         page.locator('#hg_back').click()
         from test_generation import raster
