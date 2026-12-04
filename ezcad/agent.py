@@ -84,6 +84,9 @@ def execute(req, output_dir=None):
     if op=='closed_loop_scan':
         from .loop_closure import scan as loop_scan
         result.update(loop_scan(Assembly(model,rebuild),**req['parameters']));return result
+    if op=='timed_trajectory':
+        from .timed_trajectory import timed
+        result.update(timed(Assembly(model,rebuild),**req['parameters']));return result
     if op=='trajectory_plan':
         from .trajectory_plan import plan
         result.update(plan(Assembly(model,rebuild),**req['parameters']));return result
