@@ -22,9 +22,9 @@ Choose a published release in [GitHub Releases](https://github.com/danieloculus0
 - **EZ-CAD-Bootstrap.exe:** the standalone, user-controlled installation and update program, available in releases that include bootstrap assets. It verifies package digests, stages a complete installation, checks its health, and retains the previous version for rollback.
 - **EZ-CAD-Setup-x64.exe:** the full offline CAD installer. Includes the launcher, bundled Python, CAD dependencies, shortcuts and uninstaller.
 - Both executables are unsigned. SHA-256 receipts verify asset integrity, not publisher identity. Optional AI engines and weights are separate downloads.
-- Development previews are not approved beta releases. The integrated beta is in [release verification](https://github.com/danieloculus0-bot/EZ-CAD/pull/9).
+- For the BETA, use the full offline installer from a qualified `windows-beta-*` release. Development previews are not approved beta releases. The integrated beta is in [release verification](https://github.com/danieloculus0-bot/EZ-CAD/pull/9).
 
-The [hosted bootstrap development preview](https://github.com/danieloculus0-bot/EZ-CAD/releases/tag/bootstrap-preview-feb685672466) passed a fresh public HTTPS installation on Windows. The two-release hosted incremental update remains a separate acceptance gate.
+The [hosted bootstrap development preview](https://github.com/danieloculus0-bot/EZ-CAD/releases/tag/bootstrap-preview-feb685672466) passed a fresh public HTTPS installation on Windows. The two-release hosted incremental update remains a separate future-release acceptance gate, not a BETA blocker.
 
 ## Design locally
 
@@ -34,7 +34,7 @@ Start a 2D sketch, enter dimensions or draw a profile, finish the sketch, then e
 
 | Workspace | Capabilities in the integrated beta candidate |
 | --- | --- |
-| Parametric CAD | Sketches, constraints, formulas, extrude, revolve, sweep, loft, holes, fillets, chamfers, shell, patterns, mirror, native solid scaling, feature history, STEP/STL and sketch DXF |
+| Parametric CAD | Sketches, constraints, formulas, extrude, revolve, sweep, loft, holes, fillets, chamfers, shell, patterns, mirror, native solid scaling, feature history, STEP/STL/3MF and sketch DXF |
 | Sheet metal | Face, serial full-width flanges, tabs, slots, cuts, bend allowance, flat-pattern DXF |
 | Assemblies and motion | Component placement, revolute/slider joints, coupling, motion analysis, gears |
 | Drawings | Orthographic/isometric views, dimension placement and snapping, tolerances, GD&T, BOM balloons, section/detail/break tools, vector/PDF drawing workflows |

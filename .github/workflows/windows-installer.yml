@@ -177,13 +177,31 @@ jobs:
           sha256sum --check EZ-CAD-Setup-x64.exe.sha256
           short_sha=$(printf '%.12s' "$GITHUB_SHA")
           tag="windows-preview-$short_sha"
-          if gh release view "$tag" >/dev/null 2>&1; then
-            echo "Release already exists; do not overwrite verified assets."
-            exit 0
+          # A beta tag requires an explicit release merge and the exact qualified
+          # PR tree. Ordinary main pushes retain the development-preview path.
+          message=$(gh api "repos/$GH_REPO/commits/$GITHUB_SHA" --jq '.commit.message')
+          if [[ "$message" == *"[beta-release]"* ]]; then
+            pr=$(gh api "repos/$GH_REPO/pulls/9")
+            jq -e --arg sha "$GITHUB_SHA" '.merged == true and .merge_commit_sha == $sha and .base.ref == "main" and .head.ref == "release/beta-2026-12-04"' <<< "$pr" >/dev/null
+            candidate=$(jq -r '.head.sha' <<< "$pr")
+            candidate_tree=$(gh api "repos/$GH_REPO/git/commits/$candidate" --jq '.tree.sha')
+            main_tree=$(gh api "repos/$GH_REPO/git/commits/$GITHUB_SHA" --jq '.tree.sha')
+            [[ "$candidate_tree" == "$main_tree" ]] || { echo "Qualified tree differs from main"; exit 1; }
+            for workflow in ci.yml windows-installer.yml drawing-native-fair.yml drawing-snap-browser.yml triposr-acceptance.yml; do
+              runs=$(gh api "repos/$GH_REPO/actions/workflows/$workflow/runs?head_sha=$candidate&event=pull_request&per_page=100")
+              jq -e --arg sha "$candidate" '[.workflow_runs[] | select(.head_sha==$sha and .head_branch=="release/beta-2026-12-04" and .event=="pull_request")] | sort_by(.run_number,.run_attempt) | last | .status=="completed" and .conclusion=="success"' <<< "$runs" >/dev/null || { echo "Candidate check not green: $workflow"; exit 1; }
+            done
+            tag="windows-beta-$short_sha"
+            if gh release view "$tag" >/dev/null 2>&1; then echo "Beta already published; immutable assets retained."; exit 0; fi
+            gh release create "$tag" EZ-CAD-Setup-x64.exe EZ-CAD-Setup-x64.exe.sha256 \
+              --target "$GITHUB_SHA" --title "EZ-CAD 0.4.0 BETA (Windows x64)" --prerelease --latest=false \
+              --notes "BETA from qualified candidate $candidate, exact main commit $GITHUB_SHA. CAD/browser, drawings/FAIR, drawing snapping, real-weight CPU inference and Windows package gates passed. Full offline installer; optional local AI engines and weights separately provisioned. Unsigned installer. Hosted incremental updates, general-purpose topology naming, and real-world reconstruction fidelity remain under development."
+          else
+            if gh release view "$tag" >/dev/null 2>&1; then echo "Preview already published; immutable assets retained."; exit 0; fi
+            gh release create "$tag" EZ-CAD-Setup-x64.exe EZ-CAD-Setup-x64.exe.sha256 \
+              --target "$GITHUB_SHA" --title "EZ-CAD Windows x64 preview ($short_sha)" --latest \
+              --notes "Development preview from exact commit $GITHUB_SHA. Exact-head main CAD/browser verification, bundled runtime geometry tests, silent install, installed local API geometry smoke, and silent uninstall passed. Unsigned installer. Optional AI model runtimes and weights are installed separately."
           fi
-          gh release create "$tag" EZ-CAD-Setup-x64.exe EZ-CAD-Setup-x64.exe.sha256 \
-            --target "$GITHUB_SHA" --title "EZ-CAD Windows x64 preview ($short_sha)" --latest \
-            --notes "Development preview from exact commit $GITHUB_SHA. Exact-head main CAD/browser verification, bundled runtime geometry tests, silent install, installed local API geometry smoke, and silent uninstall passed. Unsigned installer. Optional AI model runtimes and weights are installed separately."
   publish-bootstrap-preview:
     needs: build
     if: github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch' && inputs.publish_bootstrap_preview == true
