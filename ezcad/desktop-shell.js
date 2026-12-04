@@ -139,6 +139,7 @@ function closeTab(doc){
 function nativeName(name){
     const clean=String(name).trim().replace(/\.(ezcad|json)$/i,'');
     if(!clean||/[<>:"/\\|?*\x00-\x1f]/.test(clean)||clean.endsWith('.')||clean.length>180)throw Error('Enter a valid document filename');
+    if (/^(?:CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(?:\.|$)/i.test(clean)||clean.endsWith(' '))throw Error('Choose a Windows-compatible document filename');
     return clean+'.ezcad';
 }
 function saveDocument(as=false){
@@ -154,7 +155,7 @@ function saveDocument(as=false){
         // Browser download has been explicitly requested, not a verified disk overwrite.
         documentName=name;active.name=name;active.saved=fingerprint(model);
         $('docname').textContent=name;remember(name,blob);
-        status('Native document saved');refresh();return true;
+        status('Native document download requested');refresh();return true;
     }catch(e){status(e.message,true);return false}
 }
 const coreCommit=commit;
@@ -218,7 +219,7 @@ menu('View',()=>[
 ]);
 menu('Tools',()=>[
     ['Find Command','Ctrl+K',()=>$('cad_search')?.focus()],['Parameters','',command('wb_parameters')],['Start 2D Sketch','S',command('new_sketch')],
-    ['EZ FAIR','',command('wb_fair')],['EZ CAM','',command('wb_cam')]
+    ['EZ FAIR','',command('wb_fair')]
 ]);
 menu('Help',()=>[
     ['Command Help','',()=>$('cad_help')?.click()],['Keyboard Shortcuts','',()=>alert('Ctrl+N: New\nCtrl+O: Open\nCtrl+S: Save\nCtrl+Shift+S: Save As\nCtrl+W: Close document\nCtrl+Z: Undo\nCtrl+Y or Ctrl+Shift+Z: Redo\nCtrl+K: Find command\nF2/F3/F4: Pan/Zoom/Orbit')],['About EZ-CAD','',()=>alert('EZ-CAD · Local parametric CAD\nOCCT / CadQuery\nNative .ezcad documents')]
