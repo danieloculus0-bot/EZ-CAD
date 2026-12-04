@@ -42,6 +42,7 @@ def _warp(source,target,extent):
 # Windows are shared between baseline and candidate and are not body-part
 # segmentations. Overlapping anatomy may hide defects in a given view.
 REGIONAL_LABELS={
+    'head':tuple('b'+str(i) for i in range(11)),
     'torso':('b11','b12','b23','b24'),
     'left_arm':('b11','b13','b15'), 'right_arm':('b12','b14','b16'),
     'left_leg':('b23','b25','b27'), 'right_leg':('b24','b26','b28'),
@@ -59,7 +60,7 @@ def regional_windows(mask,rendered,P,anchors):
     rows={}
     for name,labels in REGIONAL_LABELS.items():
         keys=[k for k in labels if k in anchors]
-        if len(keys)<(3 if name=='torso' else 2):continue
+        if len(keys)<(3 if name in ('torso','head') else 2):continue
         points=np.asarray([anchors[k] for k in keys],float)
         projected=points@P[:,:3].T+P[:,3]
         if (projected[:,2]<=1e-8).any():continue
@@ -309,14 +310,22 @@ def fit(mesh,source,target,holdout,masks,projections,confirmed_absent_regions=No
     if not exact_alignment:fitted=move(fitted)
     if receipt.get('local_correction',{}).get('accepted'):fitted=correct(fitted)
     try:
+        topology={}
         refined,scores,contour=refine(candidate,masks,projections,target,fitted,
-                                      receipt['silhouette_after'],extent)
+                                      receipt['silhouette_after'],extent,topology=topology)
         if contour['accepted']:
-            displacement=np.linalg.norm(refined.vertices-aligned.vertices,axis=1)
-            refined_normals=normals(refined.vertices)
+            from .body_adaptive_mesh import split_edges
+            aligned_ref=split_edges(aligned,topology.get('split_edges',[]))
+            if not np.array_equal(aligned_ref.faces,refined.faces):
+                raise ValueError('Contour topology correspondence lost')
+            displacement=np.linalg.norm(refined.vertices-aligned_ref.vertices,axis=1)
+            def area_normals(mesh):
+                a,b,c=np.moveaxis(np.asarray(mesh.vertices)[mesh.faces],1,0)
+                return np.cross(b-a,c-a)
+            ref_normals=area_normals(aligned_ref);refined_normals=area_normals(refined)
             verified=regional_gate(old,scores)
             if (displacement.max()>extent*.2 or
-                np.any(np.einsum('ij,ij->i',base,refined_normals)<.1*np.einsum('ij,ij->i',base,base)) or
+                np.any(np.einsum('ij,ij->i',ref_normals,refined_normals)<.1*np.einsum('ij,ij->i',ref_normals,ref_normals)) or
                 not .5<=refined.volume/aligned.volume<=1.75 or
                 any(row['status']=='conflict' for row in verified.values()) or
                 min(v['iou'] for v in scores)<.70 or
@@ -324,6 +333,7 @@ def fit(mesh,source,target,holdout,masks,projections,confirmed_absent_regions=No
                 any(y['iou']<x['iou']-.025 or y['excess_fraction']>x['excess_fraction']+.025 or
                     y['missing_fraction']>x['missing_fraction']+.025 for x,y in zip(old,scores))):
                 contour.update(accepted=False,reason='original_fit_gate_regression')
+                if 'subdivision' in contour:contour['subdivision']['retained']=False
             else:
                 candidate=refined
                 receipt.update(silhouette_after=scores,regional_silhouette_evidence=verified,
