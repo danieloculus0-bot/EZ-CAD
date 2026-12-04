@@ -102,6 +102,10 @@ def native_rows(result):
              'lower_text':d['lower_text'],'upper_text':d['upper_text']},
             units='deg' if kind=='ANGULAR' else 'in')
     for a in result['annotations']:
+        if a['kind'] in ('note','general_tolerance','surface_finish'):
+            requirement = (f"Ra {a['ra_uin']:g} µin ({a['process']})" if a['kind']=='surface_finish' else a['text'])
+            excluded.append({'id':a['id'],'requirement':requirement,'reason':'manual review required; no automatic characteristic or tolerance assignment','annotation':a})
+            continue
         if a['kind'] != 'frame':
             continue
         value = format(a['tolerance'],'.'+str(a['precision'])+'f')

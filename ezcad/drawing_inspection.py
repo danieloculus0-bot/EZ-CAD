@@ -35,6 +35,10 @@ def inspection_csv(dimensions, annotations):
                          '' if is_angle else low,'' if is_angle else high,review,'',''] +
                         ([low,high,'deg'] if is_angle else ['','','in'] if angular else []))
     for a in annotations:
+        if a['kind'] in ('note','general_tolerance','surface_finish'):
+            requirement = (f"Ra {a['ra_uin']:g} µin ({a['process']})" if a['kind']=='surface_finish' else a['text'])
+            writer.writerow([safe(a['id']),a['kind'].upper(),'MANUAL SHEET ANCHOR',safe(requirement),'','','MANUAL REVIEW - NO AUTOMATIC LIMITS','',''] + (['','',''] if angular else []))
+            continue
         if a['kind'] != 'frame':
             continue
         requirement = a['characteristic']+' '+('DIAMETER ' if a['diameter'] else '')+format(a['tolerance'],'.'+str(a['precision'])+'f')
