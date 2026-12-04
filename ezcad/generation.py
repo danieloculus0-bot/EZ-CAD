@@ -556,6 +556,9 @@ def execute(req):
         validate_polygon(solved,holes)
         return {'points':solved,'constraints':constraints}
     raw=decode_source(req['source'])
+    if op=='mechanical_turned_profile':
+        from .mechanical_turned import reconstruct
+        return reconstruct(raw,req)
     if op=='mechanical_native_candidates':
         from .mechanical_candidate_native import reconstruct
         return reconstruct(raw,req)
