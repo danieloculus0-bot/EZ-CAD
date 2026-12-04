@@ -14,4 +14,4 @@ A release manifest identifies every package by release asset URL, SHA-256, size 
 
 Do not treat a checksum from the same unsigned channel as publisher authentication. A future signing mechanism can authenticate manifests; until then rely on the configured HTTPS GitHub release origin and report unsigned status.
 
-This document specifies the update contract; the current integration branch still builds the existing monolithic installer. Bootstrap, package publishing, resumable fetch and rollback are not implemented here.
+The standalone bootstrap, split-package manifests, resumable downloads, staged activation and rollback are implemented and have passed controlled offline acceptance. Hosted initial installation has also passed on a prior verified preview. Hosted incremental update acceptance remains open: independent builds must produce identical runtime archives when dependencies are unchanged. The owner has approved the full offline Windows installer for BETA; incremental updates remain a later-release requirement. Do not advertise hosted incremental updates as verified until the exact published pair passes the network acceptance workflow.

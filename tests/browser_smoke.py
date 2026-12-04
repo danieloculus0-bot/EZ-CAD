@@ -220,7 +220,20 @@ try:
             expected=json.loads(saved.read_text(encoding='utf-8'))
             assert expected['features'][0]['source']==body['source']
             page.locator('#new').click();ready()
-            page.locator('#file').set_input_files(str(saved));ready()
+            # Force slow local file decoding: a stale "Geometry regenerated"
+            # from New must not be mistaken for completed Open.
+            page.evaluate("""()=>{
+                window.originalFileText=File.prototype.text;
+                File.prototype.text=async function(){
+                    await new Promise(resolve=>setTimeout(resolve,350));
+                    return window.originalFileText.call(this);
+                };
+            }""")
+            page.locator('#file').set_input_files(str(saved))
+            assert page.locator('#status').inner_text()=='Opening document…'
+            ready()
+            page.evaluate("()=>{File.prototype.text=window.originalFileText;delete window.originalFileText}")
+            assert page.locator('#docname').inner_text()=='mixed.ezcad'
             assert page.evaluate('model')==expected
             assert page.evaluate('history.length===0 && future.length===0')
         page.get_by_text('Far extrusion',exact=True).dblclick()

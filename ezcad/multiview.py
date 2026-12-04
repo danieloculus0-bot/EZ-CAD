@@ -314,6 +314,30 @@ def execute(req):
         if not RUN_LOCK.acquire(blocking=False):raise ValueError('A multi-view job is already running')
         try:return dense(req)
         finally:RUN_LOCK.release()
+    if op=='human_provision':
+        if req.get('confirm_download') is not True:raise ValueError('Confirm local model download')
+        from .human_runtime import provision,runtime_status
+        if not runtime_status()['can_provision']:raise ValueError('Local human runtime is not installed')
+        if not RUN_LOCK.acquire(blocking=False):raise ValueError('A multi-view job is already running')
+        try:
+            receipt=provision()
+            return {'human':runtime_status(),'models':receipt}
+        finally:RUN_LOCK.release()
+    if op=='human_fit_reference':
+        from .body_prior_fit import execute as fit_reference
+        if not RUN_LOCK.acquire(blocking=False):raise ValueError('A multi-view job is already running')
+        try:return fit_reference(req)
+        finally:RUN_LOCK.release()
+    if op=='human_body_detect':
+        from .body_observations import detect
+        if not RUN_LOCK.acquire(blocking=False):raise ValueError('A multi-view job is already running')
+        try:return detect(req)
+        finally:RUN_LOCK.release()
+    if op=='human_landmark_review':
+        from .landmark_review import execute as review
+        if not RUN_LOCK.acquire(blocking=False):raise ValueError('A multi-view job is already running')
+        try:return review(req)
+        finally:RUN_LOCK.release()
     if op=='human_generate':
         from .human_generate import execute as generate
         if not RUN_LOCK.acquire(blocking=False):raise ValueError('A multi-view job is already running')
@@ -369,7 +393,12 @@ def execute(req):
         if not RUN_LOCK.acquire(blocking=False):raise ValueError('A multi-view job is already running')
         try:return hull(req)
         finally:RUN_LOCK.release()
-    if op=='status':return {'configured':engine() is not None,'engine':'COLMAP','dense_requires_cuda':True,'inference_verified':False}
+    if op=='status':
+        result={'configured':engine() is not None,'engine':'COLMAP','dense_requires_cuda':True,'inference_verified':False}
+        if req.get('human') is True:
+            from .human_runtime import runtime_status
+            result['human']=runtime_status()
+        return result
     if op=='inspect':
         with tempfile.TemporaryDirectory(prefix='ezcad-frames-') as tmp:
             folder,rows,hashes=prepare(req,Path(tmp))

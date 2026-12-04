@@ -13,7 +13,16 @@ renderForm=function(){if(!draft||!workshopTypes.includes(draft.type)){oldRenderF
 function updateSelectionHint(){if($('selection_hint')&&draft){if(draft.edge_refs?.length)$('selection_hint').textContent=draft.edge_refs.length+' edge(s) selected';else if(draft.face_ref)$('selection_hint').textContent='One face selected'}}
 function bary(a,b,c,x,y){const den=(b[1]-c[1])*(a[0]-c[0])+(c[0]-b[0])*(a[1]-c[1]);if(Math.abs(den)<1e-9)return -Infinity;const u=((b[1]-c[1])*(x-c[0])+(c[0]-b[0])*(y-c[1]))/den,v=((c[1]-a[1])*(x-c[0])+(a[0]-c[0])*(y-c[1]))/den,w=1-u-v;return Math.min(u,v,w)>=-1e-6?u*a[2]+v*b[2]+w*c[2]:-Infinity}
 function frontFace(x,y,data=selectionGeometry()){let z=-Infinity,hit=null;for(const f of data.face_meshes||[]){const vs=f.vertices.map(v=>project(v));for(const t of f.triangles){const d=bary(...t.map(i=>vs[i]),x,y);if(d>z){z=d;hit=f}}}return {z,hit}}
-function same(a,b){return JSON.stringify(a)===JSON.stringify(b)}
+function same(a,b){
+    if(!a||!b)return false;
+    const x=a.topology,y=b.topology;
+    if(!x&&!y)return JSON.stringify(a)===JSON.stringify(b);
+    if(!x||!y||a.kind!==b.kind||x.scheme!==y.scheme||!['rect-extrusion-v1','circle-extrusion-v1'].includes(x.scheme))return false;
+    if(!x.source||!y.source||!Array.isArray(x.role)||!Array.isArray(y.role)||x.role.length!==y.role.length)return false;
+    const fields=['sketch','extrusion','plane','direction'];
+    return fields.every(k=>Object.hasOwn(x.source,k)&&Object.hasOwn(y.source,k)&&x.source[k]===y.source[k])
+        && x.role.every((v,i)=>v===y.role[i]);
+}
 let selectionInput=null;
 function selectionGeometry(){
     return selectionInput?.draft===draft&&selectionInput?.model===model?selectionInput.data:mesh;
@@ -99,7 +108,7 @@ renderForm();draw();
 
 // Task-oriented ribbon. Move existing buttons, preserving their original handlers and IDs.
 (()=>{
-const genGroup=document.createElement('div');genGroup.className='group';genGroup.innerHTML='<button class="tool" id="mesh_import">Import Mesh</button><button class="tool" id="mesh_base">Add Base</button><button class="tool" id="mesh_combine">Combine Mesh</button><button class="tool" id="insert_image">Insert Image</button><button class="tool" id="auto_sketch">Auto Sketch</button><button class="tool" id="pdf_to_cad">PDF to CAD</button><button class="tool" id="image_to_mesh">Image to Mesh</button><button class="tool" id="multi_view">Multi-View Reconstruction</button><button class="tool" id="text_to_cad">Text to CAD</button>';document.querySelector('.ribbon').append(genGroup);$('mesh_import').onclick=importMeshPanel;$('mesh_base').onclick=addMeshBase;$('mesh_combine').onclick=combineMeshPanel;$('insert_image').onclick=insertSketchImage;$('auto_sketch').onclick=()=>generationPanel('trace');$('pdf_to_cad').onclick=()=>generationPanel('pdf');$('image_to_mesh').onclick=()=>generationPanel('photo');$('multi_view').onclick=multiViewPanel;$('text_to_cad').onclick=textGenerationPanel;
+const genGroup=document.createElement('div');genGroup.className='group';genGroup.innerHTML='<button class="tool" id="mesh_import">Import Mesh</button><button class="tool" id="mesh_base">Add Base</button><button class="tool" id="mesh_combine">Combine Mesh</button><button class="tool" id="insert_image">Insert Image</button><button class="tool" id="auto_sketch">Auto Sketch</button><button class="tool" id="pdf_to_cad">PDF to CAD</button><button class="tool" id="image_to_mesh">Image to Mesh</button><button class="tool" id="human_reconstruction">Human Reconstruction</button><button class="tool" id="multi_view">Multi-View Reconstruction</button><button class="tool" id="text_to_cad">Text to CAD</button>';document.querySelector('.ribbon').append(genGroup);$('mesh_import').onclick=importMeshPanel;$('mesh_base').onclick=addMeshBase;$('mesh_combine').onclick=combineMeshPanel;$('insert_image').onclick=insertSketchImage;$('auto_sketch').onclick=()=>generationPanel('trace');$('pdf_to_cad').onclick=()=>generationPanel('pdf');$('image_to_mesh').onclick=()=>generationPanel('photo');$('human_reconstruction').onclick=humanGeneratePanel;$('multi_view').onclick=multiViewPanel;$('text_to_cad').onclick=textGenerationPanel;
 const smGroup=document.createElement('div');smGroup.className='group';smGroup.innerHTML='<button class="tool" id="sm_face">Face</button><button class="tool" id="sm_flange">Flange</button><button class="tool" id="sm_tab">Tab</button><button class="tool" id="sm_slot">Slot</button><button class="tool" id="sm_hole">Hole</button><button class="tool" id="sm_cut">Cut</button><button class="tool" id="sm_unfold">Unfold</button><button class="tool" id="sm_refold">Refold</button><button class="tool" id="sm_flat">Flat Pattern</button>';document.querySelector('.ribbon').append(smGroup);for(const key of ['face','flange','tab','slot','hole','cut'])$('sm_'+key).onclick=()=>startSheetFeature(key);$('sm_unfold').onclick=()=>sheetView(true);$('sm_refold').onclick=()=>sheetView(false);$('sm_flat').onclick=sheetPatternPanel;
 const wbGroup=document.createElement('div');wbGroup.className='group';wbGroup.innerHTML='<button class="tool" id="wb_fair">FAI Report</button><button class="tool" id="wb_cam">Facing Preview</button><button class="tool" id="wb_parameters">Parameters</button>';document.querySelector('.ribbon').append(wbGroup);$('wb_fair').onclick=()=>window.EZWorkbenches?.fair();$('wb_cam').onclick=()=>window.EZWorkbenches?.cam();$('wb_parameters').onclick=()=>window.EZWorkbenches?.parameters();
 const surfaceCommands=[['surface_patch','Patch'],['surface_extrude','Surface Extrude'],['surface_revolve','Surface Revolve'],['surface_sweep','Surface Sweep'],['surface_loft','Surface Loft'],['surface_trim','Trim'],['surface_extend','Extend'],['surface_stitch','Stitch'],['surface_thicken','Thicken']];
@@ -127,6 +136,7 @@ const specs=[
 ['#auto_sketch','Auto Sketch','Contour trace','generation','Generation','Place an image on a sketch plane and trace closed contours.','sketch'],
 ['#pdf_to_cad','PDF to CAD','Vector drawing','generation','Generation','Generate editable sketches and extrusion from selected PDF vector profiles.','sheet'],
 ['#text_to_cad','Text to CAD','Offline dimensional prompt','generation','Generation','Review a native sketch and extrusion from explicit dimensions.','sketch'],
+['#human_reconstruction','Human Reconstruction','3–48 photos','generation','Generation','Create a geometry-only head or subject model using local landmarks, neutral silhouettes and supported stereo detail.','multiview'],
 ['#multi_view','Multi-View Reconstruction','Photo set or video','generation','Generation','Reconstruct a shared 3D surface from overlapping photos or frames of a static subject.','multiview'],
 ['#image_to_mesh','Image to Mesh','Local reconstruction','generation','Generation','Export an exact photo reference or reconstruct an estimated mesh locally.','loft'],
 ['#new_sketch','Start 2D Sketch','Choose a plane','sketch','Draw','Start a 2D sketch on the top, front or right plane.','sketch'],
@@ -182,7 +192,7 @@ gear:'<path d="M17 3H23L24 8 28 10 33 8 37 14 33 17 33 23 37 26 33 32 28 30 24 3
 sketch:'<path d="M4 11 26 3 36 16 14 25Z" fill="#526977" stroke="#a9bbc4"/><path d="M8 12 21 7 29 17 16 22Z" stroke="#bcf36b" fill="none"/><path d="M15 29 31 13 35 17 19 33 13 35Z" fill="#bcf36b"/>',
 };
 const css=document.createElement('style');css.textContent=' .cad-nav{display:flex;align-items:center;gap:5px;padding:7px 12px;background:#141a1e;border-bottom:1px solid var(--border);flex-wrap:wrap}.cad-nav button{font-size:12px;background:transparent;border-color:transparent;padding:7px 11px}.cad-nav button[aria-selected=true]{background:#293729;color:var(--accent);border-color:#506746}.cad-nav input{margin-left:auto;width:215px;padding:7px 10px}.cad-ribbon{display:flex;flex-wrap:wrap;align-content:flex-start;gap:6px 10px;max-height:180px;min-height:102px;overflow:auto;padding:8px 12px;background:#1a2024;border-bottom:1px solid var(--border)}.cad-ribbon .group{gap:3px;flex-wrap:wrap;align-content:flex-start;padding-bottom:16px}.cad-ribbon .tool{min-width:76px;width:92px;height:72px;gap:4px;white-space:normal;font-size:11px;line-height:13px;padding:4px 3px}.cad-ribbon .tool .cad-title{font-weight:650;text-align:center}.cad-ribbon .tool .cad-sub{font-size:10px;color:#a0adb3;text-align:center;line-height:11px}.cad-ribbon .tool svg{width:40px;height:40px;stroke:#a6bac4;fill:none;stroke-width:1.3;stroke-linejoin:round;stroke-linecap:round;flex-shrink:0}.cad-ribbon .tool:disabled{opacity:.45}.cad-ribbon .tool[aria-disabled=true]:not(:disabled){opacity:.54}.cad-ribbon .tool:focus-visible,.cad-nav button:focus-visible{outline:2px solid var(--accent);outline-offset:2px}.cad-ribbon [hidden]{display:none!important}.cad-guidance{display:flex;align-items:center;gap:10px;padding:7px 14px;min-height:40px;background:#111719;border-bottom:1px solid var(--border);font-size:12px;line-height:1.35}.cad-guidance strong{color:var(--accent);white-space:nowrap}.cad-guidance span{color:#b4c0c6}.cad-guidance button{margin-left:auto;white-space:nowrap;padding:5px 9px;font-size:11px}.cad-ribbon #finish_sketch:not(:disabled) .cad-sub{color:#283823}.cad-ribbon #finish_sketch:not(:disabled) svg{stroke:#182113}.cad-noresults{color:var(--muted);padding:20px}.cad-noresults[hidden]{display:none}.cad-nav .cad-help{margin-left:0}.field[hidden]{display:none!important}';document.head.append(css);
-const original=[...document.querySelectorAll('.ribbon')];const nav=document.createElement('nav');nav.className='cad-nav';nav.setAttribute('aria-label','CAD tool categories');const tabs=[['solid','3D Model'],['surface','Surface'],['sketch','Sketch'],['modify','Modify'],['fabricate','Sheet Metal'],['assembly','Assembly & Motion'],['output','Drawings & Export'],['generation','Model Generation'],['fair','EZ FAIR'],['cam','EZ CAM'],['all','All Tools']];nav.innerHTML=tabs.map(([k,l])=>'<button data-cad-tab="'+k+'" aria-selected="false">'+l+'</button>').join('')+'<input id="cad_search" type="search" placeholder="Search commands" aria-label="Find a CAD tool"><button class="cad-help" id="cad_help">Help</button>';
+const original=[...document.querySelectorAll('.ribbon')];const nav=document.createElement('nav');nav.className='cad-nav';nav.setAttribute('aria-label','CAD tool categories');const tabs=[['solid','3D Model'],['sketch','Sketch'],['modify','Modify'],['surface','Surface'],['fabricate','Sheet Metal'],['assembly','Assembly & Motion'],['output','Drawings & Export'],['generation','Model Generation'],['fair','EZ FAIR'],['cam','EZ CAM'],['all','All Tools']];nav.innerHTML=tabs.map(([k,l])=>'<button data-cad-tab="'+k+'" aria-selected="false">'+l+'</button>').join('')+'<input id="cad_search" type="search" placeholder="Search commands" aria-label="Find a CAD tool"><button class="cad-help" id="cad_help">Help</button>';
 const ribbon=document.createElement('div');ribbon.className='cad-ribbon';const guide=document.createElement('div');guide.className='cad-guidance';guide.innerHTML='<strong id="cad_step"></strong><span id="cad_tip" role="status"></span><button id="cad_next"></button>';document.querySelector('.main').before(nav,ribbon,guide);const groups={};const commands=[];
 for(const spec of specs){const [sel,title,sub,cat,group,description,icon]=spec,b=document.querySelector(sel);if(!b)continue;const g=groups[group]||(()=>{const g=document.createElement('div');g.className='group';const label=document.createElement('small');label.textContent=group;g.append(label);ribbon.append(g);groups[group]=g;return g})();b.innerHTML='<svg viewBox="0 0 40 40" aria-hidden="true">'+(engineeringIcons[icon]||'<g transform="translate(3 3) scale(1.4)"><path d="'+icons[icon]+'"/></g>')+'</svg><span class="cad-title">'+title+'</span>';b.title=title+' · '+description;b.setAttribute('aria-label',title);g.insertBefore(b,g.lastElementChild);commands.push({b,sel,title,sub,cat,description,g});}
 for(const el of original){for(const file of el.querySelectorAll('input[type=file]'))document.body.append(file);el.remove()}
@@ -519,7 +529,7 @@ exportPanel=function(drawing=false){
     const multiple=model.features.filter(f=>f.type==='mesh_body'&&!f.suppressed).length>1||mesh.hybrid?.targeted;
     if(multiple||(mesh.hybrid?.has_cad&&!mesh.hybrid?.combined)){
         const prior=selected;
-        cancel();$('form').innerHTML='<h3>Export Hybrid Model</h3><p>Export the whole model or a selected mesh body as GLB. Separate GLB bodies retain materials and textures; Boolean results, STL and OBJ are geometry only. Native Save retains editable features and original sources.</p><div class="field"><label for="hybrid_export_body">Mesh body</label><select id="hybrid_export_body"></select></div><div class="actions"><button id="hybrid_body_stl">Body STL</button><button id="hybrid_body_obj">Body OBJ</button><button id="hybrid_body_glb">Body GLB</button><button id="hybrid_multi_glb">Whole GLB</button><button id="back">Back</button></div>';
+        cancel();$('form').innerHTML='<h3>Export Hybrid Model</h3><p>Export the whole model or a selected mesh body as GLB. Separate GLB bodies retain materials and textures; Boolean results, STL and OBJ are geometry only. Native Save retains editable features and original sources.</p><div class="field"><label for="hybrid_export_body">Mesh body</label><select id="hybrid_export_body"></select></div><div class="actions"><button id="hybrid_body_stl">Body STL</button><button id="hybrid_body_obj">Body OBJ</button><button id="hybrid_body_glb">Body GLB</button><button id="hybrid_multi_glb">Whole GLB</button><button id="hybrid_body_3mf">Body 3MF</button><button id="hybrid_multi_3mf">Whole 3MF</button><button id="back">Back</button></div>';
         const picker=$('hybrid_export_body');
         for(const f of model.features.filter(f=>f.type==='mesh_body'&&!f.suppressed)){
             const opt=document.createElement('option');opt.value=f.id;opt.textContent=f.name||f.id;picker.append(opt);
@@ -528,9 +538,11 @@ exportPanel=function(drawing=false){
         $('hybrid_body_stl').onclick=()=>outputMeshBody(picker.value,'STL');
         $('hybrid_body_obj').onclick=()=>outputMeshBody(picker.value,'OBJ');
         $('hybrid_body_glb').onclick=()=>outputMeshBody(picker.value,'GLB');
+        $('hybrid_body_3mf').onclick=()=>outputMeshBody(picker.value,'3MF');
+        $('hybrid_multi_3mf').onclick=()=>output('3MF');
         $('hybrid_multi_glb').onclick=()=>output('GLB');$('back').onclick=renderForm;return;
     }
-    cancel();$('form').innerHTML='<h3>Export Hybrid Model</h3><p>STL and OBJ require a combined result if both bodies exist. GLB can retain separate geometry. Separate GLB preserves materials; fused exports are geometry-only. Save the native document to preserve the original mesh and CAD history.</p><div class="actions"><button data-out="STL">STL</button><button data-out="OBJ">OBJ</button><button data-out="GLB">GLB</button><button id="back">Back</button></div>';$('form').querySelectorAll('[data-out]').forEach(b=>b.onclick=()=>output(b.dataset.out));$('back').onclick=renderForm
+    cancel();$('form').innerHTML='<h3>Export Hybrid Model</h3><p>STL and OBJ require a combined result if both bodies exist. GLB can retain separate geometry. Separate GLB preserves materials; fused exports are geometry-only. Save the native document to preserve the original mesh and CAD history.</p><div class="actions"><button data-out="STL">STL</button><button data-out="OBJ">OBJ</button><button data-out="GLB">GLB</button><button data-out="3MF">3MF</button><button id="back">Back</button></div>';$('form').querySelectorAll('[data-out]').forEach(b=>b.onclick=()=>output(b.dataset.out));$('back').onclick=renderForm
 };
 $('export').onclick=()=>exportPanel();
 renderForm();draw();
@@ -703,7 +715,7 @@ function multiRead(file){return new Promise((resolve,reject)=>{const r=new FileR
 function metricCapturePanel(){
     if(draft){status('Finish or cancel the active command first',true);return}
     const base=model,p=$('form');
-    p.innerHTML='<h3>Calibrated Photo Reconstruction</h3><p>Use 3–12 photographs of a fixed 3D marker target and subject, with matching binary subject masks. Match photo and mask filenames before the extension. The calibration JSON supplies camera intrinsics, distortion, marker coordinates and reconstruction bounds in mm. No COLMAP or GPU required.</p>'+
+    p.innerHTML='<h3>Calibrated Photo Reconstruction</h3><p>Use 3–24 photographs of a fixed 3D marker target and subject, with matching binary subject masks. Match photo and mask filenames before the extension. The calibration JSON supplies camera intrinsics, distortion, marker coordinates and reconstruction bounds in mm. No COLMAP or GPU required. More than 12 views automatically selects a coherent subset.</p>'+
         '<div class="field"><label for="mc_photos">Photographs</label><input id="mc_photos" type="file" accept="image/png,image/jpeg" multiple></div>'+
         '<div class="field"><label for="mc_masks">Matching binary PNG masks</label><input id="mc_masks" type="file" accept="image/png" multiple></div>'+
         '<div class="field"><label for="mc_config">Calibration JSON</label><input id="mc_config" type="file" accept=".json,application/json"></div>'+
@@ -720,7 +732,7 @@ function metricCapturePanel(){
         if(!active()||busy)return;reset();const id=serial;busy=true;for(const c of controls)$(c).disabled=true;
         try{
             const photos=[...$('mc_photos').files],masks=[...$('mc_masks').files],config=$('mc_config').files[0];
-            if(photos.length<3||photos.length>12||photos.length!==masks.length||!config||config.size>128000)throw Error('Choose 3–12 photo/mask pairs and a calibration JSON under 128 KB');
+            if(photos.length<3||photos.length>24||photos.length!==masks.length||!config||config.size>128000)throw Error('Choose 3–24 photo/mask pairs and a calibration JSON under 128 KB');
             if(!check&&!$('mc_accept').checked)throw Error('Confirm estimated geometry first');
             const stem=f=>f.name.replace(/\.[^.]+$/,'').toLowerCase();
             const byName=new Map(masks.map(f=>[stem(f),f]));
@@ -728,6 +740,7 @@ function metricCapturePanel(){
             if([...photos,...masks].some(f=>f.size>10000000)||[...photos,...masks].reduce((a,f)=>a+f.size,0)>48000000)throw Error('Capture exceeds 48 MB total or 10 MB per file');
             const cfg=JSON.parse(await config.text());
             const body={operation:check?'calibrate_markers':'marker_hull',allow_estimate:$('mc_accept').checked,marker_map:cfg.marker_map,intrinsic:cfg.intrinsic,distortion:cfg.distortion,bounds_mm:cfg.bounds_mm,resolution:Number($('mc_resolution').value),images:[],masks:[]};
+            if(photos.length>12)body.view_selection={count:12};
             for(const file of photos){body.images.push(await multiRead(file));body.masks.push(await multiRead(byName.get(stem(file))))}
             if(!active()||serial!==id)return;marker.textContent=check?'Recovering camera poses…':'Recovering camera poses and reconstructing metric geometry…';
             const d=await multiCall(body);if(!active()||serial!==id)return;
@@ -742,7 +755,8 @@ function metricCapturePanel(){
             const canvas=document.createElement('canvas');canvas.width=320;canvas.height=240;canvas.style.cssText='display:block;width:100%;max-width:320px;background:#101719';drawGenerationPreview(canvas,data);
             const rotate=document.createElement('input');rotate.type='range';rotate.min='0';rotate.max='360';rotate.value='35';rotate.setAttribute('aria-label','Preview rotation in degrees');rotate.oninput=()=>{if(active()&&serial===id)drawGenerationPreview(canvas,data,Number(rotate.value))};
             $('mc_preview').append(canvas,rotate);result={d,placement};$('mc_actions').hidden=false;
-            marker.textContent=d.calibration.views.length+' calibrated views; '+d.quality.triangles.toLocaleString()+' triangles. Reconstructed extents: '+bounds[1].map((v,i)=>((v-bounds[0][i])/25.4).toFixed(4)).join(' × ')+' in. Maximum reprojection RMS '+d.calibration.max_rms_px.toFixed(3)+' px. Scale derived from supplied calibration target, not independently verified.';
+            const selection=d.view_selection?(' Used '+d.view_selection.selected.length+' of '+d.view_selection.candidates+' views; rejected inconsistent views: '+(d.view_selection.rejected_incoherent.map(v=>v.view+1).join(', ')||'none')+'. '):' ';
+            marker.textContent=d.calibration.views.length+' calibrated views; '+d.quality.triangles.toLocaleString()+' triangles.'+selection+'Reconstructed extents: '+bounds[1].map((v,i)=>((v-bounds[0][i])/25.4).toFixed(4)).join(' × ')+' in. Maximum reprojection RMS '+d.calibration.max_rms_px.toFixed(3)+' px. Scale derived from supplied calibration target, not independently verified.';
         }catch(e){if(active()&&serial===id)marker.textContent=e.message}
         finally{busy=false;if(active())for(const c of controls)$(c).disabled=false}
     }
@@ -754,21 +768,28 @@ function metricCapturePanel(){
 function humanGeneratePanel(){
     if(draft){status('Finish or cancel the active command first',true);return}
     const base=model,p=$('form');
-    p.innerHTML='<h3>Local Photo Model Generator (Experimental)</h3><p>Upload photos of the same head or subject. Mark photos showing the same neutral shape for surface construction. Other expressions may contribute stable camera evidence. Full unclipped subject silhouettes and varying camera elevations are needed. Local landmark and foreground models must be provisioned unless observations and masks are supplied through the API.</p>'+
+    p.innerHTML='<h3>Human Reconstruction · BETA</h3><p>Upload photos of the same head or full body. Select compatible surface views. Keep selected surface views in the same pose. Experimental rigid-region normalization can use additional poses for local detail only. Full unclipped subject silhouettes and varying camera elevations are needed. Local landmark and foreground models must be provisioned unless observations and masks are supplied through the API.</p>'+
+        select('Subject','hg_scope',[['head','Head / face'],['body','Full body / figure'],['figure','Action Figure']],'head')+
+        '<div id="hg_figure_options" hidden>'+field('Finished height (inches)','hg_figure_height',6)+'<p>Use full-length standing views around the subject plus clear facial detail. Qualified figures preserve the observed clothing and face; unsupported captures retain only the raw reconstruction.</p></div>'+
         '<div class="field"><label for="hg_photos">3–48 photographs</label><input id="hg_photos" type="file" accept="image/png,image/jpeg" multiple></div>'+
         '<div class="field"><label for="hg_masks">Optional matching binary PNG masks (same basenames)</label><input id="hg_masks" type="file" accept="image/png" multiple></div>'+
-        '<div id="hg_neutral"></div>'+
-        select('Geometry resolution','hg_resolution',[['64','64 · Draft'],['128','128 · Detail']],'128')+
+        '<div id="hg_neutral"></div><p id="hg_runtime" role="status">Checking local human reconstruction runtime…</p><button id="hg_setup" hidden>Install local human models</button>'+
+        select('Geometry resolution','hg_resolution',[['64','64 · Draft'],['128','128 · Standard'],['192','192 · Detail'],['256','256 · High detail']],'128')+
         '<label><input type="checkbox" id="hg_dense" checked> Recover supported stereo detail</label>'+
+        '<label><input type="checkbox" id="hg_detail" checked> Detect fine anatomical feature candidates locally</label>'+
+        '<label><input type="checkbox" id="hg_closeups"> Automatically register non-surface photos as same-pose close-ups</label>'+
+        '<label><input type="checkbox" id="hg_pose"> Use non-surface photos for experimental rigid-region pose normalization (same local anatomy)</label>'+   
+        '<div id="hg_reference_panel" hidden><label><input type="checkbox" id="hg_reference"> Fit generic CC0 anatomical reference (separate estimated candidate)</label><label><input type="checkbox" id="hg_combined" checked> Combine qualified anatomical repairs</label><p id="hg_reference_status"></p></div>'+
         '<details><summary>Advanced landmark selection</summary><p>Candidate nose and mid-face landmarks are an experimental geometric heuristic, not verified visibility or neutral-expression labels.</p><input id="hg_labels" type="text" value="1,4,5,6,19,94,168,197,195,98,327,2,97,326,64,294,129,358,49,279,122,351,196,419"></details>'+
+        '<details id="hg_review_panel"><summary>Review / correct landmarks</summary><p>Mark only visible landmarks. Click a photo to place or move the selected landmark; exclude occluded or incorrect points. Corrections stay in this session.</p><div class="actions"><button id="hg_review_load">Detect landmarks for review</button><button id="hg_review_manual">Start manual review</button></div><div id="hg_review_tools" hidden><div class="field"><label for="hg_review_view">Photograph</label><select id="hg_review_view"></select></div><div class="field"><label for="hg_review_kind">Landmark group</label><select id="hg_review_kind"><option value="coarse">Camera / pose anchors</option><option value="detail">Fine anatomy</option></select></div><div class="field"><label for="hg_review_label">Landmark</label><select id="hg_review_label"></select></div><div class="field"><label for="hg_review_zoom">Zoom</label><input id="hg_review_zoom" type="range" min="1" max="4" step=".25" value="1"></div><div id="hg_review_scroll" style="overflow:auto;max-height:480px;max-width:100%;background:#101719"><canvas id="hg_review_canvas" style="display:block;cursor:crosshair" aria-label="Photo landmark placement"></canvas></div><div class="actions"><button id="hg_review_exclude">Exclude selected point</button><button id="hg_review_restore">Restore detected point</button><button id="hg_review_undo">Undo edit</button><button id="hg_review_clear">Discard review</button></div><p id="hg_review_status" role="status"></p></div></details>'+
         '<label><input type="checkbox" id="hg_accept"> Selected surface photographs show the same static expression and subject shape. Allow estimated geometry.</label>'+
-        '<div class="actions"><button id="hg_run" class="primary">Generate Model</button><button id="hg_back">Back</button></div><p id="hg_status" role="status"></p><div id="hg_preview"></div><div class="actions" id="hg_actions" hidden><button id="hg_insert">Insert Mesh Body</button><button id="hg_export">Export GLB</button></div>';
+        '<div class="actions"><button id="hg_run" class="primary">Generate Model</button><button id="hg_back">Back</button></div><p id="hg_status" role="status"></p><div id="hg_preview"></div><div class="actions" id="hg_actions" hidden><button id="hg_insert">Insert Mesh Body</button><button id="hg_export">Export GLB</button><button id="hg_reference_export" hidden>Export estimated reference GLB</button><button id="hg_detail_export" hidden>Export fine-feature candidate GLB</button><button id="hg_joint_export" hidden>Export joint surface candidate GLB</button><button id="hg_gap_export" hidden>Export protected gap completion GLB</button><button id="hg_feature_export" hidden>Export estimated feature completion GLB</button><button id="hg_removal_export" hidden>Export estimated gap repair GLB</button><button id="hg_combined_export" hidden>Export combined reconstruction GLB</button><button id="hg_figure_insert" hidden>Insert qualified figure</button><button id="hg_figure_stl" hidden>Export figure STL</button><button id="hg_figure_3mf" hidden>Export figure 3MF</button></div>';
     const message=$('hg_status');let busy=false,result=null,serial=0;
     const active=()=>model===base&&$('hg_status')===message&&!draft;
-    const controls=['hg_photos','hg_masks','hg_resolution','hg_dense','hg_labels','hg_accept','hg_run','hg_back'];
+    const controls=['hg_photos','hg_masks','hg_resolution','hg_dense','hg_labels','hg_accept','hg_detail','hg_closeups','hg_pose','hg_figure_height','hg_run','hg_back'];
     function reset(){serial++;result=null;$('hg_actions').hidden=true;$('hg_preview').replaceChildren();message.textContent=''}
     $('hg_photos').onchange=()=>{
-        reset();const list=$('hg_neutral');list.replaceChildren();
+        discardReview();reset();const list=$('hg_neutral');list.replaceChildren();
         for(const [i,file] of [...$('hg_photos').files].entries()){
             const label=document.createElement('label');label.style.display='block';
             const check=document.createElement('input');check.type='checkbox';check.value=String(i);check.checked=true;check.onchange=reset;
@@ -776,10 +797,117 @@ function humanGeneratePanel(){
         }
     };
     for(const id of controls.slice(1,6))$(id).onchange=reset;
-    $('hg_back').onclick=()=>{serial++;multiViewPanel()};
+    $('hg_back').onclick=()=>{serial++;renderForm();draw()};
+    let runtimeReady=false,lastRuntime=null;
+    let review=null,reviewSource=null,reviewFiles=[],reviewDimensions=[],reviewLabels={},reviewUndo=[],reviewImage=null,reviewImageSerial=0;
+    const reviewIds=['hg_review_load','hg_review_manual','hg_review_view','hg_review_kind','hg_review_label','hg_review_zoom','hg_review_exclude','hg_review_restore','hg_review_undo','hg_review_clear'];
+    const bodyNames={b0:'Nose',b7:'Left ear',b8:'Right ear',b11:'Left shoulder',b12:'Right shoulder',b13:'Left elbow',b14:'Right elbow',b15:'Left wrist',b16:'Right wrist',b17:'Left little finger',b18:'Right little finger',b19:'Left index finger',b20:'Right index finger',b21:'Left thumb',b22:'Right thumb',b23:'Left hip',b24:'Right hip',b25:'Left knee',b26:'Right knee',b27:'Left ankle',b28:'Right ankle',b29:'Left heel',b30:'Right heel',b31:'Left foot tip',b32:'Right foot tip'};
+    const faceNames={'1':'Nose tip','4':'Nose tip upper','5':'Nose ridge','6':'Nose bridge','19':'Nose underside','94':'Nose base','168':'Between eyes','197':'Upper nose ridge','195':'Mid nose ridge','98':'Right nostril','327':'Left nostril','2':'Nose base center','97':'Right nostril inner','326':'Left nostril inner','64':'Right nose side','294':'Left nose side','129':'Right nose outer','358':'Left nose outer','49':'Right nose edge','279':'Left nose edge','122':'Right nose bridge','351':'Left nose bridge','196':'Right upper bridge','419':'Left upper bridge','33':'Right outer eye','133':'Right inner eye','263':'Left outer eye','362':'Left inner eye','152':'Chin','61':'Right mouth corner','291':'Left mouth corner'};
+    const reviewScope=()=>$('hg_scope').value==='head'?'head':'body';
+    const currentView=()=>Number($('hg_review_view').value);
+    const currentKind=()=>$('hg_review_kind').value;
+    function canRun(){return runtimeReady||!!review}
+    function refreshRun(){if(active())$('hg_run').disabled=busy||!canRun()}
+    function discardReview(){reviewImageSerial++;review=null;reviewSource=null;reviewFiles=[];reviewDimensions=[];reviewLabels={};reviewUndo=[];reviewImage=null;$('hg_review_canvas').width=1;$('hg_review_canvas').height=1;$('hg_review_tools').hidden=true;$('hg_review_status').textContent='';refreshRun()}
+    function setOptions(el,options){el.replaceChildren(...options.map(([value,label])=>{const o=document.createElement('option');o.value=value;o.textContent=label;return o}))}
+    function reviewKeys(){
+        const kind=currentKind(),keys=reviewLabels[kind]||[];
+        if(kind==='coarse'&&reviewScope()==='head'){
+            const stable=$('hg_labels').value.split(',').map(x=>x.trim()).filter(Boolean);
+            return keys.filter(k=>stable.includes(k))
+        }return keys
+    }
+    function updateReviewLabels(){const old=$('hg_review_label').value;setOptions($('hg_review_label'),reviewKeys().map(k=>[k,bodyNames[k]||faceNames[k]||k.replaceAll('_',' ')]));if(reviewKeys().includes(old))$('hg_review_label').value=old;drawReview()}
+    function drawReview(){
+        if(!active()||!review||!reviewImage)return;
+        const i=currentView(),kind=currentKind(),label=$('hg_review_label').value,pts=review.views[i][kind],canvas=$('hg_review_canvas'),[w,h]=reviewDimensions[i];
+        const baseWidth=Math.max(160,Math.min(640,$('hg_review_scroll').clientWidth||320));
+        const scale=baseWidth/w*Number($('hg_review_zoom').value);
+        canvas.width=Math.max(1,Math.round(w*scale));canvas.height=Math.max(1,Math.round(h*scale));
+        canvas.style.width=canvas.width+'px';canvas.style.height=canvas.height+'px';
+        const ctx=canvas.getContext('2d'),sx=canvas.width/w,sy=canvas.height/h;
+        ctx.drawImage(reviewImage,0,0,canvas.width,canvas.height);
+        for(const [k,p] of Object.entries(pts)){
+            if(!reviewKeys().includes(k))continue;
+            const x=p[0]*sx,y=p[1]*sy;ctx.beginPath();ctx.arc(x,y,k===label?6:3,0,Math.PI*2);ctx.fillStyle=k===label?'#ffcc66':'#42d9c2';ctx.fill();ctx.strokeStyle='#101719';ctx.lineWidth=1.5;ctx.stroke();
+            if(k===label){ctx.font='12px sans-serif';ctx.fillStyle='#ffcc66';ctx.fillText(bodyNames[k]||faceNames[k]||k,x+8,y-8)}
+        }
+        const p=pts[label];$('hg_review_status').textContent='Photo '+(i+1)+' of '+review.views.length+' · '+Object.keys(pts).length+' observations · '+(p?'Selected point: '+p.map(x=>x.toFixed(1)).join(', ')+' px':'Selected point absent / excluded')+' · '+reviewUndo.length+' edits available to undo.';
+        $('hg_review_undo').disabled=busy||!reviewUndo.length;
+    }
+    async function loadReviewImage(){
+        if(!review||!active())return;const i=currentView(),epoch=++reviewImageSerial;reviewImage=null;
+        const blob=URL.createObjectURL(reviewFiles[i]);try{
+            const im=new Image();im.src=blob;await im.decode();
+            if(!active()||!review||epoch!==reviewImageSerial)return;
+            if(im.naturalWidth!==reviewDimensions[i][0]||im.naturalHeight!==reviewDimensions[i][1])throw Error('Photo coordinate dimensions changed');
+            reviewImage=im;drawReview()
+        }catch(e){if(active()&&epoch===reviewImageSerial)$('hg_review_status').textContent=e.message}finally{URL.revokeObjectURL(blob)}
+    }
+    function editReview(value){
+        if(!active()||busy||!review||!reviewImage)return;const i=currentView(),kind=currentKind(),k=$('hg_review_label').value;
+        if(!reviewKeys().includes(k))return;
+        const pts=review.views[i][kind],old=Object.hasOwn(pts,k)?pts[k].slice():null;
+        reviewUndo.push({i,kind,k,old});if(reviewUndo.length>512)reviewUndo.shift();
+        if(value===null)delete pts[k];else pts[k]=value.slice();
+        reset();drawReview();refreshRun()
+    }
+    async function beginReview(manual){
+        if(!active()||busy)return;reset();const epoch=serial;busy=true;
+        for(const c of [...controls,...reviewIds,'hg_scope','hg_setup','hg_reference','hg_combined'])$(c).disabled=true;
+        for(const c of $('hg_neutral').querySelectorAll('input'))c.disabled=true;
+        try{
+            const files=[...$('hg_photos').files];if(files.length<3||files.length>48||files.reduce((n,f)=>n+f.size,0)>48000000||files.some(f=>f.size>10000000))throw Error('Choose 3–48 photos within 48 MB');
+            const images=[];for(const f of files)images.push(await multiRead(f));
+            if(!active()||epoch!==serial)return;
+            message.textContent=manual?'Preparing manual landmark editor…':'Detecting candidate landmarks locally…';
+            const d=await multiCall({operation:'human_landmark_review',scope:reviewScope(),allow_estimate:true,manual_only:manual,images});
+            if(!active()||epoch!==serial)return;
+            if(d.review?.views?.length!==files.length||d.dimensions?.length!==files.length)throw Error('Invalid review response');
+            review=d.review;reviewSource=JSON.parse(JSON.stringify(review));reviewFiles=files;reviewDimensions=d.dimensions;reviewLabels={coarse:d.coarse_labels,detail:d.detail_labels};reviewUndo=[];
+            setOptions($('hg_review_view'),files.map((f,i)=>[String(i),(i+1)+': '+f.name]));
+            $('hg_review_kind').value='coarse';$('hg_review_zoom').value='1';$('hg_review_tools').hidden=false;updateReviewLabels();await loadReviewImage();
+            if(active()&&epoch===serial)message.textContent='Landmark review ready. '+Object.values(d.diagnostics||{}).join('; ')+'. Select Generate Model when finished.'
+        }catch(e){if(active()&&epoch===serial)message.textContent=e.message}
+        finally{busy=false;if(active()){for(const c of [...controls,...reviewIds,'hg_scope','hg_setup','hg_combined'])$(c).disabled=false;$('hg_reference').disabled=!lastRuntime?.human?.anatomical_reference_ready;for(const c of $('hg_neutral').querySelectorAll('input'))c.disabled=false;refreshRun();drawReview()}}
+    }
+    $('hg_labels').onchange=()=>{reset();if(review)updateReviewLabels()};
+    $('hg_review_load').onclick=()=>beginReview(false);$('hg_review_manual').onclick=()=>beginReview(true);
+    $('hg_review_view').onchange=loadReviewImage;$('hg_review_kind').onchange=updateReviewLabels;$('hg_review_label').onchange=drawReview;$('hg_review_zoom').oninput=drawReview;
+    $('hg_review_canvas').onclick=e=>{if(!review||!reviewImage||busy)return;const b=e.currentTarget.getBoundingClientRect(),[w,h]=reviewDimensions[currentView()];editReview([Math.max(0,Math.min(w-1,(e.clientX-b.left)/b.width*w)),Math.max(0,Math.min(h-1,(e.clientY-b.top)/b.height*h))])};
+    $('hg_review_exclude').onclick=()=>editReview(null);
+    $('hg_review_restore').onclick=()=>{if(reviewSource)editReview(reviewSource.views[currentView()][currentKind()][$('hg_review_label').value]||null)};
+    $('hg_review_undo').onclick=()=>{if(!review||busy||!reviewUndo.length)return;const e=reviewUndo.pop(),pts=review.views[e.i][e.kind];if(e.old===null)delete pts[e.k];else pts[e.k]=e.old;reset();$('hg_review_view').value=String(e.i);$('hg_review_kind').value=e.kind;updateReviewLabels();$('hg_review_label').value=e.k;loadReviewImage();refreshRun()};
+    $('hg_review_clear').onclick=()=>{if(!busy){discardReview();reset()}};
+
+    $('hg_scope').onchange=()=>{discardReview();reset();const figure=$('hg_scope').value==='figure';$('hg_figure_options').hidden=!figure;$('hg_reference_panel').hidden=$('hg_scope').value==='head';if(figure){$('hg_detail').checked=true;$('hg_dense').checked=true;$('hg_reference').checked=!!lastRuntime?.human?.anatomical_reference_ready;$('hg_combined').checked=true}if(lastRuntime)runtime(lastRuntime)};$('hg_figure_height').onchange=reset;
+    $('hg_reference').onchange=reset;$('hg_combined').onchange=reset;$('hg_detail').onchange=reset;$('hg_closeups').onchange=()=>{if($('hg_closeups').checked)$('hg_pose').checked=false;reset()};$('hg_pose').onchange=()=>{if($('hg_pose').checked)$('hg_closeups').checked=false;reset()};
+    $('hg_run').disabled=true;
+    function runtime(d){
+        if(!active())return;
+        const h=d.human||{};
+        lastRuntime=d;
+        runtimeReady=$('hg_scope').value==='head'?h.landmarks_ready===true:$('hg_scope').value==='figure'?(h.body_landmarks_ready===true&&h.landmarks_ready===true):h.body_landmarks_ready===true;
+        refreshRun();
+        $('hg_setup').hidden=!h.can_provision||(runtimeReady&&h.foreground_ready&&($('hg_scope').value==='head'||h.anatomical_reference_ready));
+        $('hg_reference').disabled=!h.anatomical_reference_ready;
+        $('hg_reference_status').textContent=h.anatomical_reference_ready?'Reference asset verified; fit may be rejected if photos disagree.':'Install local human models to obtain the reference asset.';
+        $('hg_setup').textContent='Install local human models ('+Math.ceil((h.download_bytes||0)/1000000)+' MB)';
+        $('hg_runtime').textContent=(runtimeReady?'Local '+$('hg_scope').value+' landmark model verified.':'Local '+$('hg_scope').value+' landmark model not configured.')
+            +' '+(h.foreground_ready?'Automatic foreground removal available.':'Use transparent photos or matching masks until foreground runtime is configured.')+' Manual landmark review is available without landmark models.';
+    }
+    multiCall({operation:'status',human:true}).then(runtime).catch(e=>{if(active())$('hg_runtime').textContent='Human runtime check failed: '+e.message});
+    $('hg_setup').onclick=async()=>{
+        if(!active()||busy)return;
+        busy=true;$('hg_setup').disabled=true;$('hg_run').disabled=true;$('hg_scope').disabled=true;
+        $('hg_runtime').textContent='Downloading and verifying local models. No photographs are transmitted.';
+        try{runtime(await multiCall({operation:'human_provision',confirm_download:true}))}
+        catch(e){if(active())$('hg_runtime').textContent=e.message}
+        finally{busy=false;if(active()){$('hg_setup').disabled=false;$('hg_scope').disabled=false;$('hg_run').disabled=!canRun()}}
+    };
     $('hg_run').onclick=async()=>{
-        if(!active()||busy)return;reset();const id=serial;busy=true;
-        for(const c of controls)$(c).disabled=true;
+        if(!active()||busy||!canRun())return;reset();const id=serial;busy=true;
+        for(const c of [...controls,...reviewIds,'hg_scope','hg_setup','hg_reference','hg_combined'])$(c).disabled=true;
         for(const c of $('hg_neutral').querySelectorAll('input'))c.disabled=true;
         try{
             const photos=[...$('hg_photos').files],masks=[...$('hg_masks').files];
@@ -787,29 +915,45 @@ function humanGeneratePanel(){
             if(!$('hg_accept').checked)throw Error('Confirm static surface views and estimated geometry');
             const neutral=[...$('hg_neutral').querySelectorAll('input:checked')].map(c=>Number(c.value));
             if(neutral.length<3)throw Error('Select at least three compatible surface views');
+            const figureMode=$('hg_scope').value==='figure';const scope=figureMode?'body':$('hg_scope').value;
             const labels=$('hg_labels').value.split(',').map(s=>s.trim()).filter(Boolean);
-            if(labels.length<12||labels.length>64||new Set(labels).size!==labels.length||labels.some(s=>!/^\d+$/.test(s)||Number(s)>477))throw Error('Choose 12–64 unique landmark IDs between 0 and 477');
+            if(scope==='head'&&(labels.length<12||labels.length>64||new Set(labels).size!==labels.length||labels.some(s=>!/^\d+$/.test(s)||Number(s)>477)))throw Error('Choose 12–64 unique landmark IDs between 0 and 477');
             const stem=f=>f.name.replace(/\.[^.]+$/,'').toLowerCase();
             const byName=new Map(masks.map(f=>[stem(f),f]));
             if(byName.size!==masks.length||new Set(photos.map(stem)).size!==photos.length||masks.some(f=>!photos.some(p=>stem(p)===stem(f))))throw Error('Photo and optional mask basenames must match uniquely');
-            const body={operation:'human_generate',allow_estimate:true,images:[],masks:[],neutral_indices:neutral,stable_labels:labels,resolution:Number($('hg_resolution').value),dense_detail:$('hg_dense').checked};
+            const body={operation:'human_generate',scope,allow_estimate:true,images:[],masks:[],neutral_indices:neutral,...(scope==='head'?{stable_labels:labels}:{}),resolution:Number($('hg_resolution').value),dense_detail:$('hg_dense').checked,auto_detail:$('hg_detail').checked,auto_closeups:$('hg_closeups').checked,normalize_pose:$('hg_pose').checked};
+            if(figureMode){const height=Number($('hg_figure_height').value);if(!Number.isFinite(height)||height<2||height>12)throw Error('Choose 2–12 inch finished height');body.action_figure={height_inches:height};body.auto_detail=true;body.combined_repair=true}
+            if(scope==='body'&&$('hg_reference').checked&&lastRuntime?.human?.anatomical_reference_ready){body.anatomical_prior={provider:'makehuman_hm08',reference_authorized:true};body.combined_repair=$('hg_combined').checked}
+            if(review){if(review.scope!==scope||reviewFiles.length!==photos.length||photos.some((f,i)=>f!==reviewFiles[i]))throw Error('Review does not match selected photographs');body.landmark_review=JSON.parse(JSON.stringify(review));if(scope==='head')for(const v of body.landmark_review.views)v.coarse=Object.fromEntries(Object.entries(v.coarse).filter(([k])=>labels.includes(k)))}
             for(const f of photos){body.images.push(await multiRead(f));body.masks.push(byName.has(stem(f))?await multiRead(byName.get(stem(f))):null)}
             if(!active()||serial!==id)return;
             message.textContent='Estimating cameras, reconstructing geometry and checking surface detail locally…';
             const d=await multiCall(body);if(!active()||serial!==id)return;
             if(!d.native_import||!d.quality?.watertight||!d.geometry_only||!d.glb)throw Error('No valid CAD mesh returned');
-            const preview=await build({version:1,units:'in',features:[{id:'human-preview',type:'mesh_body',name:'Generated geometry',source:d.glb,format:'glb',source_sha256:d.artifact_sha256,size_mm:100,tx:0,ty:0,tz:0,rx:0,ry:0,rz:0,mesh_operation:'separate'}]});
+            const figure=d.action_figure_candidate?.available?d.action_figure_candidate:null;const display=figure||d;
+            const preview=await build({version:1,units:'in',features:[{id:'human-preview',type:'mesh_body',name:'Generated geometry',source:display.glb,format:'glb',source_sha256:display.artifact_sha256,size_mm:figure?figure.reconstruction.longest_extent_mm:100,tx:0,ty:0,tz:0,rx:0,ry:0,rz:0,mesh_operation:'separate'}]});
             if(!active()||serial!==id)return;
-            if(preview.hybrid?.source_sha256!==d.artifact_sha256)throw Error('Preview artifact mismatch');
+            if(preview.hybrid?.source_sha256!==display.artifact_sha256)throw Error('Preview artifact mismatch');
             const canvas=document.createElement('canvas');canvas.width=320;canvas.height=240;canvas.style.cssText='display:block;width:100%;max-width:320px;background:#101719';drawGenerationPreview(canvas,preview);
             const rotate=document.createElement('input');rotate.type='range';rotate.min='0';rotate.max='360';rotate.value='35';rotate.setAttribute('aria-label','Preview rotation in degrees');rotate.oninput=()=>{if(active()&&serial===id)drawGenerationPreview(canvas,preview,Number(rotate.value))};
-            $('hg_preview').append(canvas,rotate);result=d;$('hg_actions').hidden=false;
-            message.textContent=d.quality.triangles.toLocaleString()+' triangles; '+d.reconstruction.accepted_pose_views.length+' accepted camera poses; '+(d.reconstruction.dense_status==='accepted'?'supported stereo detail accepted':'silhouette-only geometry (dense detail: '+d.reconstruction.dense_status+')')+'. Scale estimated; preview uses 100 mm longest extent. Set desired size when inserting.';
+            $('hg_preview').append(canvas,rotate);result=d;$('hg_actions').hidden=false;$('hg_reference_export').hidden=!d.reference_candidate?.available;$('hg_detail_export').hidden=!d.fine_feature_candidate?.glb;$('hg_joint_export').hidden=!d.joint_surface_candidate?.glb;$('hg_gap_export').hidden=!d.gap_completion_candidate?.glb;$('hg_feature_export').hidden=!d.feature_completion_candidate?.glb;$('hg_removal_export').hidden=!d.gap_removal_candidate?.glb;$('hg_combined_export').hidden=!d.combined_repair_candidate?.glb;$('hg_figure_insert').hidden=!figure;$('hg_figure_stl').hidden=!figure;$('hg_figure_3mf').hidden=!figure;$('hg_insert').textContent=figureMode?'Insert raw reconstruction':'Insert Mesh Body';$('hg_export').textContent=figureMode?'Export raw GLB':'Export GLB';
+            message.textContent=d.quality.triangles.toLocaleString()+' triangles; '+d.reconstruction.accepted_pose_views.length+' accepted camera poses; '+(d.reconstruction.dense_status==='accepted'?'supported stereo detail accepted':'silhouette-only geometry (dense detail: '+d.reconstruction.dense_status+')')+'. Scale estimated; preview uses 100 mm longest extent. Set desired size when inserting.'+(d.reference_candidate?' Reference: '+(d.reference_candidate.available?'separate estimated candidate available':(d.reference_candidate.reconstruction?.reason||'not accepted'))+'.':'');
+            if(figureMode)message.textContent=figure?'Qualified figure: '+figure.reconstruction.height_inches+' in; '+figure.reconstruction.face_landmark_count+' independently triangulated facial points; '+Math.round(figure.reconstruction.mean_silhouette_iou*100)+'% mean silhouette overlap; no detected triangle intersections; minimum sampled thickness '+figure.reconstruction.print_integrity.thickness.minimum_sampled_mm.toFixed(2)+' mm.'+(figure.reconstruction.thickness_repair?.accepted?' Local thickness correction accepted (maximum movement '+figure.reconstruction.thickness_repair.max_displacement_mm.toFixed(2)+' mm).':' No thickness correction applied.')+' Preview shows sized figure. Exact likeness, continuous minimum thickness and print supports not independently verified.':'Figure not qualified: '+(d.action_figure_candidate?.reason||'No qualified candidate')+' '+(d.action_figure_candidate?.candidate_failures||[]).map(x=>x.candidate+': '+x.reason+(x.print_integrity?.thickness?.minimum_sampled_mm!=null?' (minimum sampled '+x.print_integrity.thickness.minimum_sampled_mm.toFixed(2)+' mm; requested '+x.print_integrity.thickness.minimum_requested_mm+' mm)':'')).join('; ')+'. Raw reconstruction remains available for correction.';
         }catch(e){if(active()&&serial===id)message.textContent=e.message}
-        finally{busy=false;if(active()){for(const c of controls)$(c).disabled=false;for(const c of $('hg_neutral').querySelectorAll('input'))c.disabled=false}}
+        finally{busy=false;if(active()){for(const c of [...controls,...reviewIds,'hg_scope','hg_setup'])$(c).disabled=false;refreshRun();drawReview();$('hg_reference').disabled=!lastRuntime?.human?.anatomical_reference_ready;$('hg_combined').disabled=false;for(const c of $('hg_neutral').querySelectorAll('input'))c.disabled=false}}
     };
+    $('hg_reference_export').onclick=()=>{const d=result?.reference_candidate;if(d?.available&&active())download(new Blob([Uint8Array.from(atob(d.glb),c=>c.charCodeAt(0))],{type:'model/gltf-binary'}),'estimated-anatomical-reference.glb')};
+    function figureExport(key,ext,mime){const d=result?.action_figure_candidate;if(d?.available&&d[key]&&active())download(new Blob([Uint8Array.from(atob(d[key]),c=>c.charCodeAt(0))],{type:mime}),'action-figure.'+ext)}
+    $('hg_figure_stl').onclick=()=>figureExport('stl','stl','model/stl');$('hg_figure_3mf').onclick=()=>figureExport('three_mf','3mf','model/3mf');
+    $('hg_figure_insert').onclick=async()=>{const d=result?.action_figure_candidate;if(!d?.available||!active())return;await insertMeshData(d.glb,'glb','Qualified Action Figure',d.artifact_sha256,result.source_sha256);if(draft?.type==='mesh_body'&&draft.source_sha256===d.artifact_sha256){draft.size_mm=d.reconstruction.longest_extent_mm;draft.reconstruction=d.reconstruction;renderForm();draw()}};
+    $('hg_combined_export').onclick=()=>{const d=result?.combined_repair_candidate;if(d?.glb&&active())download(new Blob([Uint8Array.from(atob(d.glb),c=>c.charCodeAt(0))],{type:'model/gltf-binary'}),'combined-estimated-reconstruction.glb')};
+    $('hg_removal_export').onclick=()=>{const d=result?.gap_removal_candidate;if(d?.glb&&active())download(new Blob([Uint8Array.from(atob(d.glb),c=>c.charCodeAt(0))],{type:'model/gltf-binary'}),'estimated-gap-repair.glb')};
+    $('hg_feature_export').onclick=()=>{const d=result?.feature_completion_candidate;if(d?.glb&&active())download(new Blob([Uint8Array.from(atob(d.glb),c=>c.charCodeAt(0))],{type:'model/gltf-binary'}),'estimated-feature-completion.glb')};
+    $('hg_gap_export').onclick=()=>{const d=result?.gap_completion_candidate;if(d?.glb&&active())download(new Blob([Uint8Array.from(atob(d.glb),c=>c.charCodeAt(0))],{type:'model/gltf-binary'}),'estimated-gap-completion.glb')};
+    $('hg_joint_export').onclick=()=>{const d=result?.joint_surface_candidate;if(d?.glb&&active())download(new Blob([Uint8Array.from(atob(d.glb),c=>c.charCodeAt(0))],{type:'model/gltf-binary'}),'joint-surface-candidate.glb')};
+    $('hg_detail_export').onclick=()=>{const d=result?.fine_feature_candidate;if(d?.glb&&active())download(new Blob([Uint8Array.from(atob(d.glb),c=>c.charCodeAt(0))],{type:'model/gltf-binary'}),'fine-feature-candidate.glb')};
     $('hg_export').onclick=()=>{if(result&&active())download(new Blob([Uint8Array.from(atob(result.glb),c=>c.charCodeAt(0))],{type:'model/gltf-binary'}),'generated-model.glb')};
-    $('hg_insert').onclick=async()=>{if(!result||!active())return;const d=result;await insertMeshData(d.glb,'glb','Generated Photo Model',d.artifact_sha256,d.source_sha256);if(draft?.type==='mesh_body'&&draft.source_sha256===d.artifact_sha256){const {glb,...receipt}=d;draft.reconstruction=receipt}};
+    $('hg_insert').onclick=async()=>{if(!result||!active())return;const d=result;await insertMeshData(d.glb,'glb','Generated Photo Model',d.artifact_sha256,d.source_sha256);if(draft?.type==='mesh_body'&&draft.source_sha256===d.artifact_sha256){const {glb,reference_candidate,fine_feature_candidate,joint_surface_candidate,gap_completion_candidate,feature_completion_candidate,gap_removal_candidate,combined_repair_candidate,action_figure_candidate,...receipt}=d;if(reference_candidate){const {glb:referenceBytes,...referenceReceipt}=reference_candidate;receipt.reference_candidate=referenceReceipt}if(fine_feature_candidate){const {glb:fineBytes,...fineReceipt}=fine_feature_candidate;receipt.fine_feature_candidate=fineReceipt}if(joint_surface_candidate){const {glb:jointBytes,...jointReceipt}=joint_surface_candidate;receipt.joint_surface_candidate=jointReceipt}if(gap_completion_candidate){const {glb:gapBytes,...gapReceipt}=gap_completion_candidate;receipt.gap_completion_candidate=gapReceipt}if(feature_completion_candidate){const {glb:featureBytes,...featureReceipt}=feature_completion_candidate;receipt.feature_completion_candidate=featureReceipt}if(gap_removal_candidate){const {glb:removalBytes,...removalReceipt}=gap_removal_candidate;receipt.gap_removal_candidate=removalReceipt}if(combined_repair_candidate){const {glb:combinedBytes,...combinedReceipt}=combined_repair_candidate;receipt.combined_repair_candidate=combinedReceipt}if(action_figure_candidate){const {glb:figureBytes,stl:stlBytes,three_mf:mfBytes,...figureReceipt}=action_figure_candidate;receipt.action_figure_candidate=figureReceipt}draft.reconstruction=receipt}};
 }
 function multiViewPanel(){
     if(draft){status('Finish or cancel the active command first',true);return}
@@ -820,7 +964,7 @@ function multiViewPanel(){
         '<div class="field" id="mv_video_field" hidden><label for="mv_video">Video · 64 MB, up to 3 minutes</label><input id="mv_video" type="file" accept=".mp4,.mov,.avi,.mkv,.webm"></div>'+
         field('Sample frame count','mv_frames',32)+field('Start time (seconds)','mv_start',0)+field('End time (seconds, blank = end)','mv_end','')+
         '<p id="mv_engine">Checking local engine…</p><label><input type="checkbox" id="mv_accept"> Allow estimated 3D surface. Exact likeness, scale and unseen details are not guaranteed.</label>'+
-        '<div class="actions"><button id="mv_human">Local Photo Generator</button><button id="mv_metric">Calibrated Capture (CPU)</button><button id="mv_inspect">Inspect Views</button><button id="mv_register" disabled>Check Camera Registration</button><button id="mv_run" class="primary" disabled>Reconstruct</button><button id="mv_close">Close</button></div><div id="mv_receipt" role="status"></div><div id="mv_review"></div><div id="mv_actions" class="actions" hidden><button id="mv_insert">Insert Mesh Body</button><button id="mv_export">Export GLB</button><button id="mv_report">Export Receipt</button></div>';
+        '<div class="actions"><button id="mv_human">Human Reconstruction</button><button id="mv_metric">Calibrated Capture (CPU)</button><button id="mv_inspect">Inspect Views</button><button id="mv_register" disabled>Check Camera Registration</button><button id="mv_run" class="primary" disabled>Reconstruct</button><button id="mv_close">Close</button></div><div id="mv_receipt" role="status"></div><div id="mv_review"></div><div id="mv_actions" class="actions" hidden><button id="mv_insert">Insert Mesh Body</button><button id="mv_export">Export GLB</button><button id="mv_report">Export Receipt</button></div>';
     const marker=$('mv_receipt');let serial=0,configured=false,busy=false,result=null,assessed=null;
     const active=()=>model===base&&$('mv_receipt')===marker&&!draft;
     const report=m=>{if(active())marker.textContent=m};

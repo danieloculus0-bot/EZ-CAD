@@ -178,7 +178,7 @@ def topology_self_test():
 def reconstruct(a,cfg,raw,actual_device,resolution,output,foreground_ratio=.85,density_threshold=25):
     output.mkdir(parents=True,exist_ok=False)
     start=time.monotonic()
-    result=execute({'operation':'photo_mesh','source':base64.b64encode(raw).decode(),'allow_estimate':True,'device':actual_device,'resolution':resolution,'foreground_ratio':foreground_ratio,'density_threshold':density_threshold,'geometry_only':resolution>=256})
+    result=execute({'operation':'photo_mesh','source':base64.b64encode(raw).decode(),'allow_estimate':True,'device':actual_device,'resolution':resolution,'foreground_ratio':foreground_ratio,'density_threshold':density_threshold,'geometry_only':not getattr(a,'color',False)})
     data=base64.b64decode(result['glb'],validate=True)
     output.mkdir(parents=True,exist_ok=True);path=output/'reconstructed.glb';path.write_bytes(data)
     scene=trimesh.load_scene(path,process=False)
@@ -190,6 +190,7 @@ def reconstruct(a,cfg,raw,actual_device,resolution,output,foreground_ratio=.85,d
     assert result['source_sha256']==hashlib.sha256(raw).hexdigest()
     assert result['artifact_sha256']==hashlib.sha256(data).hexdigest()
     receipt={'actual_neural_inference':True,'source_revision':cfg['source_revision'],'checkpoint_sha256':cfg['checkpoint_sha256'],'source_sha256':result['source_sha256'],'output_sha256':result['artifact_sha256'],'vertices':len(mesh.vertices),'triangles':len(mesh.faces),'bounds':mesh.extents.tolist(),'watertight':bool(mesh.is_watertight),'vertex_color':mesh.visual.kind=='vertex','elapsed_seconds':round(time.monotonic()-start,2),'device':actual_device,'resolution':resolution,'estimated_geometry':True,'fits_native_mesh_limits':len(data)<=8_000_000 and len(mesh.faces)<=250_000,'positive_volume':bool(mesh.is_volume),'connected_components':len(mesh.split(only_watertight=False))}
+    receipt['geometry_only_requested']=not getattr(a,'color',False)
     receipt['native_quality']=result['quality']
     receipt['input_preparation']=result.get('input_preparation')
     receipt['foreground_ratio']=foreground_ratio
@@ -246,6 +247,7 @@ def main():
     p.add_argument('--image',type=Path,required=True)
     p.add_argument('--output',type=Path,required=True)
     p.add_argument('--device',default='cpu')
+    p.add_argument('--color',action='store_true',help='Explicitly benchmark color sampling; default matches geometry-only CAD generation')
     p.add_argument('--reference',type=Path,help='Optional matched ground-truth STL/GLB, already aligned in CAD orientation')
     p.add_argument('--samples',type=int,default=2048)
     p.add_argument('--fixture',type=Path,help='Optional engineering_fixture.json; adds its input and held-out orthographic views to silhouette metrics')

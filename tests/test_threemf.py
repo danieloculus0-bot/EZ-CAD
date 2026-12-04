@@ -125,6 +125,37 @@ class DocumentExport(unittest.TestCase):
         self.assertTrue(fused.is_volume)
         self.assertAlmostEqual(fused.volume, reference.volume, delta=reference.volume * 1e-5)
 
+    def test_http_export_native_and_selected_mesh(self):
+        import http.client
+        import json
+        import threading
+        from ezcad.__main__ import Handler, ThreadingHTTPServer
+        server = ThreadingHTTPServer(('127.0.0.1',0),Handler)
+        thread = threading.Thread(target=server.serve_forever,daemon=True)
+        thread.start()
+        native = {'version':1,'features':[
+            {'id':'s','type':'sketch','kind':'rectangle','x':0,'y':0,'w':20,'h':30},
+            {'id':'e','type':'extrude','sketch':'s','distance':10}]}
+        try:
+            for model,body_id,expected in [(native,None,1),(hybrid_doc(),None,2),(hybrid_doc(),'m',1)]:
+                conn = http.client.HTTPConnection('127.0.0.1',server.server_port,timeout=30)
+                try:
+                    conn.request('POST','/api/export',json.dumps({'model':model,'format':'3MF','body_id':body_id}),{'Content-Type':'application/json'})
+                    res=conn.getresponse()
+                    raw=res.read()
+                    self.assertEqual(res.status,200,raw[:300])
+                    self.assertIn('.3mf',res.getheader('Content-Disposition'))
+                    objects=read_3mf(raw)
+                    self.assertEqual(len(objects),expected)
+                    if model is native:
+                        self.assertAlmostEqual(trimesh.Trimesh(*objects[0]).volume,6000,places=6)
+                finally:
+                    conn.close()
+        finally:
+            server.shutdown()
+            server.server_close()
+            thread.join()
+
     def test_native_only_and_selected_body(self):
         native = {'version': 1, 'features': [
             {'id': 's', 'type': 'sketch', 'kind': 'rectangle', 'x': 0, 'y': 0, 'w': 20, 'h': 30},
