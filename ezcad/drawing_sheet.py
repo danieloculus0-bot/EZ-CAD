@@ -127,7 +127,10 @@ def render_sheet(model, posed_shapes, prior_items=None, scale=None, title='Assem
         if name == 'SECTION A-A':
             visible, hidden = section_paths['visible'], section_paths['hidden']
         elif display_mode == 'wireframe':
-            visible = [[project(p,basis) for p in line] for line in curves]
+            # Edges viewed end-on (e.g. a hole seam in TOP) collapse to a
+            # point; drawing them leaves dots on the sheet, so drop them.
+            visible = [pts for pts in ([project(p,basis) for p in line] for line in curves)
+                       if max(math.dist(pts[0], q) for q in pts) > 1e-6]
             hidden = []
         else:
             paths = project_edges(posed_shapes.values(), basis)

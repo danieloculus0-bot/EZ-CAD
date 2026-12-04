@@ -32,7 +32,8 @@ try:
             const a = 'synthetic-sketch';
             const ok = await commit({version:1,units:'in',features:[
                 {id:a,type:'sketch',kind:'rectangle',plane:'XY',offset:0,x:0,y:0,w:25.4,h:12.7},
-                {id:'synthetic-extrude',type:'extrude',sketch:a,distance:6.35,operation:'join'}
+                {id:'synthetic-extrude',type:'extrude',sketch:a,distance:6.35,operation:'join'},
+                {id:'synthetic-hole',type:'hole',x:6.35,y:0,offset:6.35,diameter:3.175,depth:2.54,hole_kind:'plain'}
             ]},null);
             if(!ok)throw Error('Synthetic part failed to rebuild');
         }""")
@@ -54,10 +55,27 @@ try:
         with page.expect_response(lambda r: '/api/drawing' in r.url and r.request.method=='POST') as event:
             mode.select_option('hidden')
         assert event.value.ok
-        editor.locator('polyline[data-edge="hidden"][stroke-dasharray]').first.wait_for()
+        # Straight hidden edges have a zero-height bounding box, which
+        # Playwright reports as not visible; wait for them to be rendered.
+        editor.locator('polyline[data-edge="hidden"][stroke-dasharray]').first.wait_for(state='attached')
+        # The blind hole is hidden in FRONT. The block's back outline lies
+        # under its visible outline, so TOP shows no hidden edges: visible wins.
+        assert editor.locator('polyline[data-edge="hidden"][data-view="FRONT"]').count() > 0
+        assert editor.locator('polyline[data-edge="hidden"][data-view="TOP"]').count() == 0
         answers = iter(['TOP','0.125'])
-        page.on('dialog', lambda d: d.accept(next(answers)))
+        confirms = []
+        def on_dialog(d):
+            # Prompts answer the section placement; reopening a setup over
+            # unsaved edits must ask before discarding them.
+            if d.type == 'confirm':
+                confirms.append(d.message); d.accept()
+            else:
+                d.accept(next(answers))
+        page.on('dialog', on_dialog)
         editor.get_by_role('button',name='Section A-A',exact=True).click()
+        # Section placement is interactive (click the cutting line); exact
+        # numeric entry is offered from the placement toolbar.
+        editor.get_by_role('button',name='Exact coordinates',exact=True).click()
         editor.locator('[data-section-hatch]').first.wait_for()
         assert editor.locator('[data-cutting-arrowhead]').count() == 2
         add = editor.get_by_role('button',name='Add dimension',exact=True)
@@ -104,9 +122,13 @@ try:
         with page.expect_response(lambda r: '/api/drawing' in r.url and r.request.method=='POST') as event:
             mode.select_option('wireframe')
         assert event.value.ok
-        editor.locator('polyline[data-edge="wireframe"]').first.wait_for()
+        editor.locator('polyline[data-edge="wireframe"]').first.wait_for(state='attached')
+        # End-on edges project to points; they must not leave dots on the sheet.
+        assert page.evaluate('''() => [...document.querySelectorAll('#ez-drawing-editor polyline[data-edge="wireframe"]')]
+            .every(l => new Set(l.getAttribute('points').trim().split(/\\s+/)).size > 1)''')
         editor.locator('input[type=file][accept=".json,application/json"]').set_input_files(str(setup.path()))
         dim.wait_for()
+        assert confirms == ['Discard unsaved drawing changes?'], confirms
         assert dim.get_attribute('data-dimension') == dim_id
         assert dim.locator('text').text_content() == '1.0000 ±0.0030'
         assert mode.input_value() == 'hidden'
