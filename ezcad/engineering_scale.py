@@ -91,6 +91,9 @@ def equal_dimension_hypotheses(groups, measurements):
 def infer(req, width, height, source_digest):
     if req.get('reviewed_planar_geometry') is not True:
         raise ValueError('Confirm reviewed endpoints on the same orthographic or metric-rectified plane')
+    if 'rectification' in req:
+        from .mechanical_rectify import infer_rectified
+        return infer_rectified(req,width,height,source_digest)
     anchors, targets = req.get('anchors'), req.get('targets')
     if not isinstance(anchors, list) or not 1 <= len(anchors) <= 8 or not isinstance(targets, list) or not 1 <= len(targets) <= 64:
         raise ValueError('Provide 1–8 scale anchors and 1–64 target measurements')
