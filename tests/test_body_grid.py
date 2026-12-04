@@ -27,3 +27,21 @@ class BodyGrid(unittest.TestCase):
         self.assertEqual(build.call_count,3)
         np.testing.assert_allclose(build.call_args.args[2],bounds)
         np.testing.assert_allclose(out.extents,mesh.extents)
+
+    def test_only_subvoxel_shells_removed(self):
+        from ezcad.body_grid import remove_subvoxel_shells
+        large=trimesh.creation.box(extents=[30,40,20])
+        # Use a minimal octahedron, matching observed eight-triangle shells.
+        tiny=trimesh.Trimesh(vertices=[[.1,0,0],[-.1,0,0],[0,.1,0],[0,-.1,0],[0,0,.1],[0,0,-.1]],
+            faces=[[0,2,4],[2,1,4],[1,3,4],[3,0,4],[2,0,5],[1,2,5],[3,1,5],[0,3,5]],process=False)
+        tiny.apply_translation([20,0,0])
+        mesh=trimesh.util.concatenate([large,tiny])
+        out,removed=remove_subvoxel_shells(mesh,1,[1,1,1])
+        self.assertEqual(len(removed),1)
+        self.assertEqual(out.body_count,1)
+        self.assertAlmostEqual(out.volume,large.volume)
+        real=trimesh.creation.box(extents=[3,3,3]);real.apply_translation([25,0,0])
+        multi=trimesh.util.concatenate([large,tiny,real])
+        out,removed=remove_subvoxel_shells(multi,1,[1,1,1])
+        self.assertEqual(out.body_count,3)
+        self.assertEqual(removed,[])
