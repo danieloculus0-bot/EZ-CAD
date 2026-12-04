@@ -46,3 +46,12 @@ class BodyObservations(unittest.TestCase):
         self.assertEqual(with_detail['artifact_sha256'],result['artifact_sha256'])
         self.assertFalse(with_detail['reconstruction']['fine_anatomical_features']['landmarks'])
         self.assertNotIn('fine_feature_candidate',with_detail)
+        with patch('ezcad.auto_camera.auto_bootstrap',return_value=report),patch('ezcad.fine_feature_observations.detect',side_effect=ValueError('fixture detector unavailable')):
+            normalized=execute({**req,'normalize_pose':True})
+        self.assertEqual(normalized['artifact_sha256'],result['artifact_sha256'])
+        normalization=normalized['reconstruction']['fine_anatomical_features']['pose_normalization']
+        self.assertFalse(normalization['canonical_landmarks_modified'])
+        self.assertFalse(normalization['alternate_pose_used_for_global_hull'])
+        self.assertEqual(normalization['added_labels'],[])
+        with self.assertRaisesRegex(ValueError,'Choose same-pose'):
+            execute({**req,'normalize_pose':True,'auto_closeups':True})
