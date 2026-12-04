@@ -133,7 +133,7 @@ def auto_bootstrap(views,stable_labels,neutral_indices,stable_extra_labels=None,
     # this is approximate self-initialization, not proof of unique calibration.
     hypotheses=[(known,None)] if len(known)>=3 else []
     hypotheses.extend((list(range(len(views))),ratio) for ratio in (.8,1.2,1.8))
-    best=None
+    best=None;initialization_failures=[]
     for ids,ratio in hypotheses:
         rows=[]
         for i in ids:
@@ -142,7 +142,8 @@ def auto_bootstrap(views,stable_labels,neutral_indices,stable_extra_labels=None,
         try:
             # Only stable geometry is needed for initialization.
             seed=bootstrap(rows,stable_labels,[],[],max_error_px)
-        except (ValueError,cv2.error):continue
+        except (ValueError,cv2.error) as exc:
+            initialization_failures.append(str(exc).splitlines()[0][:400]);continue
         anchors={**seed['fixed_anchors'],**{k:p['xyz'] for k,p in seed['landmarks'].items() if k in stable_labels}}
         calibrated=[];reports=[];accepted=[]
         for i,v in enumerate(views):
@@ -153,11 +154,14 @@ def auto_bootstrap(views,stable_labels,neutral_indices,stable_extra_labels=None,
             accepted.append(i)
             calibrated.append({'intrinsics':fitted['intrinsics'],'observations':v['observations']})
             reports.append({'view':i,'accepted':True,'prior_px':hints[i],**fitted})
-        if len(accepted)<max(3,int(np.ceil(.6*len(views)))):continue
+        if len(accepted)<max(3,int(np.ceil(.6*len(views)))):
+            initialization_failures.append(f'Independent focal/pose consensus: {len(accepted)}/{len(views)} views accepted');continue
         score=(len(accepted),sum(v['inliers'] for v in reports if v['accepted']),-float(np.mean([v['rms_px'] for v in reports if v['accepted']])))
         if best is None or score>best[0]:best=(score,anchors,calibrated,reports,accepted,ratio)
         if ratio is None and len(accepted)==len(views):break
-    if best is None:raise ValueError('Automatic focal initialization failed geometric consensus')
+    if best is None:
+        details='; '.join(sorted(set(initialization_failures)))
+        raise ValueError('Automatic focal initialization failed geometric consensus'+(': '+details if details else ''))
     _,anchors,calibrated,reports,accepted,ratio=best
     if not isinstance(neutral_indices,list) or any(type(i) is not int or not 0<=i<len(views) for i in neutral_indices) or len(set(neutral_indices))!=len(neutral_indices):
         raise ValueError('Invalid neutral indices')
