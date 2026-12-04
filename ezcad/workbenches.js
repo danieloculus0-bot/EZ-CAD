@@ -94,6 +94,30 @@ function cam(){
     add(dialog,grid,add(el('div',undefined,{class:'wb-row'}),build,json,txt),canvas,add(el('label','Toolpath playback'),slider));
 }
 
+function sketchDimensionTargets(feature){
+    const out=[];
+    if(feature.type!=="sketch"||feature.kind!=="regions")return out;
+    for(const row of feature.region_constraints||[]){
+        if(row.parameter_id&&["length","radius"].includes(row.type)&&Number.isFinite(row.value))
+            out.push({field:"constraint/"+row.parameter_id+"/value",label:row.type+" · entity "+(row.a+1),container:row,key:"value"});
+    }
+    for(const row of feature.region_patterns||[]){
+        const o=row.options;if(!row.parameter_id||!o)continue;
+        if(o.type==="rectangular")for(const key of ["dx","dy"])if(Number.isFinite(o[key]))out.push({field:"pattern/"+row.parameter_id+"/"+key,label:"Pattern "+key,container:o,key});
+        if(o.type==="circular"&&Array.isArray(o.center))for(const [i,key] of ["cx","cy"].entries())if(Number.isFinite(o.center[i]))out.push({field:"pattern/"+row.parameter_id+"/"+key,label:"Pattern center "+key,container:o.center,key:i});
+    }
+    return out;
+}
+function setNamedDimension(feature,field,value){
+    if(field.includes("/")){
+        const targets=sketchDimensionTargets(feature).filter(t=>t.field===field);
+        if(targets.length!==1)throw Error("Named sketch dimension missing or ambiguous");
+        targets[0].container[targets[0].key]=value;
+    }else{
+        if(!Object.hasOwn(feature,field)||typeof feature[field]!=="number")throw Error("Invalid dimension");
+        feature[field]=value;
+    }
+}
 function parameters(){
     if(draft){status('Finish or cancel the current feature first.',true);return}
     const unit=model.units||'in',scale=unit==='in'?25.4:1;
@@ -105,16 +129,17 @@ function parameters(){
     table.append(header);
     for(const feature of model.features){
         let fields=available[feature.type]||[];
-        if(feature.type==='sketch')fields=fields.filter(k=>feature.kind==='circle'? !['w','h'].includes(k):feature.kind==='polygon'?k==='offset':k!=='r');
-        for(const key of fields){
-            if(typeof feature[key]!=='number')continue;
+        if(feature.type==='sketch')fields=fields.filter(k=>feature.kind==='circle'? !['w','h'].includes(k):['polygon','regions','spline'].includes(feature.kind)?k==='offset':k!=='r');
+        const dimensions=[...fields.filter(k=>typeof feature[k]==='number').map(key=>({field:key,label:key,container:feature,key})),...sketchDimensionTargets(feature)];
+        for(const target of dimensions){
+            const key=target.field;
             let name=Object.keys(existing).find(k=>existing[k].feature===feature.id&&existing[k].field===key);
             const prior=name?existing[name]:null;
             if(!name){while(names.has('d'+counter))counter++;name='d'+counter++;names.add(name)}
-            const id=input(name),expr=input(prior?.expression||''),bind=input('','checkbox');bind.checked=true;
-            const tr=el('tr'),value=el('td',String(Number((feature[key]/scale).toFixed(8))));
+            const id=input(name),expr=input(prior?.expression||''),bind=input('','checkbox');bind.checked=!!prior||!key.includes('/');
+            const tr=el('tr'),value=el('td',String(Number((target.container[target.key]/scale).toFixed(8))));
             expr.placeholder='Current dimension';
-            tr.append(add(el('td'),id),el('td',(feature.name||feature.type)+' / '+key),add(el('td'),expr),value,add(el('td'),bind));
+            tr.append(add(el('td'),id),el('td',(feature.name||feature.type)+' / '+target.label),add(el('td'),expr),value,add(el('td'),bind));
             rows.push({feature:feature.id,field:key,id,expr,bind,value});table.append(tr);
         }
     }
@@ -132,7 +157,7 @@ function parameters(){
             for(const [name,result] of Object.entries(resolved)){
                 const target=next.parameters[name];
                 if(!target||!Number.isFinite(result.mm))throw Error('Invalid resolved dimension: '+name);
-                next.features.find(f=>f.id===target.feature)[target.field]=result.mm;
+                setNamedDimension(next.features.find(f=>f.id===target.feature),target.field,result.mm);
             }
             if(await commit(next,selected)){
                 for(const row of rows){if(resolved[row.id.value.trim()])row.value.textContent=String(Number(resolved[row.id.value.trim()].value.toFixed(8)))}

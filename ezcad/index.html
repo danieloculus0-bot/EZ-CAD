@@ -627,7 +627,11 @@ function expandSketchPatterns(entities,patterns){
   function point(e,orthogonal=false){return sketchSnap(sketchUnproject(...loc(e)),[...session.entities,...session.construction,...session.projected],8/view.zoom,session.anchor,orthogonal&&!e.altKey)}
   function segment(p){return [session.anchor,p]}
   function saveUndo(){const s=session;s.undo.push({entities:copy(s.entities),constraints:copy(s.constraints),construction:copy(s.construction),patterns:copy(s.patterns),projected:copy(s.projected),edgeSource:s.feature.region_edge_source||"",edgeMode:s.feature.region_edge_mode||"reference",edgeRefs:copy(s.feature.region_edge_refs||[]),topologyChanged:s.topologyChanged})}
-  function syncEntities(){const s=session;s.revision++;s.report=null;s.feature.region_entities=copy(s.entities);s.feature.region_constraints=copy(s.constraints);s.feature.region_construction=copy(s.construction);s.feature.region_patterns=copy(s.patterns);s.feature.regions=[];s.preview=null}
+  function ensureDimensionIds(s){
+    const used=new Set([...s.constraints,...s.patterns].map(r=>r.parameter_id).filter(Boolean));
+    for(const row of [...s.constraints,...s.patterns])if(!row.parameter_id){let id;do{id=uid()}while(used.has(id));row.parameter_id=id;used.add(id)}
+  }
+  function syncEntities(){const s=session;ensureDimensionIds(s);s.revision++;s.report=null;s.feature.region_entities=copy(s.entities);s.feature.region_constraints=copy(s.constraints);s.feature.region_construction=copy(s.construction);s.feature.region_patterns=copy(s.patterns);s.feature.regions=[];s.preview=null}
   function replaceEntities(next,inferred=[],topology=false){const s=session;saveUndo();if(topology||next.length!==s.entities.length)s.topologyChanged=true;s.entities=next;s.constraints.push(...inferred);syncEntities()}
   function append(e,tangentFrom=null,allowAuto=true){const s=session,next=[...s.entities,e];replaceEntities(next,s.auto&&allowAuto?inferEntityRelations(next,s.entities.length,tangentFrom):[])}
   function pick(p){
@@ -787,7 +791,7 @@ function expandSketchPatterns(entities,patterns){
       try{
         if(patternMode){
           const options=rectPattern?{type:"rectangular",nx:Number(s.patternNX),ny:Number(s.patternNY),dx:parseLength(s.patternDX),dy:parseLength(s.patternDY)}:{type:"circular",count:Number(s.patternCount),center:[parseLength(s.patternCX),parseLength(s.patternCY)],angle:Number(s.patternAngle)};
-          const next=copy(s.patterns),row={indices:copy(s.group),options};
+          const next=copy(s.patterns),row={indices:copy(s.group),options,parameter_id:s.patternEdit===null?uid():s.patterns[s.patternEdit].parameter_id||uid()};
           if(s.patternEdit===null)next.push(row);else next[s.patternEdit]=row;
           const before=expandSketchPatterns(s.entities,s.patterns),after=expandSketchPatterns(s.entities,next);
           saveUndo();if(before.length!==after.length||s.patternEdit===null||JSON.stringify(s.patterns[s.patternEdit].indices)!==JSON.stringify(row.indices)||["type","nx","ny","count"].some(k=>s.patterns[s.patternEdit].options[k]!==options[k]))s.topologyChanged=true;
@@ -851,13 +855,14 @@ function expandSketchPatterns(entities,patterns){
     if(s.tool==="dimension"&&s.selectedEntity!==null){
       const e=s.entities[s.selectedEntity],kind=Array.isArray(e)?"length":e?.circle||e?.arc?"radius":null;
       if(kind){$("entity_dim_panel").hidden=false;$("entity_dim_label").textContent=kind+" ("+lengthUnit()+")";$("entity_dim_value").value=String((s.constraints.find(c=>c.type===kind&&c.a===s.selectedEntity)?.value??(kind==="radius"?(e.circle?.[2]??0):Math.hypot(e[1][0]-e[0][0],e[1][1]-e[0][1])))/lengthScale());
-        $("entity_dim_apply").onclick=()=>{try{const value=parseLength($("entity_dim_value").value);if(!Number.isFinite(value)||value<=1e-6||value>1e6)throw Error("Enter a positive finite dimension");if(s.constraints.length||s.auto||e?.arc){solveTransaction([...s.constraints.filter(c=>!(c.type===kind&&c.a===s.selectedEntity)),{type:kind,a:s.selectedEntity,value}])}else{replaceEntities(exactSketchEntity(s.entities,s.selectedEntity,kind,value));renderForm();draw()}}catch(e){status(e.message,true)}}}
+        $("entity_dim_apply").onclick=()=>{try{const value=parseLength($("entity_dim_value").value);if(!Number.isFinite(value)||value<=1e-6||value>1e6)throw Error("Enter a positive finite dimension");if(s.constraints.length||s.auto||e?.arc){solveTransaction([...s.constraints.filter(c=>!(c.type===kind&&c.a===s.selectedEntity)),{type:kind,a:s.selectedEntity,value,parameter_id:s.constraints.find(c=>c.type===kind&&c.a===s.selectedEntity)?.parameter_id||uid()}])}else{replaceEntities(exactSketchEntity(s.entities,s.selectedEntity,kind,value));renderForm();draw()}}catch(e){status(e.message,true)}}}
     }
     $("entity_end").onclick=()=>{clearChain();draw()};
     $("entity_undo").onclick=()=>{if(s.busy)return;if(!s.undo.length)return;const old=s.undo.pop();s.entities=old.entities;s.constraints=old.constraints;s.patterns=old.patterns||[];s.construction=old.construction||[];s.projected=old.projected||[];s.edgeSource=old.edgeSource||"";s.edgeMode=old.edgeMode||"reference";s.feature.region_edge_source=s.edgeSource||undefined;s.feature.region_edge_mode=s.edgeMode;s.feature.region_edge_refs=old.edgeRefs||[];s.feature.region_projected_entities=copy(s.projected);s.edgeCandidates=[];s.edgeSelected=[];s.topologyChanged=old.topologyChanged;syncEntities();s.selectedEntity=null;clearChain();renderForm();draw()};
     $("apply").disabled=s.busy;
     $("apply").onclick=async()=>{
       if(!s.entities.length){status("Draw a closed profile first",true);return}
+      ensureDimensionIds(s);
       const revision=s.revision;s.busy=true;renderForm();
       try{
         const response=await fetch("/api/sketch-regions",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({segments:s.entities,constraints:s.constraints,patterns:s.patterns,projected:s.projected,previous:!s.topologyChanged?(()=>{const original=model.features.find(x=>x.id===f.id);return original?.region_entities?{entities:original.region_materialized_entities||original.region_entities,regions:original.regions}:null})():null})});
