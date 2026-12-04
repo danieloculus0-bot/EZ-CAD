@@ -20,9 +20,10 @@ class RegionIdentity(unittest.TestCase):
         a=rectangle();b=a+[[[5,0],[5,5]]]
         old,new=detect_regions(a),detect_regions(b)
         self.assertEqual(retain_line_region_ids(a,old,b,new),new)
-    def test_ambiguous_split_sources(self):
+    def test_intersecting_split_sources(self):
         a=rectangle()+[[[5,0],[5,5]]];b=rectangle(20)+[[[5,0],[5,5]]]
-        self.assertEqual(retain_line_region_ids(a,detect_regions(a),b,detect_regions(b)),detect_regions(b))
+        old,new=detect_regions(a),detect_regions(b)
+        self.assertEqual({r['id'] for r in retain_line_region_ids(a,old,b,new)},{r['id'] for r in old})
     def test_drag_temporary_constraint(self):
         e=[[[0,0],[10,0]]]
         c=[{'type':'fixed','a':0,'target':[0,0]},{'type':'horizontal','a':0}]
@@ -34,3 +35,16 @@ class RegionIdentity(unittest.TestCase):
             solve_entities(e,c,drag={'a':0,'point_a':'end','target':[20,2]})
         _,report=solve_entities(e,c+[{'type':'length','a':0,'value':10}])
         self.assertEqual(report['fixed_entities'],[True])
+
+    def test_curved_and_intersecting_identity(self):
+        from ezcad.curved_arrangement import detect_curved_regions
+        for a,b in [
+            ([{'circle':[0,0,10]}],[{'circle':[0,0,15]}]),
+            ([{'circle':[0,0,10]},[[-10,0],[10,0]]],[{'circle':[0,0,15]},[[-15,0],[15,0]]]),
+            ([{'circle':[0,0,10]},{'circle':[8,0,10]}],[{'circle':[0,0,10]},{'circle':[9,0,10]}])
+        ]:
+            with self.subTest(a=a,b=b):
+                old,new=detect_curved_regions(a),detect_curved_regions(b)
+                kept=retain_line_region_ids(a,old,b,new)
+                self.assertEqual({r['id'] for r in kept},{r['id'] for r in old})
+                self.assertEqual([r['outer'] for r in kept],[r['outer'] for r in new])

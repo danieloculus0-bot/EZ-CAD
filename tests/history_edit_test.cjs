@@ -104,3 +104,6 @@ console.log(inferenceTests(vm.runInNewContext(gestureCode+'\ninferEntityRelation
 
 function dimensionTests(label){let n=0;const check=v=>{if(!v)throw Error("label assertion "+n);n++};check(label({type:"length",value:25.4},25.4,"in")==="1 in");check(label({type:"radius",value:12.7},25.4,"in")==="R 0.5 in");check(label({type:"parallel"},1,"mm")==="∥");check(label({type:"tangent"},1,"mm")==="T");return n}
 console.log(dimensionTests(vm.runInNewContext(gestureCode+'\ndimensionLabel'))+' dimension annotation assertions passed');
+
+function placementTests(place){let n=0;const check=v=>{if(!v)throw Error("placement assertion "+n);n++};const a=place([30,30],35,16,200,100,[]);check(a.x===42);const b=place([30,30],35,16,200,100,[a]);check(b.y+16<a.y||b.x+35<a.x||b.x>a.x+35||b.y>a.y+16);const c=place([199,99],35,16,200,100,[]);check(c.x+35<=200&&c.y+16<=100);check(place([0,0],200,16,100,100,[])===null);return n}
+console.log(placementTests(vm.runInNewContext(gestureCode+'\nplaceSketchLabel'))+' dimension placement assertions passed');

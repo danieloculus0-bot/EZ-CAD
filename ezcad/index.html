@@ -505,6 +505,15 @@ function dimensionLabel(c,scale,unit){
   if(c.type==="length"||c.type==="radius")return (c.type==="radius"?"R ":"")+Number((c.value/scale).toPrecision(7))+" "+unit;
   return ({horizontal:"H",vertical:"V",coincident:"●",tangent:"T",parallel:"∥",perpendicular:"⊥",equal:"=",concentric:"◎",fixed:"LOCK"})[c.type]||c.type;
 }
+function placeSketchLabel(q,w,h,width,height,used){
+  if(w>width||h>height)return null;
+  const candidates=[[12,8],[12,-h-8],[-w-12,8],[-w-12,-h-8]];
+  for(let ring=1;ring<=10;ring++)for(const [dx,dy] of candidates){
+    const x=Math.max(0,Math.min(width-w,q[0]+dx+(dx>0?1:-1)*(ring-1)*8)),y=Math.max(0,Math.min(height-h,q[1]+dy+(dy>0?1:-1)*(ring-1)*h));
+    if(!used.some(b=>x<b.x+b.w+3&&x+w+3>b.x&&y<b.y+b.h+3&&y+h+3>b.y))return {x,y,w,h};
+  }
+  return null;
+}
 (function(){
   let session=null;
   const active=()=>session&&session.feature===draft&&mode==="sketch";
@@ -512,10 +521,10 @@ function dimensionLabel(c,scale,unit){
     if(draft?.type!=="sketch"||mode!=="sketch"){status("Start a sketch and choose a plane first",true);return}
     if(draft.kind&&!draft.region_entities){status("Start a fresh sketch for the multi-entity Line tool",true);return}
     draft.kind="regions";draft.regions=draft.regions||[];
-    session={feature:draft,entities:copy(draft.region_entities||[]),tool:"line",anchor:null,tangent:null,arcPoints:[],press:null,preview:null,busy:false,revision:0,undo:[],selectedEntity:null,constraints:copy(draft.region_constraints||[]),report:null,auto:false,relationPick:null,chainSource:null,topologyChanged:false,annotations:[],dragPoint:null};
+    session={feature:draft,entities:copy(draft.region_entities||[]),tool:"line",anchor:null,tangent:null,arcPoints:[],press:null,preview:null,busy:false,revision:0,undo:[],selectedEntity:null,constraints:copy(draft.region_constraints||[]),report:null,auto:false,relationPick:null,chainSource:null,topologyChanged:false,annotations:[],dragPoint:null,dragPreview:null,dragRequest:null,lastPreviewAt:0};
     points=[];renderForm();draw();
   }
-  function clearChain(){session.anchor=null;session.tangent=null;session.arcPoints=[];session.press=null;session.preview=null;session.chainSource=null;session.relationPick=null;session.dragPoint=null}
+  function clearChain(){session.anchor=null;session.tangent=null;session.arcPoints=[];session.press=null;session.preview=null;session.chainSource=null;session.relationPick=null;session.dragPoint=null;session.dragPreview=null}
   function selectTool(tool){if(!active()||session.busy)return;clearChain();session.selectedEntity=null;session.tool=tool;renderForm();draw()}
   function point(e,orthogonal=false){return sketchSnap(sketchUnproject(...loc(e)),session.entities,8/view.zoom,session.anchor,orthogonal&&!e.altKey)}
   function segment(p){return [session.anchor,p]}
@@ -541,15 +550,16 @@ function dimensionLabel(c,scale,unit){
   const previousDraw=drawSketch;
   drawSketch=function(){
     previousDraw();if(!active())return;
-    session.annotations=[];session.entities.forEach((e,i)=>{strokeEntity(e,i===session.selectedEntity?"#ffb85c":session.report?.fixed_entities?.[i]?"#b8c5cc":"#59c5ff");const p=Array.isArray(e)?[(e[0][0]+e[1][0])/2,(e[0][1]+e[1][1])/2]:e.circle?[e.circle[0]+e.circle[2],e.circle[1]]:e.arc[1];const q=sketchProject(p);ctx.fillStyle="#e1ffb1";ctx.fillText(String(i+1),q[0]+4,q[1]-5)});
-    const slots=new Map();
+    session.annotations=[];(session.dragPreview||session.entities).forEach((e,i)=>{strokeEntity(e,i===session.selectedEntity?"#ffb85c":session.report?.fixed_entities?.[i]?"#b8c5cc":"#59c5ff");const p=Array.isArray(e)?[(e[0][0]+e[1][0])/2,(e[0][1]+e[1][1])/2]:e.circle?[e.circle[0]+e.circle[2],e.circle[1]]:e.arc[1];const q=sketchProject(p);ctx.fillStyle="#e1ffb1";ctx.fillText(String(i+1),q[0]+4,q[1]-5)});
     session.constraints.forEach((row,i)=>{
-      const e=session.entities[row.a];if(!e)return;
+      const e=(session.dragPreview||session.entities)[row.a];if(!e)return;
       const p=Array.isArray(e)?[(e[0][0]+e[1][0])/2,(e[0][1]+e[1][1])/2]:e.circle?[e.circle[0]+e.circle[2],e.circle[1]]:e.arc[1];
-      const q=sketchProject(p),slot=slots.get(row.a)||0;slots.set(row.a,slot+1);
-      const label=dimensionLabel(row,lengthScale(),lengthUnit()),x=q[0]+12,y=q[1]+15+slot*17,w=ctx.measureText(label).width+10;
-      ctx.fillStyle="#172021";ctx.fillRect(x,y-12,w,16);ctx.fillStyle="#e1ffb1";ctx.fillText(label,x+5,y);
-      session.annotations.push({i,x,y:y-12,w,h:16});
+      const q=sketchProject(p),label=dimensionLabel(row,lengthScale(),lengthUnit()),rect=placeSketchLabel(q,ctx.measureText(label).width+10,16,W(),H(),session.annotations);
+      if(!rect)return;
+      const {x,y,w,h}=rect;
+      line(q,[x+w/2,y+h/2],"#82959b",.8);
+      ctx.fillStyle="#172021";ctx.fillRect(x,y,w,h);ctx.fillStyle="#e1ffb1";ctx.fillText(label,x+5,y+12);
+      session.annotations.push({i,...rect});
     });
     if(session.dragPoint){const q=sketchProject(session.dragPoint.target);ctx.strokeStyle="#ffb85c";ctx.strokeRect(q[0]-5,q[1]-5,10,10)}
     if(session.preview)strokeEntity(session.preview,"#59c5ff");
@@ -572,7 +582,7 @@ function dimensionLabel(c,scale,unit){
     for(const [id,t] of [["entity_line","line"],["entity_circle","circle"],["entity_rect","rectangle"],["entity_arc","arc"],["entity_trim","trim"],["entity_extend","extend"],["entity_dimension","dimension"],["entity_drag","drag"]]){$(id).classList.toggle("active",s.tool===t);$(id).onclick=()=>selectTool(t);$(id).disabled=s.busy}
     $("entity_count").textContent=s.entities.length+" entities · "+s.tool+(s.report?" · "+s.report.degrees_of_freedom+" local DOF":"");
     $("entity_count").title="Blue: free or not yet assessed. Gray: locally fixed. Orange: selected. Use Solve to refresh.";
-    if(s.tool==="drag")$("hint").textContent="Drag a line/arc endpoint or circle center; solver preserves existing constraints on release.";
+    if(s.tool==="drag")$("hint").textContent="Drag a line/arc endpoint or circle center; live solved preview, final solve on release.";
     $("entity_auto").checked=s.auto;$("entity_auto").disabled=s.busy;$("entity_auto").onchange=()=>{s.auto=$("entity_auto").checked;status(s.auto?"Persistent inference enabled":"Loose snapping only")};
     for(const role of ["a","b"]){$("relation_pick_"+role).disabled=s.busy;$("relation_pick_"+role).onclick=()=>{s.relationPick=role;status("Pick "+role.toUpperCase()+" on canvas; click near an endpoint for point constraints")}}
     function option(el,v,label){const o=document.createElement("option");o.value=v;o.textContent=label;el.append(o)}
@@ -626,10 +636,26 @@ function dimensionLabel(c,scale,unit){
     };
     $("cancel").onclick=()=>{session=null;cancel()};
   };
+  function requestDragPreview(){
+    const s=session;
+    if(!active()||!s.dragPoint||s.dragRequest||s.busy||performance.now()-s.lastPreviewAt<100)return;
+    const token=s.dragPoint,revision=s.revision,target=copy(token.target);s.lastPreviewAt=performance.now();
+    s.dragRequest=(async()=>{
+      try{
+        const response=await fetch("/api/sketch-constraints",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({segments:s.entities,constraints:s.constraints,drag:{...token,target}})});
+        const data=await response.json();
+        if(active()&&session===s&&s.dragPoint===token&&s.revision===revision&&!s.busy){
+          if(response.ok){s.dragPreview=data.entities;draw()}else{s.dragPreview=null;draw()}
+        }
+      }catch{}finally{s.dragRequest=null}
+    })();
+  }
   async function solveTransaction(constraints,drag=null){
     const s=session;if(!active()||s.busy)return;
-    const revision=s.revision;s.busy=true;renderForm();
+    const revision=s.revision;s.busy=true;s.dragPreview=null;renderForm();
     try{
+      if(s.dragRequest)await s.dragRequest;
+      if(!active()||session!==s||s.revision!==revision)return;
       const response=await fetch("/api/sketch-constraints",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({segments:s.entities,constraints,drag})});
       const data=await response.json();if(!response.ok)throw Error(data.error||"Constraint solve failed");
       if(!active()||session!==s||revision!==s.revision)return;
@@ -692,14 +718,14 @@ function dimensionLabel(c,scale,unit){
       const [x,y]=loc(e),hit=session.annotations.find(v=>x>=v.x&&x<=v.x+v.w&&y>=v.y&&y<=v.y+v.h);
       if(hit){const row=session.constraints[hit.i];if(["length","radius"].includes(row.type)){session.selectedEntity=row.a;renderForm();$("entity_dim_value")?.focus();draw()}return}
     }
-    if(session.tool==="drag"&&!session.relationPick){try{session.dragPoint=pickDrag(sketchUnproject(...loc(e)))}catch(err){status(err.message,true);return}}
+    if(session.tool==="drag"&&!session.relationPick){try{session.dragPoint=pickDrag(sketchUnproject(...loc(e)));session.dragPreview=null;session.lastPreviewAt=0}catch(err){status(err.message,true);return}}
     session.press={id:e.pointerId,p,screen:loc(e),fromAnchor:!!a&&Math.hypot(p[0]-a[0],p[1]-a[1])<1e-6};
     c.setPointerCapture(e.pointerId);
   },true);
   window.addEventListener("pointermove",e=>{
     if(!active()||session.busy||e.target!==c||keyMode||drag)return;
     consume(e);const s=session,a=s.anchor,p=point(e,s.tool==="line"&&!s.press?.fromAnchor);s.preview=null;
-    if(s.dragPoint&&s.press){s.dragPoint.target=sketchUnproject(...loc(e));draw();return}
+    if(s.dragPoint&&s.press){s.dragPoint.target=sketchUnproject(...loc(e));requestDragPreview();draw();return}
     if(s.tool==="line"&&a){
       try{s.preview=s.press?.fromAnchor&&s.tangent&&Math.hypot(...loc(e).map((v,i)=>v-s.press.screen[i]))>5?tangentSegment(a,p,s.tangent).entity:segment(p)}catch{}
     }else if(s.tool==="circle"&&(a||s.press)){const center=a||s.press.p;s.preview={circle:[...center,Math.hypot(p[0]-center[0],p[1]-center[1])]}}
@@ -711,7 +737,7 @@ function dimensionLabel(c,scale,unit){
     if(!active()||session.busy||!session.press||session.press.id!==e.pointerId)return;
     consume(e);const s=session,press=s.press,dragged=Math.hypot(...loc(e).map((v,i)=>v-press.screen[i]))>5;s.press=null;
     try{
-      if(s.dragPoint){const target=sketchUnproject(...loc(e)),row={...s.dragPoint,target};s.dragPoint=null;if(dragged)solveTransaction(s.constraints,row);else draw();return}
+      if(s.dragPoint){const target=sketchUnproject(...loc(e)),row={...s.dragPoint,target};s.dragPoint=null;s.dragPreview=null;if(dragged)solveTransaction(s.constraints,row);else draw();return}
       if(s.relationPick){
         const role=s.relationPick,p=sketchUnproject(...loc(e)),i=pick(p),entity=s.entities[i];
         const points=Array.isArray(entity)?[["start",entity[0]],["end",entity[1]]]:entity.arc?[["start",entity.arc[0]],["end",entity.arc[2]]]:[["center",entity.circle.slice(0,2)]];
@@ -723,7 +749,7 @@ function dimensionLabel(c,scale,unit){
       complete(p,dragged,press.fromAnchor,!e.altKey);renderForm();draw();
     }catch(err){status(err.message,true);draw()}
   },true);
-  window.addEventListener("pointercancel",()=>{if(active()){session.press=null;session.preview=null;session.dragPoint=null;draw()}},true);
+  window.addEventListener("pointercancel",()=>{if(active()){session.press=null;session.preview=null;session.dragPoint=null;session.dragPreview=null;draw()}},true);
   window.addEventListener("keydown",e=>{
     if(!active()||session.busy||["INPUT","TEXTAREA","SELECT"].includes(e.target.tagName))return;
     if(e.key==="Escape"){consume(e);clearChain();draw();status("Chain ended · choose next start point")}
