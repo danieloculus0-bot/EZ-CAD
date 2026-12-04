@@ -413,14 +413,22 @@ function openEditor(){
     const modal=document.createElement('div');modal.dataset.gdtEditor='true';
     modal.style.cssText='position:absolute;inset:0;z-index:10002;background:#101417bb;display:grid;place-items:center';
     const form=document.createElement('form');form.style.cssText='width:min(480px,95%);max-height:95%;overflow:auto;background:#171c20;border:1px solid #506746;border-radius:6px;padding:18px;display:grid;gap:7px';
-    const title=document.createElement('h3');title.textContent=kind==='datum'?'Datum identifier':'Feature control frame';form.append(title);
+    const manufacturing=['note','general_tolerance','surface_finish'].includes(kind);
+    const title=document.createElement('h3');title.textContent=({datum:'Datum identifier',frame:'Feature control frame',note:'Manufacturing note',general_tolerance:'General tolerances',surface_finish:'Surface finish'})[kind];form.append(title);
     function field(label,el){const row=document.createElement('label');row.style.cssText='display:grid;gap:3px';row.append(document.createTextNode(label),el);form.append(row);return el;}
     function val(name,value,type='text'){const el=document.createElement('input');el.name=name;el.type=type;el.value=String(value);if(type==='number'){el.step='any';el.min='0';}return el;}
     function choose(name,items,value){const el=document.createElement('select');el.name=name;for(const [v,t] of items){const opt=document.createElement('option');opt.value=v;opt.textContent=t;el.append(opt);}el.value=value;return el;}
     const symbols=['straightness','flatness','circularity','cylindricity','profile_line','profile_surface','parallelism','perpendicularity','angularity','position','circular_runout','total_runout'];
     const mods=[['','None'],['M','M'],['L','L']];
-    let letter,characteristic,tolerance,precision,diameter,modifier,refs=[];
-    if(kind==='datum'){letter=field('Datum letter',val('letter',existing?.letter||'A'));}
+    let letter,characteristic,tolerance,precision,diameter,modifier,refs=[],noteText,ra,process;
+    if(kind==='note'||kind==='general_tolerance'){
+      const area=document.createElement('textarea');area.name='note_text';area.rows=5;area.maxLength=600;area.value=existing?.text||'';area.placeholder=kind==='general_tolerance'?'.XX ±0.01 in\n.XXX ±0.005 in\nAngles ±0.5 deg':'Enter manufacturing requirements';
+      noteText=field('Note text',area);
+      const hint=document.createElement('div');hint.textContent=kind==='general_tolerance'?'State units and applicability. Review manually in FAIR; this note does not automatically assign dimension limits.':'Up to eight lines; no automatic inspection characteristic inference.';form.append(hint);
+    }else if(kind==='surface_finish'){
+      ra=field('Ra (microinch)',val('ra_uin',existing?.ra_uin??63,'number'));
+      process=field('Material removal',choose('process',[['unspecified','Unspecified'],['removal_required','Required'],['removal_prohibited','Prohibited']],existing?.process||'unspecified'));
+    }else if(kind==='datum'){letter=field('Datum letter',val('letter',existing?.letter||'A'));}
     else{
       characteristic=field('Geometric characteristic',choose('characteristic',symbols.map(c=>[c,c.replaceAll('_',' ')]),existing?.characteristic||'position'));
       tolerance=field('Tolerance (in)',val('tolerance',existing?.tolerance??.01,'number'));
@@ -437,10 +445,11 @@ function openEditor(){
       const sync=()=>{const pos=characteristic.value==='position';diameter.disabled=!pos;modifier.disabled=!pos;};
       characteristic.onchange=sync;sync();
     }
-    const at=existing?.at||[.5,.35];
+    const at=existing?.at||(manufacturing?[.5,5.9]:[.5,.35]);
     const x=field('Frame X (sheet in)',val('x',at[0],'number'));
     const y=field('Frame Y (sheet in)',val('y',at[1],'number'));
     const lead=field('Leader endpoint, X,Y (sheet in; optional)',val('leader',existing?.leader?.join(',')||''));
+    if(kind==='general_tolerance'){lead.disabled=true;lead.parentElement.style.display='none';}
     const err=document.createElement('div');err.setAttribute('role','alert');form.append(err);
     const actions=document.createElement('div');actions.style.cssText='display:flex;gap:8px';
     const submit=document.createElement('button');submit.type='submit';submit.className='primary';submit.textContent='Apply annotation';
@@ -450,7 +459,9 @@ function openEditor(){
       const a={id:id||(globalThis.crypto?.randomUUID?.()||'gdt-'+Date.now()),kind,at:[x.valueAsNumber,y.valueAsNumber]};
       if(!a.at.every(Number.isFinite)){err.textContent='Enter sheet coordinates.';return;}
       if(lead.value.trim()){const points=lead.value.split(',').map(v=>v.trim());if(points.length!==2||points.some(v=>!v||!Number.isFinite(Number(v)))){err.textContent='Leader requires X,Y.';return;}a.leader=points.map(Number);}
-      if(kind==='datum')a.letter=letter.value.trim().toUpperCase();
+      if(kind==='note'||kind==='general_tolerance')a.text=noteText.value;
+      else if(kind==='surface_finish'){a.ra_uin=ra.valueAsNumber;a.process=process.value;if(!Number.isFinite(a.ra_uin)||a.ra_uin<=0){err.textContent='Enter a positive Ra value in microinches.';return;}}
+      else if(kind==='datum')a.letter=letter.value.trim().toUpperCase();
       else{
         const pos=characteristic.value==='position';
         Object.assign(a,{characteristic:characteristic.value,tolerance:tolerance.valueAsNumber,precision:Number(precision.value),diameter:pos&&diameter.value==='yes',modifier:pos?modifier.value:'',datums:[]});
@@ -627,7 +638,7 @@ function openEditor(){
     finally{busy=false;syncHistory();}
   }
   const close=()=>{if(busy){note.textContent='Drawing operation in progress';return;}if(!canDiscard())return;cancelSnap();closed=true;request++;window.removeEventListener('beforeunload',guardUnload);overlay.remove();};
-  bar.append(undoBtn,redoBtn,select,scaleSelect,modeSelect,sectionBtn,removeSection,detailBtn,removeDetail,breakBtn,removeBreak,toggle,btn('Add dimension',()=>dimensionDialog()),btn('Point dimension',()=>pointDialog()),btn('Angular dimension',()=>pointDialog(null,'angular')),btn('Hole diameter',()=>holeDialog()),btn('Hole radius',()=>beginSnap('radius')),btn('Hole location / spacing',()=>locationDialog()),btn('GD&T frame',()=>gdtDialog('frame')),btn('Datum',()=>gdtDialog('datum')),btn('Save template',saveTemplate),btn('Save drawing setup',saveSetup),btn('Load template / setup',()=>loadInput.click()),btn('Export SVG',()=>exportFile('ANSI_'+sheet+'_SVG')),btn('Export PDF',()=>exportFile('ANSI_'+sheet+'_PDF')),btn('Export DXF',()=>exportFile('ANSI_'+sheet+'_DXF')),btn('Export BOM CSV',()=>exportFile('BOM_CSV')),btn('Export inspection CSV',()=>exportFile('INSPECTION_CSV')),btn('Export native FAI',()=>exportFile('FAIR_NATIVE_ZIP')),btn('Close',close));
+  bar.append(undoBtn,redoBtn,select,scaleSelect,modeSelect,sectionBtn,removeSection,detailBtn,removeDetail,breakBtn,removeBreak,toggle,btn('Add dimension',()=>dimensionDialog()),btn('Point dimension',()=>pointDialog()),btn('Angular dimension',()=>pointDialog(null,'angular')),btn('Hole diameter',()=>holeDialog()),btn('Hole radius',()=>beginSnap('radius')),btn('Hole location / spacing',()=>locationDialog()),btn('GD&T frame',()=>gdtDialog('frame')),btn('Datum',()=>gdtDialog('datum')),btn('Manufacturing note',()=>gdtDialog('note')),btn('General tolerances',()=>gdtDialog('general_tolerance')),btn('Surface finish',()=>gdtDialog('surface_finish')),btn('Save template',saveTemplate),btn('Save drawing setup',saveSetup),btn('Load template / setup',()=>loadInput.click()),btn('Export SVG',()=>exportFile('ANSI_'+sheet+'_SVG')),btn('Export PDF',()=>exportFile('ANSI_'+sheet+'_PDF')),btn('Export DXF',()=>exportFile('ANSI_'+sheet+'_DXF')),btn('Export BOM CSV',()=>exportFile('BOM_CSV')),btn('Export inspection CSV',()=>exportFile('INSPECTION_CSV')),btn('Export native FAI',()=>exportFile('FAIR_NATIVE_ZIP')),btn('Close',close));
   bar.append(savedState);overlay.append(bar,paper,note,logoInput,loadInput,menu);overlay.addEventListener('click',e=>{if(!menu.contains(e.target))closeMenu();});
   overlay.addEventListener('keydown',e=>{e.stopPropagation();if(e.key==='Escape'){if(menu.style.display!=='none')closeMenu();else close();return;}if((e.ctrlKey||e.metaKey)&&!e.altKey&&!e.target.closest('input,textarea,select,[contenteditable=true],form')&&!snapSession){const key=e.key.toLowerCase();if(key==='z'||key==='y'){e.preventDefault();if(key==='y'||e.shiftKey)restoreHistory(redoHistory,undoHistory);else restoreHistory(undoHistory,redoHistory);}}});
   document.body.append(overlay);window.addEventListener('beforeunload',guardUnload);syncHistory();refresh();

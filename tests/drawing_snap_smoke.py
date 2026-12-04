@@ -220,6 +220,32 @@ try:
             editor.get_by_role('button',name='Save drawing setup',exact=True).click()
         roundtrip=json.loads(Path(ev.value.path()).read_text(encoding='utf-8'))
         assert roundtrip==saved
+        # Verify manufacturing annotations in actual exported PDF.
+        editor.get_by_role('button',name='Manufacturing note',exact=True).click()
+        annotation=editor.locator('[data-gdt-editor]')
+        annotation.locator('textarea[name=note_text]').fill('DEBURR ALL EDGES')
+        annotation.get_by_role('button',name='Apply annotation').click()
+        expect(editor.locator('[data-kind=note] text')).to_have_text('DEBURR ALL EDGES')
+        editor.get_by_role('button',name='General tolerances',exact=True).click()
+        annotation.locator('textarea[name=note_text]').fill('.XXX ±0.005 in')
+        annotation.locator('input[name=y]').fill('6.3')
+        annotation.get_by_role('button',name='Apply annotation').click()
+        expect(editor.locator('[data-kind=general_tolerance] text').last).to_have_text('.XXX ±0.005 in')
+        editor.get_by_role('button',name='Surface finish',exact=True).click()
+        annotation.locator('input[name=x]').fill('6')
+        annotation.locator('input[name=ra_uin]').fill('63')
+        annotation.get_by_role('button',name='Apply annotation').click()
+        expect(editor.locator('[data-kind=surface_finish] text')).to_have_text('Ra 63 µin')
+        with page.expect_download() as ev:
+            editor.get_by_role('button',name='Export PDF',exact=True).click()
+        with pymupdf.open(ev.value.path()) as pdf:
+            text=pdf[0].get_text()
+            assert 'DEBURR ALL EDGES' in text and 'GENERAL TOLERANCES' in text and 'Ra 63' in text
+        for _ in range(3):
+            with page.expect_response(lambda r:'/api/drawing' in r.url and r.request.method=='POST') as restored:
+                undo.click()
+            assert restored.value.ok
+        expect(state).to_have_text('No unsaved drawing changes')
         # A foreign fingerprint must never silently replace an open drawing.
         foreign=dict(saved,source_sha256='0'*64,point_dimensions=[])
         answers.append(False)
