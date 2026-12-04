@@ -130,6 +130,7 @@ def render_sheet(model, posed_shapes, prior_items=None, scale=None, title='Assem
     el('rect',x=0,y=0,width=sw,height=sh,fill='white')
     el('rect',x=.25,y=.25,width=sw-.5,height=sh-.5,fill='none',stroke='black',stroke_width=.02)
     transforms = {}
+    view_frames = {}
     for name,(visible,hidden,lo,hi) in projected.items():
         x,y,w,h = slots[name]
         dx,dy = view_offsets.get(name,(0,0))
@@ -140,6 +141,9 @@ def render_sheet(model, posed_shapes, prior_items=None, scale=None, title='Assem
         def xy(p,cx=cx,cy=cy,mx=mx,my=my):
             return (cx+(p[0]-mx)*scale/25.4,cy-(p[1]-my)*scale/25.4)
         transforms[name] = xy
+        if name in ('TOP','FRONT','RIGHT'):
+            view_frames[name] = {'origin':list(xy((0,0))), 'scale':scale, 'region':[x,y,w,h],
+                                 'min_in':[v/25.4 for v in lo], 'max_in':[v/25.4 for v in hi]}
         text(x,y-.12,name,data_view_handle=name)
         is_section = name == 'SECTION A-A'
         if is_section:
@@ -226,7 +230,7 @@ def render_sheet(model, posed_shapes, prior_items=None, scale=None, title='Assem
             'snap_targets':snap_targets(model,posed_shapes,projected,transforms,scale,display_mode),
             'point_targets':point_targets(projected,transforms,display_mode),
             'dimensions':resolved_dims, 'annotations':gdt, 'display_mode':display_mode, 'section':section, 'detail':detail, 'break_view':break_view,
-            'view_offsets':view_offsets, 'balloon_positions':custom,
+            'view_offsets':view_offsets, 'balloon_positions':custom, 'view_frames':view_frames,
             'projection':'sampled_wireframe_reference' if display_mode == 'wireframe' else 'brep_hidden_line'}
 
 

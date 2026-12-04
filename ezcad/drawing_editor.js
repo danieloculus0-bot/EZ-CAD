@@ -57,7 +57,8 @@ function openEditor(){
   for(const n of [null,10,5,2,1,.5,.25,.2,.1,.05,.02,.01,.005]){const o=document.createElement('option');o.value=n===null?'auto':String(n);o.textContent=n===null?'Auto scale':n>=1?'Scale '+n+':1':'Scale 1:'+(1/n);scaleSelect.append(o);}
   const modeSelect=document.createElement('select');modeSelect.setAttribute('aria-label','Drawing display mode');
   for(const [key,label] of [['visible','Visible edges'],['hidden','Hidden edges (dashed)'],['wireframe','Wireframe reference']]){const o=document.createElement('option');o.value=key;o.textContent=label;modeSelect.append(o);}
-  const sectionBtn=btn('Section A-A',()=>{
+  const sectionBtn=btn('Section A-A',()=>beginAuxiliary('section'));
+  function numericSection(){
     if(!last||busy)return;
     if(detail||breakView){note.textContent='Remove the detail or break view before adding a section';return;}
     const view=prompt('Section looking from FRONT (Y), RIGHT (X), or TOP (Z)',section?.view||'FRONT');
@@ -68,9 +69,10 @@ function openEditor(){
     if(offset===null)return;
     if(!offset.trim()||!Number.isFinite(Number(offset))){note.textContent='Enter a finite cutting-plane coordinate';return;}
     refresh(block,sheet,dimensions,ledger,annotations,scale,displayMode,{view:dir,offset_in:Number(offset)});
-  });
+  }
   const removeSection=btn('Remove section',()=>{if(last&&!busy)refresh(block,sheet,dimensions,ledger,annotations,scale,displayMode,null);});removeSection.disabled=true;
-  const detailBtn=btn('Detail B',()=>{
+  const detailBtn=btn('Detail B',()=>beginAuxiliary('detail'));
+  function numericDetail(){
     if(!last||busy)return;
     if(section||breakView){note.textContent='Remove the section or break view before adding a detail';return;}
     const view=prompt('Detail parent: TOP (X,Y), FRONT (X,Z), RIGHT (Y,Z)',detail?.view||'TOP');
@@ -87,9 +89,10 @@ function openEditor(){
     if(magnification===null)return;
     if([radius,magnification].some(v=>!v.trim()||!Number.isFinite(Number(v))||Number(v)<=0)){note.textContent='Enter positive finite radius and scale';return;}
     refresh(block,sheet,dimensions,ledger,annotations,scale,displayMode,null,{view:dir,center_in:raw.map(Number),radius_in:Number(radius),scale:Number(magnification)});
-  });
+  }
   const removeDetail=btn('Remove detail',()=>{if(last&&!busy)refresh(block,sheet,dimensions,ledger,annotations,scale,displayMode,null,null);});removeDetail.disabled=true;
-  const breakBtn=btn('Break view',()=>{
+  const breakBtn=btn('Break view',()=>beginAuxiliary('break'));
+  function numericBreak(){
     if(!last||busy)return;
     if(section||detail){note.textContent='Remove the section or detail before adding a break';return;}
     const view=prompt('Break parent: TOP (X), FRONT (X), RIGHT (Y)',breakView?.view||'FRONT');
@@ -104,7 +107,7 @@ function openEditor(){
     if(k===null)return;
     if([a,b,k].some(v=>!v.trim()||!Number.isFinite(Number(v)))||Number(a)>=Number(b)||Number(k)<=0){note.textContent='Enter increasing break coordinates and positive scale';return;}
     refresh(block,sheet,dimensions,ledger,annotations,scale,displayMode,null,null,{view:dir,start_in:Number(a),end_in:Number(b),scale:Number(k)});
-  });
+  }
   const removeBreak=btn('Remove break',()=>{if(last&&!busy)refresh(block,sheet,dimensions,ledger,annotations,scale,displayMode,null,null,null);});removeBreak.disabled=true;
   const toggle=btn('Suppress title block',()=>change(b=>{b.visible=!b.visible;}));
   const logoInput=document.createElement('input');logoInput.type='file';logoInput.accept='image/png,image/jpeg';logoInput.hidden=true;
@@ -147,6 +150,78 @@ function openEditor(){
   // Each dimension holds a stable model reference, never a cached nominal.
   // Snap overlays live only in the browser, outside all export payloads.
   function cancelSnap(){if(snapSession){snapSession.cleanup();snapSession=null;}}
+  function beginAuxiliary(kind){
+    if(!last||busy||closed||dragging)return;
+    if((section&&kind!=='section')||(detail&&kind!=='detail')||(breakView&&kind!=='break')){
+      note.textContent='Remove the existing auxiliary view first';return;
+    }
+    if(Object.keys(viewOffsets).length){note.textContent='Reset view positions before adding an auxiliary view';return;}
+    cancelSnap();closeMenu();
+    const svg=paper.querySelector('svg'),frames=last.view_frames||{};
+    const controls=document.createElement('div');controls.dataset.auxiliaryControls=kind;
+    controls.style.cssText='display:flex;align-items:center;gap:7px;flex-wrap:wrap;padding:5px;border:1px solid #506746';
+    const direction=document.createElement('select');direction.setAttribute('aria-label','Section direction');
+    for(const v of ['FRONT','RIGHT','TOP']){const o=document.createElement('option');o.value=v;o.textContent=v;direction.append(o);}
+    direction.value=section?.view||'FRONT';
+    const magnification=document.createElement('input');magnification.type='number';magnification.min='.001';magnification.step='any';magnification.value=String(kind==='detail'?(detail?.scale??2):(breakView?.scale??1));magnification.setAttribute('aria-label','Auxiliary view scale');magnification.style.width='80px';
+    if(kind==='section')controls.append('Section direction',direction);else controls.append('View scale',magnification);
+    controls.append(btn('Exact coordinates',()=>{cancelSnap();({section:numericSection,detail:numericDetail,break:numericBreak})[kind]();}),btn('Cancel selection',()=>{cancelSnap();note.textContent='Auxiliary view selection cancelled';}));
+    bar.append(controls);
+    const layer=document.createElementNS(NS,'g');layer.dataset.auxiliaryOverlay=kind;layer.setAttribute('pointer-events','none');svg.append(layer);
+    const cursor=svg.style.cursor;svg.style.cursor='crosshair';
+    let first=null,view=null,hover=null;
+    const cut={FRONT:['TOP',1],RIGHT:['TOP',0],TOP:['FRONT',1]};
+    const point=e=>{const p=new DOMPoint(e.clientX,e.clientY).matrixTransform(svg.getScreenCTM().inverse());return [p.x,p.y];};
+    const round=n=>Math.round(n*1e6)/1e6;
+    const world=(v,p)=>{const f=frames[v];return [(p[0]-f.origin[0])/f.scale,(f.origin[1]-p[1])/f.scale].map(round);};
+    const contains=(v,p)=>{const [x,y,w,h]=frames[v].region;return x<=p[0]&&p[0]<=x+w&&y<=p[1]&&p[1]<=y+h;};
+    const candidate=p=>kind==='section'?(contains(cut[direction.value][0],p)?cut[direction.value][0]:null):view?(contains(view,p)?view:null):Object.keys(frames).find(v=>contains(v,p));
+    function make(tag,attrs){const el=document.createElementNS(NS,tag);for(const [k,v] of Object.entries(attrs))el.setAttribute(k,String(v));layer.append(el);}
+    function redraw(){
+      layer.replaceChildren();
+      if(!hover)return;
+      const v=candidate(hover);if(!v)return;
+      const f=frames[v],[x,y,w,h]=f.region;
+      const stroke={stroke:'#2185c5','stroke-width':.016,fill:'none','stroke-dasharray':'.08 .04'};
+      const line=(a,b)=>make('line',{x1:a[0],y1:a[1],x2:b[0],y2:b[1],...stroke});
+      if(kind==='detail'){
+        if(first)make('circle',{cx:first[0],cy:first[1],r:Math.hypot(hover[0]-first[0],hover[1]-first[1]),...stroke});
+        else{line([hover[0]-.06,hover[1]],[hover[0]+.06,hover[1]]);line([hover[0],hover[1]-.06],[hover[0],hover[1]+.06]);}
+      }else{
+        const axis=kind==='section'?cut[direction.value][1]:0;
+        const guide=p=>axis===0?line([p[0],y],[p[0],y+h]):line([x,p[1]],[x+w,p[1]]);
+        if(first)guide(first);guide(hover);
+      }
+    }
+    function move(e){hover=point(e);redraw();}
+    function down(e){e.stopImmediatePropagation();}
+    function click(e){
+      e.preventDefault();e.stopImmediatePropagation();
+      const p=point(e),v=candidate(p);
+      if(!v){note.textContent='Select within the highlighted parent drawing view';return;}
+      if(kind==='section'){
+        const [parent,axis]=cut[direction.value],offset=world(parent,p)[axis];
+        cancelSnap();refresh(block,sheet,dimensions,ledger,annotations,scale,displayMode,{view:direction.value,offset_in:offset},null,null);return;
+      }
+      if(!first){first=p;view=v;hover=p;redraw();note.textContent=kind==='detail'?'Click the detail circle radius':'Click the second break line';return;}
+      const k=magnification.valueAsNumber;if(!Number.isFinite(k)||k<=0){note.textContent='Enter a positive auxiliary view scale';return;}
+      const a=world(view,first),b=world(view,p);
+      if(kind==='detail'){
+        const radius=round(Math.hypot(p[0]-first[0],p[1]-first[1])/frames[view].scale);
+        if(radius<=0){note.textContent='Choose a nonzero detail radius';return;}
+        cancelSnap();refresh(block,sheet,dimensions,ledger,annotations,scale,displayMode,null,{view,center_in:a,radius_in:radius,scale:k},null);
+      }else{
+        const [start,end]=[a[0],b[0]].sort((x,y)=>x-y);
+        if(start===end){note.textContent='Select two distinct break lines';return;}
+        cancelSnap();refresh(block,sheet,dimensions,ledger,annotations,scale,displayMode,null,null,{view,start_in:start,end_in:end,scale:k});
+      }
+    }
+    const key=e=>{if(e.key==='Escape'){e.preventDefault();e.stopImmediatePropagation();cancelSnap();note.textContent='Auxiliary view selection cancelled';}};
+    direction.onchange=()=>{hover=null;redraw();note.textContent='Click cutting line in '+cut[direction.value][0]+' view';};
+    svg.addEventListener('pointermove',move);svg.addEventListener('pointerdown',down,true);svg.addEventListener('click',click,true);document.addEventListener('keydown',key,true);
+    snapSession={cleanup(){svg.removeEventListener('pointermove',move);svg.removeEventListener('pointerdown',down,true);svg.removeEventListener('click',click,true);document.removeEventListener('keydown',key,true);layer.remove();controls.remove();svg.style.cursor=cursor;}};
+    note.textContent=kind==='section'?'Click cutting line in '+cut[direction.value][0]+' view':kind==='detail'?'Click detail circle center in a base view':'Click first break line in a base view';
+  }
   function toleranceInput(old,angular=false){
     const precision=prompt('Decimal places (0 to 6)',String(old?.precision??(angular?2:3)));
     if(precision===null)return null;

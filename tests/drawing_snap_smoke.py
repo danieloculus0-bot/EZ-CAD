@@ -273,6 +273,43 @@ try:
         assert view_undo.value.ok
         expect(state).to_have_text('No unsaved drawing changes')
         assert view_undo.value.request.post_data_json['drawing']['view_offsets']=={}
+        # Graphically create each auxiliary view, then restore the saved state.
+        def sheet_point(v,p):
+            f=data['view_frames'][v]
+            return [f['origin'][0]+p[0]*f['scale'],f['origin'][1]-p[1]*f['scale']]
+        editor.get_by_role('button',name='Section A-A',exact=True).click()
+        aux=editor.locator('[data-auxiliary-overlay]')
+        expect(aux).to_have_count(1)
+        page.keyboard.press('Escape')
+        expect(aux).to_have_count(0)
+        editor.get_by_role('button',name='Section A-A',exact=True).click()
+        with page.expect_response(lambda r:'/api/drawing' in r.url and r.request.method=='POST') as cut:
+            click(sheet_point('TOP',[0,0]))
+        assert cut.value.ok
+        assert abs(cut.value.request.post_data_json['drawing']['section']['offset_in'])<.02
+        expect(editor.locator('[data-cutting-plane]')).to_have_count(1)
+        undo.click()
+        expect(state).to_have_text('No unsaved drawing changes')
+        editor.get_by_role('button',name='Detail B',exact=True).click()
+        click(sheet_point('TOP',[0,0]))
+        with page.expect_response(lambda r:'/api/drawing' in r.url and r.request.method=='POST') as detail_pick:
+            click(sheet_point('TOP',[.18,0]))
+        assert detail_pick.value.ok
+        spec=detail_pick.value.request.post_data_json['drawing']['detail']
+        assert spec['view']=='TOP' and abs(spec['radius_in']-.18)<.02
+        expect(editor.locator('[data-detail-callout]')).to_have_count(1)
+        undo.click()
+        expect(state).to_have_text('No unsaved drawing changes')
+        editor.get_by_role('button',name='Break view',exact=True).click()
+        click(sheet_point('TOP',[-.25,0]))
+        with page.expect_response(lambda r:'/api/drawing' in r.url and r.request.method=='POST') as break_pick:
+            click(sheet_point('TOP',[.25,0]))
+        assert break_pick.value.ok
+        spec=break_pick.value.request.post_data_json['drawing']['break_view']
+        assert abs(spec['start_in']+.25)<.02 and abs(spec['end_in']-.25)<.02
+        expect(editor.locator('[data-break-mark]')).to_have_count(2)
+        undo.click()
+        expect(state).to_have_text('No unsaved drawing changes')
         # A foreign fingerprint must never silently replace an open drawing.
         foreign=dict(saved,source_sha256='0'*64,point_dimensions=[])
         answers.append(False)

@@ -139,3 +139,18 @@ class DrawingSheetTests(unittest.TestCase):
                         {'a':[5,5],'b':[5,5]}):
             with self.subTest(invalid=invalid),self.assertRaises(ValueError):
                 render_sheet(self.model,self.pose,scale=1,balloon_positions=invalid)
+
+
+    def test_view_frames_exact_inverse_at_scale_and_offset(self):
+        part=cq.Workplane('XY').box(25.4,12.7,6.35).val().translate((25.4,12.7,6.35))
+        for scale in (.5,1):
+            result=render_sheet({'version':1,'features':[]},{'part':part},scale=scale,view_offsets={'TOP':[.1,.08]})
+            f=result['view_frames']['TOP']
+            self.assertEqual(f['scale'],scale)
+            self.assertEqual(f['min_in'],[.5,.25])
+            self.assertEqual(f['max_in'],[1.5,.75])
+            root=ET.fromstring(result['svg'])
+            points=[tuple(map(float,p.split(','))) for e in root.findall(".//*[@data-view='TOP']") if e.tag.endswith('polyline') for p in e.get('points').split()]
+            recovered=[((x-f['origin'][0])/scale,(f['origin'][1]-y)/scale) for x,y in points]
+            self.assertAlmostEqual(min(p[0] for p in recovered),.5,places=5)
+            self.assertAlmostEqual(max(p[1] for p in recovered),.75,places=5)
