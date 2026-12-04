@@ -84,6 +84,9 @@ def execute(req, output_dir=None):
     if op=='closed_loop_scan':
         from .loop_closure import scan as loop_scan
         result.update(loop_scan(Assembly(model,rebuild),**req['parameters']));return result
+    if op=='trajectory_plan':
+        from .trajectory_plan import plan
+        result.update(plan(Assembly(model,rebuild),**req['parameters']));return result
     if op=='cartesian_path':
         from .cartesian_motion import follow
         result.update(follow(Assembly(model,rebuild),**req['parameters']));return result
