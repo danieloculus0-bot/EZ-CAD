@@ -74,13 +74,17 @@ def inspect(raw,foreground='auto',threshold=None,minimum_area_px=64):
         if m is None:
             continue
         x,y,w,h=cv2.boundingRect(c)
-        holes=[]; child=int(hierarchy[i][2])
+        holes=[]; ignored_small_holes=0; child=int(hierarchy[i][2])
         while child!=-1:
             hc=contours[child]
             if cv2.contourArea(hc)>=minimum_area_px:
                 hm=metrics(hc)
                 if hm is not None:
                     holes.append(hm)
+                else:
+                    ignored_small_holes+=1
+            else:
+                ignored_small_holes+=1
             child=int(hierarchy[child][0])
         if len(holes)>30:
             raise ValueError('Too many interior silhouettes; simplify the input')
@@ -102,7 +106,7 @@ def inspect(raw,foreground='auto',threshold=None,minimum_area_px=64):
             candidates=[]
         result.append({'id':'region-'+str(len(result)+1),'bounds_px':[x,y,x+w,y+h],
                        'outline_class':shape,'primitive_candidates':candidates,
-                       'metrics':m,'interior_contours':holes,'clipped':clipped,
+                       'metrics':m,'interior_contours':holes,'ignored_small_holes':ignored_small_holes,'clipped':clipped,
                        'review_required':True,'depth_known':False})
     if not result:
         raise ValueError('No usable component silhouettes')

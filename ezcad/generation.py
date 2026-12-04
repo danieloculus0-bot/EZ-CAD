@@ -556,6 +556,9 @@ def execute(req):
         validate_polygon(solved,holes)
         return {'points':solved,'constraints':constraints}
     raw=decode_source(req['source'])
+    if op=='mechanical_native_candidates':
+        from .mechanical_candidate_native import reconstruct
+        return reconstruct(raw,req)
     if op=='mechanical_component_candidates':
         from .mechanical_segment import inspect
         return inspect(raw,req.get('foreground','auto'),req.get('threshold'),req.get('minimum_area_px',64))
