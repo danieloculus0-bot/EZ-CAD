@@ -53,6 +53,25 @@ class JointSurfaceBlend(unittest.TestCase):
         self.assertIs(out,m)
         self.assertEqual(report['reason'],'surface_holdout_regression')
 
+    def test_confidence_weights_are_bounded_and_preserve_rollback(self):
+        m,r,a=self.fixture()
+        original=m.vertices.copy()
+        for group in r:
+            group['surface_sample_weights']={k:1. for k in group['normalized_samples']}
+        out,report=blend(m,r,a,20.)
+        self.assertTrue(report['accepted'],report)
+        self.assertTrue(report['confidence_weighting_used'])
+        np.testing.assert_array_equal(m.vertices,original)
+        for group in r:
+            group['surface_sample_weights']={k:.01 for k in group['normalized_samples']}
+        out,report=blend(m,r,a,20.)
+        self.assertFalse(report['accepted'])
+        self.assertIs(out,m)
+        r[0]['surface_sample_weights']['0']=1.01
+        out,report=blend(m,r,a,20.)
+        self.assertIs(out,m)
+        self.assertEqual(report['reason'],'invalid_surface_sample_weights')
+
     def test_single_segment_and_duplicate_rejected(self):
         m,r,a=self.fixture()
         self.assertIs(blend(m,r[:1],a,20.)[0],m)
