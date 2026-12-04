@@ -25,7 +25,7 @@ def apply(model,check_initial=False):
     from .parameters import resolve
     rel=model.get('mechanical_relationships')
     if rel is None:return model,[]
-    if not isinstance(rel,dict) or set(rel)!={'axes','dimensions'}:
+    if not isinstance(rel,dict) or not {'axes','dimensions'}<=set(rel)<={'axes','dimensions','placements'}:
         raise ValueError('Invalid mechanical relationship table')
     result=copy.deepcopy(model); by_id={}
     for f in result.get('features',[]):
@@ -64,6 +64,9 @@ def apply(model,check_initial=False):
             row['expression']='='+format(target,'.17g')+' mm'
         if len(distinct)<2:raise ValueError('Shared dimension must span separate components')
         receipts.append({'id':name,'kind':'shared_dimension','value_mm':value,'members':len(members)})
+    if 'placements' in rel:
+        from .mechanical_mates import solve
+        receipts.extend(solve(by_id,rel['placements'],resolve))
     for row in axes:
         if not isinstance(row,dict) or set(row)!={'kind','a','b','axis_a','axis_b'}:
             raise ValueError('Invalid axis relationship')
