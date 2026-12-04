@@ -348,6 +348,33 @@ try:
         assert page.evaluate('model.motion_program.trace_component')=='Tip'
         page.locator('#undo').click();ready()
         assert page.evaluate('JSON.stringify(model)')==original
+        # Time-limited program: checked preview, persistence, recheck and undo.
+        page.locator('#motion_sequence_editor').click()
+        page.get_by_label('Keyframe 2 X (mm)',exact=True).fill('2')
+        page.locator('#seq_timed').check()
+        for name in ('X','Tip'):
+            page.get_by_label(name+' Maximum velocity (mm/s)',exact=True).fill('6')
+            page.get_by_label(name+' Maximum acceleration (mm/s²)',exact=True).fill('12')
+        page.locator('#seq_check').click()
+        page.wait_for_function("sequenceSession?.report?.profile==='quintic_rest_to_rest' && sequenceSession?.index===0",timeout=120000)
+        assert page.evaluate("sequenceSession.report.frames.every(f=>Math.abs(f.velocity.X)<=6+1e-9 && Math.abs(f.acceleration.X)<=12+1e-9)")
+        assert 's synchronized duration' in page.locator('#seq_status').inner_text()
+        assert page.evaluate('JSON.stringify(model)')==original
+        page.locator('#seq_save').click();ready()
+        assert page.evaluate('model.motion_program.timing.velocity_limits.X')==6
+        page.locator('#motion_sequence_editor').click()
+        assert page.locator('#seq_timed').is_checked()
+        assert page.get_by_label('X Maximum acceleration (mm/s²)',exact=True).input_value()=='12'
+        assert page.locator('#seq_save').is_disabled()
+        page.locator('#seq_check').click()
+        page.wait_for_function("sequenceSession?.report?.profile==='quintic_rest_to_rest' && sequenceSession?.index===0",timeout=120000)
+        page.locator('#seq_scrub').evaluate("(e)=>{e.value=e.max;e.dispatchEvent(new Event('input'))}")
+        page.wait_for_function("sequenceSession?.index===sequenceSession.report.frames.length-1")
+        page.locator('#seq_apply').click();ready()
+        assert page.evaluate("model.features.find(f=>f.id==='X').joint.value")==2
+        page.locator('#undo').click();ready()
+        page.locator('#undo').click();ready()
+        assert page.evaluate('JSON.stringify(model)')==original
         assert not errors,errors
         browser.close()
         print('PASS: sketch edits, sample, sweep creation/edit/undo, native save, STEP export, no JS errors')

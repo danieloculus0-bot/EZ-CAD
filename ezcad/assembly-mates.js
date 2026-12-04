@@ -196,28 +196,28 @@ renderForm=function(){
 // Synchronized native motion program: edits and playback remain transient until Apply.
 let sequenceSession=null;
 function sequenceActive(s){return sequenceSession===s&&model===s.base&&$('sequence_panel')===s.panel&&!draft}
-function sequenceClose(s,restore=true){if(sequenceSession!==s)return;sequenceSession=null;s.serial++;s.play=false;if(restore&&model===s.base){showMesh(s.original);if(!draft)renderForm()}}
+function sequenceClose(s,restore=true){if(sequenceSession!==s)return;sequenceSession=null;s.serial++;s.play=false;s.playToken=(s.playToken||0)+1;if(restore&&model===s.base){showMesh(s.original);if(!draft)renderForm()}}
 function sequenceChannels(parts){return parts.flatMap(f=>f.joint.kind==='cylindrical'?[{id:f.id,key:'translation_mm',linear:true},{id:f.id,key:'rotation_deg',linear:false}]:[{id:f.id,key:null,linear:f.joint.kind==='slider'}])}
 function sequenceDocument(base,joints,program){const next=copy(base);for(const [id,value] of Object.entries(joints)){const f=next.features.find(x=>x.id===id);if(!f||f.suppressed||!f.joint||f.joint.coupling)throw Error('Stale motion joint');f.joint.value=copy(value)}if(program)next.motion_program=copy(program);return next}
-function sequenceInvalidate(s){s.serial++;s.play=false;s.report=null;s.index=null;s.busy=false;showMesh(s.original);$('seq_status').textContent='Edit keyframes, then check motion';sequenceButtons(s);draw()}
-function sequenceButtons(s){const ready=!!s.report&&!s.busy;$('seq_check').disabled=s.busy;$('seq_scrub').disabled=!ready;$('seq_play').disabled=!ready;$('seq_play').textContent=s.play?'Stop':'Play samples';$('seq_save').disabled=!ready||!!s.report&&!s.report.passed&&s.requireClear;$('seq_apply').disabled=$('seq_save').disabled||s.index===null;$('seq_add').disabled=s.busy||s.rows.length>=20;$('seq_samples').disabled=s.busy;for(const e of $('seq_route_controls')?.querySelectorAll('input,select,button')||[])e.disabled=s.busy;for(const e of $('seq_rows').querySelectorAll('input,button'))e.disabled=s.busy||(e.tagName==='BUTTON'&&s.rows.length<=2)}
+function sequenceInvalidate(s){s.serial++;s.play=false;s.playToken=(s.playToken||0)+1;s.report=null;s.index=null;s.busy=false;showMesh(s.original);$('seq_status').textContent='Edit keyframes, then check motion';sequenceButtons(s);draw()}
+function sequenceButtons(s){const ready=!!s.report&&!s.busy;$('seq_check').disabled=s.busy;$('seq_scrub').disabled=!ready;$('seq_play').disabled=!ready;$('seq_play').textContent=s.play?'Stop':s.report?.profile==='quintic_rest_to_rest'?'Play timed':'Play samples';$('seq_save').disabled=!ready||!!s.report&&!s.report.passed&&s.requireClear;$('seq_apply').disabled=$('seq_save').disabled||s.index===null;$('seq_add').disabled=s.busy||s.rows.length>=20;$('seq_samples').disabled=s.busy||!!$('seq_timed')?.checked;for(const e of $('seq_timing_controls')?.querySelectorAll('input')||[])e.disabled=s.busy||s.timingUnsupported;for(const e of $('seq_route_controls')?.querySelectorAll('input,select,button')||[])e.disabled=s.busy;for(const e of $('seq_rows').querySelectorAll('input,button'))e.disabled=s.busy||(e.tagName==='BUTTON'&&s.rows.length<=2)}
 function sequenceRows(s){const table=$('seq_rows');table.replaceChildren();for(const [i,row] of s.rows.entries()){const div=document.createElement('fieldset'),legend=document.createElement('legend');legend.textContent='Keyframe '+(i+1);div.append(legend);function input(label,v,factor,set){const l=document.createElement('label');l.textContent=label;const el=document.createElement('input');el.type='number';el.step='any';el.value=v===null?'':String(v/factor);el.setAttribute('aria-label','Keyframe '+(i+1)+' '+label);el.oninput=()=>{set(el.value.trim()&&Number.isFinite(Number(el.value))?Number(el.value)*factor:null);sequenceInvalidate(s)};l.append(el);div.append(l)}input('Time (s)',row.time,1,v=>row.time=v);for(const ch of s.channels){const f=s.parts.find(p=>p.id===ch.id),label=(f.name||f.id)+(ch.key?' '+(ch.linear?'translation':'rotation'):'')+' ('+(ch.linear?lengthUnit():'deg')+')';input(label,ch.key?row.joints[ch.id][ch.key]:row.joints[ch.id],ch.linear?lengthScale():1,v=>{if(ch.key)row.joints[ch.id][ch.key]=v;else row.joints[ch.id]=v})}const del=document.createElement('button');del.textContent='Remove keyframe';del.onclick=()=>{if(s.rows.length>2){s.rows.splice(i,1);sequenceInvalidate(s);sequenceRows(s)}};div.append(del);table.append(div)}sequenceButtons(s)}
-function sequenceProgram(s){const samples=Number($('seq_samples').value);if(!Number.isInteger(samples)||samples<2||samples>101)throw Error('Choose 2–101 samples per segment');if(s.rows.some((r,i)=>!Number.isFinite(r.time)||(i&&r.time<=s.rows[i-1].time)||s.channels.some(ch=>!Number.isFinite(ch.key?r.joints[ch.id][ch.key]:r.joints[ch.id]))))throw Error('Enter finite coordinates and strictly increasing times');return {keyframes:copy(s.rows),samples_per_segment:samples,...sequenceClearance(s)}}
-async function sequenceFrame(s,index){if(!sequenceActive(s)||!s.report)return false;const serial=++s.serial;const frame=s.report.frames[index];s.index=null;$('seq_apply').disabled=true;try{const data=await build(sequenceDocument(s.base,frame.joints));if(!sequenceActive(s)||serial!==s.serial)return false;s.index=index;showMesh(data);$('seq_scrub').value=String(index);$('seq_frame').textContent='t = '+Number(frame.time.toPrecision(6))+' s · '+(frame.interferences.length?frame.interferences.map(h=>h.a+' / '+h.b+' ('+Number((h.volume_mm3/lengthScale()**3).toPrecision(5))+' '+lengthUnit()+'³)').join('; '):'No interference at this pose');$('seq_frame').textContent+=(frame.minimum_clearance_mm==null?'':' · clearance '+Number((frame.minimum_clearance_mm/lengthScale()).toPrecision(5))+' '+lengthUnit())+(frame.clearance_violations?.length?' · minimum clearance violated':'');$('seq_apply').disabled=s.busy||!!s.requireClear&&!s.report.passed;draw();return true}catch(e){if(sequenceActive(s)&&serial===s.serial)$('seq_status').textContent=e.message;return false}}
+function sequenceProgram(s){const samples=Number($('seq_samples').value);if(!Number.isInteger(samples)||samples<2||samples>101)throw Error('Choose 2–101 samples per segment');if(s.rows.some((r,i)=>!Number.isFinite(r.time)||(i&&r.time<=s.rows[i-1].time)||s.channels.some(ch=>!Number.isFinite(ch.key?r.joints[ch.id][ch.key]:r.joints[ch.id]))))throw Error('Enter finite coordinates and strictly increasing times');const program={keyframes:copy(s.rows),samples_per_segment:samples,...sequenceClearance(s)};if($('seq_timed')?.checked)program.timing=sequenceTimingSettings(s);return program}
+async function sequenceFrame(s,index){if(!sequenceActive(s)||!s.report)return false;const serial=++s.serial;const frame=s.report.frames[index];s.index=null;$('seq_apply').disabled=true;try{const data=await build(sequenceDocument(s.base,frame.joints));if(!sequenceActive(s)||serial!==s.serial)return false;s.index=index;showMesh(data);$('seq_scrub').value=String(index);$('seq_frame').textContent='t = '+Number(frame.time.toPrecision(6))+' s · '+(frame.interferences.length?frame.interferences.map(h=>h.a+' / '+h.b+' ('+Number((h.volume_mm3/lengthScale()**3).toPrecision(5))+' '+lengthUnit()+'³)').join('; '):'No interference at this pose');$('seq_frame').textContent+=(frame.minimum_clearance_mm==null?'':' · clearance '+Number((frame.minimum_clearance_mm/lengthScale()).toPrecision(5))+' '+lengthUnit())+(frame.clearance_violations?.length?' · minimum clearance violated':'');if(frame.velocity)$('seq_frame').textContent+=' · '+sequenceDerivatives(s,frame);$('seq_apply').disabled=s.busy||!!s.requireClear&&!s.report.passed;draw();return true}catch(e){if(sequenceActive(s)&&serial===s.serial)$('seq_status').textContent=e.message;return false}}
 async function openMotionSequence(){
     if(draft||assemblyMateSession){status('Finish or cancel the current command first',true);return}if(sequenceSession)sequenceClose(sequenceSession);closeMotion();
     const parts=model.features.filter(f=>!f.suppressed&&f.type==='component'&&['slider','revolute','cylindrical'].includes(f.joint?.kind)&&!f.joint.coupling&&!model.loop_closure?.passive_joints.includes(f.id));if(!parts.length||parts.length>12){status('Select one to twelve independent moving joints',true);return}
     const base=model,original=mesh,initial=Object.fromEntries(parts.map(f=>[f.id,copy(f.joint.value??0)]));let rows=[{time:0,joints:copy(initial)},{time:1,joints:copy(initial)}],samples=5;
-    if(base.motion_program){const p=base.motion_program;if(p.clearance_pairs?.length>1){status('This program monitors multiple clearance pairs; edit through the headless API to preserve them',true);return}if(!Array.isArray(p.keyframes)||p.keyframes.length<2||p.keyframes.length>20||p.keyframes.some(r=>!r.joints||JSON.stringify(Object.keys(r.joints).sort())!==JSON.stringify(Object.keys(initial).sort())||parts.some(f=>f.joint.kind==='cylindrical'?(!r.joints[f.id]||!Number.isFinite(r.joints[f.id].translation_mm)||!Number.isFinite(r.joints[f.id].rotation_deg)):!Number.isFinite(r.joints[f.id])))){status('Saved motion program has stale joint references; repair or remove it before editing',true);return}rows=copy(p.keyframes);samples=p.samples_per_segment}
-    $('form').innerHTML='<section id="sequence_panel"><h3>Motion sequence</h3><p>Edit synchronized keyframes. Preview and playback do not change the document.</p><div id="seq_rows"></div><div id="seq_route_controls"></div><button id="seq_add">Add keyframe</button><label for="seq_samples">Samples per segment</label><input id="seq_samples" type="number" min="2" max="101"><button id="seq_check" class="primary">Check motion</button><p id="seq_status" role="status">Edit keyframes, then check motion</p><input id="seq_scrub" type="range" min="0" max="0" value="0" step="1" aria-label="Sampled motion frame"><p id="seq_frame"></p><button id="seq_play">Play samples</button><div class="actions"><button id="seq_save">Save program</button><button id="seq_apply">Apply frame + program</button><button id="seq_close">Cancel</button></div><p>Interference checks cover sampled poses only. Playback follows sample order, not real-time speed.</p></section>';
+    if(base.motion_program){const p=base.motion_program;if(p.timing&&(base.loop_closure||base.features.some(f=>!f.suppressed&&f.joint?.coupling))){status('Saved timed program is incompatible with this assembly',true);return}if(p.clearance_pairs?.length>1){status('This program monitors multiple clearance pairs; edit through the headless API to preserve them',true);return}if(!Array.isArray(p.keyframes)||p.keyframes.length<2||p.keyframes.length>20||p.keyframes.some(r=>!r.joints||JSON.stringify(Object.keys(r.joints).sort())!==JSON.stringify(Object.keys(initial).sort())||parts.some(f=>f.joint.kind==='cylindrical'?(!r.joints[f.id]||!Number.isFinite(r.joints[f.id].translation_mm)||!Number.isFinite(r.joints[f.id].rotation_deg)):!Number.isFinite(r.joints[f.id])))){status('Saved motion program has stale joint references; repair or remove it before editing',true);return}rows=copy(p.keyframes);samples=p.samples_per_segment}
+    $('form').innerHTML='<section id="sequence_panel"><h3>Motion sequence</h3><p>Edit synchronized keyframes. Preview and playback do not change the document.</p><div id="seq_rows"></div><div id="seq_route_controls"></div><div id="seq_timing_controls"></div><button id="seq_add">Add keyframe</button><label for="seq_samples">Samples per segment</label><input id="seq_samples" type="number" min="2" max="101"><button id="seq_check" class="primary">Check motion</button><p id="seq_status" role="status">Edit keyframes, then check motion</p><input id="seq_scrub" type="range" min="0" max="0" value="0" step="1" aria-label="Sampled motion frame"><p id="seq_frame"></p><button id="seq_play">Play samples</button><div class="actions"><button id="seq_save">Save program</button><button id="seq_apply">Apply frame + program</button><button id="seq_close">Cancel</button></div><p>Interference checks cover sampled poses only. Timed playback follows calculated timestamps when rendering permits; ordinary playback follows sample order.</p></section>';
     const s={base,original,parts,channels:sequenceChannels(parts),panel:$('sequence_panel'),rows,serial:0,report:null,index:null,busy:false,play:false};sequenceSession=s;$('seq_samples').value=samples;
     $('seq_add').onclick=()=>{if(s.rows.length>=20)return;const last=s.rows.at(-1);s.rows.push({time:Number.isFinite(last.time)?last.time+1:s.rows.length,joints:copy(last.joints)});sequenceInvalidate(s);sequenceRows(s)};
     $('seq_samples').oninput=()=>sequenceInvalidate(s);$('seq_close').onclick=()=>sequenceClose(s);
-    $('seq_check').onclick=async()=>{if(s.busy)return;try{const program=sequenceProgram(s);s.requireClear=s.requireClear||program.minimum_clearance_mm>0;s.busy=true;s.play=false;s.report=null;s.index=null;const serial=++s.serial;sequenceButtons(s);$('seq_status').textContent='Checking native solid intersections…';const r=await fetch('/api/motion',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({version:1,operation:'motion_sequence',model:s.base,parameters:program})});const data=await r.json();if(!sequenceActive(s)||serial!==s.serial)return;if(!r.ok)throw Error(data.error);s.report=data;s.program=program;s.busy=false;$('seq_scrub').max=String(data.frames.length-1);$('seq_status').textContent=data.frames.filter(f=>f.interferences.length).length+' / '+data.frames.length+' sampled poses interfere'+(data.frames.some(f=>f.clearance_violations?.length)?' · '+data.frames.filter(f=>f.clearance_violations?.length).length+' clearance violations':'');sequenceButtons(s);await sequenceFrame(s,0)}catch(e){if(sequenceActive(s)){s.busy=false;$('seq_status').textContent=e.message;sequenceButtons(s)}}};
-    $('seq_scrub').oninput=()=>{s.play=false;sequenceButtons(s);sequenceFrame(s,Number($('seq_scrub').value))};
-    $('seq_play').onclick=async()=>{if(s.play){s.play=false;sequenceButtons(s);return}if(!s.report)return;s.play=true;sequenceButtons(s);const report=s.report;for(let i=0;i<report.frames.length&&sequenceActive(s)&&s.play&&s.report===report;i++){if(!await sequenceFrame(s,i))break;await new Promise(r=>setTimeout(r,80))}if(sequenceActive(s)){s.play=false;sequenceButtons(s)}};
-    async function save(frame){if(s.busy||!s.report||s.requireClear&&!s.report.passed||frame&&s.index===null)return;s.play=false;s.busy=true;s.serial++;sequenceButtons(s);const next=sequenceDocument(s.base,frame?s.report.frames[s.index].joints:{},s.program);const ok=await commit(next,null);if(ok)sequenceClose(s,false);else if(sequenceActive(s)){s.busy=false;sequenceButtons(s)}}
-    $('seq_save').onclick=()=>save(false);$('seq_apply').onclick=()=>save(true);installSequenceRoute(s);sequenceRows(s);
+    $('seq_check').onclick=async()=>{if(s.busy)return;try{const program=sequenceProgram(s);s.requireClear=s.requireClear||program.minimum_clearance_mm>0||!!program.timing;s.busy=true;s.play=false;s.playToken=(s.playToken||0)+1;s.report=null;s.index=null;const serial=++s.serial;sequenceButtons(s);$('seq_status').textContent='Checking native solid intersections…';const r=await fetch('/api/motion',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(sequenceMotionRequest(s.base,program))});const data=await r.json();if(!sequenceActive(s)||serial!==s.serial)return;if(!r.ok)throw Error(data.error);if(program.timing){if(!data.passed)throw Error('Timed trajectory rejected: '+data.failure_reason);if(!Array.isArray(data.frames)||!data.frames.length)throw Error('No verified timed poses');data.frames=data.frames.map(f=>({...f,time:f.time_s}));}s.report=data;s.program=program;s.busy=false;$('seq_scrub').max=String(data.frames.length-1);$('seq_status').textContent=data.frames.filter(f=>f.interferences.length).length+' / '+data.frames.length+' sampled poses interfere'+(data.frames.some(f=>f.clearance_violations?.length)?' · '+data.frames.filter(f=>f.clearance_violations?.length).length+' clearance violations':'')+(program.timing?' · '+Number(data.duration_s.toPrecision(6))+' s synchronized duration':'');sequenceButtons(s);await sequenceFrame(s,0)}catch(e){if(sequenceActive(s)){s.busy=false;$('seq_status').textContent=e.message;sequenceButtons(s)}}};
+    $('seq_scrub').oninput=()=>{s.play=false;s.playToken=(s.playToken||0)+1;sequenceButtons(s);sequenceFrame(s,Number($('seq_scrub').value))};
+    $('seq_play').onclick=()=>playSequence(s);
+    async function save(frame){if(s.busy||!s.report||s.requireClear&&!s.report.passed||frame&&s.index===null)return;s.play=false;s.playToken=(s.playToken||0)+1;s.busy=true;s.serial++;sequenceButtons(s);const next=sequenceDocument(s.base,frame?s.report.frames[s.index].joints:{},s.program);const ok=await commit(next,null);if(ok)sequenceClose(s,false);else if(sequenceActive(s)){s.busy=false;sequenceButtons(s)}}
+    $('seq_save').onclick=()=>save(false);$('seq_apply').onclick=()=>save(true);installSequenceRoute(s);installSequenceTiming(s);sequenceRows(s);
 }
 new MutationObserver(()=>{const s=sequenceSession;if(s&&!sequenceActive(s))sequenceClose(s,model===s.base)}).observe($('form'),{childList:true});
 document.addEventListener('keydown',e=>{const s=sequenceSession;if(s&&sequenceActive(s)&&e.key==='Escape'){e.preventDefault();e.stopImmediatePropagation();sequenceClose(s)}},true);
@@ -258,7 +258,7 @@ function installSequenceRoute(s){
         try{
             const clearance=sequenceClearance(s),goal=copy(s.rows.at(-1).joints),resolution={};
             for(const {ch,e,factor} of resolutions){const v=Number(e.value)*factor;if(!e.value.trim()||!Number.isFinite(v)||v<=0)throw Error('Enter positive search steps');if(ch.key)(resolution[ch.id]??={})[ch.key]=v;else resolution[ch.id]=v}
-            s.serial++;s.play=false;s.report=null;s.index=null;s.busy=true;const serial=s.serial;sequenceButtons(s);$('seq_status').textContent='Searching native joint space…';
+            s.serial++;s.play=false;s.playToken=(s.playToken||0)+1;s.report=null;s.index=null;s.busy=true;const serial=s.serial;sequenceButtons(s);$('seq_status').textContent='Searching native joint space…';
             const res=await fetch('/api/motion',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({version:1,operation:'trajectory_plan',model:s.base,parameters:{goal,resolution,...clearance,max_checks:1200}})}),data=await res.json();
             if(!sequenceActive(s)||serial!==s.serial)return;
             if(!res.ok)throw Error(data.error);
@@ -281,3 +281,72 @@ draw=function(){
     frames.forEach(f=>{const p=project(f.trace_mm);ctx.fillStyle=f.interferences.length||f.clearance_violations?.length?'#ff8a80':'#62c9ff';ctx.fillRect(p[0]-2,p[1]-2,4,4)});
     ctx.restore();
 };
+
+
+function sequenceMotionRequest(base,program){
+    if(!program.timing)return {version:1,operation:'motion_sequence',model:base,parameters:program};
+    const {timing,keyframes,samples_per_segment,...clearance}=program;
+    return {version:1,operation:'timed_trajectory',model:sequenceDocument(base,keyframes[0].joints),parameters:{waypoints:keyframes.map(f=>copy(f.joints)),...copy(timing),...clearance}};
+}
+function sequenceTimingSettings(s){
+    const out={velocity_limits:{},acceleration_limits:{},resolution:{},max_dt_s:0,clearance_refine_mm:0,max_samples:1000};
+    function read(input,factor,positive=true){
+        const v=Number(input.value)*factor;
+        if(!input.value.trim()||!Number.isFinite(v)||(positive?v<=0:v<0))throw Error('Enter valid '+input.getAttribute('aria-label'));
+        return v;
+    }
+    for(const {channel,kind,input,factor} of s.timingInputs){
+        const v=read(input,factor);
+        if(channel.key)(out[kind][channel.id]??={})[channel.key]=v;
+        else out[kind][channel.id]=v;
+    }
+    out.max_dt_s=read($('seq_max_dt'),1);
+    out.clearance_refine_mm=read($('seq_refine'),lengthScale(),false);
+    return out;
+}
+function sequenceDelay(previous,next,timed){return timed?Math.max(0,(next.time-previous.time)*1000):80}
+
+function sequenceDerivatives(s,frame){
+    return s.channels.map(ch=>{
+        const f=s.parts.find(p=>p.id===ch.id),factor=ch.linear?lengthScale():1,unit=ch.linear?lengthUnit():'deg';
+        const v=ch.key?frame.velocity[ch.id][ch.key]:frame.velocity[ch.id],a=ch.key?frame.acceleration[ch.id][ch.key]:frame.acceleration[ch.id];
+        return (f.name||f.id)+(ch.key?(ch.linear?' translation':' rotation'):'')+': '+Number((v/factor).toPrecision(4))+' '+unit+'/s, '+Number((a/factor).toPrecision(4))+' '+unit+'/s²'
+    }).join(' · ');
+}
+function installSequenceTiming(s){
+    const host=$('seq_timing_controls'),saved=s.base.motion_program?.timing;
+    s.timingUnsupported=!!s.base.loop_closure||s.base.features.some(f=>!f.suppressed&&f.joint?.coupling);
+    const heading=document.createElement('h3');heading.textContent='Motion timing';host.append(heading);
+    const label=document.createElement('label'),toggle=document.createElement('input');toggle.type='checkbox';toggle.id='seq_timed';toggle.checked=!!saved;label.append(toggle,document.createTextNode(' Use velocity and acceleration limits'));host.append(label);
+    const fields=document.createElement('div');fields.id='seq_timing_fields';host.append(fields);s.timingInputs=[];
+    function input(id,labelText,value){
+        const label=document.createElement('label');label.textContent=labelText;const el=document.createElement('input');if(id)el.id=id;el.type='number';el.step='any';el.value=value==null?'':String(value);el.setAttribute('aria-label',labelText);label.append(el);fields.append(label);el.oninput=()=>sequenceInvalidate(s);return el
+    }
+    for(const ch of s.channels){
+        const f=s.parts.find(p=>p.id===ch.id),factor=ch.linear?lengthScale():1,unit=ch.linear?lengthUnit():'deg',name=(f.name||f.id)+(ch.key?(ch.linear?' translation':' rotation'):'');
+        for(const [kind,labelText,defaultValue] of [['velocity_limits','Maximum velocity ('+unit+'/s)',null],['acceleration_limits','Maximum acceleration ('+unit+'/s²)',null],['resolution','Maximum sample step ('+unit+')',ch.linear?1:5]]){
+            const raw=ch.key?saved?.[kind]?.[ch.id]?.[ch.key]:saved?.[kind]?.[ch.id],value=raw??defaultValue;
+            s.timingInputs.push({channel:ch,kind,input:input(null,name+' '+labelText,value==null?null:value/factor),factor});
+        }
+    }
+    input('seq_max_dt','Maximum sample interval (s)',saved?.max_dt_s??.1);
+    input('seq_refine','Extra clearance refinement band ('+lengthUnit()+')',(saved?.clearance_refine_mm??0)/lengthScale());
+    const hint=document.createElement('p');hint.textContent='Enter actual per-coordinate limits. The solver ignores entered keyframe times and calculates synchronized rest-to-rest durations from the displayed first pose. Preview does not change the saved assembly. No hardware commands are sent.';fields.append(hint);
+    if(s.timingUnsupported){const p=document.createElement('p');p.textContent='Timing requires independent open-chain joints.';host.append(p)}
+    toggle.onchange=()=>{fields.hidden=!toggle.checked;sequenceInvalidate(s)};
+    fields.hidden=!toggle.checked;
+}
+async function playSequence(s){
+    if(s.play){s.play=false;s.playToken=(s.playToken||0)+1;sequenceButtons(s);return}
+    if(!s.report||s.busy)return;
+    const token=s.playToken=(s.playToken||0)+1,report=s.report,timed=report.profile==='quintic_rest_to_rest';
+    s.play=true;sequenceButtons(s);
+    const active=()=>sequenceActive(s)&&s.play&&s.playToken===token&&s.report===report;
+    let shownAt=0;
+    for(let i=0;i<report.frames.length&&active();i++){
+        if(i){const deadline=shownAt+sequenceDelay(report.frames[i-1],report.frames[i],timed);while(active()&&performance.now()<deadline)await new Promise(r=>setTimeout(r,Math.min(50,Math.max(1,deadline-performance.now()))))}
+        if(!active()||!await sequenceFrame(s,i))break;
+        shownAt=performance.now();
+    }
+    if(sequenceActive(s)&&s.playToken===token){s.play=false;sequenceButtons(s)}
+}
