@@ -7,7 +7,9 @@ from decimal import Decimal
 def inspection_csv(dimensions, annotations):
     stream = io.StringIO(newline='')
     writer = csv.writer(stream, lineterminator='\r\n')
-    writer.writerow(['ID','TYPE','REFERENCE','REQUIREMENT','LOWER IN','UPPER IN','REVIEW','ACTUAL','RESULT'])
+    angular = any(d.get('kind') == 'ANGULAR' for d in dimensions)
+    writer.writerow(['ID','TYPE','REFERENCE','REQUIREMENT','LOWER IN','UPPER IN','REVIEW','ACTUAL','RESULT'] +
+                    (['LOWER DEG','UPPER DEG','UNITS'] if angular else []))
     def safe(v):
         v = str(v)
         return "'" + v if v.lstrip().startswith(('=', '+', '-', '@')) or v.startswith(('\t','\r','\n')) else v
@@ -28,8 +30,10 @@ def inspection_csv(dimensions, annotations):
             review = 'REVIEW REQUIRED'
         kind=d.get('kind','ENVELOPE')
         reference=d.get('reference') or ((d['view']+' '+d['feature_id']+' '+d['role']) if kind in ('DIAMETER','RADIUS') else ((d['component_id'] or 'ALL')+' '+d['axis']))
-        writer.writerow([safe(d['id']),kind,safe(reference),
-                         safe(d['label']),low,high,review,'',''])
+        is_angle = kind == 'ANGULAR'
+        writer.writerow([safe(d['id']),kind,safe(reference),safe(d['label']),
+                         '' if is_angle else low,'' if is_angle else high,review,'',''] +
+                        ([low,high,'deg'] if is_angle else ['','','in'] if angular else []))
     for a in annotations:
         if a['kind'] != 'frame':
             continue
@@ -37,5 +41,6 @@ def inspection_csv(dimensions, annotations):
         if a['modifier']:
             requirement += ' '+a['modifier']
         requirement += ''.join(' | '+d['letter']+(' '+d['modifier'] if d['modifier'] else '') for d in a['datums'])
-        writer.writerow([safe(a['id']),'GD&T','MANUAL SHEET ANCHOR',safe(requirement),'','','REVIEW REQUIRED - NO FEATURE ASSOCIATION','',''])
+        writer.writerow([safe(a['id']),'GD&T','MANUAL SHEET ANCHOR',safe(requirement),'','','REVIEW REQUIRED - NO FEATURE ASSOCIATION','',''] +
+                        (['','','in'] if angular else []))
     return stream.getvalue()
