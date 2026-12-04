@@ -38,6 +38,10 @@ def execute(req, output_dir=None):
     if op=='fourbar': return {'version':VERSION,'operation':op,**fourbar(**req['parameters'])}
     if op=='gear_dimensions': return {'version':VERSION,'operation':op,**gear_dimensions(req['gear'])}
     if op=='gear_pair': return {'version':VERSION,'operation':op,**gear_pair(req['gear'],req['mate'])}
+    if op in ('mate_faces','mate_suggest','mate_solve'):
+        from .assembly_mates import faces,suggest,solve
+        fn={'mate_faces':faces,'mate_suggest':suggest,'mate_solve':solve}[op]
+        return {'version':VERSION,'operation':op,**fn(req['model'],**req['parameters'])}
     if op in ('radial_support_plan','radial_support_place'):
         from .radial_support import plan_radial,place_radial
         fn=plan_radial if op=='radial_support_plan' else place_radial
