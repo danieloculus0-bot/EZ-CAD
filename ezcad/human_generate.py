@@ -208,6 +208,19 @@ def build_surface(rows,report,neutral_indices,resolution=128,detail=True,coheren
     # Preserve the original hull as a valid, explicitly labeled lower-detail
     # result if the supplied capture cannot support dense stereo.
     if detail:
+        # Try photo-consistency only on coherent, unclipped views; retain the
+        # existing normalized stereo path when evidence is insufficient.
+        from .photo_refine import refine as photo_refine
+        try:
+            improved,receipt=photo_refine(result,[{'gray':rows[i]['gray'],'mask':rows[i]['mask'],'projection':projections[i]} for i in ids])
+            evidence=receipt.pop('vertex_evidence')
+            result=improved
+            stage.update(dense_status='accepted',dense_method='multi_view_photo_consistency',dense_refinement=receipt,
+                         surface_evidence={'observed_vertices':int((evidence=='observed').sum()),'inferred_vertices':int((evidence=='inferred').sum())})
+            detail=False
+        except (ValueError,cv2.error,np.linalg.LinAlgError) as exc:
+            stage['multi_view_dense_reason']=str(exc)[:400]
+    if detail:
         from .human_stereo_inputs import normalize_pair,pair_candidates,next_pair
         options=pair_candidates(ids,cameras,center)
         used=set();left_used=set();accepted=[];pairs=[]

@@ -113,6 +113,26 @@ class HeadSizedSubject(unittest.TestCase):
         self.assertLess(abs(result['shared_focal']['focal_px']-1000.)/1000., .05)
 
 
+class NoiseAdaptiveHeldOut(unittest.TestCase):
+    def test_correct_side_views_are_not_rejected_at_detector_noise(self):
+        # Seed 3, 1 px noise: with an absolute 2 px held-out test five correctly
+        # posed views (including both 70-degree side views' neighbours) were
+        # rejected, leaving the back of the head uncarved.
+        views, stable, _ = head(1., 3)
+        result = auto_bootstrap(views, stable, list(range(len(views))))
+        shared = result['shared_focal']
+        self.assertTrue(.8 < shared['noise_sigma_px'] < 1.3)   # true noise is 1 px per axis
+        accepted = {v['view'] for v in result['camera_estimates'] if v['accepted']}
+        self.assertGreaterEqual(len(accepted), 12)
+        for v in result['camera_estimates']:
+            self.assertGreaterEqual(v['held_out_limit_px'], 2.)
+        # The held-out limit scales with measured noise, so a clean low-noise
+        # capture keeps the caller's tolerance as its limit.
+        views, stable, _ = head(.3, 0)
+        result = auto_bootstrap(views, stable, list(range(len(views))))
+        self.assertTrue(all(v['held_out_limit_px'] == 2. for v in result['camera_estimates']))
+
+
 class HeadPipeline(unittest.TestCase):
     def test_full_photo_pipeline_geometry_at_detector_noise(self):
         # End to end: estimated cameras -> silhouette hull -> exported GLB,
@@ -120,9 +140,19 @@ class HeadPipeline(unittest.TestCase):
         from tools.synthetic_head import scene, run_pipeline, summary
         result, report, *_ = run_pipeline(128, prepared=scene(2., 1., 0))
         s = summary(report)
-        self.assertLess(s['chamfer_mean_mm'], 1.6)
-        self.assertGreater(s['f_scores'][5.], .95)
+        self.assertLess(s['chamfer_mean_mm'], 1.3)
+        self.assertGreater(s['f_scores'][5.], .97)
         self.assertEqual(len(result['reconstruction']['accepted_pose_views']), 14)
+        selection = result['reconstruction']['hull_view_selection']
+        self.assertEqual(selection['method'], 'leave_one_out_silhouette_coherence_and_greedy_carving')
+        self.assertEqual(selection['selected'], result['reconstruction']['hull_views'])
+
+    def test_back_of_head_carved_when_side_views_survive(self):
+        from tools.synthetic_head import scene, run_pipeline, summary
+        result, report, *_ = run_pipeline(128, prepared=scene(2., 1., 3))
+        s = summary(report)
+        self.assertLess(s['chamfer_mean_mm'], 2.)        # 2.54 mm before this pass
+        self.assertLess(s['hausdorff_mm'], 20.)          # 27.7 mm before this pass
 
 
 if __name__ == '__main__':
