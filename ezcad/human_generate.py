@@ -65,6 +65,15 @@ def _load(photos, masks):
 def _segment(rows,photos,needed):
     missing=[i for i in needed if rows[i]['mask'] is None]
     if not missing:return
+    from .human_runtime import verified,available,foreground_session,foreground_mask
+    if verified('u2net.onnx') is not None and available('onnxruntime'):
+        session=foreground_session()
+        for i in missing:
+            with Image.open(io.BytesIO(base64.b64decode(photos[i],validate=True))) as image:
+                fg=foreground_mask(session,image)
+            if fg.shape!=rows[i]['gray'].shape or not fg.any() or fg.all():raise ValueError('Foreground segmentation failed')
+            rows[i].update(mask=fg,mask_source='local_u2net')
+        return
     import os
     from pathlib import Path
     from .generation import engine_config

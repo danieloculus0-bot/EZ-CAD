@@ -314,6 +314,15 @@ def execute(req):
         if not RUN_LOCK.acquire(blocking=False):raise ValueError('A multi-view job is already running')
         try:return dense(req)
         finally:RUN_LOCK.release()
+    if op=='human_provision':
+        if req.get('confirm_download') is not True:raise ValueError('Confirm local model download')
+        from .human_runtime import provision,runtime_status
+        if not runtime_status()['can_provision']:raise ValueError('Local human runtime is not installed')
+        if not RUN_LOCK.acquire(blocking=False):raise ValueError('A multi-view job is already running')
+        try:
+            receipt=provision()
+            return {'human':runtime_status(),'models':receipt}
+        finally:RUN_LOCK.release()
     if op=='human_generate':
         from .human_generate import execute as generate
         if not RUN_LOCK.acquire(blocking=False):raise ValueError('A multi-view job is already running')
@@ -372,17 +381,8 @@ def execute(req):
     if op=='status':
         result={'configured':engine() is not None,'engine':'COLMAP','dense_requires_cuda':True,'inference_verified':False}
         if req.get('human') is True:
-            import importlib.util
-            from .face_observations import configured_model
-            from .generation import engine_config
-            cfg=engine_config()
-            weights=cfg[2]/'u2net.onnx' if cfg else None
-            foreground=False
-            if weights is not None and weights.is_file() and importlib.util.find_spec('rembg') is not None:
-                with weights.open('rb') as f:
-                    foreground=hashlib.file_digest(f,lambda:hashlib.md5(usedforsecurity=False)).hexdigest()=='60024c5c889badc19c04ad937298a77b'
-            result['human']={'landmarks_ready':configured_model() is not None,'foreground_ready':foreground,
-                             'supplied_masks_supported':True,'supplied_observations_supported':True}
+            from .human_runtime import runtime_status
+            result['human']=runtime_status()
         return result
     if op=='inspect':
         with tempfile.TemporaryDirectory(prefix='ezcad-frames-') as tmp:

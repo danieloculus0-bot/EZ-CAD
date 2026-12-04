@@ -766,7 +766,7 @@ function humanGeneratePanel(){
     p.innerHTML='<h3>Human Reconstruction · BETA</h3><p>Upload photos of the same head or subject. Mark photos showing the same neutral shape for surface construction. Other expressions may contribute stable camera evidence. Full unclipped subject silhouettes and varying camera elevations are needed. Local landmark and foreground models must be provisioned unless observations and masks are supplied through the API.</p>'+
         '<div class="field"><label for="hg_photos">3–48 photographs</label><input id="hg_photos" type="file" accept="image/png,image/jpeg" multiple></div>'+
         '<div class="field"><label for="hg_masks">Optional matching binary PNG masks (same basenames)</label><input id="hg_masks" type="file" accept="image/png" multiple></div>'+
-        '<div id="hg_neutral"></div><p id="hg_runtime" role="status">Checking local human reconstruction runtime…</p>'+
+        '<div id="hg_neutral"></div><p id="hg_runtime" role="status">Checking local human reconstruction runtime…</p><button id="hg_setup" hidden>Install local human models</button>'+
         select('Geometry resolution','hg_resolution',[['64','64 · Draft'],['128','128 · Standard'],['192','192 · Detail'],['256','256 · High detail']],'128')+
         '<label><input type="checkbox" id="hg_dense" checked> Recover supported stereo detail</label>'+
         '<details><summary>Advanced landmark selection</summary><p>Candidate nose and mid-face landmarks are an experimental geometric heuristic, not verified visibility or neutral-expression labels.</p><input id="hg_labels" type="text" value="1,4,5,6,19,94,168,197,195,98,327,2,97,326,64,294,129,358,49,279,122,351,196,419"></details>'+
@@ -788,14 +788,25 @@ function humanGeneratePanel(){
     $('hg_back').onclick=()=>{serial++;renderForm();draw()};
     let runtimeReady=false;
     $('hg_run').disabled=true;
-    multiCall({operation:'status',human:true}).then(d=>{
+    function runtime(d){
         if(!active())return;
         const h=d.human||{};
         runtimeReady=h.landmarks_ready===true;
         $('hg_run').disabled=!runtimeReady;
-        $('hg_runtime').textContent=(runtimeReady?'Local landmark model verified.':'Local landmark model not configured. See Human Reconstruction setup in README.')
-            +' '+(h.foreground_ready?'Automatic foreground removal available.':'Use transparent photos or supply matching masks until foreground runtime is configured.');
-    }).catch(e=>{if(active())$('hg_runtime').textContent='Human runtime check failed: '+e.message});
+        $('hg_setup').hidden=!h.can_provision||(runtimeReady&&h.foreground_ready);
+        $('hg_setup').textContent='Install local human models ('+Math.ceil((h.download_bytes||0)/1000000)+' MB)';
+        $('hg_runtime').textContent=(runtimeReady?'Local landmark model verified.':'Local landmark model not configured.')
+            +' '+(h.foreground_ready?'Automatic foreground removal available.':'Use transparent photos or matching masks until foreground runtime is configured.');
+    }
+    multiCall({operation:'status',human:true}).then(runtime).catch(e=>{if(active())$('hg_runtime').textContent='Human runtime check failed: '+e.message});
+    $('hg_setup').onclick=async()=>{
+        if(!active()||busy)return;
+        busy=true;$('hg_setup').disabled=true;$('hg_run').disabled=true;
+        $('hg_runtime').textContent='Downloading and verifying local models. No photographs are transmitted.';
+        try{runtime(await multiCall({operation:'human_provision',confirm_download:true}))}
+        catch(e){if(active())$('hg_runtime').textContent=e.message}
+        finally{busy=false;if(active()){$('hg_setup').disabled=false;$('hg_run').disabled=!runtimeReady}}
+    };
     $('hg_run').onclick=async()=>{
         if(!active()||busy||!runtimeReady)return;reset();const id=serial;busy=true;
         for(const c of controls)$(c).disabled=true;
