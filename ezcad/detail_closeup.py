@@ -50,7 +50,12 @@ def fuse(observations,projections,masks,selected,extent,specs,base_anchors,toler
     for i,spec in sorted(specs.items()):
         try:
             if i in selected or masks[i] is None:raise ValueError('Close-up must be a separate masked view')
+            auto_receipt={}
+            if spec.get('automatic') is True:
+                from .detail_auto_register import automatic_spec
+                spec,auto_receipt=automatic_spec(spec,anchors,combined[i],masks[i],tolerance)
             P,receipt=register(spec,anchors,masks[i],tolerance)
+            receipt.update(auto_receipt)
             # Correspondences used for camera fit or validation cannot serve as
             # fresh evidence for their own triangulation.
             combined[i]={k:v for k,v in combined[i].items() if k not in spec['registration_points']}
