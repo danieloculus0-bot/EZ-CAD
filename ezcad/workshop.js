@@ -770,14 +770,15 @@ function humanGeneratePanel(){
         '<div id="hg_neutral"></div><p id="hg_runtime" role="status">Checking local human reconstruction runtime…</p><button id="hg_setup" hidden>Install local human models</button>'+
         select('Geometry resolution','hg_resolution',[['64','64 · Draft'],['128','128 · Standard'],['192','192 · Detail'],['256','256 · High detail']],'128')+
         '<label><input type="checkbox" id="hg_dense" checked> Recover supported stereo detail</label>'+
-        '<label><input type="checkbox" id="hg_detail" checked> Detect fine anatomical feature candidates locally</label>'+ 
+        '<label><input type="checkbox" id="hg_detail" checked> Detect fine anatomical feature candidates locally</label>'+
+        '<label><input type="checkbox" id="hg_closeups"> Automatically register non-surface photos as same-pose close-ups</label>'+  
         '<div id="hg_reference_panel" hidden><label><input type="checkbox" id="hg_reference"> Fit generic CC0 anatomical reference (separate estimated candidate)</label><p id="hg_reference_status"></p></div>'+
         '<details><summary>Advanced landmark selection</summary><p>Candidate nose and mid-face landmarks are an experimental geometric heuristic, not verified visibility or neutral-expression labels.</p><input id="hg_labels" type="text" value="1,4,5,6,19,94,168,197,195,98,327,2,97,326,64,294,129,358,49,279,122,351,196,419"></details>'+
         '<label><input type="checkbox" id="hg_accept"> Selected surface photographs show the same static expression and subject shape. Allow estimated geometry.</label>'+
         '<div class="actions"><button id="hg_run" class="primary">Generate Model</button><button id="hg_back">Back</button></div><p id="hg_status" role="status"></p><div id="hg_preview"></div><div class="actions" id="hg_actions" hidden><button id="hg_insert">Insert Mesh Body</button><button id="hg_export">Export GLB</button><button id="hg_reference_export" hidden>Export estimated reference GLB</button><button id="hg_detail_export" hidden>Export fine-feature candidate GLB</button></div>';
     const message=$('hg_status');let busy=false,result=null,serial=0;
     const active=()=>model===base&&$('hg_status')===message&&!draft;
-    const controls=['hg_photos','hg_masks','hg_resolution','hg_dense','hg_labels','hg_accept','hg_detail','hg_run','hg_back'];
+    const controls=['hg_photos','hg_masks','hg_resolution','hg_dense','hg_labels','hg_accept','hg_detail','hg_closeups','hg_run','hg_back'];
     function reset(){serial++;result=null;$('hg_actions').hidden=true;$('hg_preview').replaceChildren();message.textContent=''}
     $('hg_photos').onchange=()=>{
         reset();const list=$('hg_neutral');list.replaceChildren();
@@ -791,7 +792,7 @@ function humanGeneratePanel(){
     $('hg_back').onclick=()=>{serial++;renderForm();draw()};
     let runtimeReady=false,lastRuntime=null;
     $('hg_scope').onchange=()=>{reset();$('hg_reference_panel').hidden=$('hg_scope').value!=='body';if(lastRuntime)runtime(lastRuntime)};
-    $('hg_reference').onchange=reset;$('hg_detail').onchange=reset;
+    $('hg_reference').onchange=reset;$('hg_detail').onchange=reset;$('hg_closeups').onchange=reset;
     $('hg_run').disabled=true;
     function runtime(d){
         if(!active())return;
@@ -831,7 +832,7 @@ function humanGeneratePanel(){
             const stem=f=>f.name.replace(/\.[^.]+$/,'').toLowerCase();
             const byName=new Map(masks.map(f=>[stem(f),f]));
             if(byName.size!==masks.length||new Set(photos.map(stem)).size!==photos.length||masks.some(f=>!photos.some(p=>stem(p)===stem(f))))throw Error('Photo and optional mask basenames must match uniquely');
-            const body={operation:'human_generate',scope,allow_estimate:true,images:[],masks:[],neutral_indices:neutral,...(scope==='head'?{stable_labels:labels}:{}),resolution:Number($('hg_resolution').value),dense_detail:$('hg_dense').checked,auto_detail:$('hg_detail').checked};
+            const body={operation:'human_generate',scope,allow_estimate:true,images:[],masks:[],neutral_indices:neutral,...(scope==='head'?{stable_labels:labels}:{}),resolution:Number($('hg_resolution').value),dense_detail:$('hg_dense').checked,auto_detail:$('hg_detail').checked,auto_closeups:$('hg_closeups').checked};
             if(scope==='body'&&$('hg_reference').checked&&lastRuntime?.human?.anatomical_reference_ready)body.anatomical_prior={provider:'makehuman_hm08',reference_authorized:true};
             for(const f of photos){body.images.push(await multiRead(f));body.masks.push(byName.has(stem(f))?await multiRead(byName.get(stem(f))):null)}
             if(!active()||serial!==id)return;
