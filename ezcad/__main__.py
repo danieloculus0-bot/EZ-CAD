@@ -53,7 +53,11 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         if not self.require_local_origin():
             return
-        if self.path == '/api/workbenches':
+        if self.path == '/api/component-library':
+            from .component_library import status
+            from .hardware import available_catalog
+            self.send(200,json.dumps({**status(),'catalog':available_catalog()},allow_nan=False).encode(),'application/json')
+        elif self.path == '/api/workbenches':
             from .workbenches import status
             self.send(200, json.dumps(status()).encode(), 'application/json')
         elif self.path == '/workbenches.js':
@@ -126,8 +130,21 @@ class Handler(BaseHTTPRequestHandler):
                     with LOCK:
                         result = execute(data)
                 self.send(200,json.dumps(result).encode(),'application/json');return
+            if self.path=='/api/component-library':
+                from .component_library import install,remove
+                from .hardware import available_catalog
+                if set(data)!={'operation','pack_id'} or data['operation'] not in ('install','remove'):
+                    raise ValueError('Unsupported library operation')
+                fn=install if data['operation']=='install' else remove
+                result=fn(data['pack_id'])
+                self.send(200,json.dumps({**result,'catalog':available_catalog()},allow_nan=False).encode(),'application/json');return
             with LOCK:
-                if self.path in ('/api/fair','/api/cam'):
+                if self.path=='/api/hardware':
+                    from .agent import execute
+                    if data.get('operation') not in ('hardware_stack_plan','hardware_stack_place','bolt_pattern_place','gear_pair_place'):
+                        raise ValueError('Unsupported hardware operation')
+                    self.send(200,json.dumps(execute(data),allow_nan=False).encode(),'application/json')
+                elif self.path in ('/api/fair','/api/cam'):
                     from .workbenches import fair, cam
                     result = fair(data) if self.path == '/api/fair' else cam(data)
                     if isinstance(result, bytes):

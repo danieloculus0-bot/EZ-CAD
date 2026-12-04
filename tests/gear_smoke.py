@@ -43,7 +43,34 @@ try:
         if os.environ.get('EZCAD_GEAR_SCREENSHOT'):page.screenshot(path=os.environ['EZCAD_GEAR_SCREENSHOT'])
         page.locator('#mechanism_tools').click();page.locator('#mech_run').click();page.wait_for_function("document.querySelector('#mech_result').textContent.includes('coupler_deg')")
         assert json.loads(page.locator('#mech_result').inner_text())['passed']
+        # Real browser/server hardware placement with undo. Optional downloads
+        # are exercised with pinned fixture bytes in test_component_library.
+        if os.environ.get('EZCAD_TEST_BRIDGE')!='1':
+            part={'version':1,'features':[
+                {'id':'s','type':'sketch','kind':'rectangle','x':0,'y':0,'w':30,'h':30},
+                {'id':'e','type':'extrude','sketch':'s','distance':5},
+                {'id':'h','type':'hole','plane':'XY','x':0,'y':0,'offset':5,'diameter':7.1374,'depth':5}]}
+            model={'version':1,'units':'in','features':[
+                {'id':'bottom','type':'component','name':'Bottom','document':part},
+                {'id':'top','type':'component','name':'Top','document':part,'tz':5}]}
+            assert page.evaluate("(m)=>commit(m,null,true)",model)
+            page.locator('[data-cad-tab=assembly]').click()
+            page.locator('#component_library').click()
+            page.locator('#hw_catalog').get_by_text('1/4-20 UNC',exact=False).wait_for()
+            assert page.locator('#hw_packs').inner_text().count('Hardware Pack')==2
+            page.locator('#hw_close').click()
+            page.locator('#hardware_place').click()
+            page.locator('#hw_component').select_option('top')
+            page.locator('#hw_review').click()
+            page.locator('#hw_apply').wait_for()
+            page.wait_for_function("!document.querySelector('#hw_apply').disabled")
+            assert '1/4-20 UNC' in page.locator('#hw_result').inner_text()
+            page.locator('#hw_apply').click();ready()
+            assert page.locator('#solids').inner_text()=='6'
+            assert page.evaluate('model.features.length')==6
+            page.locator('#undo').click();ready()
+            assert page.evaluate('model.features.length')==2
         assert not errors,errors
-        print('PASS: gear generator, pair calculator, solid creation and four-bar analysis')
+        print('PASS: gear generator, pair calculator, solid creation, four-bar analysis and hardware placement')
 finally:
     server.terminate();server.wait(timeout=10)

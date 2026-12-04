@@ -97,12 +97,66 @@ const mechButton=document.createElement('button');mechButton.className='tool';me
 mechButton.onclick=()=>{if(draft){status('Finish the current command first',true);return}closeMotion();const host=$('form');const movable=model.features.filter(f=>f.type==='component'&&!f.suppressed&&['slider','revolute'].includes(f.joint?.kind)&&!f.joint.coupling);const id=movable[0]?.id||'joint-id';const presets={fourbar:{ground:40,crank:10,coupler:40,rocker:10,angle:60,branch:1},inverse_kinematics:{tip:id,point:[0,0,0],target:[0,20,0],joints:[id],tolerance:.01},motion_sequence:{keyframes:[{time:0,joints:{[id]:0}},{time:1,joints:{[id]:10}}],samples_per_segment:5},swept_envelope:{component:id,poses:[{[id]:0},{[id]:10}],obstacles:[]}};host.innerHTML='<h3>Mechanism analysis</h3><p>Four-bar closure, position IK, synchronized keyframes and sampled swept volume.</p>'+select('Analysis','mech_op',[['fourbar','Four-bar linkage'],['inverse_kinematics','Inverse kinematics'],['motion_sequence','Motion sequence'],['swept_envelope','Swept envelope']],'fourbar')+'<label for="mech_params">Parameters · JSON</label><textarea id="mech_params" rows="10" style="width:100%;background:#101719;color:inherit;border:1px solid #394849;font:11px monospace"></textarea><div class="actions"><button class="primary" id="mech_run">Analyze</button><button id="mech_close">Close</button></div><pre id="mech_result" style="white-space:pre-wrap;overflow-wrap:anywhere;font:11px monospace"></pre>';function preset(){$('mech_params').value=JSON.stringify(presets[$('mech_op').value],null,2);$('mech_result').textContent=''}$('mech_op').onchange=preset;preset();$('mech_close').onclick=renderForm;$('mech_run').onclick=async()=>{const out=$('mech_result');try{out.textContent='Calculating…';const r=await fetch('/api/motion',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({version:1,operation:$('mech_op').value,model,parameters:JSON.parse($('mech_params').value)})});const d=await r.json();if(!r.ok)throw Error(d.error);out.textContent=JSON.stringify(d,null,2)}catch(e){out.textContent=e.message}}};
 renderForm();draw();
 
+
+// Assembly hardware and explicit optional library management.
+function hardwarePanel(libraryOnly=false){
+    if(draft){status('Finish or cancel the active command first',true);return}
+    closeMotion();
+    const base=model,host=$('form');
+    const parts=base.features.filter(f=>f.type==='component'&&!f.suppressed);
+    let reviewed=null, serial=0;
+    let panel;
+    const same=()=>model===base&&panel&&$('hw_panel')===panel&&panel.parentElement===host;
+    const request=async(path,body)=>{const r=await fetch(path,body===undefined?undefined:{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});const d=await r.json();if(!r.ok)throw Error(d.error||'Request failed');return d};
+    host.innerHTML='<div id="hw_panel"><h3>'+ (libraryOnly?'Component Library':'Place Hardware') +'</h3><p>Native editable geometry. Starter hardware is built in; optional packs download only on request.</p><div id="hw_packs"></div><div id="hw_catalog"></div><div id="hw_options"></div><p id="hw_result" role="status"></p><button id="hw_close">Close</button></div>';
+    panel=$('hw_panel');
+    $('hw_close').onclick=()=>{serial++;renderForm()};
+    const report=t=>{if(same())$('hw_result').textContent=t};
+    function invalidate(){reviewed=null;serial++;if($('hw_apply'))$('hw_apply').disabled=true;report('Review required before placement.')}
+    function options(data){
+        if(libraryOnly||!parts.length){$('hw_options').textContent=libraryOnly?'Installed hardware is available in Place Hardware.':'Insert two components with matching through holes first.';return}
+        const out=$('hw_options');
+        out.innerHTML=select('Entry component','hw_component',parts.map(f=>[f.id,f.name||f.id]),parts.find(f=>f.id===selected)?.id||parts[0].id)+
+            '<div class="field"><label for="hw_hole">Entry hole</label><select id="hw_hole"></select></div>'+
+            select('Standard','hw_system',[['inch','Imperial'],['metric','Metric']],base.units==='mm'?'metric':'inch')+
+            '<div class="field"><label for="hw_size">Fastener size</label><select id="hw_size"></select></div>'+
+            '<label><input id="hw_head" type="checkbox" checked> Head washer</label><label><input id="hw_nut" type="checkbox" checked> Nut washer</label>'+
+            '<div class="field"><label for="hw_pitches">Minimum protrusion (thread pitches)</label><input id="hw_pitches" type="number" value="2" min="0" max="10" step="1"></div>'+
+            '<div class="actions"><button id="hw_review">Review stack</button><button id="hw_apply" class="primary" disabled>Place hardware</button></div>';
+        function fill(el,items){el.replaceChildren();for(const [v,t] of items){const o=document.createElement('option');o.value=v;o.textContent=t;el.append(o)}}
+        function holes(){const part=parts.find(f=>f.id===$('hw_component').value);const fs=part?.document?.features||[];
+            const hs=fs.filter(f=>f.type==='hole'&&!f.suppressed&&(f.hole_kind||'plain')==='plain');
+            const ids=hs.map(f=>[f.id,f.name||f.id]);
+            for(const p of fs.filter(f=>['linear_pattern','circular_pattern'].includes(f.type)&&!f.suppressed&&hs.some(h=>h.id===f.source))){
+                const n=Number(p.count);if(Number.isInteger(n)&&n>=2&&n<=100)for(let i=1;i<n;i++)ids.push([p.id+'@'+i,(p.name||p.id)+' · '+(i+1)]);
+            }
+            fill($('hw_hole'),ids.length?ids:[['','No eligible hole feature']]);invalidate()}
+        function sizes(){fill($('hw_size'),[['','Automatic (unique match)'],...data.catalog.entries.filter(e=>e.system===$('hw_system').value).map(e=>[e.designation,e.thread_label])]);invalidate()}
+        $('hw_component').onchange=holes;$('hw_system').onchange=sizes;
+        for(const id of ['hw_hole','hw_size','hw_head','hw_nut','hw_pitches'])$(id).onchange=invalidate;
+        holes();sizes();
+        function args(){if(!$('hw_hole').value)throw Error('Select an entry hole');return {component_id:$('hw_component').value,feature_id:$('hw_hole').value,system:$('hw_system').value,fastener:$('hw_size').value||null,head_washer:$('hw_head').checked,nut_washer:$('hw_nut').checked,protrusion_pitches:Number($('hw_pitches').value)}}
+        $('hw_review').onclick=async()=>{invalidate();const token=++serial;try{const parameters=args();report('Checking hole stack…');const d=await request('/api/hardware',{version:1,operation:'hardware_stack_plan',model:base,parameters});if(!same()||token!==serial)return;reviewed=parameters;$('hw_apply').disabled=false;report(d.hardware.thread_label+' · grip '+fmt(displayLength(d.grip_mm))+' '+lengthUnit()+' · bolt '+fmt(displayLength(d.length_mm))+' '+lengthUnit()+' · protrusion '+fmt(displayLength(d.protrusion_mm))+' '+lengthUnit())}catch(e){if(same()&&token===serial)report(e.message)}};
+        $('hw_apply').onclick=async()=>{if(!reviewed||!same())return;if(JSON.stringify(args())!==JSON.stringify(reviewed)){invalidate();return}const parameters={...reviewed,hardware_prefix:uid()},token=++serial;$('hw_apply').disabled=true;report('Generating and checking hardware…');try{const d=await request('/api/hardware',{version:1,operation:'hardware_stack_place',model:base,parameters});if(!same()||token!==serial)return;await commit(d.model,d.hardware_ids.bolt)}catch(e){if(same()&&token===serial){report(e.message);$('hw_apply').disabled=false}}};
+    }
+    function render(data){if(!same())return;const list=$('hw_packs');list.replaceChildren();const starter=document.createElement('p');starter.textContent='Starter Hardware · 4 sizes · built in';list.append(starter);
+        for(const pack of data.packs){const line=document.createElement('div'),label=document.createElement('span'),button=document.createElement('button');label.textContent=pack.name+' · '+pack.state+' ';button.textContent=pack.state==='installed'?'Remove':'Download';line.append(label,button);list.append(line);
+            button.onclick=async()=>{invalidate();const token=++serial;for(const b of list.querySelectorAll('button'))b.disabled=true;report('Updating library…');try{const d=await request('/api/component-library',{operation:pack.state==='installed'?'remove':'install',pack_id:pack.id});if(same()&&token===serial){render(d);report('Library updated. Existing assemblies retain embedded hardware.')}}catch(e){if(same()&&token===serial){report(e.message);for(const b of list.querySelectorAll('button'))b.disabled=false}}};
+        }
+        $('hw_catalog').textContent=data.catalog.entries.map(e=>e.thread_label).join(' · ');options(data)
+    }
+    request('/api/component-library').then(render).catch(e=>report(e.message))
+}
+
 // Task-oriented ribbon. Move existing buttons, preserving their original handlers and IDs.
 (()=>{
 const genGroup=document.createElement('div');genGroup.className='group';genGroup.innerHTML='<button class="tool" id="mesh_import">Import Mesh</button><button class="tool" id="mesh_base">Add Base</button><button class="tool" id="mesh_combine">Combine Mesh</button><button class="tool" id="insert_image">Insert Image</button><button class="tool" id="auto_sketch">Auto Sketch</button><button class="tool" id="pdf_to_cad">PDF to CAD</button><button class="tool" id="image_to_mesh">Image to Mesh</button><button class="tool" id="multi_view">Multi-View Reconstruction</button><button class="tool" id="text_to_cad">Text to CAD</button>';document.querySelector('.ribbon').append(genGroup);$('mesh_import').onclick=importMeshPanel;$('mesh_base').onclick=addMeshBase;$('mesh_combine').onclick=combineMeshPanel;$('insert_image').onclick=insertSketchImage;$('auto_sketch').onclick=()=>generationPanel('trace');$('pdf_to_cad').onclick=()=>generationPanel('pdf');$('image_to_mesh').onclick=()=>generationPanel('photo');$('multi_view').onclick=multiViewPanel;$('text_to_cad').onclick=textGenerationPanel;
 const smGroup=document.createElement('div');smGroup.className='group';smGroup.innerHTML='<button class="tool" id="sm_face">Face</button><button class="tool" id="sm_flange">Flange</button><button class="tool" id="sm_tab">Tab</button><button class="tool" id="sm_slot">Slot</button><button class="tool" id="sm_hole">Hole</button><button class="tool" id="sm_cut">Cut</button><button class="tool" id="sm_unfold">Unfold</button><button class="tool" id="sm_refold">Refold</button><button class="tool" id="sm_flat">Flat Pattern</button>';document.querySelector('.ribbon').append(smGroup);for(const key of ['face','flange','tab','slot','hole','cut'])$('sm_'+key).onclick=()=>startSheetFeature(key);$('sm_unfold').onclick=()=>sheetView(true);$('sm_refold').onclick=()=>sheetView(false);$('sm_flat').onclick=sheetPatternPanel;
 const wbGroup=document.createElement('div');wbGroup.className='group';wbGroup.innerHTML='<button class="tool" id="wb_fair">FAI Report</button><button class="tool" id="wb_cam">Facing Preview</button><button class="tool" id="wb_parameters">Parameters</button>';document.querySelector('.ribbon').append(wbGroup);$('wb_fair').onclick=()=>window.EZWorkbenches?.fair();$('wb_cam').onclick=()=>window.EZWorkbenches?.cam();$('wb_parameters').onclick=()=>window.EZWorkbenches?.parameters();
+const hardwareGroup=document.createElement('div');hardwareGroup.className='group';hardwareGroup.innerHTML='<button class="tool" id="hardware_place">Place Hardware</button><button class="tool" id="component_library">Component Library</button>';document.querySelector('.ribbon').append(hardwareGroup);$('hardware_place').onclick=()=>hardwarePanel(false);$('component_library').onclick=()=>hardwarePanel(true);
 const specs=[
+['#hardware_place','Place Hardware','Bolt nut washer stack','assembly','Assemble','Review a native through-hole stack and place compatible hardware.','hole'],
+['#component_library','Component Library','Optional downloads','assembly','Assemble','Manage built-in and downloadable hardware catalogs.','assembly'],
 ['#wb_parameters','Parameters','Named dimension equations','solid','Design','Edit dimensions and equations with automatic regeneration.','sheet'],
 ['#wb_fair','FAI Report','Inspection balloons and workbook','fair','Inspection','Extract, review and export first article characteristics.','sheet'],
 ['#wb_cam','Facing Preview','Local machining workbench','cam','Machining','Plan a facing operation from the active solid.','flat'],

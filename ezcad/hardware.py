@@ -1,7 +1,7 @@
 """Small procedural beta hardware catalog and complete reviewed fastener stacks.
 
 Nominal demonstration geometry, not certified product dimensions or modeled threads.
-No external catalog files, network calls or automatic downloads.
+Optional installed data packs are read locally; no automatic downloads.
 """
 import math
 from copy import deepcopy
@@ -33,6 +33,12 @@ def starter_catalog():
             'basis':'nominal_beta_demo_not_certified','procedural':True,
             'geometry':'simplified_unthreaded_hex_hardware'}
 
+def available_catalog():
+    from .component_library import entries
+    base=starter_catalog()
+    base['entries'].extend(entries())
+    return base
+
 def select_length(lengths_mm, required_mm):
     """Choose the shortest available under-head length meeting the requirement."""
     required=val(required_mm)
@@ -49,14 +55,14 @@ def plan_hardware(model, component_id, feature_id, fastener=None, head_washer=Tr
     extra=val(protrusion_pitches)
     if not 0<=extra<=10: raise ValueError('Choose 0–10 nominal thread pitches of protrusion')
     plan=plan_stack(model,component_id,feature_id,**matching)
-    supported=[e for e in STARTER if e['system']==plan['system'] and
+    supported=[e for e in available_catalog()['entries'] if e['system']==plan['system'] and
                e['designation'] in {c['designation'] for c in plan['candidates']} and
                (fastener is None or e['designation']==fastener)]
     # Do not let the limited starter catalog silently disambiguate a hole.
     if fastener is None and not plan['unique_size']:
         raise ValueError('Select a reviewed fastener from the hole size candidates')
     if len(supported)!=1:
-        raise ValueError('Compatible size not available in the starter catalog')
+        raise ValueError('Compatible size not available in installed hardware catalogs')
     e=deepcopy(supported[0])
     t=e['washer_thickness_mm']
     entry=t if head_washer else 0
@@ -73,7 +79,7 @@ def plan_hardware(model, component_id, feature_id, fastener=None, head_washer=Tr
     length=select_length(e['lengths_mm'],required)
     # Axial locations relative to selected entry; positive points into stack.
     bearing_end=grip+exit+e['nut_height_mm']
-    return {**plan,'catalog_id':'ezcad-starter-v1','hardware':e,
+    return {**plan,'catalog_id':e.get('catalog_id','ezcad-starter-v1'),'hardware':e,
             'head_washer':head_washer,'nut_washer':nut_washer,
             'required_length_mm':required,'length_mm':length,
             'minimum_protrusion_mm':extra*e['pitch_mm'],
