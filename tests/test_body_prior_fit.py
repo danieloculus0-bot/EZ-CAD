@@ -155,6 +155,28 @@ class BodyPriorFit(unittest.TestCase):
         self.assertFalse(r['local_correction']['accepted'])
         self.assertEqual(score.call_count,2)
 
+    def test_bounded_trial_acceptance_path_preserves_original(self):
+        mesh,src,dst,holdout,masks,P=self.fixture()
+        original=mesh.vertices.copy()
+        def rows(value):
+            return [{'iou':.94,'missing_fraction':.02,'excess_fraction':.02,
+                     'regions':{'left_hand':{'iou':value,'missing_fraction':1-value,
+                         'excess_fraction':0.,'view_direction':d}}}
+                    for d in ([1.,0.,0.],[0.,1.,0.],[0.,0.,1.])]
+        # Controlled score/field fixture isolates integration acceptance; the
+        # actual compact field and regional raster have separate numerical tests.
+        def surface_trial(p):
+            p=np.asarray(p,float).copy()
+            p[:,0]+=.01*np.clip(np.linalg.norm(p,axis=1)-8.,0.,1.)
+            return p
+        with patch('ezcad.body_prior_fit.silhouette_scores',side_effect=[rows(.92),rows(.60),rows(.90)]),patch('ezcad.body_prior_fit.local_residual_field',return_value=surface_trial):
+            candidate,r=fit(mesh,src,dst,holdout,masks,P)
+        self.assertTrue(r['accepted'],r)
+        self.assertTrue(r['local_correction']['accepted'])
+        self.assertGreater(r['local_correction']['changed_vertices'],0)
+        self.assertTrue(candidate.is_volume)
+        np.testing.assert_array_equal(mesh.vertices,original)
+
     def test_no_candidate_without_authorized_reference(self):
         from ezcad.multiview import execute
         with self.assertRaisesRegex(ValueError,'authorization'):
