@@ -73,6 +73,8 @@ def sweep_profile(wp, f):
 def rebuild(model):
     from .parameters import resolve as resolve_parameters
     model, _ = resolve_parameters(model)
+    from .surfaces import active as surface_active, rebuild as surface_rebuild
+    if surface_active(model):return surface_rebuild(model)
     from .sheetmetal import active as sheet_active, build as sheet_build
     if model.get('version')==1 and sheet_active(model):return sheet_build(model)
     if model.get('version') != 1:
@@ -227,6 +229,7 @@ def preview(model, before_feature=None):
             from .hybrid_conversion import build as convert_mesh
             _, receipt = convert_mesh(f)
             conversions.append({'id': f['id'], **receipt})
+    from .surfaces import active as surface_active
     bb = shape.BoundingBox()
     context = prism_context(model.get('features', []), shape) if not model.get('sheet_flat_view') else None
     verts, faces = shape.tessellate(0.12, 0.15)
@@ -240,8 +243,8 @@ def preview(model, before_feature=None):
         edge_refs.append(persistent_reference(e, context))
         pts, _ = e.sample(2 if e.geomType() == 'LINE' else 36)
         edges.append([list(p.toTuple()) for p in pts])
-    return {'conversions':conversions,'sheet':sheet_info(model) if sheet else None,'sheet_flat_view':bool(model.get('sheet_flat_view')), 'vertices': [list(v.toTuple()) for v in verts], 'triangles': [list(t) for t in faces], 'edges': edges, 'edge_refs': edge_refs, 'face_meshes': face_meshes,
-            'properties': {'volume': shape.Volume(), 'area': shape.Area(), 'solids': len(shape.Solids()),
+    return {'surface_document':surface_active(model),'conversions':conversions,'sheet':sheet_info(model) if sheet else None,'sheet_flat_view':bool(model.get('sheet_flat_view')), 'vertices': [list(v.toTuple()) for v in verts], 'triangles': [list(t) for t in faces], 'edges': edges, 'edge_refs': edge_refs, 'face_meshes': face_meshes,
+            'properties': {'volume': sum(s.Volume() for s in shape.Solids()) if surface_active(model) else shape.Volume(), 'area': shape.Area(), 'solids': len(shape.Solids()),
                            'bounds': [bb.xlen, bb.ylen, bb.zlen], 'center': list(bb.center.toTuple())}}
 
 def export_model(model, path, fmt, sketch_id=None, view='iso', body_id=None):

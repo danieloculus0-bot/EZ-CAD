@@ -54,8 +54,28 @@ try:
                 errors.append('Unexpected dialog: '+d.message)
                 d.dismiss()
             else:
-                d.accept(answers.pop(0))
+                answer=answers.pop(0)
+                if answer is False:d.dismiss()
+                elif answer is True:d.accept()
+                else:d.accept(answer)
         page.on('dialog',dialog)
+        # Independently toleranced verified blind-hole manufacturing callout.
+        editor.get_by_role('button',name='Manufacturing hole callout',exact=True).click()
+        verified=next(r for r in data['snap_targets'] if r.get('manufacturing',{}).get('termination')=='blind')
+        click([verified['center'][0]+verified['radius'],verified['center'][1]])
+        answers.extend(['3','.005,.002','3','.001,.001'])
+        with page.expect_response(lambda r:'/api/drawing' in r.url and r.request.method=='POST') as manufactured:
+            click([4,1.1])
+        assert manufactured.value.ok
+        d=manufactured.value.json()['dimensions'][0]
+        assert d['additional'][0]['requirement']=='depth_in'
+        assert (d['additional'][0]['lower_text'],d['additional'][0]['upper_text'])==('0.117','0.119')
+        from playwright.sync_api import expect
+        expect(editor.locator('[data-hole-requirement=depth_in]')).to_have_text('DEPTH 0.118 ±0.001')
+        with page.expect_response(lambda r:'/api/drawing' in r.url and r.request.method=='POST') as restored:
+            editor.get_by_role('button',name='Undo drawing',exact=True).click()
+        assert restored.value.ok
+        expect(editor.locator('[data-hole-dimension]')).to_have_count(0)
         editor.get_by_role('button',name='Hole diameter',exact=True).click()
         overlay=editor.locator('[data-snap-overlay]')
         overlay.wait_for()
@@ -79,22 +99,381 @@ try:
         click([3,2.8])
         editor.locator('[data-point-dimension]').wait_for()
         assert editor.locator('[data-point-dimension] text').text_content()=='0.500 ±0.003'
+        # Pick an actual rectangle vertex and the two incident rays.
+        top=[r for r in data['point_targets'] if r['view']=='TOP' and r['t'] in (0,1)]
+        va,vb=next((a,b) for a in top for b in top
+                   if a['point']==b['point'] and a['edge']!=b['edge'])
+        a=next(r for r in top if r['edge']==va['edge'] and r['t']==1-va['t'])
+        b=next(r for r in top if r['edge']==vb['edge'] and r['t']==1-vb['t'])
+        place=[va['point'][0]+.3,va['point'][1]]
+        editor.get_by_role('button',name='Angular dimension',exact=True).click()
+        click(va['point'])
+        page.keyboard.press('Escape')
+        overlay.wait_for(state='detached')
+        assert editor.locator('[data-angle-dimension]').count()==0
+        editor.get_by_role('button',name='Angular dimension',exact=True).click()
+        answers.extend(['2','.5,.25'])
+        click(va['point'])
+        click(a['point'])
+        click(b['point'])
+        page.mouse.move(*svg.evaluate('(s,p)=>{const q=new DOMPoint(...p).matrixTransform(s.getScreenCTM());return [q.x,q.y]}',place))
+        assert overlay.locator('text').text_content()=='90.00°'
+        with page.expect_response(lambda r:'/api/drawing' in r.url and r.request.method=='POST') as created:
+            click(place)
+        assert created.value.ok
+        before=created.value.request.post_data_json['drawing']['point_dimensions'][-1]
+        angle=editor.locator('[data-angle-dimension]')
+        angle.wait_for()
+        assert angle.locator('text').text_content()=='90.00° +0.50°/-0.25°'
+        angle.focus()
+        page.keyboard.press('Enter')
+        dialog_form=editor.locator('[data-tolerance-editor]')
+        dialog_form.wait_for()
+        assert dialog_form.get_by_label('Plus tolerance (deg)').input_value()=='0.5'
+        dialog_form.get_by_label('Tolerance',exact=True).select_option('symmetric')
+        dialog_form.get_by_label('Plus tolerance (deg)').fill('0.25')
+        with page.expect_response(lambda r:'/api/drawing' in r.url and r.request.method=='POST') as edited:
+            dialog_form.get_by_role('button',name='Apply tolerance').click()
+        assert edited.value.ok
+        changed=edited.value.request.post_data_json['drawing']['point_dimensions'][-1]
+        # Every non-tolerance field must survive editing, not just the vertex.
+        assert {k:v for k,v in changed.items() if k not in ('precision','plus','minus')}=={k:v for k,v in before.items() if k not in ('precision','plus','minus')}
+        assert changed['direction']=='angular'
+        assert changed['plus']==changed['minus']==.25
+        assert abs(changed['at'][0]-place[0])<.02 and abs(changed['at'][1]-place[1])<.02
+        assert editor.locator('[data-snap-overlay]').count()==0
+        page.wait_for_function("document.querySelector('[data-angle-dimension] text')?.textContent==='90.00° ±0.25°'")
+        # Cancelling a prospective tolerance change leaves the approved value intact.
+        angle.focus()
+        page.keyboard.press('Enter')
+        dialog_form.get_by_label('Tolerance',exact=True).select_option('reference')
+        dialog_form.get_by_role('button',name='Cancel',exact=True).click()
+        dialog_form.wait_for(state='detached')
+        assert angle.locator('text').text_content()=='90.00° ±0.25°'
         with page.expect_download() as ev:
             editor.get_by_role('button',name='Save drawing setup',exact=True).click()
         saved=json.loads(Path(ev.value.path()).read_text(encoding='utf-8'))
-        assert len(saved['point_dimensions'])==len(saved['hole_dimensions'])==1
+        assert len(saved['source_sha256'])==64
+        assert len(saved['point_dimensions'])==2 and len(saved['hole_dimensions'])==1
+        assert saved['point_dimensions'][1]['direction']=='angular'
+        assert 'vertex' in saved['point_dimensions'][1]
         assert 'nominal_in' not in saved['point_dimensions'][0]
         with page.expect_download() as ev:
             editor.get_by_role('button',name='Export SVG',exact=True).click()
         root=ET.parse(ev.value.path()).getroot()
         assert root.find('.//*[@data-point-dimension]') is not None
         assert root.find('.//*[@data-hole-dimension]') is not None
+        assert root.find('.//*[@data-angle-dimension]') is not None
         assert root.find('.//*[@data-snap-overlay]') is None
+        # Read back the actual exported PDF independently; do not trust the browser preview.
+        import pymupdf
+        with page.expect_download() as ev:
+            editor.get_by_role('button',name='Export PDF',exact=True).click()
+        with pymupdf.open(ev.value.path()) as pdf:
+            assert len(pdf)==1
+            assert tuple(pdf[0].rect)==(0,0,792,612)
+            assert pdf[0].get_drawings()
+            assert '90.00' in pdf[0].get_text()
+            assert '0.25' in pdf[0].get_text()
+        # Explicit save/reopen: no silent persistence and no lost annotations.
+        from playwright.sync_api import expect
+        state=editor.locator('[data-drawing-save-state]')
+        expect(state).to_have_text('No unsaved drawing changes')
+        # Drag a real diameter label: only paper placement may change.
+        diameter=editor.locator('[data-diameter-label]')
+        box=diameter.bounding_box()
+        assert box
+        before_hole=saved['hole_dimensions'][0]
+        start=[box['x']+box['width']/2,box['y']+box['height']/2]
+        factor=svg.evaluate('(s)=>Math.hypot(s.getScreenCTM().a,s.getScreenCTM().b)')
+        with page.expect_response(lambda r:'/api/drawing' in r.url and r.request.method=='POST') as moved:
+            page.mouse.move(*start)
+            page.mouse.down()
+            page.mouse.move(start[0]+.12*factor,start[1]+.10*factor,steps=8)
+            page.mouse.up()
+        assert moved.value.ok
+        after_hole=moved.value.request.post_data_json['drawing']['hole_dimensions'][0]
+        assert {k:v for k,v in after_hole.items() if k!='at'}=={k:v for k,v in before_hole.items() if k!='at'}
+        assert abs(after_hole['at'][0]-before_hole['at'][0]-.12)<.02
+        expect(state).to_have_text('Unsaved drawing changes')
+        undo=editor.get_by_role('button',name='Undo drawing',exact=True)
+        redo=editor.get_by_role('button',name='Redo drawing',exact=True)
+        with page.expect_response(lambda r:'/api/drawing' in r.url and r.request.method=='POST') as undone:
+            undo.click()
+        assert undone.value.ok
+        assert undone.value.request.post_data_json['drawing']['hole_dimensions'][0]==before_hole
+        expect(state).to_have_text('No unsaved drawing changes')
+        with page.expect_response(lambda r:'/api/drawing' in r.url and r.request.method=='POST') as redone:
+            redo.click()
+        assert redone.value.ok
+        assert redone.value.request.post_data_json['drawing']['hole_dimensions'][0]==after_hole
+        expect(state).to_have_text('Unsaved drawing changes')
+        undo.click()
+        expect(state).to_have_text('No unsaved drawing changes')
+        editor.get_by_role('button',name='Suppress title block',exact=True).click()
+        expect(state).to_have_text('Unsaved drawing changes')
+        expect(redo).to_be_disabled()
+        answers.append(False)
+        editor.get_by_role('button',name='Close',exact=True).click()
+        expect(editor).to_be_visible()
+        answers.append(True)
+        editor.get_by_role('button',name='Close',exact=True).click()
+        expect(editor).to_have_count(0)
+        page.get_by_role('button',name='Drawing sheet editor').click()
+        svg.wait_for()
+        expect(state).to_have_text('No unsaved drawing changes')
+        assert editor.locator('[data-angle-dimension]').count()==0
+        loader=editor.locator('input[accept=".json,application/json"]')
+        def load_setup(value):
+            loader.set_input_files(dict(name='fixture.json',mimeType='application/json',buffer=json.dumps(value).encode()))
+        with page.expect_response(lambda r:'/api/drawing' in r.url and r.request.method=='POST') as reopened:
+            load_setup(saved)
+        assert reopened.value.ok
+        expect(editor.locator('[data-angle-dimension] text')).to_have_text('90.00° ±0.25°')
+        expect(state).to_have_text('No unsaved drawing changes')
+        expect(undo).to_be_disabled()
+        expect(redo).to_be_disabled()
+        with page.expect_download() as ev:
+            editor.get_by_role('button',name='Save drawing setup',exact=True).click()
+        roundtrip=json.loads(Path(ev.value.path()).read_text(encoding='utf-8'))
+        assert roundtrip==saved
+        # Verify manufacturing annotations in actual exported PDF.
+        editor.get_by_role('button',name='Manufacturing note',exact=True).click()
+        annotation=editor.locator('[data-gdt-editor]')
+        annotation.locator('textarea[name=note_text]').fill('DEBURR ALL EDGES')
+        annotation.get_by_role('button',name='Apply annotation').click()
+        expect(editor.locator('[data-kind=note] text')).to_have_text('DEBURR ALL EDGES')
+        editor.get_by_role('button',name='General tolerances',exact=True).click()
+        annotation.locator('textarea[name=note_text]').fill('.XXX ±0.005 in')
+        annotation.locator('input[name=y]').fill('6.3')
+        annotation.get_by_role('button',name='Apply annotation').click()
+        expect(editor.locator('[data-kind=general_tolerance] text').last).to_have_text('.XXX ±0.005 in')
+        editor.get_by_role('button',name='Surface finish',exact=True).click()
+        annotation.locator('input[name=x]').fill('6')
+        annotation.locator('input[name=ra_uin]').fill('63')
+        annotation.get_by_role('button',name='Apply annotation').click()
+        expect(editor.locator('[data-kind=surface_finish] text')).to_have_text('Ra 63 µin')
+        with page.expect_download() as ev:
+            editor.get_by_role('button',name='Export PDF',exact=True).click()
+        with pymupdf.open(ev.value.path()) as pdf:
+            text=pdf[0].get_text()
+            assert 'DEBURR ALL EDGES' in text and 'GENERAL TOLERANCES' in text and 'Ra 63' in text
+        for _ in range(3):
+            with page.expect_response(lambda r:'/api/drawing' in r.url and r.request.method=='POST') as restored:
+                undo.click()
+            assert restored.value.ok
+        expect(state).to_have_text('No unsaved drawing changes')
+        # Move the TOP view graphically, retaining paper-relative dimension placement.
+        top_label=editor.locator('[data-view-handle=TOP]')
+        before_target=page.evaluate("() => document.querySelector('[data-angle-dimension] line').getAttribute('x1')")
+        box=top_label.bounding_box()
+        start=[box['x']+box['width']/2,box['y']+box['height']/2]
+        factor=svg.evaluate('(s)=>Math.hypot(s.getScreenCTM().a,s.getScreenCTM().b)')
+        with page.expect_response(lambda r:'/api/drawing' in r.url and r.request.method=='POST') as view_moved:
+            page.mouse.move(*start)
+            page.mouse.down()
+            page.mouse.move(start[0]+.12*factor,start[1]+.08*factor,steps=8)
+            page.mouse.up()
+        assert view_moved.value.ok
+        moved_options=view_moved.value.request.post_data_json['drawing']
+        dx,dy=moved_options['view_offsets']['TOP']
+        assert abs(dx-.12)<.02 and abs(dy-.08)<.02
+        for old,new in zip(saved['point_dimensions'],moved_options['point_dimensions']):
+            assert {k:v for k,v in old.items() if k!='at'}=={k:v for k,v in new.items() if k!='at'}
+            assert abs(new['at'][0]-old['at'][0]-dx)<1e-7
+            assert abs(new['at'][1]-old['at'][1]-dy)<1e-7
+        expect(state).to_have_text('Unsaved drawing changes')
+        assert abs(float(page.evaluate("() => document.querySelector('[data-angle-dimension] line').getAttribute('x1')"))-float(before_target)-dx)<1e-6
+        expect(editor.locator('[data-angle-dimension] text')).to_have_text('90.00° ±0.25°')
+        with page.expect_response(lambda r:'/api/drawing' in r.url and r.request.method=='POST') as view_undo:
+            undo.click()
+        assert view_undo.value.ok
+        expect(state).to_have_text('No unsaved drawing changes')
+        assert view_undo.value.request.post_data_json['drawing']['view_offsets']=={}
+        # Graphically create each auxiliary view, then restore the saved state.
+        def sheet_point(v,p):
+            f=data['view_frames'][v]
+            return [f['origin'][0]+p[0]*f['scale'],f['origin'][1]-p[1]*f['scale']]
+        editor.get_by_role('button',name='Section A-A',exact=True).click()
+        aux=editor.locator('[data-auxiliary-overlay]')
+        expect(aux).to_have_count(1)
+        page.keyboard.press('Escape')
+        expect(aux).to_have_count(0)
+        editor.get_by_role('button',name='Section A-A',exact=True).click()
+        with page.expect_response(lambda r:'/api/drawing' in r.url and r.request.method=='POST') as cut:
+            click(sheet_point('TOP',[0,0]))
+        assert cut.value.ok
+        assert abs(cut.value.request.post_data_json['drawing']['section']['offset_in'])<.02
+        expect(editor.locator('[data-cutting-plane]')).to_have_count(1)
+        undo.click()
+        expect(state).to_have_text('No unsaved drawing changes')
+        editor.get_by_role('button',name='Detail B',exact=True).click()
+        click(sheet_point('TOP',[0,0]))
+        with page.expect_response(lambda r:'/api/drawing' in r.url and r.request.method=='POST') as detail_pick:
+            click(sheet_point('TOP',[.18,0]))
+        assert detail_pick.value.ok
+        spec=detail_pick.value.request.post_data_json['drawing']['detail']
+        assert spec['view']=='TOP' and abs(spec['radius_in']-.18)<.02
+        expect(editor.locator('[data-detail-callout]')).to_have_count(1)
+        undo.click()
+        expect(state).to_have_text('No unsaved drawing changes')
+        editor.get_by_role('button',name='Break view',exact=True).click()
+        click(sheet_point('TOP',[-.25,0]))
+        with page.expect_response(lambda r:'/api/drawing' in r.url and r.request.method=='POST') as break_pick:
+            click(sheet_point('TOP',[.25,0]))
+        assert break_pick.value.ok
+        spec=break_pick.value.request.post_data_json['drawing']['break_view']
+        assert abs(spec['start_in']+.25)<.02 and abs(spec['end_in']-.25)<.02
+        expect(editor.locator('[data-break-mark]')).to_have_count(2)
+        undo.click()
+        expect(state).to_have_text('No unsaved drawing changes')
+        # Two independently scaled auxiliary views can coexist.
+        editor.get_by_role('button',name='Add section (multi)',exact=True).click()
+        with page.expect_response(lambda r:'/api/drawing' in r.url and r.request.method=='POST') as first_aux:
+            click(sheet_point('TOP',[0,0]))
+        assert first_aux.value.ok
+        expect(editor.locator('[data-auxiliary-label=A]')).to_have_count(1)
+        editor.get_by_role('button',name='Add detail (multi)',exact=True).click()
+        click(sheet_point('TOP',[0,0]))
+        with page.expect_response(lambda r:'/api/drawing' in r.url and r.request.method=='POST') as second_aux:
+            click(sheet_point('TOP',[.18,0]))
+        assert second_aux.value.ok
+        specs=second_aux.value.request.post_data_json['drawing']['auxiliary_views']
+        assert [(v['kind'],v['label'],v['slot']) for v in specs]==[('section','A',0),('detail','B',1)]
+        expect(editor.locator('[data-detail-boundary=B]')).to_have_count(1)
+        expect(editor.locator('[data-cutting-plane="A-A"]')).to_have_count(1)
+        editor.locator('[data-auxiliary-label=A]').click(button='right')
+        with page.expect_response(lambda r:'/api/drawing' in r.url and r.request.method=='POST') as swapped:
+            editor.get_by_role('button',name='Move to other auxiliary slot',exact=True).click()
+        assert swapped.value.ok
+        assert {v['label']:v['slot'] for v in swapped.value.request.post_data_json['drawing']['auxiliary_views']}=={'A':1,'B':0}
+        editor.get_by_role('button',name='Clear auxiliary views',exact=True).click()
+        expect(state).to_have_text('No unsaved drawing changes')
+        # Drawing sketch: native edge fraction plus a separate manual reference.
+        editor.get_by_role('button',name='Sketch point',exact=True).click()
+        click(sheet_point('TOP',[.2,.25]))
+        expect(editor.locator('[data-drawing-sketch]')).to_have_count(1)
+        editor.get_by_role('button',name='Construction line',exact=True).click()
+        editor.get_by_role('combobox',name='Drawing sketch point mode').select_option('free')
+        click(sheet_point('TOP',[-.2,-.1]))
+        with page.expect_response(lambda r:'/api/drawing' in r.url and r.request.method=='POST') as sketch_line:
+            click(sheet_point('TOP',[.2,-.1]))
+        assert sketch_line.value.ok
+        expect(editor.locator('[data-drawing-sketch]')).to_have_count(2)
+        specs=sketch_line.value.request.post_data_json['drawing']['drawing_sketch']
+        assert specs[0]['kind']=='point' and 'edge' in specs[0]['refs'][0]
+        assert specs[1]['kind']=='line' and all('point_in' in r for r in specs[1]['refs'])
+        with page.expect_download() as ev:
+            editor.get_by_role('button',name='Export SVG',exact=True).click()
+        assert len(ET.parse(ev.value.path()).getroot().findall(".//*[@data-drawing-sketch]"))==2
+        for _ in range(2):
+            with page.expect_response(lambda r:'/api/drawing' in r.url and r.request.method=='POST') as restored:
+                undo.click()
+            assert restored.value.ok
+        expect(state).to_have_text('No unsaved drawing changes')
+        # Native straight-edge intersection is a dimensionable virtual sharp.
+        editor.get_by_role('button',name='Virtual sharp',exact=True).click()
+        click(sheet_point('TOP',[.2,.25]))
+        with page.expect_response(lambda r:'/api/drawing' in r.url and r.request.method=='POST') as sharp:
+            click(sheet_point('TOP',[.5,-.12]))
+        assert sharp.value.ok
+        spec=sharp.value.request.post_data_json['drawing']['drawing_sketch'][0]
+        assert spec['kind']=='virtual_sharp' and len(spec['refs'])==2
+        expect(editor.locator('[data-sketch-kind=virtual_sharp]')).to_have_count(1)
+        target=next(r for r in sharp.value.json()['point_targets'] if r.get('sketch')==spec['id'])
+        expected=sheet_point('TOP',[.5,.25])
+        assert all(abs(a-b)<1e-5 for a,b in zip(target['point'],expected))
+        undo.click()
+        expect(state).to_have_text('No unsaved drawing changes')
+        # A foreign fingerprint must never silently replace an open drawing.
+        foreign=dict(saved,source_sha256='0'*64,point_dimensions=[])
+        answers.append(False)
+        load_setup(foreign)
+        expect(editor.get_by_role('status')).to_have_text('Drawing setup load cancelled')
+        expect(editor.locator('[data-angle-dimension]')).to_have_count(1)
+        expect(state).to_have_text('No unsaved drawing changes')
         assert page.evaluate('JSON.stringify(model)')==original
         assert not answers,answers
         assert not errors,errors
+        # Assembly: identical part number, independently movable occurrence balloon.
+        editor.get_by_role('button',name='Close',exact=True).click()
+        expect(editor).to_have_count(0)
+        assembly={'version':1,'units':'in','features':[
+            dict(id='a',type='component',part_number='P1',document=model),
+            dict(id='b',type='component',part_number='P1',document=model,tx=40)]}
+        assert page.evaluate('(m)=>commit(m,null)',assembly)
+        page.get_by_role('button',name='Drawing sheet editor').click()
+        svg.wait_for()
+        circle=editor.locator('[data-bom-balloon=b]')
+        expect(circle).to_have_count(1)
+        state=editor.locator('[data-drawing-save-state]')
+        expect(state).to_have_text('No unsaved drawing changes')
+        leader=editor.locator('[data-bom-leader=b]')
+        anchor=[leader.get_attribute(k) for k in ('x1','y1')]
+        label=editor.locator('[data-bom-label=b]').text_content()
+        assert label==editor.locator('[data-bom-label=a]').text_content()
+        start=circle.evaluate('(c)=>{const p=new DOMPoint(+c.getAttribute("cx"),+c.getAttribute("cy")).matrixTransform(c.getScreenCTM());return [p.x,p.y]}')
+        dest=svg.evaluate('(s)=>{const p=new DOMPoint(5.5,5.5).matrixTransform(s.getScreenCTM());return [p.x,p.y]}')
+        with page.expect_response(lambda r:'/api/drawing' in r.url and r.request.method=='POST') as balloon:
+            page.mouse.move(*start)
+            page.mouse.down()
+            page.mouse.move(*dest,steps=10)
+            page.mouse.up()
+        assert balloon.value.ok
+        expect(state).to_have_text('Unsaved drawing changes')
+        center=balloon.value.request.post_data_json['drawing']['balloon_positions']['b']
+        assert abs(center[0]-5.5)<.02 and abs(center[1]-5.5)<.02
+        assert [leader.get_attribute(k) for k in ('x1','y1')]==anchor
+        assert editor.locator('[data-bom-label=b]').text_content()==label
+        with page.expect_download() as ev:
+            editor.get_by_role('button',name='Save drawing setup',exact=True).click()
+        assembly_setup=json.loads(Path(ev.value.path()).read_text(encoding='utf-8'))
+        assert assembly_setup['balloon_positions']['b']==center
+        with page.expect_download() as ev:
+            editor.get_by_role('button',name='Export SVG',exact=True).click()
+        output=ET.parse(ev.value.path()).getroot().find(".//*[@data-bom-balloon='b']")
+        assert abs(float(output.get('cx'))-center[0])<1e-6
+        assert abs(float(output.get('cy'))-center[1])<1e-6
+        editor.get_by_role('button',name='Reset BOM balloons',exact=True).click()
+        expect(state).to_have_text('Unsaved drawing changes')
+        undo.click()
+        expect(state).to_have_text('No unsaved drawing changes')
+        assert abs(float(circle.get_attribute('cx'))-center[0])<1e-6
+        assert not errors,errors
+        # Grouped callout: real native holes and separate member references.
+        editor.get_by_role('button',name='Close',exact=True).click()
+        expect(editor).to_have_count(0)
+        grouped={'version':1,'units':'in','features':[
+            dict(id='s',type='sketch',kind='rectangle',plane='XY',offset=0,x=0,y=0,w=50.8,h=25.4),
+            dict(id='e',type='extrude',sketch='s',distance=6.35,operation='join'),
+            *[dict(id=f'g{i}',type='hole',x=x,y=0,offset=6.35,diameter=4,depth=3,hole_kind='plain',head_diameter=4,head_depth=1,included_angle=90)
+              for i,x in enumerate((-12.7,0,12.7))]]}
+        assert page.evaluate('(m)=>commit(m,null)',grouped)
+        with page.expect_response(lambda r:'/api/drawing' in r.url and r.request.method=='POST') as opened:
+            page.get_by_role('button',name='Drawing sheet editor').click()
+        assert opened.value.ok
+        with page.expect_response(lambda r:'/api/drawing' in r.url and r.request.method=='POST') as scaled:
+            editor.get_by_role('combobox',name='Drawing scale').select_option('1')
+        assert scaled.value.ok
+        refs=scaled.value.json()['snap_targets']
+        editor.get_by_role('button',name='Grouped hole callout',exact=True).click()
+        for ref in refs:
+            click(ref['center'])
+        editor.get_by_role('button',name='Place group callout',exact=True).click()
+        answers.extend(['3','.005,.002'])
+        with page.expect_response(lambda r:'/api/drawing' in r.url and r.request.method=='POST') as group:
+            click([3.1,1.1])
+        assert group.value.ok
+        expect(editor.locator('[data-diameter-label]')).to_have_text('3X Ø0.157 +0.005/-0.002')
+        assert len(group.value.json()['dimensions'][0]['members'])==3
+        expect(editor.locator('[data-center-mark]')).to_have_count(6)
+        with page.expect_download() as ev:
+            editor.get_by_role('button',name='Export inspection CSV',exact=True).click()
+        import csv,io
+        records=list(csv.DictReader(io.StringIO(Path(ev.value.path()).read_text(encoding='utf-8'))))
+        assert len(records)==3 and all(r['ACTUAL']=='' for r in records)
         browser.close()
-        print('PASS: real browser rim and point snapping, Escape, physical labels, explicit setup and SVG export')
+        print('PASS: real browser rim, point and angular snapping, edit, Escape, physical labels, explicit setup and SVG export')
 finally:
     server.terminate()
     server.wait(timeout=10)

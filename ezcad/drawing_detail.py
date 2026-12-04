@@ -46,7 +46,7 @@ def clip_paths(paths, center, radius):
     return result
 
 
-def draw_detail(el, text, spec, projected, transforms, slots, parent_scale, mode):
+def draw_detail(el, text, spec, projected, transforms, slots, parent_scale, mode, label='B'):
     """Draw the source callout and independent-scale circular detail in ISO slot."""
     parent = spec['view']
     center = tuple(v*25.4 for v in spec['center_in'])
@@ -68,16 +68,16 @@ def draw_detail(el, text, spec, projected, transforms, slots, parent_scale, mode
     if px-pr < sx or px+pr > sx+sw or py-pr < sy or py+pr > sy+sh:
         raise ValueError('Detail callout does not fit parent view')
     el('circle', cx=px, cy=py, r=pr, fill='none', stroke='black', stroke_width=.009,
-       stroke_dasharray='.08 .04', data_detail_callout='B')
-    text(px+pr+.035, py-pr, 'B', .11, data_detail_label='B')
+       stroke_dasharray='.08 .04', data_detail_callout=label)
+    text(px+pr+.035, py-pr, label, .11, data_detail_label=label)
     cx, cy = x+w/2, y+h/2
-    text(x,y-.12, f'DETAIL B ({scale:g}:1)', .13, data_detail_scale=scale)
+    text(x,y-.12, f'DETAIL {label} ({scale:g}:1)', .13, data_detail_scale=scale)
     el('circle', cx=cx, cy=cy, r=r, fill='none', stroke='black', stroke_width=.009,
-       data_detail_boundary='B')
+       data_detail_boundary=label)
     for kind, paths in groups:
         for path in paths:
             points = [(cx+(a-center[0])*scale/25.4, cy-(b-center[1])*scale/25.4) for a,b in path]
             style = {'stroke_dasharray': '.09 .045'} if kind == 'hidden' else {}
             el('polyline', points=' '.join(f'{a:.6f},{b:.6f}' for a,b in points),
                fill='none', stroke='black', stroke_width=.008 if kind == 'hidden' else .012,
-               data_view='DETAIL B', data_edge=kind, **style)
+               data_view='DETAIL '+label, data_edge=kind, **style)

@@ -8,14 +8,11 @@ def front_depth(mesh, pair, pixels):
     v=(np.asarray(mesh.vertices)-W[:3,3])@W[:3,:3]
     if np.any(v[:,2]<=1) or not np.isfinite(v).all():raise ValueError('Mesh lies outside positive camera depth')
     f=mesh.faces;uv=v[:,:2]*pair['focal_px']/v[:,2,None]+[pair['cx'],pair['cy']]
-    tri=uv[f];lo=tri.min(axis=1);hi=tri.max(axis=1);bins={};budget=0
+    from .projected_bins import candidates
+    tri=uv[f];lo=tri.min(axis=1);hi=tri.max(axis=1)
     pixels=np.asarray(pixels,dtype=float)
-    for i,p in enumerate(pixels):bins.setdefault(tuple(np.floor(p/16).astype(int)),[]).append(i)
     result=np.full(len(pixels),np.nan)
-    for (x,y),group in bins.items():
-        ids=np.flatnonzero((lo[:,0]<=16*(x+1))&(hi[:,0]>=16*x)&(lo[:,1]<=16*(y+1))&(hi[:,1]>=16*y))
-        budget+=len(ids)*len(group)+len(f)
-        if budget>30_000_000:raise ValueError('Fixed-ray validation exceeds work budget')
+    for ids,group in candidates(lo,hi,pixels):
         a,b,c=np.moveaxis(tri[ids],1,0);ab=b-a;ac=c-a;det=ab[:,0]*ac[:,1]-ab[:,1]*ac[:,0]
         good=np.abs(det)>1e-10;a,ab,ac,det=a[good],ab[good],ac[good],det[good];z=v[f[ids[good]],2]
         for i in group:

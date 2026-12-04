@@ -130,11 +130,11 @@ def _downsample(row,P,limit=1024):
     return mask,A@P
 
 
-def build_surface(rows,report,neutral_indices,resolution=128,detail=True):
+def build_surface(rows,report,neutral_indices,resolution=128,detail=True,coherence=True):
     from .visual_hull import reconstruct
     from .dense_surface import reconstruct as stereo
     from .stereo_rectify import rectify
-    from .multi_adaptive import refine
+    from .iterative_dense import refine_iterative
     estimates={v['view']:v for v in report['camera_estimates'] if v['accepted']}
     projections={v['view']:np.asarray(v['projection'],dtype=float) for v in report['views'] if v['accepted'] and v['view'] in estimates}
     cameras={i:_camera(P,estimates[i]['intrinsics']) for i,P in projections.items()}
@@ -147,41 +147,77 @@ def build_surface(rows,report,neutral_indices,resolution=128,detail=True):
     ids=[i for i in ids if not any((rows[i]['mask'][0].any(),rows[i]['mask'][-1].any(),
                                   rows[i]['mask'][:,0].any(),rows[i]['mask'][:,-1].any()))]
     if len(ids)<3:raise ValueError('Need three accepted unclipped static-expression silhouettes')
-    selected=_spread(ids,cameras,center)
-    prepared=[_downsample(rows[i],projections[i]) for i in selected]
-    masks,matrices=zip(*prepared)
+    candidates=_spread(ids,cameras,center,limit=24 if coherence else 12)
+    prepared=[_downsample(rows[i],projections[i]) for i in candidates]
+    all_masks,all_matrices=zip(*prepared)
     result=None
-    # Infer working volume from sparse subject anchors, expanding only if a
-    # silhouette intersection actually reaches a boundary.
-    for multiplier in (1.6,2.4,3.5,5.0):
+    selection_report=None
+    # Establish a sufficient volume before blaming individual silhouettes.
+    # A cheap preliminary hull avoids interpreting clipped landmark bounds
+    # as inconsistent photographs; its geometry is never returned.
+    multipliers=(1.6,2.4,3.5,5.0)
+    initial=_spread(ids,cameras,center,limit=12)
+    initial_masks,initial_matrices=zip(*[_downsample(rows[i],projections[i]) for i in initial])
+    for start,multiplier in enumerate(multipliers):
         bounds=np.array([center-multiplier*radius,center+multiplier*radius])
         try:
-            result,hull=reconstruct(masks,matrices,bounds,resolution)
+            reconstruct(initial_masks,initial_matrices,bounds,64)
             break
         except ValueError as exc:
             if 'touches bounds' not in str(exc):raise
+    else:raise ValueError('Could not bound the full subject from silhouettes')
+    for multiplier in multipliers[start:]:
+        bounds=np.array([center-multiplier*radius,center+multiplier*radius])
+        try:
+            if coherence:
+                from .view_selection import select_views
+                chosen,selection_report=select_views(all_masks,all_matrices,bounds,
+                    count=min(12,len(candidates)),max_incoherent_fraction=.02,tolerance_px=1.)
+                selected=[candidates[j] for j in chosen]
+                masks=[all_masks[j] for j in chosen]
+                matrices=[all_matrices[j] for j in chosen]
+            else:
+                selected=candidates
+                masks,matrices=all_masks,all_matrices
+            result,hull=reconstruct(masks,matrices,bounds,resolution)
+            break
+        except ValueError as exc:
+            if 'touches bounds' not in str(exc):
+                if not coherence or 'silhouettes disagree beyond tolerance' not in str(exc):raise
+                if multiplier==multipliers[-1]:raise
     if result is None:raise ValueError('Could not bound the full subject from silhouettes')
     stage={'hull':hull,'hull_views':selected,'dense_pairs':[],'dense_status':'disabled' if not detail else 'insufficient_evidence'}
+    if selection_report is not None:
+        rejected=[candidates[v['view']] for v in selection_report['rejected_incoherent']]
+        stage['silhouette_selection']={**selection_report,'candidate_photo_indices':candidates,
+                                       'rejected_photo_indices':rejected}
+        # An inconsistent silhouette must not re-enter through dense stereo.
+        ids=[i for i in candidates if i not in rejected]
     # Preserve the original hull as a valid, explicitly labeled lower-detail
     # result if the supplied capture cannot support dense stereo.
     if detail:
-        options=[]
-        for i,j in combinations(ids,2):
-            if rows[i]['gray'].shape!=rows[j]['gray'].shape or max(rows[i]['gray'].shape)>2048:continue
-            x=cameras[i][:3,3]-center;y=cameras[j][:3,3]-center
-            angle=np.degrees(np.arccos(np.clip(x@y/(np.linalg.norm(x)*np.linalg.norm(y)),-1,1)))
-            if 4<=angle<=25:options.append((abs(angle-12),i,j))
-        used=set();pairs=[]
-        for _,i,j in sorted(options)[:24]:
-            if len(pairs)>=4:break
-            if i in used and j in used:continue
+        from .human_stereo_inputs import normalize_pair,pair_candidates,next_pair
+        options=pair_candidates(ids,cameras,center)
+        used=set();left_used=set();accepted=[];pairs=[]
+        stage['dense_candidate_pairs']=len(options)
+        for _ in range(min(24,len(options))):
+            if len(pairs)>=6:break
+            chosen=next_pair(options,used,accepted)
+            i,j,angle,direction=chosen
+            options=[p for p in options if p[:2]!=(i,j)]
+            if i in left_used and j in left_used:continue
             for left,right in ((i,j),(j,i)):
+                if left in left_used:continue
                 W=cameras[left];relative=np.linalg.inv(cameras[right])@W
                 calibration={'left_intrinsic':estimates[left]['intrinsics'],'right_intrinsic':estimates[right]['intrinsics'],
                     'left_distortion':[0.]*5,'right_distortion':[0.]*5,'right_from_left_rotation':relative[:3,:3].tolist(),
                     'right_from_left_translation_mm':relative[:3,3].tolist(),'left_camera_to_world':W.tolist()}
                 try:
-                    images,geo,_=rectify(rows[left]['gray'],rows[right]['gray'],rows[left]['mask'],rows[right]['mask'],calibration)
+                    normalized,normalization=normalize_pair(rows[left],rows[right],
+                        calibration['left_intrinsic'],calibration['right_intrinsic'])
+                    (lg,lm,L),(rg,rm,R)=normalized
+                    calibration.update(left_intrinsic=L.tolist(),right_intrinsic=R.tolist())
+                    images,geo,_=rectify(lg,rg,lm,rm,calibration)
                     world=np.asarray(geo['camera_to_world']);local=(result.vertices-world[:3,3])@world[:3,:3]
                     near=float(local[:,2].min())
                     if near<=1:continue
@@ -191,13 +227,19 @@ def build_surface(rows,report,neutral_indices,resolution=128,detail=True):
                     if disparity is None:continue
                     patch,receipt=stereo(*images,geo['focal_px'],geo['baseline_mm'],geo['cx'],geo['cy'],disparity,2)
                     pairs.append({'patch':patch,'camera_to_world':world,'focal_px':geo['focal_px'],'cx':geo['cx'],'cy':geo['cy'],'step':2})
-                    stage['dense_pairs'].append({'views':[left,right],'depth_samples':receipt['valid_depth_pixels']})
-                    used.add(left);break
+                    stage['dense_pairs'].append({'views':[left,right],'depth_samples':receipt['valid_depth_pixels'],
+                        'baseline_angle_deg':angle,'normalization':normalization})
+                    left_used.add(left);used.update((left,right));accepted.append(direction);break
                 except (ValueError,cv2.error):continue
         if len(pairs)>=2:
             try:
-                improved,receipt=refine(result,pairs,8.,3.,2,passes=1,face_budget=250000,residual_mm=1.)
-                if receipt['accepted_step']>0 and improved.is_volume:
+                # Apply bounded adaptive detail followed by repeated fixed-ray
+                # checks. Do not accept a surface just because the training
+                # normal offsets improved: each camera's depth residual and
+                # the original closed-volume topology must also pass.
+                improved,receipt=refine_iterative(result,pairs,8.,3.,2,iterations=3,
+                    adaptive_detail={'passes':2,'face_budget':250000,'residual_mm':1.})
+                if receipt['accepted_iterations']>0 and improved.is_volume:
                     result=improved;stage.update(dense_status='accepted',dense_refinement=receipt)
                 else:stage['dense_status']='no_accepted_improvement'
             except ValueError as exc:stage.update(dense_status='rejected',dense_reason=str(exc))
@@ -218,19 +260,38 @@ def execute(req):
     if observations is None:
         from .face_observations import detect
         detected=detect({'images':photos,'allow_estimate':True})['views']
-        observations=[{k:p for k,p in v['candidates'].items() if k in stable} for v in detected]
+        observations=[v['candidates'] for v in detected]
         origin='automatic_local_landmark_candidates'
     else:origin='supplied_observations'
     if not isinstance(observations,list) or len(observations)!=len(rows) or any(not isinstance(o,dict) for o in observations):
         raise ValueError('Supply one landmark dictionary per image')
-    eligible=[i for i,o in enumerate(observations) if len(set(o)&set(stable))>=12]
+    # Metadata-backed sparse views can now pass the independent pose
+    # holdout in auto_camera; do not discard them before that check.
+    eligible=[i for i,o in enumerate(observations)
+              if len(set(o)&set(stable))>=12 or
+              (len(set(o)&set(stable))>=8 and rows[i]['hint']['focal_px_prior'] is not None)]
     if len(eligible)<3:raise ValueError('Fewer than three views have adequate stable landmark evidence')
-    views=[{**rows[i]['hint'],'observations':observations[i]} for i in eligible]
+    views=[{**rows[i]['hint'],'observations':{k:p for k,p in observations[i].items() if k in stable}} for i in eligible]
     from .auto_camera import auto_bootstrap
     report=auto_bootstrap(views,stable,[j for j,i in enumerate(eligible) if i in neutral],[],req.get('max_error_px',2.))
     for v in report['views']:v['view']=eligible[v['view']]
     for v in report['camera_estimates']:v['view']=eligible[v['view']]
-    mesh,stage=build_surface(rows,report,neutral,req.get('resolution',128),req.get('dense_detail',True) is True)
+    coherence=req.get('silhouette_coherence',True)
+    if type(coherence) is not bool:raise ValueError('Invalid silhouette coherence option')
+    expression=None
+    if origin=='automatic_local_landmark_candidates':
+        from .expression_screen import assess
+        projections={v['view']:np.asarray(v['projection'],float) for v in report['views'] if v['accepted']}
+        estimates={v['view']:v for v in report['camera_estimates'] if v['accepted']}
+        ids=[i for i in neutral if i in projections and i in estimates]
+        if len(ids)>=4:
+            cameras={i:_camera(projections[i],estimates[i]['intrinsics']) for i in ids}
+            center=np.mean(list(report['fixed_anchors'].values()),axis=0)
+            refs=_spread(ids,cameras,center,limit=12)
+            expression=assess(observations,projections,ids,refs,stable,req.get('max_error_px',2.))
+            neutral=[i for i in neutral if i not in expression['rejected_surface_views']]
+    mesh,stage=build_surface(rows,report,neutral,req.get('resolution',128),req.get('dense_detail',True) is True,coherence)
+    if expression is not None:stage['expression_consistency']=expression
     if not mesh.is_volume:raise ValueError('No closed positive-volume model generated')
     from .generation import reconstruction_quality
     from .hybrid import MAX_MESH_BYTES

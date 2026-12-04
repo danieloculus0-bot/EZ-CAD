@@ -66,3 +66,30 @@ class DrawingGdtTests(unittest.TestCase):
             spec['precision'] += 1
             self.assertEqual(normalize_annotations([spec])[0]['tolerance'], tolerance)
         self.assertEqual(normalize_annotations([dict(self.fixture(), tolerance=0)])[0]['tolerance'], 0)
+
+
+    def test_manufacturing_annotations(self):
+        import csv
+        import io
+        from ezcad.drawing_fair import native_rows
+        from ezcad.drawing_inspection import inspection_csv
+        items=[dict(id='n',kind='note',at=[.5,5.7],text='DEBURR ALL EDGES\nREMOVE SHARP CORNERS'),
+               dict(id='t',kind='general_tolerance',at=[.5,6.2],text='.XXX ±0.005 in\nAngles ±0.5 deg'),
+               dict(id='s',kind='surface_finish',at=[6,5.7],ra_uin=63,process='removal_required',leader=[5,5])]
+        root=ET.Element('{'+NS+'}svg',width='11in',height='8.5in')
+        normalized=render_annotations(root,items,11,8.5)
+        self.assertEqual(normalized,items)
+        again=ET.Element(root.tag,root.attrib)
+        self.assertEqual(render_annotations(again,normalized,11,8.5),items)
+        self.assertEqual(ET.tostring(root),ET.tostring(again))
+        self.assertEqual(root.find(".//*[@data-gdt='s']/{"+NS+"}text").text,'Ra 63 µin')
+        rows,excluded=native_rows(dict(svg=ET.tostring(root,encoding='unicode'),title_block={'visible':False},dimensions=[],annotations=normalized))
+        self.assertEqual(rows,[])
+        self.assertEqual([e['id'] for e in excluded],['n','t','s'])
+        records=list(csv.DictReader(io.StringIO(inspection_csv([],normalized))))
+        self.assertTrue(all(r['LOWER IN']==r['UPPER IN']==r['ACTUAL']=='' for r in records))
+        for bad in (dict(items[0],text='x'*81),dict(items[0],at=[10.9,5.7]),
+                    dict(items[1],leader=[1,1]),dict(items[2],ra_uin=float('nan')),
+                    dict(items[2],process='unknown')):
+            with self.subTest(bad=bad),self.assertRaises(ValueError):
+                render_annotations(ET.Element(root.tag),[bad],11,8.5)

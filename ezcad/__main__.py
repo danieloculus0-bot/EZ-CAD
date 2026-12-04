@@ -145,6 +145,13 @@ class Handler(BaseHTTPRequestHandler):
                     from .parameters import resolve
                     _, values = resolve(data['model'])
                     self.send(200, json.dumps(values,allow_nan=False).encode(), 'application/json')
+                elif self.path == '/api/inspect-native':
+                    from .inspection import inspect
+                    from .kernel import rebuild
+                    from .hybrid import active
+                    if active(data['model']):raise ValueError('Native inspection excludes mesh documents')
+                    result=inspect(data['model'],rebuild)
+                    self.send(200,json.dumps(result,allow_nan=False).encode(),'application/json')
                 elif self.path == '/api/rebuild':
                     result = preview(data['model'], before_feature=data.get('before_feature'))
                     self.send(200, json.dumps(result).encode(), 'application/json')

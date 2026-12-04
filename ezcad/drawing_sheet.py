@@ -9,7 +9,7 @@ from .drawing_dimension_graphics import render_dimensions
 from .drawing_hole_dimensions import render_holes
 from .drawing_hole_locations import render_locations
 from .drawing_snap import snap_targets
-from .drawing_point_dimensions import point_targets, render_points
+from .drawing_point_dimensions import point_targets, render_points, render_sketch
 from .drawing_gdt import render_annotations
 from .drawing_bom import build_bom, bom_csv
 from .drawing_projection import project_edges
@@ -31,12 +31,55 @@ def project(point, basis):
     return tuple(sum(a*b for a,b in zip(point, axis)) for axis in basis)
 
 
-def render_sheet(model, posed_shapes, prior_items=None, scale=None, title='Assembly', revision='', sheet='A', title_block=None, dimensions=None, annotations=None, display_mode='visible', section=None, detail=None, break_view=None, hole_dimensions=None, hole_locations=None, point_dimensions=None):
+def normalize_view_offsets(offsets):
+    if offsets is None:
+        return {}
+    if not isinstance(offsets, dict) or set(offsets)-set(VIEWS):
+        raise ValueError('Invalid drawing view offsets')
+    result = {}
+    for view, offset in offsets.items():
+        if not isinstance(offset,list) or len(offset)!=2 or any(type(v) not in (int,float) or not math.isfinite(v) or abs(v)>20 for v in offset):
+            raise ValueError('Expected finite view offset in sheet inches')
+        xy = [round(v,8) for v in offset]
+        if any(xy):
+            result[view] = xy
+    return result
+
+
+def normalize_auxiliary_views(items):
+    if items is None:
+        return []
+    if not isinstance(items,list) or len(items)>2:
+        raise ValueError('Up to two auxiliary views in the fourth drawing region')
+    result=[]; occupied=set(); labels=set()
+    for item in items:
+        if not isinstance(item,dict) or set(item)!={'kind','label','slot','spec','scale'}:
+            raise ValueError('Invalid auxiliary view')
+        kind, label, slot, k = (item[v] for v in ('kind','label','slot','scale'))
+        if kind not in ('section','detail') or label not in ('A','B','C','D') or label in labels or type(slot) is not int or slot not in (0,1) or slot in occupied:
+            raise ValueError('Unique auxiliary labels and slots required')
+        if type(k) not in (int,float) or not math.isfinite(k) or not 0<k<=100:
+            raise ValueError('Invalid auxiliary scale')
+        spec=(validate_section if kind=='section' else validate_detail)(item['spec'])
+        if spec is None or (kind=='detail' and spec['scale']!=k):
+            raise ValueError('Invalid auxiliary specification or scale mismatch')
+        labels.add(label);occupied.add(slot)
+        result.append(dict(kind=kind,label=label,slot=slot,spec=spec,scale=k))
+    return sorted(result,key=lambda a:a['slot'])
+
+
+def render_sheet(model, posed_shapes, prior_items=None, scale=None, title='Assembly', revision='', sheet='A', title_block=None, dimensions=None, annotations=None, display_mode='visible', section=None, detail=None, break_view=None, hole_dimensions=None, hole_locations=None, point_dimensions=None, view_offsets=None, balloon_positions=None, auxiliary_views=None, drawing_sketch=None):
     if scale is not None and (type(scale) not in (int, float) or not math.isfinite(scale) or scale <= 0):
         raise ValueError('Drawing scale must be a finite positive number or automatic')
     section = validate_section(section)
     detail = validate_detail(detail)
     break_view = validate_break(break_view)
+    auxiliary_views = normalize_auxiliary_views(auxiliary_views)
+    if auxiliary_views and any(v is not None for v in (section,detail,break_view)):
+        raise ValueError('Remove legacy auxiliary view before using multiple auxiliary views')
+    view_offsets = normalize_view_offsets(view_offsets)
+    if view_offsets and any(v is not None for v in (section, detail, break_view)):
+        raise ValueError('Reset view positions before creating section, detail or break views')
     if sum(v is not None for v in (section, detail, break_view)) > 1:
         raise ValueError('Section, detail and break share the fourth view slot; choose one')
     if display_mode not in DISPLAY_MODES:
@@ -78,7 +121,7 @@ def render_sheet(model, posed_shapes, prior_items=None, scale=None, title='Assem
         slots['SECTION A-A'] = slots.pop('ISO')
         offset_mm = section['offset_in'] * 25.4 * CUTS[section['view']][2]
         section_paths, section_faces = section_geometry(posed_shapes.values(), views['SECTION A-A'], offset_mm)
-    if detail or break_view:
+    if detail or break_view or auxiliary_views:
         views.pop('ISO')
     for name,basis in views.items():
         if name == 'SECTION A-A':
@@ -112,14 +155,21 @@ def render_sheet(model, posed_shapes, prior_items=None, scale=None, title='Assem
     el('rect',x=0,y=0,width=sw,height=sh,fill='white')
     el('rect',x=.25,y=.25,width=sw-.5,height=sh-.5,fill='none',stroke='black',stroke_width=.02)
     transforms = {}
+    view_frames = {}
     for name,(visible,hidden,lo,hi) in projected.items():
         x,y,w,h = slots[name]
-        cx,cy = x+w/2,y+h/2
+        dx,dy = view_offsets.get(name,(0,0))
+        if abs(dx)+(hi[0]-lo[0])*scale/50.8 > w/2-.2+1e-8 or abs(dy)+(hi[1]-lo[1])*scale/50.8 > h/2-.35+1e-8:
+            raise ValueError('View geometry must remain within its assigned drawing region: '+name)
+        cx,cy = x+w/2+dx,y+h/2+dy
         mx,my = (lo[0]+hi[0])/2,(lo[1]+hi[1])/2
         def xy(p,cx=cx,cy=cy,mx=mx,my=my):
             return (cx+(p[0]-mx)*scale/25.4,cy-(p[1]-my)*scale/25.4)
         transforms[name] = xy
-        text(x,y-.12,name)
+        if name in ('TOP','FRONT','RIGHT'):
+            view_frames[name] = {'origin':list(xy((0,0))), 'scale':scale, 'region':[x,y,w,h],
+                                 'min_in':[v/25.4 for v in lo], 'max_in':[v/25.4 for v in hi]}
+        text(x,y-.12,name,data_view_handle=name)
         is_section = name == 'SECTION A-A'
         if is_section:
             for stroke in hatch_faces(section_faces, views[name], offset_mm, HATCH_PITCH_IN*25.4/scale):
@@ -142,22 +192,83 @@ def render_sheet(model, posed_shapes, prior_items=None, scale=None, title='Assem
         draw_detail(el, text, detail, projected, transforms, slots, scale, display_mode)
     if break_view:
         draw_break(el, text, break_view, projected, slots, display_mode)
+    if auxiliary_views:
+        ax,ay,aw,ah = slots['ISO']
+        # Keep two nonoverlapping independently assigned cells; no scale guessing.
+        gap=.24
+        cellh=(ah-gap)/2
+        for item in auxiliary_views:
+            label,kind,spec,k = (item[v] for v in ('label','kind','spec','scale'))
+            region=(ax,ay+item['slot']*(cellh+gap),aw,cellh)
+            if kind=='detail':
+                draw_detail(el,text,spec,projected,transforms,{**slots,'ISO':region},scale,display_mode,label)
+                continue
+            basis=VIEWS[spec['view']]
+            offset=spec['offset_in']*25.4*CUTS[spec['view']][2]
+            paths,faces=section_geometry(posed_shapes.values(),basis,offset)
+            points=[p for path in paths['visible']+paths['hidden'] for p in path]
+            if not points:
+                raise ValueError('Empty auxiliary section')
+            lo=[min(p[i] for p in points) for i in (0,1)]
+            hi=[max(p[i] for p in points) for i in (0,1)]
+            x,y,w,h=region
+            if (hi[0]-lo[0])*k/25.4>w-.20 or (hi[1]-lo[1])*k/25.4>h-.30:
+                raise ValueError('Auxiliary section scale does not fit its slot')
+            def xy(p):
+                return (x+w/2+(p[0]-(lo[0]+hi[0])/2)*k/25.4,
+                        y+h/2-(p[1]-(lo[1]+hi[1])/2)*k/25.4)
+            name='SECTION '+label+'-'+label
+            text(x,y-.12,f'{name} ({k:g}:1)',.13,data_auxiliary_label=label)
+            for stroke in hatch_faces(faces,basis,offset,HATCH_PITCH_IN*25.4/k):
+                a,b=map(xy,stroke)
+                el('line',x1=a[0],y1=a[1],x2=b[0],y2=b[1],stroke='black',stroke_width=.005,data_section_hatch=label+'-'+label)
+            for curve in paths['visible']:
+                el('polyline',points=' '.join(f'{a:.6f},{b:.6f}' for a,b in map(xy,curve)),
+                   fill='none',stroke='black',stroke_width=.012,data_view=name,data_edge='visible')
+            cutting_plane(el,text,spec,projected,transforms,label)
+    drawing_sketch=[] if drawing_sketch is None else drawing_sketch
+    sketch=render_sketch(root,drawing_sketch,projected,transforms,slots,display_mode)
     resolved_dims = render_dimensions(root, posed_shapes, dimensions if dimensions is not None else [], transforms, slots)
     resolved_dims += render_holes(root,model,posed_shapes,hole_dimensions if hole_dimensions is not None else [],
                                   projected,transforms,slots,scale,{d['id'] for d in resolved_dims})
     resolved_dims += render_locations(root,model,posed_shapes,hole_locations if hole_locations is not None else [],
                                       projected,transforms,slots,{d['id'] for d in resolved_dims})
     resolved_dims += render_points(root,point_dimensions if point_dimensions is not None else [],
-                                   projected,transforms,slots,display_mode,{d['id'] for d in resolved_dims})
+                                   projected,transforms,slots,display_mode,{d['id'] for d in resolved_dims},sketch)
     # Separate leader rail below front view. Anchors are real model vertices;
     # occlusion and leader crossing are not solved by this preview.
     anchors = sorted(bom['anchors'],key=lambda a:(a['point_mm'][0],a['component_id']))
-    for i,a in enumerate(anchors):
+    # Explicit positions are keyed by occurrence, not by grouped item number.
+    # Validate before rendering; stale references cannot silently reattach.
+    balloon_positions = {} if balloon_positions is None else balloon_positions
+    active_ids = {a['component_id'] for a in anchors}
+    if not isinstance(balloon_positions,dict) or set(balloon_positions)-active_ids:
+        raise ValueError('Invalid or stale BOM balloon position')
+    custom = {}
+    for fid, point in balloon_positions.items():
+        if not isinstance(point,list) or len(point)!=2 or any(type(v) not in (int,float) or not math.isfinite(v) for v in point):
+            raise ValueError('Expected finite BOM balloon center in sheet inches')
+        bx,by = point
+        if not (.40<=bx<=split-.16 and .40<=by<=sh-1.66):
+            raise ValueError('BOM balloon outside drawing area')
+        custom[fid] = [round(bx,8),round(by,8)]
+    centers={a['component_id']:custom.get(a['component_id'],[.45+(i+.5)*(split-.65)/len(anchors),sh-1.8])
+             for i,a in enumerate(anchors)}
+    for fid in custom:
+        if any(other!=fid and math.dist(centers[fid],point)<.30 for other,point in centers.items()):
+            raise ValueError('BOM balloon overlaps another balloon')
+    for a in anchors:
+        fid=a['component_id']
         px,py = transforms['FRONT'](project(a['point_mm'],VIEWS['FRONT']))
-        bx,by = .45+(i+.5)*(split-.65)/len(anchors),sh-1.8
-        line(px,py,bx,by-.14,data_component=a['component_id'])
-        el('circle',cx=bx,cy=by,r=.14,fill='white',stroke='black',stroke_width=.012)
-        text(bx,by+.045,a['item'],.12,text_anchor='middle')
+        bx,by = centers[fid]
+        distance=math.hypot(px-bx,py-by)
+        if distance<=.14:
+            raise ValueError('BOM balloon covers its leader anchor')
+        # Connect to the circle boundary along the actual leader direction.
+        ex,ey=bx+.14*(px-bx)/distance,by+.14*(py-by)/distance
+        line(px,py,ex,ey,data_component=fid,data_bom_leader=fid)
+        el('circle',cx=bx,cy=by,r=.14,fill='white',stroke='black',stroke_width=.012,data_bom_balloon=fid,data_component=fid)
+        text(bx,by+.045,a['item'],.12,text_anchor='middle',data_bom_label=fid,data_component=fid)
     if is_assembly:
         text(split+.12,.55,'PARTS LIST',.15)
         text(split+.12,.80,'ITEM  PART / DESCRIPTION  QTY',.10)
@@ -178,8 +289,9 @@ def render_sheet(model, posed_shapes, prior_items=None, scale=None, title='Assem
     return {'svg':ET.tostring(root,encoding='unicode'), 'csv':bom_csv(bom['rows']),
             'item_ledger':bom['item_ledger'], 'scale':scale, 'sheet':sheet, 'title_block':block,
             'snap_targets':snap_targets(model,posed_shapes,projected,transforms,scale,display_mode),
-            'point_targets':point_targets(projected,transforms,display_mode),
+            'point_targets':point_targets(projected,transforms,display_mode,sketch),
             'dimensions':resolved_dims, 'annotations':gdt, 'display_mode':display_mode, 'section':section, 'detail':detail, 'break_view':break_view,
+            'view_offsets':view_offsets, 'balloon_positions':custom, 'view_frames':view_frames, 'auxiliary_views':auxiliary_views, 'drawing_sketch':drawing_sketch,
             'projection':'sampled_wireframe_reference' if display_mode == 'wireframe' else 'brep_hidden_line'}
 
 

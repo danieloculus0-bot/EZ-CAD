@@ -6,9 +6,55 @@ The kernel determines visibility; discretization affects display only.
 import math
 import cadquery as cq
 from OCP.BRepLib import BRepLib
+from OCP.BRepAdaptor import BRepAdaptor_Curve
 from OCP.HLRAlgo import HLRAlgo_Projector
 from OCP.HLRBRep import HLRBRep_Algo, HLRBRep_HLRToShape
 from OCP.gp import gp_Ax2, gp_Dir, gp_Pnt
+
+
+class ProjectedSemicircle(list):
+    """Display samples plus exact native circular-arc reference geometry."""
+    def __init__(self, points, center, apex):
+        super().__init__(points)
+        endpoints=sorted(tuple(round(v,7) for v in p) for p in (points[0],points[-1]))
+        self.signature=(endpoints[0],tuple(round(v,7) for v in apex),endpoints[1])
+        self.center=tuple(round(v,7) for v in center)
+        self.apex=tuple(round(v,7) for v in apex)
+
+
+class ProjectedCircle(list):
+    """Exact complete projected circle, independent of seam and tessellation."""
+    def __init__(self, points, center, radius):
+        super().__init__(points)
+        x,y=center
+        west=(x-radius,y);east=(x+radius,y);north=(x,y+radius);south=(x,y-radius)
+        rounded=lambda p:tuple(round(v,7) for v in p)
+        self.signature=tuple(map(rounded,(west,north,east,south)))
+        self.snap_points={k:rounded(p) for k,p in zip(
+            ('circle_center','tangent_left','tangent_top','tangent_right','tangent_bottom'),
+            (center,west,north,east,south))}
+
+
+def _semicircle(edge, points):
+    if edge.geomType()!='CIRCLE':
+        return points
+    circle=BRepAdaptor_Curve(edge.wrapped).Circle()
+    radius=circle.Radius()
+    loc=circle.Location()
+    center=(loc.X(),loc.Y())
+    if radius<=1e-6:
+        return points
+    tol=max(1e-6,radius*1e-7)
+    if abs(edge.Length()-2*math.pi*radius)<=tol and math.dist(points[0],points[-1])<=tol:
+        if all(abs(math.dist(center,p)-radius)<=tol for p in points):
+            return ProjectedCircle(points,center,radius)
+    if abs(edge.Length()-math.pi*radius)>tol:
+        return points
+    # Exact kernel arc midpoint, not a bounding box or tessellation extremum.
+    apex=edge.positionAt(.5).toTuple()[:2]
+    if abs(math.dist(center,apex)-radius)>1e-6 or math.dist(center,tuple((a+b)/2 for a,b in zip(points[0],points[-1])))>1e-6:
+        return points
+    return ProjectedSemicircle(points,center,apex)
 
 
 def project_edges(shapes, basis, *, max_edges=4000):
@@ -45,7 +91,7 @@ def project_edges(shapes, basis, *, max_edges=4000):
                 if not all(math.isfinite(v) for p in points for v in p):
                     raise ValueError('Nonfinite projected drawing geometry')
                 if any(math.dist(points[0], p) > 1e-8 for p in points[1:]):
-                    paths[name].append(points)
+                    paths[name].append(_semicircle(edge,points))
     if not paths['visible']:
         raise ValueError('Projection has no visible edges')
     return paths

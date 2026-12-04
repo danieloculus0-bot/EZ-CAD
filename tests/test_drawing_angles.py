@@ -100,3 +100,34 @@ class AngularIntegrationTests(unittest.TestCase):
         request['drawing']['point_dimensions'][0]['vertex']['edge'][0][0]+=1000
         with self.assertRaisesRegex(ValueError,'Stale projected edge reference'):
             execute(dict(request,format='DRAWING_PREVIEW'))
+
+
+    def test_view_move_keeps_angle_and_exact_projected_references(self):
+        import copy
+        from ezcad.drawing_export import execute
+        from ezcad.drawing_fair import native_rows
+        request=angular_request()
+        original=execute(dict(request,format='DRAWING_PREVIEW'))
+        moved=copy.deepcopy(request)
+        dx,dy=.125,.08
+        moved['drawing']['view_offsets']={'TOP':[dx,dy]}
+        angle=moved['drawing']['point_dimensions'][0]
+        angle['at']=[angle['at'][0]+dx,angle['at'][1]+dy]
+        result=execute(dict(moved,format='DRAWING_PREVIEW'))
+        self.assertEqual(result['view_offsets'],{'TOP':[dx,dy]})
+        self.assertEqual(original['dimensions'],result['dimensions'])
+        for a,b in zip(original['point_targets'],result['point_targets']):
+            self.assertEqual({k:v for k,v in a.items() if k!='point'},{k:v for k,v in b.items() if k!='point'})
+            expected=(dx,dy) if a['view']=='TOP' else (0,0)
+            for i in range(2):
+                self.assertAlmostEqual(b['point'][i]-a['point'][i],expected[i])
+        before,_=native_rows(original)
+        after,_=native_rows(result)
+        self.assertAlmostEqual(after[0]['rect'][0]-before[0]['rect'][0],dx*72)
+        self.assertAlmostEqual(after[0]['rect'][1]-before[0]['rect'][1],dy*72)
+        self.assertEqual(before[0]['nominal'],after[0]['nominal'])
+        for bad in ({'TOP':[99,0]},{'UNKNOWN':[0,0]},{'TOP':[float('nan'),0]},{'TOP':[3,0]}):
+            invalid=copy.deepcopy(request)
+            invalid['drawing']['view_offsets']=bad
+            with self.subTest(bad=bad),self.assertRaises(ValueError):
+                execute(dict(invalid,format='DRAWING_PREVIEW'))
