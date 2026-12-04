@@ -67,3 +67,41 @@ class CandidateNative(unittest.TestCase):
         req=fixture();req['reviewed_native_assembly']=True
         req['selections'][0]['placement']['reviewed']=False
         with self.assertRaisesRegex(ValueError,'review component placement'):execute(req)
+
+
+class DrilledPlateNative(unittest.TestCase):
+    def test_plate_openings_native_and_review_gates(self):
+        im=Image.new('RGB',(320,220),'white')
+        d=ImageDraw.Draw(im)
+        d.rectangle((40,40,240,140),fill='black')
+        for x in (80,200):
+            d.ellipse((x-10,80,x+10,100),fill='white')
+        buf=io.BytesIO();im.save(buf,format='PNG')
+        source=base64.b64encode(buf.getvalue()).decode()
+        receipt=execute({'operation':'mechanical_component_candidates','source':source})
+        region=receipt['regions'][0]
+        row={'region_id':region['id'],'kind':'plate','bounds_px':region['bounds_px'],
+             'accepted_dimensions_mm':{'width':100,'length':50},'height_mm':6,
+             'placement':{'reviewed':True,'translation_mm':[0,0,0],
+                 'rotation_deg':[0,0,0],'basis':'observed','note':'Reviewed plate origin'}}
+        req={'operation':'mechanical_native_candidates','source':source,
+             'expected_source_sha256':receipt['source_sha256'],'reviewed_orthographic':True,
+             'profile':'metric','selections':[row],
+             'reference':{'region_id':region['id'],'dimension':'width','value':100,'unit':'mm'}}
+        proposal=execute(req)['candidates'][region['id']]
+        self.assertEqual(len(proposal['openings']),2)
+        self.assertTrue(all(not h['through_verified'] for h in proposal['openings']))
+        req['reviewed_native_assembly']=True
+        with self.assertRaisesRegex(ValueError,'Review every detected'):execute(req)
+        row['reviewed_openings']=[{'id':h['id'],'through_confirmed':True,
+             'accepted_dimensions_mm':{'x':x,'y':0,'diameter':10}}
+             for h,x in zip(proposal['openings'],(-30,30))]
+        out=execute(req)['native_assembly']
+        model=out['part_definitions'][region['id']]
+        self.assertEqual(sum(f['type']=='hole' for f in model['features']),2)
+        self.assertAlmostEqual(rebuild(model).Volume(),30000-2*math.pi*25*6,places=5)
+        row['reviewed_openings'][0]['through_confirmed']=False
+        with self.assertRaisesRegex(ValueError,'through opening'):execute(req)
+        row['reviewed_openings'][0]['through_confirmed']=True
+        row['reviewed_openings'][0]['accepted_dimensions_mm']['x']=0
+        with self.assertRaisesRegex(ValueError,'outside measured bounds'):execute(req)
