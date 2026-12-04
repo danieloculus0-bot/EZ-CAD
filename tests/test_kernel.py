@@ -67,5 +67,15 @@ class Geometry(unittest.TestCase):
             for f in ['STEP','STL','SVG','DXF']:
                 p=Path(d)/('part.'+f.lower());export_model(m,p,f,'s');self.assertGreater(p.stat().st_size,100)
                 if f=='STEP':self.assertAlmostEqual(cq.importers.importStep(str(p)).val().Volume(),8000)
+    def test_missing_dependencies_explain_recovery(self):
+        for features, label in [
+            ([rect(suppressed=True), ext()], 'Sketch'),
+            ([rect(), dict(type='sweep', id='sw', sketch='s', path_id='deleted')], 'Sweep path'),
+            ([rect(), ext(), dict(type='linear_pattern', id='p', source='deleted')], 'Pattern or mirror source'),
+            ([rect(), dict(type='loft', id='l', sections=['s', 'deleted'])], 'Loft section')
+        ]:
+            with self.subTest(label=label), self.assertRaisesRegex(ValueError, label + ' reference.*earlier active feature'):
+                rebuild(model(*features))
+
     def test_suppression(self):self.assertIsNone(rebuild(model(rect(),ext(suppressed=True))))
 if __name__=='__main__':unittest.main()

@@ -83,6 +83,10 @@ def rebuild(model):
         return Assembly(model, rebuild).compound()
     sketches = {}
     paths = {}
+    def dependency(mapping, key, kind):
+        if not isinstance(key, str) or key not in mapping:
+            raise ValueError(f"{kind} reference {key!r} must identify an earlier active feature; restore or reselect it")
+        return mapping[key]
     shape = None
     used = set()
     tools = {}
@@ -109,16 +113,17 @@ def rebuild(model):
                 continue
             if t in ('extrude', 'revolve', 'sweep', 'loft'):
                 if t != 'loft':
-                    wp = profile(sketches[f['sketch']])
+                    wp = profile(dependency(sketches, f.get('sketch'), 'Sketch'))
                 if t == 'loft':
-                    solid = loft_solid([sketches[k] for k in f['sections']], profile, f.get('ruled', False))
+                    solid = loft_solid([dependency(sketches, k, 'Loft section') for k in f['sections']], profile, f.get('ruled', False))
                 elif t == 'extrude':
                     d = number(f['distance'])
                     if d == 0:
                         raise ValueError('Extrusion distance cannot be zero')
                     solid = wp.extrude(d, combine=False).val()
                 elif t == 'sweep':
-                    solid = sweep_profile(wp, {**f, **({k: paths[f['path_id']][k] for k in ('path', 'curve') if k in paths[f['path_id']]} if f.get('path_id') else {})})
+                    path = dependency(paths, f['path_id'], 'Sweep path') if f.get('path_id') else {}
+                    solid = sweep_profile(wp, {**f, **{k: path[k] for k in ('path', 'curve') if k in path}})
                 else:
                     angle = positive(f['angle'])
                     if angle > 360:
@@ -145,7 +150,7 @@ def rebuild(model):
                 shape = combine(shape, solid, 'cut')
                 tools[fid] = (solid, 'cut')
             elif t in ('linear_pattern','circular_pattern','mirror'):
-                tool, op = tools[f['source']]
+                tool, op = dependency(tools, f.get('source'), 'Pattern or mirror source')
                 for solid in copies(f, tool):
                     shape = combine(shape, solid, op)
             elif t == 'sheet_metal':
