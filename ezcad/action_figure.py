@@ -117,6 +117,44 @@ def assess(mesh,rows,projections,selected,anchors,span,points):
         'likeness_independently_verified':False}
 
 
+def repair_print_candidate(mesh,out,rows,projections,selected,anchors,R,span,points,height_inches):
+    """Map physical-space repair back into the original camera frame."""
+    from .figure_thickness_repair import repair
+    from .figure_head_refine import _views
+    from .body_region_coverage import raster
+    from .human_fidelity import SurfaceIndex
+    v=np.asarray(mesh.vertices)@R.T
+    scale=25.4*height_inches/np.ptp(v[:,2])
+    bounds=np.stack((v.min(0),v.max(0)))*scale
+    origin=bounds.mean(0);origin[2]=bounds[0,2]
+    face=np.asarray(list(points.values()),float)
+    physical=face@R.T*scale-origin
+    base_error,_,_,_=SurfaceIndex(mesh).query(face)
+    masks,matrices=_views(rows,projections,selected,limit=1536)
+    baseline=[raster(mesh,P,m.shape) for P,m in zip(matrices,masks)]
+    def canonical(trial):
+        restored=trial.copy();restored.vertices=((np.asarray(trial.vertices)+origin)/scale)@R
+        return restored
+    def validate(trial):
+        restored=canonical(trial)
+        error,_,_,_=SurfaceIndex(restored).query(face)
+        if np.any(error>base_error+.002*span) or error.mean()>base_error.mean()+.001*span:
+            return False,{'reason':'face_landmark_regression'}
+        records=[]
+        for i,m,P,old in zip(selected,masks,matrices,baseline):
+            new=raster(restored,P,m.shape)
+            added=int((new&~old&~m).sum());lost=int((old&~new&m).sum())
+            records.append({'view':i,'new_unsupported_pixels':added,'lost_observed_pixels':lost})
+            # Strict local gate: global IoU alone can hide an entire distorted finger.
+            if added>2 or lost>2:return False,{'reason':'local_silhouette_regression','views':records}
+        return True,{'reason':'all_views_and_facial_landmarks_preserved','views':records,
+                    'max_face_error_increase_relative':float(np.max(error-base_error)/span)}
+    trial,receipt=repair(out,physical,validate,minimum_mm=.8)
+    if not receipt['accepted']:return out,None,receipt
+    score=assess(canonical(trial),rows,projections,selected,anchors,span,points)
+    return trial,score,receipt
+
+
 def candidate(result,rows,projections,selected,height_inches):
     from .hybrid import MAX_MESH_BYTES
     from .generation import reconstruction_quality
@@ -163,27 +201,41 @@ def candidate(result,rows,projections,selected,height_inches):
     # Prefer measured face consistency, then silhouette fit; no generic reference
     # replacement. Keep the original when candidates tie.
     from .figure_print_integrity import inspect
-    print_failures=[]
-    # Rank photographic fidelity first, then choose the first candidate which
-    # also passes the geometric and physical-scale export gate.
+    print_failures=[];repairable=[];chosen=None;repair_receipt={'accepted':False,'reason':'not_needed'}
+    # First prefer unchanged, photo-qualified candidates. Only attempt local
+    # thickening when none already meets the physical integrity requirement.
     for name,mesh,receipt in sorted(qualified,key=lambda x:(x[2]['face_mean_error_relative_to_ear_span'],-x[2]['mean_silhouette_iou'])):
         try:
             out=size_figure(mesh,R,height_inches)
             integrity=inspect(out,minimum_mm=.8)
-            if integrity['accepted']:break
+            if integrity['accepted']:
+                chosen=(name,out,receipt,integrity);break
             print_failures.append({'candidate':name,'reason':integrity['reason'],'print_integrity':integrity})
+            if integrity['reason']=='thin_features_detected':
+                repairable.append((name,mesh,out,receipt))
         except (ValueError,TypeError,KeyError,RuntimeError,np.linalg.LinAlgError) as exc:
             print_failures.append({'candidate':name,'reason':str(exc)})
-    else:
+    if chosen is None:
+        for name,mesh,out,receipt in repairable[:2]:
+            try:
+                trial,score,repair_receipt=repair_print_candidate(mesh,out,rows,projections,selected,anchors,R,span,points,height_inches)
+                if repair_receipt['accepted'] and score is not None:
+                    integrity=repair_receipt['after']
+                    chosen=(name,trial,score,integrity);break
+                print_failures.append({'candidate':name,'reason':repair_receipt['reason'],'thickness_repair':repair_receipt})
+            except (ValueError,TypeError,KeyError,RuntimeError,ImportError,np.linalg.LinAlgError,cv2.error) as exc:
+                print_failures.append({'candidate':name,'reason':str(exc)})
+    if chosen is None:
         return {'available':False,'reason':'No photographically qualified candidate passed print integrity',
                 'candidate_failures':failures+print_failures,'head_refinement':head_receipt}
+    name,out,receipt,integrity=chosen
     try:
         stl=out.export(file_type='stl');mf=three_mf(out)
         glb=out.copy();glb.apply_transform(trimesh.transformations.rotation_matrix(-np.pi/2,[1,0,0]));data=glb.export(file_type='glb')
         if len(data)>MAX_MESH_BYTES or len(stl)>16_000_000 or len(mf)>16_000_000:raise ValueError('Figure exceeds output byte budget')
         quality=reconstruction_quality(data)
         if not quality['watertight'] or quality['volume_mm3'] is None or quality['components']!=1:raise ValueError('Figure failed native reload')
-        receipt.update(source_candidate=name,candidate_failures=failures+print_failures,head_refinement=head_receipt,print_integrity=integrity,height_inches=float(height_inches),
+        receipt.update(source_candidate=name,candidate_failures=failures+print_failures,head_refinement=head_receipt,print_integrity=integrity,thickness_repair=repair_receipt,height_inches=float(height_inches),
             height_mm=float(out.extents[2]),longest_extent_mm=float(max(out.extents)),largest_camera_gap_deg=gap,
             source_mesh_modified=False,minimum_feature_thickness_verified=False,print_supports_verified=False,
             scale_user_selected=True,estimated=True)
