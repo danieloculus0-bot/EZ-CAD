@@ -5,13 +5,14 @@ import math
 from .modeling import val
 from .cylindrical_joint import KEYS, coordinates
 from .motion import collisions
+from .motion_clearance import validate,measure
 
 
 class SearchBudget(Exception):
     pass
 
 
-def plan(a, goal, resolution, search_bounds=None, max_checks=1200, volume_tolerance_mm3=1e-6):
+def plan(a, goal, resolution, search_bounds=None, max_checks=1200, volume_tolerance_mm3=1e-6, minimum_clearance_mm=0., clearance_pairs=None, trace_component=None):
     if a.closure is not None or a.couplings:
         raise ValueError('Trajectory planning currently requires independent open-chain joints')
     if not isinstance(goal,dict) or not goal or not isinstance(resolution,dict) or set(goal)!=set(resolution):
@@ -21,6 +22,7 @@ def plan(a, goal, resolution, search_bounds=None, max_checks=1200, volume_tolera
     n=len(a.parts);tol=val(volume_tolerance_mm3)
     if type(max_checks) is not int or not 2<=max_checks<=5000 or n>20 or max_checks*n*(n-1)//2>100000 or tol<0:
         raise ValueError('Invalid trajectory search budget or tolerance')
+    minimum,pairs=validate(a,minimum_clearance_mm,clearance_pairs,trace_component)
     _,current=a.frames();channels=[];start=[];finish=[];steps=[];low=[];high=[]
     def scalar(v):
         if type(v) not in (int,float):raise ValueError('Expected numeric joint coordinate')
@@ -53,8 +55,9 @@ def plan(a, goal, resolution, search_bounds=None, max_checks=1200, volume_tolera
     def clear(q):
         if q not in cache:
             if len(cache)>=max_checks:raise SearchBudget()
-            cache[q]=collisions(a.pose(unpack(q)),tol)
-        return not cache[q]
+            shapes=a.pose(unpack(q));cache[q]={'interferences':collisions(shapes,tol),**measure(shapes,minimum,pairs)}
+            if trace_component is not None:cache[q]['trace_mm']=list(shapes[trace_component].Center().toTuple())
+        return not cache[q]['interferences'] and not cache[q]['clearance_violations']
     def segment(x,y):
         count=max(2,math.ceil(2*max(abs(b-a)/s for a,b,s in zip(x,y,steps))))
         if count>max_checks:raise SearchBudget()
@@ -67,11 +70,13 @@ def plan(a, goal, resolution, search_bounds=None, max_checks=1200, volume_tolera
         for x,y in zip(path,path[1:]):frames.extend(segment(x,y)[1:])
         if not all(clear(q) for q in frames):raise RuntimeError('Trajectory verification failed')
         return {'passed':True,'failure_reason':None,'pose_checks':len(cache),'expanded_nodes':expanded,'sampled_only':True,'direct_blocked':direct_blocked,
-                'keyframes':[unpack(q) for q in path],'frames':[{'joints':unpack(q),'interferences':cache[q]} for q in frames],
-                'resolution':resolution,'sample_spacing_factor':.5}
+                'keyframes':[unpack(q) for q in path],'frames':[{'joints':unpack(q),**cache[q]} for q in frames],
+                'resolution':resolution,'sample_spacing_factor':.5,
+                'samples_per_segment':max([len(segment(x,y)) for x,y in zip(path,path[1:])]+[2]),
+                'required_clearance_mm':minimum,'clearance_pairs':[list(p) for p in pairs],'trace_component':trace_component}
     try:
-        if not clear(start):return result(reason='start_interference',blocked=cache[start])
-        if not clear(finish):return result(reason='goal_interference',blocked=cache[finish])
+        if not clear(start):return result(reason='start_interference' if cache[start]['interferences'] else 'start_clearance',blocked=cache[start])
+        if not clear(finish):return result(reason='goal_interference' if cache[finish]['interferences'] else 'goal_clearance',blocked=cache[finish])
         if start==finish:return result([start])
         if edge(start,finish):return result([start,finish])
         direct_blocked=True

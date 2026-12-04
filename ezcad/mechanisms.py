@@ -37,9 +37,11 @@ def inverse_kinematics(a,tip,point,target,joints,tolerance=.01,orientation_deg=N
     return solve(a,tip,point,target,joints,tolerance,point_world,orientation_deg,
                  orientation_tolerance_deg,orientation_weight_mm)
 
-def sequence(a,keyframes,samples_per_segment=10,tolerance=1e-6):
+def sequence(a,keyframes,samples_per_segment=10,tolerance=1e-6,minimum_clearance_mm=0.,clearance_pairs=None,trace_component=None):
     from .motion import collisions
     from .cylindrical_joint import interpolate
+    from .motion_clearance import validate,measure
+    minimum,pairs=validate(a,minimum_clearance_mm,clearance_pairs,trace_component)
     if not isinstance(keyframes,list) or not 2<=len(keyframes)<=20 or type(samples_per_segment) is not int or not 2<=samples_per_segment<=101: raise ValueError('Invalid keyframe count or sample count')
     total=(len(keyframes)-1)*(samples_per_segment-1)+1;n=len(a.parts)
     if total>201 or n>30 or total*n*(n-1)//2>10000:raise ValueError('Sequence exceeds motion budget')
@@ -51,8 +53,10 @@ def sequence(a,keyframes,samples_per_segment=10,tolerance=1e-6):
         left,right=keyframes[i:i+2]
         for k in range(samples_per_segment if i==len(keyframes)-2 else samples_per_segment-1):
             u=k/(samples_per_segment-1);q={j:interpolate(left['joints'][j],right['joints'][j],u) if a.parts[j][2]=='cylindrical' else val(left['joints'][j])*(1-u)+val(right['joints'][j])*u for j in keys};shapes=a.pose(q)
-            frames.append({'time':times[i]*(1-u)+times[i+1]*u,'joints':q,'interferences':collisions(shapes,tolerance)})
-    return {'frames':frames,'passed':not any(f['interferences'] for f in frames),'sampled_only':True}
+            frame={'time':times[i]*(1-u)+times[i+1]*u,'joints':q,'interferences':collisions(shapes,tolerance),**measure(shapes,minimum,pairs)}
+            if trace_component is not None:frame['trace_mm']=list(shapes[trace_component].Center().toTuple())
+            frames.append(frame)
+    return {'frames':frames,'passed':not any(f['interferences'] or f['clearance_violations'] for f in frames),'sampled_only':True,'required_clearance_mm':minimum,'clearance_pairs':[list(p) for p in pairs],'trace_component':trace_component}
 
 def swept_envelope(a,component,poses,obstacles=(),tolerance=1e-6):
     if component not in a.parts or not 2<=len(poses)<=25 or len(obstacles)>20 or component in obstacles:raise ValueError('Invalid sweep component, sample count or obstacles')
