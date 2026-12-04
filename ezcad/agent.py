@@ -44,6 +44,13 @@ def execute(req, output_dir=None):
         shape=rebuild(placement['model'])
         if shape is None or not shape.isValid(): raise ValueError('Placed gear assembly is invalid')
         return {'version':VERSION,'operation':op,**placement,'properties':describe(shape)}
+    if op=='hardware_catalog':
+        from .hardware import starter_catalog
+        return {'version':VERSION,'operation':op,**starter_catalog()}
+    if op in ('hardware_stack_plan','hardware_stack_place'):
+        from .hardware import plan_hardware, place_hardware
+        fn=plan_hardware if op=='hardware_stack_plan' else place_hardware
+        return {'version':VERSION,'operation':op,**fn(req['model'],**req['parameters'])}
     if op in ('bolt_stack_plan','bolt_stack_place','bolt_pattern_place'):
         from .fasteners import plan_stack, place_bolt, place_bolt_pattern
         fn={'bolt_stack_plan':plan_stack,'bolt_stack_place':place_bolt,'bolt_pattern_place':place_bolt_pattern}[op]
