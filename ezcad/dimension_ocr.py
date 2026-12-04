@@ -85,4 +85,6 @@ def inspect(raw):
     except (OSError,subprocess.TimeoutExpired) as e:raise ValueError('Local OCR failed or exceeded its time budget') from e
     if result.returncode:raise ValueError('Local OCR failed; verify the English traineddata installation')
     candidates=candidates_from_tsv(result.stdout.decode('utf-8',errors='replace'),*size)
-    return {'kind':'mechanical_dimensions','source_sha256':hashlib.sha256(raw).hexdigest(),'image_size_px':list(size),'candidates':candidates,'engine':'local_tesseract','review_required':True,'automatic_feature_association':False,'limitations':'OCR candidates only; unknown units and disagreements remain unresolved. No tolerance, leader-line association, hidden geometry or native solid inference.'}
+    from .dimension_association import inspect_lines
+    associations=inspect_lines(raw,candidates)
+    return {'kind':'mechanical_dimensions','source_sha256':hashlib.sha256(raw).hexdigest(),'image_size_px':list(size),'candidates':candidates,'engine':'local_tesseract','review_required':True,'automatic_feature_association':False,'dimension_line_hypotheses':associations,'limitations':'OCR candidates only; unknown units and disagreements remain unresolved. Linear dimension-line hypotheses require review; no certified feature endpoints, tolerance, leader-line association, hidden geometry or native solid inference.'}
