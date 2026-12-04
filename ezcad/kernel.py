@@ -84,6 +84,8 @@ def materialize_constrained_regions(sketch):
         rows=detect_curved_regions(entities)
     else:
         rows=detect_regions(entities)
+        from .region_identity import retain_line_region_ids
+        rows=retain_line_region_ids(sketch['region_entities'],sketch['regions'],entities,rows)
     return {**sketch,'region_entities':entities,'regions':rows,'region_partition':True}
 
 def rebuild(model):

@@ -25,7 +25,7 @@ def _arc(points):
     sweep=end if mid<end else end-2*math.pi
     return [*o,_norm(a-o),angles[0],sweep]
 
-def solve_entities(entities,constraints):
+def solve_entities(entities,constraints,drag=None):
     if not isinstance(entities,list) or not 1<=len(entities)<=100 or not isinstance(constraints,list) or len(constraints)>200:
         raise ValueError('Invalid entity or constraint count')
     kinds=[]; slices=[]; values=[]; lo=[]; hi=[]
@@ -104,6 +104,10 @@ def solve_entities(entities,constraints):
                         out.append(_cross(_unit(u[2:]-u[:2]),v[:2]-u[:2])-side*v[2])
                 else:raise ValueError('Unsupported entity constraint')
         return np.asarray(out,dtype=float)
+    persistent=constraints
+    if drag is not None:
+        if not isinstance(drag,dict):raise ValueError('Invalid drag target')
+        constraints=constraints+[{'type':'fixed','a':drag.get('a'),'point_a':drag.get('point_a'),'target':drag.get('target')}]
     initial=residual(x0)
     if not np.isfinite(initial).all():raise ValueError('Nonfinite constraint residual')
     x=x0
@@ -137,7 +141,15 @@ def solve_entities(entities,constraints):
         if kinds[i]=='circle' or kinds[j]=='circle':continue
         ea=solved[i] if kinds[i]=='line' else solved[i]['arc'];eb=solved[j] if kinds[j]=='line' else solved[j]['arc']
         eb[0 if b=='start' else -1]=list(ea[0 if a=='start' else -1])
-    if len(initial):
-        f=residual(x);jac=np.column_stack([(residual(x+np.eye(1,len(x),i)[0]*1e-6)-f)/1e-6 for i in range(len(x))]);rank=int(np.linalg.matrix_rank(jac,tol=1e-5))
-    else:rank=0
-    return solved,{'rank':rank,'degrees_of_freedom':len(x)-rank,'max_residual':float(np.max(np.abs(residual(x)),initial=0))}
+    # Report only persistent constraints, not the temporary drag target.
+    constraints=persistent
+    f=residual(x)
+    if len(f):
+        jac=np.column_stack([(residual(x+np.eye(1,len(x),i)[0]*1e-6)-f)/1e-6 for i in range(len(x))])
+        _,singular,vh=np.linalg.svd(jac,full_matrices=True)
+        rank=int(np.sum(singular>1e-5))
+        null=vh[rank:]
+        fixed=[bool(np.linalg.norm(null[:,s])<1e-5) for s in slices]
+    else:
+        rank=0;fixed=[False]*len(slices)
+    return solved,{'rank':rank,'degrees_of_freedom':len(x)-rank,'max_residual':float(np.max(np.abs(f),initial=0)),'fixed_entities':fixed}

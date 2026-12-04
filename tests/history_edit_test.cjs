@@ -101,3 +101,6 @@ function inferenceTests(infer){
  return n;
 }
 console.log(inferenceTests(vm.runInNewContext(gestureCode+'\ninferEntityRelations'))+' automatic constraint inference assertions passed');
+
+function dimensionTests(label){let n=0;const check=v=>{if(!v)throw Error("label assertion "+n);n++};check(label({type:"length",value:25.4},25.4,"in")==="1 in");check(label({type:"radius",value:12.7},25.4,"in")==="R 0.5 in");check(label({type:"parallel"},1,"mm")==="∥");check(label({type:"tangent"},1,"mm")==="T");return n}
+console.log(dimensionTests(vm.runInNewContext(gestureCode+'\ndimensionLabel'))+' dimension annotation assertions passed');

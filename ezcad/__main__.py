@@ -147,7 +147,7 @@ class Handler(BaseHTTPRequestHandler):
                     self.send(200, json.dumps(values,allow_nan=False).encode(), 'application/json')
                 elif self.path == '/api/sketch-constraints':
                     from .entity_constraints import solve_entities
-                    entities,report=solve_entities(data['segments'],data['constraints'])
+                    entities,report=solve_entities(data['segments'],data['constraints'],drag=data.get('drag'))
                     self.send(200,json.dumps({'entities':entities,'report':report},allow_nan=False).encode(),'application/json')
                 elif self.path == '/api/sketch-regions':
                     from .region_arrangement import detect_regions
@@ -161,6 +161,10 @@ class Handler(BaseHTTPRequestHandler):
                         rows=detect_curved_regions(entities)
                     else:
                         rows=detect_regions(entities)
+                        previous=data.get('previous')
+                        if isinstance(previous,dict):
+                            from .region_identity import retain_line_region_ids
+                            rows=retain_line_region_ids(previous.get('entities'),previous.get('regions'),entities,rows)
                     self.send(200,json.dumps({'regions':rows,'entities':entities,'report':report},allow_nan=False).encode(),'application/json')
                 elif self.path == '/api/rebuild':
                     result = preview(data['model'], before_feature=data.get('before_feature'), history_before=data.get('history_before'))
