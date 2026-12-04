@@ -254,6 +254,7 @@ def execute(req):
     if scope not in ('head','body'):raise ValueError('Choose head or full-body reconstruction')
     if 'anatomical_prior' in req and scope!='body':raise ValueError('Anatomical reference option requires body mode')
     reference_candidate=None
+    fine_candidate=None
     photos=req.get('images');rows=_load(photos,req.get('masks'))
     neutral=req.get('neutral_indices')
     if not isinstance(neutral,list) or len(neutral)<3 or any(type(i) is not int or not 0<=i<len(rows) for i in neutral) or len(set(neutral))!=len(neutral):
@@ -310,6 +311,44 @@ def execute(req):
         if 'anatomical_prior' in req:
             from .body_prior_candidate import optional_candidate
             reference_candidate=optional_candidate(req['anatomical_prior'],report,masks,matrices,req.get('confirmed_absent_regions'))
+    if 'detail_observations' in req:
+        from .anatomical_features import reconstruct
+        from .body_prior_fit import silhouette_scores
+        from .body_contour_refine import refine
+        selected=stage['hull_views']
+        projections={v['view']:np.asarray(v['projection'],float) for v in report['views'] if v['accepted']}
+        extent=float(max(mesh.extents))
+        features=reconstruct(req['detail_observations'],projections,[r['mask'] for r in rows],
+                             selected,extent,req.get('max_error_px',2.))
+        stage['fine_anatomical_features']=features
+        # Fine observations never change the global pose solve. Return a separate
+        # optional surface candidate only if the contour gates accept the trial.
+        if len(features['landmarks'])>=2:
+            prepared=[_downsample(rows[i],projections[i]) for i in selected]
+            masks,matrices=zip(*prepared)
+            points=features['landmarks']
+            try:
+                baseline=silhouette_scores(mesh,masks,matrices,points)
+                trial,_,receipt=refine(mesh,masks,matrices,points,
+                    list(report['fixed_anchors'].values()),baseline,extent)
+                features['surface_refinement']=receipt
+                if receipt['accepted']:
+                    from .hybrid import MAX_MESH_BYTES
+                    from .generation import reconstruction_quality
+                    trial=trial.copy()
+                    trial.visual=trimesh.visual.ColorVisuals(mesh=trial)
+                    trial.apply_transform(trimesh.transformations.rotation_matrix(-np.pi/2,[1,0,0]))
+                    fine_data=trial.export(file_type='glb')
+                    if len(fine_data)>MAX_MESH_BYTES:raise ValueError('Fine feature candidate exceeds native byte budget')
+                    fine_quality=reconstruction_quality(fine_data)
+                    if not fine_quality['watertight'] or fine_quality['volume_mm3'] is None:
+                        raise ValueError('Fine feature candidate failed native reload')
+                    fine_candidate={'glb':base64.b64encode(fine_data).decode(),
+                        'artifact_sha256':_digest(fine_data),'estimated':True,'native_import':True,
+                        'geometry_only':True,'quality':fine_quality}
+            except (ValueError,TypeError,KeyError,np.linalg.LinAlgError,cv2.error) as exc:
+                features['surface_refinement']={'accepted':False,'reason':str(exc)}
+        features['observed_reconstruction_replaced']=False
     if not mesh.is_volume:raise ValueError('No closed positive-volume model generated')
     from .generation import reconstruction_quality
     from .hybrid import MAX_MESH_BYTES
@@ -320,7 +359,7 @@ def execute(req):
     if len(data)>MAX_MESH_BYTES:raise ValueError('Generated mesh exceeds native CAD byte budget')
     quality=reconstruction_quality(data)
     if not quality['watertight'] or quality['volume_mm3'] is None:raise ValueError('Generated model failed native CAD reload')
-    return {'kind':'human_generate','scope':scope,**({'reference_candidate':reference_candidate} if reference_candidate is not None else {}),'glb':base64.b64encode(data).decode(),'artifact_sha256':_digest(data),
+    return {'kind':'human_generate','scope':scope,**({'fine_feature_candidate':fine_candidate} if fine_candidate is not None else {}),**({'reference_candidate':reference_candidate} if reference_candidate is not None else {}),'glb':base64.b64encode(data).decode(),'artifact_sha256':_digest(data),
         'source_hashes':[row['sha256'] for row in rows],'source_sha256':_digest(''.join(row['sha256'] for row in rows).encode()),'estimated':True,'native_import':True,'geometry_only':True,
         'scale_calibrated':False,'relative_longest_extent':extent,'relative_bounds':bounds,'quality':quality,
         'reconstruction':{'method':'local_photo_camera_hull_dense_pipeline','observation_origin':origin,
