@@ -46,7 +46,7 @@ def normalize_view_offsets(offsets):
     return result
 
 
-def render_sheet(model, posed_shapes, prior_items=None, scale=None, title='Assembly', revision='', sheet='A', title_block=None, dimensions=None, annotations=None, display_mode='visible', section=None, detail=None, break_view=None, hole_dimensions=None, hole_locations=None, point_dimensions=None, view_offsets=None):
+def render_sheet(model, posed_shapes, prior_items=None, scale=None, title='Assembly', revision='', sheet='A', title_block=None, dimensions=None, annotations=None, display_mode='visible', section=None, detail=None, break_view=None, hole_dimensions=None, hole_locations=None, point_dimensions=None, view_offsets=None, balloon_positions=None):
     if scale is not None and (type(scale) not in (int, float) or not math.isfinite(scale) or scale <= 0):
         raise ValueError('Drawing scale must be a finite positive number or automatic')
     section = validate_section(section)
@@ -173,12 +173,37 @@ def render_sheet(model, posed_shapes, prior_items=None, scale=None, title='Assem
     # Separate leader rail below front view. Anchors are real model vertices;
     # occlusion and leader crossing are not solved by this preview.
     anchors = sorted(bom['anchors'],key=lambda a:(a['point_mm'][0],a['component_id']))
-    for i,a in enumerate(anchors):
+    # Explicit positions are keyed by occurrence, not by grouped item number.
+    # Validate before rendering; stale references cannot silently reattach.
+    balloon_positions = {} if balloon_positions is None else balloon_positions
+    active_ids = {a['component_id'] for a in anchors}
+    if not isinstance(balloon_positions,dict) or set(balloon_positions)-active_ids:
+        raise ValueError('Invalid or stale BOM balloon position')
+    custom = {}
+    for fid, point in balloon_positions.items():
+        if not isinstance(point,list) or len(point)!=2 or any(type(v) not in (int,float) or not math.isfinite(v) for v in point):
+            raise ValueError('Expected finite BOM balloon center in sheet inches')
+        bx,by = point
+        if not (.40<=bx<=split-.16 and .40<=by<=sh-1.66):
+            raise ValueError('BOM balloon outside drawing area')
+        custom[fid] = [round(bx,8),round(by,8)]
+    centers={a['component_id']:custom.get(a['component_id'],[.45+(i+.5)*(split-.65)/len(anchors),sh-1.8])
+             for i,a in enumerate(anchors)}
+    for fid in custom:
+        if any(other!=fid and math.dist(centers[fid],point)<.30 for other,point in centers.items()):
+            raise ValueError('BOM balloon overlaps another balloon')
+    for a in anchors:
+        fid=a['component_id']
         px,py = transforms['FRONT'](project(a['point_mm'],VIEWS['FRONT']))
-        bx,by = .45+(i+.5)*(split-.65)/len(anchors),sh-1.8
-        line(px,py,bx,by-.14,data_component=a['component_id'])
-        el('circle',cx=bx,cy=by,r=.14,fill='white',stroke='black',stroke_width=.012)
-        text(bx,by+.045,a['item'],.12,text_anchor='middle')
+        bx,by = centers[fid]
+        distance=math.hypot(px-bx,py-by)
+        if distance<=.14:
+            raise ValueError('BOM balloon covers its leader anchor')
+        # Connect to the circle boundary along the actual leader direction.
+        ex,ey=bx+.14*(px-bx)/distance,by+.14*(py-by)/distance
+        line(px,py,ex,ey,data_component=fid,data_bom_leader=fid)
+        el('circle',cx=bx,cy=by,r=.14,fill='white',stroke='black',stroke_width=.012,data_bom_balloon=fid,data_component=fid)
+        text(bx,by+.045,a['item'],.12,text_anchor='middle',data_bom_label=fid,data_component=fid)
     if is_assembly:
         text(split+.12,.55,'PARTS LIST',.15)
         text(split+.12,.80,'ITEM  PART / DESCRIPTION  QTY',.10)
@@ -201,7 +226,7 @@ def render_sheet(model, posed_shapes, prior_items=None, scale=None, title='Assem
             'snap_targets':snap_targets(model,posed_shapes,projected,transforms,scale,display_mode),
             'point_targets':point_targets(projected,transforms,display_mode),
             'dimensions':resolved_dims, 'annotations':gdt, 'display_mode':display_mode, 'section':section, 'detail':detail, 'break_view':break_view,
-            'view_offsets':view_offsets,
+            'view_offsets':view_offsets, 'balloon_positions':custom,
             'projection':'sampled_wireframe_reference' if display_mode == 'wireframe' else 'brep_hidden_line'}
 
 

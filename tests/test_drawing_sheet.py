@@ -109,3 +109,33 @@ class DrawingSheetTests(unittest.TestCase):
         self.assertAlmostEqual(part.Volume(),254*12.7*6.35)
         with self.assertRaisesRegex(ValueError,'share the fourth view slot'):
             render_sheet(model,pose,scale=.2,break_view=spec,section={'view':'TOP','offset_in':0})
+
+
+    def test_manual_balloon_placement_keeps_occurrence_anchor_and_item(self):
+        import math
+        import ezdxf
+        from ezcad.drawing_vector_export import drawing_dxf
+        self.model['features'][0]['part_number']='P1'
+        self.model['features'].append(dict(self.model['features'][0],id='b'))
+        self.pose['b']=self.pose['a'].translate((40,0,0))
+        original=render_sheet(self.model,self.pose,scale=1)
+        result=render_sheet(self.model,self.pose,original['item_ledger'],scale=1,
+                            balloon_positions={'b':[5.5,5.5]})
+        self.assertEqual(result['csv'],original['csv'])
+        self.assertEqual(result['item_ledger'],original['item_ledger'])
+        root=ET.fromstring(result['svg'])
+        prev=ET.fromstring(original['svg'])
+        leader=root.find(".//*[@data-bom-leader='b']")
+        before=prev.find(".//*[@data-bom-leader='b']")
+        self.assertEqual([leader.get(k) for k in ('x1','y1')],[before.get(k) for k in ('x1','y1')])
+        self.assertAlmostEqual(math.hypot(float(leader.get('x2'))-5.5,float(leader.get('y2'))-5.5),.14)
+        self.assertEqual(root.find(".//*[@data-bom-label='b']").text,root.find(".//*[@data-bom-label='a']").text)
+        self.assertEqual(result['balloon_positions'],{'b':[5.5,5.5]})
+        self.assertEqual(root.find(".//*[@data-bom-balloon='b']").get('cx'),'5.5')
+        doc=ezdxf.read(io.StringIO(drawing_dxf(result).decode()))
+        self.assertTrue(any(abs(e.dxf.center.x-5.5)<1e-8 and abs(e.dxf.center.y-3)<1e-8
+                            for e in doc.modelspace().query('CIRCLE[layer=="BOM"]')))
+        for invalid in ({'missing':[5,5]},{'b':[float('nan'),5]},{'b':[9,5]},
+                        {'a':[5,5],'b':[5,5]}):
+            with self.subTest(invalid=invalid),self.assertRaises(ValueError):
+                render_sheet(self.model,self.pose,scale=1,balloon_positions=invalid)
