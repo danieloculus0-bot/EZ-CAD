@@ -25,6 +25,37 @@ class FairTest(unittest.TestCase):
             self.assertIsNone(archive.testzip())
 
 
+    def test_negative_text_is_literal_in_fai_workbook(self):
+        import pymupdf
+        from openpyxl import load_workbook
+        with pymupdf.open() as doc:
+            page = doc.new_page()
+            page.insert_text((120, 150), "2.125 +.005/-.005", fontsize=12)
+            raw = doc.tobytes()
+        result = wb.fair({"operation":"inspect", "pdf":base64.b64encode(raw).decode(), "ocr":False})
+        row = result["rows"][0]
+        data = {"operation":"export", "session":result["session"],
+                "rows":[{"id":row["id"], "operator_comment":"-0.002 after plating"}]}
+        with zipfile.ZipFile(io.BytesIO(wb.fair(data))) as archive:
+            with io.BytesIO(archive.read("drawing_FAI.xlsx")) as buf:
+                book = load_workbook(buf, data_only=False)
+                try:
+                    matches = [c for sheet in book for cells in sheet.iter_rows()
+                               for c in cells if c.value == "-0.002 after plating"]
+                    self.assertEqual(len(matches),1)
+                    self.assertEqual(matches[0].coordinate,"N24")
+                    self.assertEqual(matches[0].data_type,"s")
+                    self.assertIsNone(book["FAI FORM"]["J24"].value)
+                finally:
+                    book.close()
+        import json
+        with zipfile.ZipFile(io.BytesIO(wb.fair(data))) as archive:
+            self.assertEqual(json.loads(archive.read("review.json"))["rows"][0]["operator_comment"],"-0.002 after plating")
+        for formula in ("=1+1", "  =1+1", "\t=1+1"):
+            data["rows"][0]["operator_comment"] = formula
+            with self.assertRaisesRegex(ValueError, "formula text"):
+                wb.fair(data)
+
     def test_approved_source_and_title_block_output_parity(self):
         import json
         import tempfile
