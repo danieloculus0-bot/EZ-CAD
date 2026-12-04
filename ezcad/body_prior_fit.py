@@ -92,9 +92,22 @@ def fit(mesh,source,target,holdout,masks,projections,confirmed_absent_regions=No
              'reference_source':'explicit_local_mesh','learned_shape_prior':False,
              'physical_accuracy_verified':False,'observed_reconstruction_replaced':False,
              'accepted':False,'reason':None}
-    if not (after.mean()<before.mean()-extent*1e-6 and after.max()<=before.max()+extent*.002):
-        receipt['reason']='independent_landmark_fit_not_improved';return None,receipt
-    vertices=move(aligned.vertices)
+    # A reference already aligned within numerical precision needs no warp.
+    # Otherwise demand improvement AND a bounded absolute holdout error.
+    # These are provisional relative geometry gates, not physical accuracy claims.
+    exact_alignment=bool(before.max()<=extent*1e-6 and transform['residual_max']<=extent*1e-6)
+    if exact_alignment:
+        after=before.copy()
+        receipt['holdout_rms_after']=receipt['holdout_rms_before']
+        vertices=aligned.vertices.copy()
+    else:
+        if not (after.mean()<before.mean()-extent*1e-6 and after.max()<=before.max()+extent*.002):
+            receipt['reason']='independent_landmark_fit_not_improved';return None,receipt
+        vertices=move(aligned.vertices)
+    receipt.update(alignment_only=exact_alignment,holdout_rms_relative=float(np.sqrt(np.mean(after**2))/extent),
+                   holdout_max_relative=float(after.max()/extent))
+    if receipt['holdout_rms_relative']>.05 or receipt['holdout_max_relative']>.08:
+        receipt['reason']='absolute_holdout_error_exceeds_bound';return None,receipt
     shifts=np.linalg.norm(vertices-aligned.vertices,axis=1)
     f=np.asarray(aligned.faces)
     def normals(v):
@@ -106,7 +119,7 @@ def fit(mesh,source,target,holdout,masks,projections,confirmed_absent_regions=No
     if not candidate.is_volume or candidate.body_count!=aligned.body_count or candidate.euler_number!=aligned.euler_number or not .5<=candidate.volume/aligned.volume<=1.75:
         receipt['reason']='deformation_topology_or_volume';return None,receipt
     old=silhouette_scores(aligned,masks,projections);new=silhouette_scores(candidate,masks,projections)
-    receipt.update(silhouette_before=old,silhouette_after=new,max_displacement_relative=float(shifts.max()))
+    receipt.update(silhouette_before=old,silhouette_after=new,max_displacement_relative=float(shifts.max()/extent))
     if (min(v['iou'] for v in new)<.70 or
         np.mean([v['iou'] for v in new])<np.mean([v['iou'] for v in old])-.001 or
         any(b['iou']<a['iou']-.025 or b['excess_fraction']>a['excess_fraction']+.025 or b['missing_fraction']>a['missing_fraction']+.025 for a,b in zip(old,new))):
