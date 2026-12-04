@@ -145,6 +145,14 @@ class Handler(BaseHTTPRequestHandler):
                     from .parameters import resolve
                     _, values = resolve(data['model'])
                     self.send(200, json.dumps(values,allow_nan=False).encode(), 'application/json')
+                elif self.path == '/api/sketch-chain-offset':
+                    from .sketch_chain import offset_closed_chain
+                    result=offset_closed_chain(data['segments'],data['distance'],data.get('side',1))
+                    self.send(200,json.dumps({'entities':result},allow_nan=False).encode(),'application/json')
+                elif self.path == '/api/sketch-projection':
+                    from .sketch_projection import projection_preview
+                    result=projection_preview(data['model'],data['target'],data['source'])
+                    self.send(200,json.dumps({'regions':result['regions'],'region_partition':result['region_partition']},allow_nan=False).encode(),'application/json')
                 elif self.path == '/api/sketch-constraints':
                     from .entity_constraints import solve_entities
                     entities,report=solve_entities(data['segments'],data['constraints'],drag=data.get('drag'))

@@ -117,3 +117,13 @@ function sketchModifyTests(corner,mirror,offset){
  check(offset([[0,0],[10,0]],2)[0][1]===2);check(offset({circle:[0,0,5]},2,-1).circle[2]===3);check(eq(offset({arc:[[5,0],[0,5],[-5,0]]},2).arc[1][1],7));bad=false;try{offset({circle:[0,0,5]},5,-1)}catch{bad=true}check(bad);return n;
 }
 console.log(sketchModifyTests(...vm.runInNewContext(gestureCode+'\n[cornerSketchEntities,reflectSketchEntity,offsetSketchEntity]'))+' sketch corner, mirror and offset assertions passed');
+
+function mirrorGroupTests(mirror){
+ let n=0;const check=v=>{if(!v)throw Error("mirror group assertion "+n);n++};
+ const e=[[[2,0],[4,0]],{circle:[3,2,1]},{arc:[[2,0],[3,1],[4,0]]}],original=JSON.stringify(e);
+ const g=mirror(e,[0,1,2],[[1,0],[1,5]]);
+ check(g.length===3);check(g[0][0][0]===0&&g[0][1][0]===-2);check(g[1].circle.join(",")==="-1,2,1");check(g[2].arc[1][0]===-1);check(JSON.stringify(e)===original);
+ let fail=false;try{mirror(e,[0,0],[[0,0],[1,0]])}catch{fail=true}check(fail);
+ return n;
+}
+console.log(mirrorGroupTests(vm.runInNewContext(gestureCode+'\nmirrorSketchGroup'))+' group mirror assertions passed');

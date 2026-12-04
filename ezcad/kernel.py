@@ -126,7 +126,11 @@ def rebuild(model):
             if t == 'sketch':
                 if f.get('kind') == 'regions':
                     from .regions import validate_regions
-                    f = materialize_constrained_regions(f)
+                    if f.get('region_projection_source'):
+                        from .sketch_projection import project_profile
+                        f=project_profile(dependency(sketches,f['region_projection_source'],'Projected sketch'),f)
+                    else:
+                        f=materialize_constrained_regions(f)
                     validate_regions(f)
                     if f.get('plane','XY') not in PLANES:
                         raise ValueError('Invalid sketch plane')

@@ -86,7 +86,7 @@ $('file').onchange=async()=>{const input=$('file'),f=input.files[0];input.value=
 };$('export').onclick=()=>exportPanel();$('drawing').onclick=()=>exportPanel(true);renderTree();renderForm();resize();
 </script><script src="/workshop.js"></script><script src="/workbenches.js"></script><script src="/drawing_editor.js"></script><script src="/hybrid-region.js"></script><script id="history-edit-script">
 function historyRefs(f) {
-  const map={sketch:{datum_ref:["datum_plane"],profile_ref:["sketch"]},datum_plane:{datum_ref:["datum_plane"]},extrude:{sketch:["sketch"]},revolve:{sketch:["sketch"]},sweep:{sketch:["sketch"],path_id:["path"]},loft:{sections:["sketch"]},linear_pattern:{source:["extrude","revolve","sweep","loft","hole","gear","faceted_brep"]},circular_pattern:{source:["extrude","revolve","sweep","loft","hole","gear","faceted_brep"]},mirror:{source:["extrude","revolve","sweep","loft","hole","gear","faceted_brep"]}};
+  const map={sketch:{datum_ref:["datum_plane"],profile_ref:["sketch"],region_projection_source:["sketch"]},datum_plane:{datum_ref:["datum_plane"]},extrude:{sketch:["sketch"]},revolve:{sketch:["sketch"]},sweep:{sketch:["sketch"],path_id:["path"]},loft:{sections:["sketch"]},linear_pattern:{source:["extrude","revolve","sweep","loft","hole","gear","faceted_brep"]},circular_pattern:{source:["extrude","revolve","sweep","loft","hole","gear","faceted_brep"]},mirror:{source:["extrude","revolve","sweep","loft","hole","gear","faceted_brep"]}};
   const types={...map[f.type]};
   if(["extrude","revolve","sweep","loft","hole","linear_pattern","circular_pattern","mirror"].includes(f.type))types.body_target=["extrude","revolve","sweep","loft","gear","faceted_brep"];
   const rows=[];
@@ -541,6 +541,10 @@ function offsetSketchEntity(e,d,side=1){
  if(e.arc){const [[x,y],[u,v],[w,z]]=e.arc,a=u-x,b=v-y,c=w-x,f=z-y,den=2*(a*f-b*c);if(Math.abs(den)<1e-10)throw Error("Degenerate arc");const aa=a*a+b*b,bb=c*c+f*f,ox=x+(aa*f-bb*b)/den,oy=y+(a*bb-c*aa)/den,r=Math.hypot(x-ox,y-oy),nr=r+d*side;if(nr<=1e-6||nr>1e6)throw Error("Offset collapses arc");return {arc:e.arc.map(p=>[ox+(p[0]-ox)*nr/r,oy+(p[1]-oy)*nr/r])}}
  throw Error("Unsupported entity");
 }
+function mirrorSketchGroup(entities,indices,axis){
+ if(!Array.isArray(indices)||!indices.length||new Set(indices).size!==indices.length||indices.some(i=>!Number.isInteger(i)||i<0||i>=entities.length))throw Error("Select distinct source entities");
+ return indices.map(i=>reflectSketchEntity(entities[i],axis));
+}
 (function(){
   let session=null;
   const active=()=>session&&session.feature===draft&&mode==="sketch";
@@ -548,10 +552,10 @@ function offsetSketchEntity(e,d,side=1){
     if(draft?.type!=="sketch"||mode!=="sketch"){status("Start a sketch and choose a plane first",true);return}
     if(draft.kind&&!draft.region_entities){status("Start a fresh sketch for the multi-entity Line tool",true);return}
     draft.kind="regions";draft.regions=draft.regions||[];
-    session={feature:draft,entities:copy(draft.region_entities||[]),tool:"line",anchor:null,tangent:null,arcPoints:[],press:null,preview:null,busy:false,revision:0,undo:[],selectedEntity:null,constraints:copy(draft.region_constraints||[]),report:null,auto:false,relationPick:null,chainSource:null,topologyChanged:false,annotations:[],dragPoint:null,dragPreview:null,dragRequest:null,lastPreviewAt:0,construction:copy(draft.region_construction||[]),cornerPick:null,modifySize:"",modifySide:"1",mirrorAxis:"Y"};
+    session={feature:draft,entities:copy(draft.region_entities||[]),tool:"line",anchor:null,tangent:null,arcPoints:[],press:null,preview:null,busy:false,revision:0,undo:[],selectedEntity:null,constraints:copy(draft.region_constraints||[]),report:null,auto:false,relationPick:null,chainSource:null,topologyChanged:false,annotations:[],dragPoint:null,dragPreview:null,dragRequest:null,lastPreviewAt:0,construction:copy(draft.region_construction||[]),cornerPick:null,modifySize:"",modifySide:"1",mirrorAxis:"Y",group:[]};
     points=[];renderForm();draw();
   }
-  function clearChain(){session.anchor=null;session.tangent=null;session.arcPoints=[];session.press=null;session.preview=null;session.chainSource=null;session.relationPick=null;session.dragPoint=null;session.dragPreview=null;session.cornerPick=null}
+  function clearChain(){session.anchor=null;session.tangent=null;session.arcPoints=[];session.press=null;session.preview=null;session.chainSource=null;session.relationPick=null;session.dragPoint=null;session.dragPreview=null;session.cornerPick=null;session.group=[]}
   function selectTool(tool){if(!active()||session.busy)return;clearChain();session.selectedEntity=null;session.tool=tool;renderForm();draw()}
   function point(e,orthogonal=false){return sketchSnap(sketchUnproject(...loc(e)),[...session.entities,...session.construction],8/view.zoom,session.anchor,orthogonal&&!e.altKey)}
   function segment(p){return [session.anchor,p]}
@@ -577,8 +581,8 @@ function offsetSketchEntity(e,d,side=1){
   const previousDraw=drawSketch;
   drawSketch=function(){
     previousDraw();if(!active())return;
-    ctx.save();ctx.setLineDash([6,4]);for(const e of session.construction)strokeEntity(e,"#9ca3af");ctx.restore();
-    session.annotations=[];(session.dragPreview||session.entities).forEach((e,i)=>{strokeEntity(e,i===session.cornerPick||i===session.selectedEntity?"#ffb85c":session.report?.fixed_entities?.[i]?"#b8c5cc":"#59c5ff");const p=Array.isArray(e)?[(e[0][0]+e[1][0])/2,(e[0][1]+e[1][1])/2]:e.circle?[e.circle[0]+e.circle[2],e.circle[1]]:e.arc[1];const q=sketchProject(p);ctx.fillStyle="#e1ffb1";ctx.fillText(String(i+1),q[0]+4,q[1]-5)});
+    ctx.save();ctx.setLineDash([6,4]);session.construction.forEach((e,i)=>strokeEntity(e,session.mirrorAxis==="c"+i?"#ffb85c":"#9ca3af"));ctx.restore();
+    session.annotations=[];(session.dragPreview||session.entities).forEach((e,i)=>{strokeEntity(e,session.group.includes(i)||i===session.cornerPick||i===session.selectedEntity?"#ffb85c":session.report?.fixed_entities?.[i]?"#b8c5cc":"#59c5ff");const p=Array.isArray(e)?[(e[0][0]+e[1][0])/2,(e[0][1]+e[1][1])/2]:e.circle?[e.circle[0]+e.circle[2],e.circle[1]]:e.arc[1];const q=sketchProject(p);ctx.fillStyle="#e1ffb1";ctx.fillText(String(i+1),q[0]+4,q[1]-5)});
     session.constraints.forEach((row,i)=>{
       const e=(session.dragPreview||session.entities)[row.a];if(!e)return;
       const p=Array.isArray(e)?[(e[0][0]+e[1][0])/2,(e[0][1]+e[1][1])/2]:e.circle?[e.circle[0]+e.circle[2],e.circle[1]]:e.arc[1];
@@ -594,8 +598,33 @@ function offsetSketchEntity(e,d,side=1){
     const a=session.anchor;if(a){const [x,y]=sketchProject(a);ctx.fillStyle="#59c5ff";ctx.fillRect(x-3,y-3,6,6)}
     for(const p of session.arcPoints){const [x,y]=sketchProject(p);ctx.fillStyle="#59c5ff";ctx.fillRect(x-3,y-3,6,6)}
   };
+  function fillProjectionSources(select,f){
+    const index=model.features.findIndex(x=>x.id===f.id);
+    for(const source of model.features.slice(0,index<0?model.features.length:index).filter(x=>x.type==="sketch"&&!x.suppressed&&(x.plane||"XY")===(f.plane||"XY")&&["rectangle","circle","polygon","regions"].includes(x.kind))){
+      const o=document.createElement("option");o.value=source.id;o.textContent=source.name||source.id;select.append(o);
+    }
+    if(f.region_projection_source)select.value=f.region_projection_source;
+  }
+  async function createProjection(f,source,s=null){
+    if(!source||draft!==f||s?.busy)return;
+    if(s){s.busy=true;renderForm()}
+    try{
+      const response=await fetch("/api/sketch-projection",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({model,target:f,source})});
+      const data=await response.json();if(!response.ok)throw Error(data.error||"Projection failed");
+      if(draft!==f||(s&&session!==s))return;
+      const next={...f,kind:"regions",regions:data.regions,region_partition:data.region_partition,region_projection_source:source,region_entities:[],region_constraints:[],region_construction:[]};
+      session=null;await apply(next);
+      if(draft===f){renderForm();draw()}
+    }catch(e){if(draft===f)status(e.message,true)}
+    finally{if(s&&active()&&session===s){s.busy=false;renderForm();draw()}}
+  }
   const previousRender=renderForm;
   renderForm=function(){
+    if(draft?.type==="sketch"&&draft.region_projection_source){
+      const f=draft;previousRender();
+      $("form").innerHTML='<h3>Linked projected profile</h3><p>Geometry is regenerated from the earlier sketch. Edit the source to change its profile.</p><select id="linked_source"></select><div class="actions"><button id="apply">Refresh / apply source</button><button id="cancel">Cancel</button></div>';
+      fillProjectionSources($("linked_source"),f);$("apply").onclick=()=>createProjection(f,$("linked_source").value);$("cancel").onclick=cancel;return;
+    }
     if(!active()){
       previousRender();
       if(draft?.type==="sketch"&&mode==="sketch"&&(!draft.kind||draft.region_entities)){
@@ -606,16 +635,41 @@ function offsetSketchEntity(e,d,side=1){
     const s=session,f=draft;
     $("vlabel").textContent="SKETCH SPACE · "+f.plane;
     $("hint").textContent="Line: click endpoints · drag from last endpoint for tangent arc · Esc ends chain";
-    $("form").innerHTML='<h3>Draw sketch entities</h3><p>Click successive points for lines. Press and drag from the last endpoint to draw a tangent arc. Continue with a line or another arc. Alt bypasses horizontal/vertical inference and persistent inferred constraints.</p><div class="actions"><button id="entity_line">Line</button><button id="entity_circle">Circle</button><button id="entity_rect">Rectangle</button><button id="entity_arc">3-point Arc</button><button id="entity_trim">Trim</button><button id="entity_extend">Extend</button><button id="entity_dimension">Dimension</button><button id="entity_drag">Move point</button><button id="entity_fillet">Fillet</button><button id="entity_chamfer">Chamfer</button><button id="entity_offset">Offset</button><button id="entity_mirror">Mirror</button><button id="entity_construction">Construction line</button></div><div id="entity_modify_panel" hidden><label>Size (document units)</label><input id="entity_modify_size" type="text"><select id="entity_modify_side"><option value="1">Left / outward</option><option value="-1">Right / inward</option></select><select id="entity_mirror_axis"><option value="Y">Y axis</option><option value="X">X axis</option></select><p id="entity_modify_hint"></p></div><p id="entity_count"></p><label><input id="entity_auto" type="checkbox"> Persist inferred constraints</label><details id="constraint_panel"><summary>Geometric constraints</summary><p>Entity numbers are shown on the canvas. Add explicit constraints, then solve. Fixed targets and dimensions use document units.</p><select id="relation_type"></select><select id="relation_a"></select><select id="relation_point_a"></select><button id="relation_pick_a">Pick A on canvas</button><select id="relation_b"></select><select id="relation_point_b"></select><button id="relation_pick_b">Pick B on canvas</button><input id="relation_value" placeholder="Length/radius or fixed X,Y"><select id="relation_mode"><option value="external">External / left / Y symmetry</option><option value="internal">Internal / right / X symmetry</option></select><button id="relation_add">Add constraint</button><button id="relation_solve">Solve</button><div id="relation_list"></div><p id="relation_report"></p></details><div id="entity_dim_panel" hidden><label id="entity_dim_label"></label><input id="entity_dim_value" type="text"><button id="entity_dim_apply">Set dimension</button></div><div class="actions"><button id="entity_end">End chain</button><button id="entity_undo">Undo entity</button></div><p>Circle and rectangle: click two points or drag. Arc: click start, point on arc, end.</p><div class="actions"><button id="apply" class="primary">Finish sketch</button><button id="cancel">Cancel</button></div>';
-    for(const [id,t] of [["entity_line","line"],["entity_circle","circle"],["entity_rect","rectangle"],["entity_arc","arc"],["entity_trim","trim"],["entity_extend","extend"],["entity_dimension","dimension"],["entity_drag","drag"],["entity_fillet","fillet"],["entity_chamfer","chamfer"],["entity_offset","offset"],["entity_mirror","mirror"],["entity_construction","construction"]]){$(id).classList.toggle("active",s.tool===t);$(id).onclick=()=>selectTool(t);$(id).disabled=s.busy}
+    $("form").innerHTML='<h3>Draw sketch entities</h3><p>Click successive points for lines. Press and drag from the last endpoint to draw a tangent arc. Continue with a line or another arc. Alt bypasses horizontal/vertical inference and persistent inferred constraints.</p><div class="actions"><button id="entity_line">Line</button><button id="entity_circle">Circle</button><button id="entity_rect">Rectangle</button><button id="entity_arc">3-point Arc</button><button id="entity_trim">Trim</button><button id="entity_extend">Extend</button><button id="entity_dimension">Dimension</button><button id="entity_drag">Move point</button><button id="entity_fillet">Fillet</button><button id="entity_chamfer">Chamfer</button><button id="entity_offset">Offset</button><button id="entity_mirror">Mirror</button><button id="entity_construction">Construction line</button><button id="entity_chain_offset">Offset chain</button><button id="entity_group_mirror">Mirror group</button></div><div id="entity_modify_panel" hidden><label>Size (document units)</label><input id="entity_modify_size" type="text"><select id="entity_modify_side"><option value="1">Left / outward</option><option value="-1">Right / inward</option></select><select id="entity_mirror_axis"><option value="Y">Y axis</option><option value="X">X axis</option></select><p id="entity_modify_hint"></p><button id="entity_group_apply" hidden>Apply selected group</button></div><div id="entity_projection_panel"><label>Project earlier sketch as linked profile</label><select id="entity_projection_source"></select><button id="entity_projection_apply">Project profile</button></div><p id="entity_count"></p><label><input id="entity_auto" type="checkbox"> Persist inferred constraints</label><details id="constraint_panel"><summary>Geometric constraints</summary><p>Entity numbers are shown on the canvas. Add explicit constraints, then solve. Fixed targets and dimensions use document units.</p><select id="relation_type"></select><select id="relation_a"></select><select id="relation_point_a"></select><button id="relation_pick_a">Pick A on canvas</button><select id="relation_b"></select><select id="relation_point_b"></select><button id="relation_pick_b">Pick B on canvas</button><input id="relation_value" placeholder="Length/radius or fixed X,Y"><select id="relation_mode"><option value="external">External / left / Y symmetry</option><option value="internal">Internal / right / X symmetry</option></select><button id="relation_add">Add constraint</button><button id="relation_solve">Solve</button><div id="relation_list"></div><p id="relation_report"></p></details><div id="entity_dim_panel" hidden><label id="entity_dim_label"></label><input id="entity_dim_value" type="text"><button id="entity_dim_apply">Set dimension</button></div><div class="actions"><button id="entity_end">End chain</button><button id="entity_undo">Undo entity</button></div><p>Circle and rectangle: click two points or drag. Arc: click start, point on arc, end.</p><div class="actions"><button id="apply" class="primary">Finish sketch</button><button id="cancel">Cancel</button></div>';
+    for(const [id,t] of [["entity_line","line"],["entity_circle","circle"],["entity_rect","rectangle"],["entity_arc","arc"],["entity_trim","trim"],["entity_extend","extend"],["entity_dimension","dimension"],["entity_drag","drag"],["entity_fillet","fillet"],["entity_chamfer","chamfer"],["entity_offset","offset"],["entity_mirror","mirror"],["entity_construction","construction"],["entity_chain_offset","chain_offset"],["entity_group_mirror","group_mirror"]]){$(id).classList.toggle("active",s.tool===t);$(id).onclick=()=>selectTool(t);$(id).disabled=s.busy}
     $("entity_count").textContent=s.entities.length+" entities · "+s.tool+(s.report?" · "+s.report.degrees_of_freedom+" local DOF":"");
-    $("entity_modify_panel").hidden=!["fillet","chamfer","offset","mirror"].includes(s.tool);
-    $("entity_modify_size").value=s.modifySize;$("entity_modify_side").value=s.modifySide;$("entity_mirror_axis").value=s.mirrorAxis;
+    $("entity_modify_panel").hidden=!["fillet","chamfer","offset","mirror","chain_offset","group_mirror"].includes(s.tool);
+    $("entity_modify_size").value=s.modifySize;$("entity_modify_side").value=s.modifySide;
+    s.construction.forEach((_,i)=>{const o=document.createElement("option");o.value="c"+i;o.textContent="Construction line "+(i+1);$("entity_mirror_axis").append(o)});
+    $("entity_mirror_axis").value=s.mirrorAxis;
     $("entity_modify_size").oninput=()=>s.modifySize=$("entity_modify_size").value;
     $("entity_modify_side").onchange=()=>s.modifySide=$("entity_modify_side").value;
-    $("entity_mirror_axis").onchange=()=>s.mirrorAxis=$("entity_mirror_axis").value;
-    $("entity_modify_size").hidden=s.tool==="mirror";$("entity_modify_side").hidden=s.tool!=="offset";$("entity_mirror_axis").hidden=s.tool!=="mirror";
+    $("entity_mirror_axis").onchange=()=>{s.mirrorAxis=$("entity_mirror_axis").value;draw()};
+    $("entity_modify_size").hidden=["mirror","group_mirror"].includes(s.tool);$("entity_modify_side").hidden=!["offset","chain_offset"].includes(s.tool);$("entity_mirror_axis").hidden=!["mirror","group_mirror"].includes(s.tool);
     $("entity_modify_hint").textContent=["fillet","chamfer"].includes(s.tool)?"Enter radius or equal setback, then select two connected lines.":s.tool==="offset"?"Enter offset distance and side, then pick an entity to copy.":"Choose an origin axis, then pick an entity to reflect.";
+    const groupMode=["chain_offset","group_mirror"].includes(s.tool);
+    $("entity_group_apply").hidden=!groupMode;
+    $("entity_group_apply").disabled=s.busy||!s.group.length;
+    if(groupMode)$("entity_modify_hint").textContent="Click entities to toggle selection · "+s.group.length+" selected. "+(s.tool==="chain_offset"?"Choose one closed chain; + outward, − inward.":"Choose an origin or construction axis.");
+    $("entity_group_apply").onclick=async()=>{
+      if(s.busy)return;
+      try{
+        if(s.tool==="group_mirror"){
+          replaceEntities([...s.entities,...mirrorSketchGroup(s.entities,s.group,mirrorAxisLine(s))],[],true);s.group=[];renderForm();draw();return;
+        }
+        const distance=parseLength(s.modifySize);if(!Number.isFinite(distance)||distance<=0)throw Error("Enter positive offset distance");
+        const rev=s.revision;s.busy=true;renderForm();
+        const response=await fetch("/api/sketch-chain-offset",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({segments:s.group.map(i=>s.entities[i]),distance,side:Number(s.modifySide)})});
+        const data=await response.json();if(!response.ok)throw Error(data.error||"Chain offset failed");
+        if(!active()||session!==s||rev!==s.revision)return;
+        replaceEntities([...s.entities,...data.entities],[],true);s.group=[];status("Closed chain offset created");
+      }catch(e){status(e.message,true)}
+      finally{if(active()&&session===s){s.busy=false;renderForm();draw()}}
+    };
+    fillProjectionSources($("entity_projection_source"),f);
+    $("entity_projection_panel").hidden=!!s.entities.length||!!s.constraints.length||!!s.construction.length;
+    $("entity_projection_apply").disabled=s.busy||!$("entity_projection_source").value;
+    $("entity_projection_apply").onclick=()=>createProjection(f,$("entity_projection_source").value,s);
     if(s.tool==="construction")$("hint").textContent="Click two endpoints for reference-only geometry.";
     $("entity_count").title="Blue: free or not yet assessed. Gray: locally fixed. Orange: selected. Use Solve to refresh.";
     if(s.tool==="drag")$("hint").textContent="Drag a line/arc endpoint or circle center; live solved preview, final solve on release.";
@@ -712,6 +766,7 @@ function offsetSketchEntity(e,d,side=1){
     const {a,point_a,target}=hits[0];return {a,point_a,target};
   }
   function consume(e){e.preventDefault();e.stopImmediatePropagation()}
+  function mirrorAxisLine(s){const a=s.mirrorAxis;if(a==="X")return [[0,0],[1,0]];if(a==="Y")return [[0,0],[0,1]];const e=s.construction[Number(a.slice(1))];if(!e)throw Error("Choose a valid construction axis");return e}
   function complete(p,dragged,fromAnchor,allowAuto=true){
     const s=session,a=s.anchor;
     if(s.tool==="construction"){
@@ -719,9 +774,12 @@ function offsetSketchEntity(e,d,side=1){
       if(Math.hypot(p[0]-a[0],p[1]-a[1])<1e-6)return;
       saveUndo();s.construction.push([a,p]);syncEntities();clearChain();return;
     }
+    if(["chain_offset","group_mirror"].includes(s.tool)){
+      const i=pick(p);s.group=s.group.includes(i)?s.group.filter(j=>j!==i):[...s.group,i];return;
+    }
     if(["fillet","chamfer","offset","mirror"].includes(s.tool)){
       const i=pick(p);
-      if(s.tool==="mirror"){append(reflectSketchEntity(s.entities[i],s.mirrorAxis==="X"?[[0,0],[1,0]]:[[0,0],[0,1]]),null,false);return}
+      if(s.tool==="mirror"){append(reflectSketchEntity(s.entities[i],mirrorAxisLine(s)),null,false);return}
       const size=parseLength(s.modifySize);if(!Number.isFinite(size)||size<=0)throw Error("Enter a positive size first");
       if(s.tool==="offset"){append(offsetSketchEntity(s.entities[i],size,Number(s.modifySide)),null,false);return}
       if(s.cornerPick===null){s.cornerPick=i;return}
@@ -797,7 +855,7 @@ function offsetSketchEntity(e,d,side=1){
         points.sort((a,b)=>Math.hypot(a[1][0]-p[0],a[1][1]-p[1])-Math.hypot(b[1][0]-p[0],b[1][1]-p[1]));
         $("relation_"+role).value=String(i);$("relation_point_"+role).value=points[0][0];s.selectedEntity=i;s.relationPick=null;draw();status("Selected entity "+(i+1)+" for "+role.toUpperCase());return;
       }
-      const p=["trim","extend","dimension","fillet","chamfer","offset","mirror"].includes(s.tool)?sketchUnproject(...loc(e)):point(e,s.tool==="line"&&!(dragged&&press.fromAnchor));
+      const p=["trim","extend","dimension","fillet","chamfer","offset","mirror","chain_offset","group_mirror"].includes(s.tool)?sketchUnproject(...loc(e)):point(e,s.tool==="line"&&!(dragged&&press.fromAnchor));
       if(!s.anchor&&dragged&&["circle","rectangle"].includes(s.tool))s.anchor=press.p;
       complete(p,dragged,press.fromAnchor,!e.altKey);renderForm();draw();
     }catch(err){status(err.message,true);draw()}
