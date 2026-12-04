@@ -125,7 +125,7 @@ async function readFile(file,name=file.name){
             const bytes=new Uint8Array(await file.arrayBuffer());
             let binary='';
             for(let i=0;i<bytes.length;i+=32768)binary+=String.fromCharCode(...bytes.subarray(i,i+32768));
-            const response=await fetch('/api/interchange',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({format:ext,source:btoa(binary)})});
+            const response=await fetch('/api/interchange',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({format:ext,source:btoa(binary),mode:'auto'})});
             const data=await response.json();
             if(!response.ok)throw Error(data.error||'CAD import failed');
             next=data.model||{version:1,units:'in',features:[{...data.feature,id:uid(),name:'Imported '+ext.toUpperCase()+' solid'}]};

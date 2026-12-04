@@ -21,7 +21,11 @@ def read_assembly(raw):
     with tempfile.TemporaryDirectory(prefix='ezcad-step-assembly-') as d:
         path=Path(d)/'assembly.step'
         path.write_bytes(raw)
-        root=cq.Assembly.importStep(str(path),unit='MM')
+        try:
+            root=cq.Assembly.importStep(str(path),unit='MM')
+        except ValueError as exc:
+            if str(exc)=='Step file does not contain an assembly':return None
+            raise
     if not root.children:
         return None
     from .motion import move
