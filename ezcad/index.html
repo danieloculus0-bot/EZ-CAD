@@ -245,4 +245,75 @@ function markerPosition(doc,id){
   const prior=renderTree;renderTree=function(){prior();refresh()};refresh();
 })();
 
+</script><script id="closed-regions-script">
+function regionSelection(rows, ids) {
+  if(!Array.isArray(ids)||!ids.length||new Set(ids).size!==ids.length)throw Error("Select one or more distinct closed regions");
+  const valid=new Set(rows.map(r=>r.id));
+  if(ids.some(id=>!valid.has(id)))throw Error("A selected region no longer exists; reselect profiles");
+  return [...ids];
+}
+function parseRegionRows(raw, parseLoop) {
+  const rows=JSON.parse(raw);
+  if(!Array.isArray(rows)||!rows.length||rows.length>32)throw Error("Enter 1–32 regions");
+  const seen=new Set();
+  return rows.map(r=>{
+    if(!r||typeof r.id!=="string"||!/^[-A-Za-z0-9_]{1,64}$/.test(r.id)||seen.has(r.id))throw Error("Region IDs must be unique and stable");
+    seen.add(r.id);
+    if(r.holes!==undefined&&!Array.isArray(r.holes))throw Error("Holes must be an array of loops");
+    return {id:r.id,outer:parseLoop(JSON.stringify(r.outer)),holes:(r.holes||[]).map(h=>parseLoop(JSON.stringify(h)))};
+  });
+}
+(function(){
+  const originalRender=renderForm,originalDrawSketch=drawSketch;
+  function showRows(rows){return JSON.stringify(rows.map(r=>({id:r.id,outer:r.outer.map(p=>p.map(v=>v/lengthScale())),holes:(r.holes||[]).map(h=>h.map(p=>p.map(v=>v/lengthScale())))})),null,2)}
+  drawSketch=function(){
+    originalDrawSketch();
+    if(draft?.kind!=="regions")return;
+    for(const r of draft.regions||[]){
+      ctx.beginPath();for(const loop of [r.outer,...(r.holes||[])]){loop.forEach((p,i)=>{const q=sketchProject(p);i?ctx.lineTo(...q):ctx.moveTo(...q)});ctx.closePath()}
+      ctx.fillStyle="#bcf36b22";ctx.strokeStyle="#bcf36b";ctx.fill("evenodd");ctx.stroke();
+      const p=sketchProject(r.outer[0]);ctx.fillStyle="#e1ffb1";ctx.fillText(r.id,p[0]+4,p[1]-4);
+    }
+  };
+  renderForm=function(){
+    originalRender();
+    if(draft?.type==="sketch"&&draft.kind==="regions"){
+      const f=draft,host=$("form");
+      host.innerHTML="<h3>Closed sketch regions</h3>"+select("Sketch plane","f_plane",[["XY","XY"],["XZ","XZ"],["YZ","YZ"]],f.plane)+field("Plane offset","f_offset",f.offset)+"<p>Coordinates in "+lengthUnit()+". Each region has a stable ID, an outer loop and optional inner loops. Add disconnected regions or an island within a hole. IDs are used by downstream extrusions.</p><textarea id='region_rows' rows='12' style='width:100%;font-family:monospace'></textarea><div class='actions'><button id='apply' class='primary'>Finish sketch</button><button id='cancel'>Cancel</button></div>";
+      const input=$("region_rows");input.value=showRows(f.regions);
+      function read(){try{f.regions=parseRegionRows(input.value,parseSketchPoints);f.plane=$("f_plane").value;f.offset=readNumeric("f_offset");input.setCustomValidity("");draw();return true}catch(e){input.setCustomValidity(e.message);return false}}
+      input.oninput=read;$("f_plane").onchange=read;$("f_offset").oninput=read;
+      $("apply").onclick=()=>{if(read())apply(copy(f));else{status(input.validationMessage,true);input.reportValidity()}};
+      $("cancel").onclick=cancel;return;
+    }
+    if(draft?.type==="sketch"&&["polygon","rectangle"].includes(draft.kind)&&!draft.reference&&!draft.curve_loops&&!draft.constraints?.length&&!draft.profile_ref){
+      const f=draft,actions=$("form").querySelector(".actions");
+      if(actions){const b=document.createElement("button");b.textContent="Multiple closed regions";b.onclick=()=>{
+        formValues();
+        const outer=f.kind==="rectangle"?[[f.x-f.w/2,f.y-f.h/2],[f.x+f.w/2,f.y-f.h/2],[f.x+f.w/2,f.y+f.h/2],[f.x-f.w/2,f.y+f.h/2]]:f.points;
+        if(!outer||outer.length<3){status("Finish a closed contour first",true);return}
+        if(Object.values(model.parameters||{}).some(row=>row.feature===f.id&&["x","y","w","h","r"].includes(row.field))){status("Remove profile dimension equations before converting to explicit regions",true);return}
+        f.regions=[{id:"region1",outer:copy(outer),holes:copy(f.holes||[])}];f.kind="regions";delete f.points;delete f.holes;points=[];renderForm();draw();
+      };actions.before(b)}
+    }
+    if(draft?.type==="extrude"){
+      const f=draft,selectSketch=$("f_sketch"),actions=$("form").querySelector(".actions");
+      if(!selectSketch||!actions)return;
+      const box=document.createElement("div");actions.before(box);
+      function choices(){
+        box.replaceChildren();
+        const s=model.features.find(x=>x.id===selectSketch.value&&x.kind==="regions");
+        if(!s)return;
+        const heading=document.createElement("p");heading.textContent="Select closed extrusion regions:";box.append(heading);
+        for(const r of s.regions){const label=document.createElement("label"),check=document.createElement("input");check.type="checkbox";check.value=r.id;check.checked=(f.region_ids||[]).includes(r.id);label.style.display="block";label.append(check,document.createTextNode(" "+r.id));box.append(label)}
+      }
+      selectSketch.addEventListener("change",()=>{delete f.region_ids;choices()});choices();
+      const old=$("apply").onclick;$("apply").onclick=()=>{
+        const s=model.features.find(x=>x.id===selectSketch.value&&x.kind==="regions");
+        try{if(s)f.region_ids=regionSelection(s.regions,[...box.querySelectorAll("input:checked")].map(x=>x.value));else delete f.region_ids;old()}
+        catch(e){status(e.message,true)}
+      };
+    }
+  };
+})();
 </script></body></html>

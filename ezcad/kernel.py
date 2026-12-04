@@ -26,6 +26,8 @@ def positive(x):
 def profile(s):
     wp = cq.Workplane(PLANES[s.get('plane', 'XY')]).workplane(offset=number(s.get('offset', 0)))
     kind = s['kind']
+    if kind == 'regions':
+        raise ValueError('Multiple regions require explicit Extrude profile selection')
     if kind == 'rectangle':
         return wp.center(number(s['x']), number(s['y'])).rect(positive(s['w']), positive(s['h']))
     if kind == 'circle':
@@ -106,7 +108,14 @@ def rebuild(model):
                 raise ValueError('Assembly supports component placement only')
             if t == 'mesh_body':raise ValueError('Use hybrid preview/export for mesh documents')
             if t == 'sketch':
-                profile(f)
+                if f.get('kind') == 'regions':
+                    from .regions import validate_regions
+                    validate_regions(f)
+                    if f.get('plane','XY') not in PLANES:
+                        raise ValueError('Invalid sketch plane')
+                    number(f.get('offset',0))
+                else:
+                    profile(f)
                 sketches[fid] = f
                 continue
             if t == 'path':
@@ -115,14 +124,22 @@ def rebuild(model):
                 continue
             if t in ('extrude', 'revolve', 'sweep', 'loft'):
                 if t != 'loft':
-                    wp = profile(dependency(sketches, f.get('sketch'), 'Sketch'))
+                    source_sketch = dependency(sketches, f.get('sketch'), 'Sketch')
+                    if t != 'extrude' or source_sketch.get('kind') != 'regions':
+                        if f.get('region_ids') is not None:
+                            raise ValueError('Selected regions require a multi-region sketch; reselect profiles')
+                        wp = profile(source_sketch)
                 if t == 'loft':
                     solid = loft_solid([dependency(sketches, k, 'Loft section') for k in f['sections']], profile, f.get('ruled', False))
                 elif t == 'extrude':
                     d = number(f['distance'])
                     if d == 0:
                         raise ValueError('Extrusion distance cannot be zero')
-                    solid = wp.extrude(d, combine=False).val()
+                    if source_sketch.get('kind') == 'regions':
+                        from .regions import extrude_regions
+                        solid = extrude_regions(source_sketch, f.get('region_ids'), d)
+                    else:
+                        solid = wp.extrude(d, combine=False).val()
                 elif t == 'sweep':
                     path = dependency(paths, f['path_id'], 'Sweep path') if f.get('path_id') else {}
                     solid = sweep_profile(wp, {**f, **{k: path[k] for k in ('path', 'curve') if k in path}})
