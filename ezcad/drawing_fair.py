@@ -177,8 +177,9 @@ def export_native_fai(result):
             book.save(books[0])
         finally:
             book.close()
+        units = {row['metadata']['units'] for row in rows}
         receipt = {'schema':'ezcad-native-fai-v1','source_sha256':hashlib.sha256(raw).hexdigest(),
-                   'units':'mixed' if any(row['metadata']['units']=='deg' for row in rows) else 'in','fair_engine':engine,'title_block':title_metadata(result['title_block']),
+                   'units':next(iter(units)) if len(units)==1 else 'mixed','fair_engine':engine,'title_block':title_metadata(result['title_block']),
                    'rows':rows,'excluded':excluded,
                    'status':'drawing requirements only; inspection actuals not generated'}
         output = io.BytesIO()
