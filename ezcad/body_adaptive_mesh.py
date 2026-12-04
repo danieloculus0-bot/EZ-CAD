@@ -64,9 +64,9 @@ def choose_edges(mesh,regions,extent,face_limit=MAX_FACES):
     curvature=1-np.clip(np.einsum('ij,ij->i',normals[order[:,0]],normals[order[:,1]]),-1.,1.)
     score=np.zeros(len(edges))
     for name,points in regions.items():
-        detail=name=='head' or name.endswith(('_hand','_foot'))
+        detail=name=='head' or name.endswith(('_hand','_foot','_detail'))
         radius=(.09 if detail else .12)*extent
-        target=(.012 if detail else .025)*extent
+        target=(.006 if name.endswith('_detail') else .012 if detail else .025)*extent
         for point in points:
             distance=np.linalg.norm(mid-np.asarray(point,float),axis=1)
             value=length/target*(1+np.minimum(curvature,1.))
