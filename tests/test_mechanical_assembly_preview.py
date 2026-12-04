@@ -60,3 +60,30 @@ class AssemblyMatePreview(unittest.TestCase):
         overlap=execute({'operation':'mechanical_assembly_mate_preview','model':model})
         self.assertEqual(len(overlap['interferences']),1)
         self.assertAlmostEqual(overlap['interferences'][0]['volume_mm3'],math.pi*25*5,places=5)
+
+
+    def test_finite_motion_preview_and_interference_sampling(self):
+        model=fixture()
+        b=model['features'][1];b.update(tx=10,ty=5,tz=32,rx=0,ry=0,rz=0)
+        def pick(i,k,sign=None):
+            d=next(f['document'] for f in model['features'] if f['id']==i)
+            fs=execute({'operation':'mechanical_face_datums','document':d})['faces']
+            return next(f['datum'] for f in fs if f['kind']==k and (sign is None or sign*f['direction'][2]>.9))
+        rows=[dict(kind='coaxial',a='a',b='b',datum_a=pick('a','CYLINDER'),datum_b=pick('b','CYLINDER'),offset_mm=0)]
+        model['mechanical_relationships']={'axes':[],'dimensions':[],'simultaneous':{'grounded':['a'],'constraints':rows}}
+        before=copy.deepcopy(model)
+        def motion(kind,amount,samples):
+            return execute({'operation':'mechanical_assembly_motion_preview','model':model,
+                            'motion':{'component':'b','kind':kind,'amount':amount,'samples':samples}})
+        out=motion('translation',-30,7)
+        self.assertEqual(model,before)
+        self.assertTrue(out['motion']['sampled_only'])
+        self.assertEqual(out['motion']['interfering_samples'],4)
+        self.assertAlmostEqual(out['model']['features'][1]['tz'],2,places=6)
+        self.assertAlmostEqual(out['motion']['frames'][3]['interferences'][0]['volume_mm3'],math.pi*25*5,places=5)
+        self.assertTrue(rebuild(out['model']).isValid())
+        rows.append(dict(kind='mate',a='a',b='b',datum_a=pick('a','PLANE',1),datum_b=pick('b','PLANE',-1),offset_mm=2))
+        out=motion('rotation',90,5)
+        self.assertEqual(out['motion']['interfering_samples'],0)
+        self.assertAlmostEqual(out['model']['features'][1]['rz'],90,places=5)
+        with self.assertRaisesRegex(ValueError,'unique local motion direction'):motion('translation',5,3)

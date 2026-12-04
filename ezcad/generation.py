@@ -539,6 +539,9 @@ def text_edit_plan(prompt, model, feature_id):
 
 def execute(req):
     op=req['operation']
+    if op=='mechanical_assembly_motion_preview':
+        from .mechanical_motion_preview import motion_preview
+        return motion_preview(req.get('model'),req.get('motion'))
     if op=='mechanical_assembly_mate_preview':
         from .mechanical_assembly_preview import inspect
         return inspect(req.get('model'))
