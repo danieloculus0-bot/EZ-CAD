@@ -61,8 +61,28 @@ def combine(shape,tool,operation):
         result=shape.cut(tool).clean()
         if shape.Volume()-result.Volume()<1e-9: raise ValueError('Cut does not intersect solid')
         return result
+    if operation=='new_body':
+        return tool if shape is None else cq.Compound.makeCompound(shape.Solids()+tool.Solids())
     if operation!='join': raise ValueError('Invalid operation')
     return tool if shape is None else shape.fuse(tool).clean()
+
+def targeted_cut(shape, tool, source):
+    """Select a body by exact positive-volume overlap with its additive origin.
+    Never select by solid index, centroid proximity, or enumeration order.
+    """
+    if shape is None:
+        raise ValueError('Targeted cut requires an existing solid')
+    bodies=shape.Solids()
+    matches=[i for i,b in enumerate(bodies) if b.intersect(source).Volume()>1e-7]
+    if len(matches)!=1:
+        raise ValueError('Body target is missing or ambiguous; restore or reselect its additive feature')
+    i=matches[0]
+    cut=combine(bodies[i],tool,'cut')
+    remaining=[b for j,b in enumerate(bodies) if j!=i]+cut.Solids()
+    if not cut.Solids():
+        raise ValueError('Targeted cut would remove the complete target body')
+    return remaining[0] if len(remaining)==1 else cq.Compound.makeCompound(remaining)
+
 
 def reference(obj):
     measure=obj.Length() if isinstance(obj,cq.Edge) else obj.Area()
@@ -101,3 +121,143 @@ def component_solid(f,rebuild):
     for a,key in [('X','rx'),('Y','ry'),('Z','rz')]:
         s=s.rotate((0,0,0),axis(a),val(f.get(key,0)))
     return s.translate(tuple(val(f.get(k,0)) for k in ('tx','ty','tz')))
+
+def body_boolean(shape, source, tool, operation):
+    """Resolve still-independent bodies by exact OCCT identity, not overlap."""
+    if shape is None or operation not in ('union','cut','intersection'):
+        raise ValueError('Invalid body Boolean')
+    bodies=shape.Solids()
+    def find(original):
+        original=original.Solids()
+        if len(original)!=1:raise ValueError('Boolean operand must be a single solid')
+        matches=[i for i,b in enumerate(bodies) if b.isSame(original[0])]
+        if len(matches)!=1:raise ValueError('Boolean body identity changed; select an independent body')
+        return matches[0]
+    i,j=find(source),find(tool)
+    if i==j:raise ValueError('Boolean operands must be distinct bodies')
+    a,b=bodies[i],bodies[j]
+    result={'union':a.fuse,'cut':a.cut,'intersection':a.intersect}[operation](b).clean()
+    if not result.isValid() or not result.Solids() or result.Volume()<=1e-9:
+        raise ValueError('Boolean produced no valid solid')
+    if operation=='cut' and a.Volume()-result.Volume()<1e-9:
+        raise ValueError('Boolean cut does not intersect target')
+    remaining=[v for index,v in enumerate(bodies) if index not in (i,j)]+result.Solids()
+    return (remaining[0] if len(remaining)==1 else cq.Compound.makeCompound(remaining)),result
+
+def split_body(shape, plane):
+    """Exact B-rep plane split of one native solid; conserve material."""
+    if shape is None or len(shape.Solids())!=1:
+        raise ValueError('Split Body currently requires exactly one solid')
+    from itertools import product
+    from .topology import _bounds
+    lo,hi=_bounds(shape)
+    local=[plane.toLocalCoords(cq.Vector(*v)) for v in product(*zip(lo,hi))]
+    span=2*(max(max(abs(v.x),abs(v.y)) for v in local)+1)
+    cutter=cq.Face.makePlane(span,span,plane.origin,plane.zDir)
+    result=shape.split(cutter)
+    solids=result.Solids()
+    if len(solids)<2 or not result.isValid() or any(s.Volume()<=1e-9 for s in solids):
+        raise ValueError('Construction plane must split the solid into valid pieces')
+    if not math.isclose(sum(s.Volume() for s in solids),shape.Volume(),rel_tol=1e-8,abs_tol=1e-6):
+        raise ValueError('Split failed material conservation')
+    return cq.Compound.makeCompound(solids)
+
+def press_pull(shape,face,distance,offset_only=False):
+    """Move a planar face of a single prismatic solid along its outward normal.
+
+    Signed offset is exact only when adjacent faces are planar and normal to
+    the selected face. Press Pull uses the same validated local prism operation.
+    Other surface treatments must use a future general offset kernel.
+    """
+    d=val(distance)
+    if not d:raise ValueError('Face movement cannot be zero')
+    if shape is None or len(shape.Solids())!=1 or face.geomType()!='PLANE':
+        raise ValueError('Face movement requires one solid and a planar face')
+    n=face.normalAt()
+    adjacent=[f for f in shape.Faces() if not f.isSame(face) and any(e.isSame(a) for e in face.Edges() for a in f.Edges())]
+    if not adjacent or any(f.geomType()!='PLANE' or abs(f.normalAt().dot(n))>1e-7 for f in adjacent):
+        raise ValueError('Face movement requires perpendicular planar adjacent faces')
+    tool=cq.Solid.extrudeLinear(face.outerWire(),face.innerWires(),n.multiply(d))
+    result=(shape.fuse(tool) if d>0 else shape.cut(tool)).clean()
+    if not result.isValid() or len(result.Solids())!=1:
+        raise ValueError('Face movement must retain one valid solid')
+    expected=shape.Volume()+d*face.Area()
+    if expected<=1e-9 or not math.isclose(result.Volume(),expected,rel_tol=1e-8,abs_tol=1e-6):
+        raise ValueError('Face movement intersects or extends beyond available material')
+    return result
+
+def reinforcement(shape, plane, feature):
+    """Finite-width straight rib or multi-segment web on a construction plane."""
+    if shape is None or len(shape.Solids())!=1:raise ValueError('Reinforcement requires one existing solid')
+    segments=feature.get('segments',[])
+    n=len(segments)
+    if not 1<=n<=50 or feature['type']=='rib' and n!=1:
+        raise ValueError('Rib requires one segment; Web requires 1–50 segments')
+    thickness=pos(feature['thickness']);depth=val(feature['distance'])
+    if not depth:raise ValueError('Reinforcement depth cannot be zero')
+    strips=[]
+    for a,b in segments:
+        if len(a)!=2 or len(b)!=2:raise ValueError('Expected two local XY endpoints')
+        a,b=tuple(map(val,a)),tuple(map(val,b))
+        dx,dy=b[0]-a[0],b[1]-a[1];l=math.hypot(dx,dy)
+        if l<1e-7:raise ValueError('Reinforcement segment is degenerate')
+        u,v=-dy*thickness/(2*l),dx*thickness/(2*l)
+        strip=cq.Workplane(plane).polyline([(a[0]+u,a[1]+v),(b[0]+u,b[1]+v),
+            (b[0]-u,b[1]-v),(a[0]-u,a[1]-v)]).close().extrude(depth,combine=False).val()
+        strips.append(strip)
+    result=shape.fuse(*strips).clean()
+    if not result.isValid() or len(result.Solids())!=1 or result.Volume()<=shape.Volume()+1e-7:
+        raise ValueError('Reinforcement must add material connected to the existing body')
+    return result
+
+def planar_emboss(shape, wp, distance, mode):
+    """Exact raised/recessed planar profile; reject detached or partial engraving."""
+    if shape is None or len(shape.Solids())!=1:raise ValueError('Emboss requires one existing solid')
+    if mode not in ('raise','recess'):raise ValueError('Invalid emboss mode')
+    tool=wp.extrude(pos(distance)*(1 if mode=='raise' else -1),combine=False).val()
+    result=(shape.fuse(tool) if mode=='raise' else shape.cut(tool)).clean()
+    expected=shape.Volume()+(1 if mode=='raise' else -1)*tool.Volume()
+    if expected<=1e-9 or not result.isValid() or len(result.Solids())!=1 or not math.isclose(result.Volume(),expected,rel_tol=1e-8,abs_tol=1e-6):
+        raise ValueError('Emboss profile must add or remove its complete volume on the selected planar face')
+    return result
+
+def boundary_fill(shape, source, tool, seed):
+    """Select one exact bounded cell of two independent solid tools."""
+    from OCP.BRepClass3d import BRepClass3d_SolidClassifier
+    from OCP.TopAbs import TopAbs_IN
+    from OCP.gp import gp_Pnt
+    if shape is None or len(seed)!=3:raise ValueError('Boundary Fill requires two solids and an interior XYZ point')
+    bodies=shape.Solids()
+    def find(original):
+        solids=original.Solids()
+        if len(solids)!=1:raise ValueError('Boundary Fill requires single-solid operands')
+        matches=[i for i,b in enumerate(bodies) if b.isSame(solids[0])]
+        if len(matches)!=1:raise ValueError('Boundary Fill operand changed; select an independent body')
+        return matches[0]
+    i,j=find(source),find(tool)
+    if i==j:raise ValueError('Boundary Fill requires distinct bodies')
+    a,b=bodies[i],bodies[j]
+    cells=[s for region in (a.cut(b),a.intersect(b),b.cut(a)) for s in region.Solids() if s.Volume()>1e-9]
+    point=gp_Pnt(*map(val,seed))
+    matches=[s for s in cells if BRepClass3d_SolidClassifier(s.wrapped,point,1e-7).State()==TopAbs_IN]
+    if len(matches)!=1:raise ValueError('Select a point strictly inside one bounded cell')
+    result=matches[0]
+    if not result.isValid():raise ValueError('Invalid bounded cell')
+    remaining=[s for n,s in enumerate(bodies) if n not in (i,j)]+[result]
+    return (remaining[0] if len(remaining)==1 else cq.Compound.makeCompound(remaining)),result
+
+def variable_fillet(shape, edge, radius, end_radius, flip=False):
+    """Linear radius evolution on one straight native edge."""
+    from OCP.BRepFilletAPI import BRepFilletAPI_MakeFillet
+    if shape is None or len(shape.Solids())!=1 or edge.geomType()!='LINE':
+        raise ValueError('Variable fillet requires one solid and one straight edge')
+    r1,r2=pos(radius),pos(end_radius)
+    if flip:r1,r2=r2,r1
+    maker=BRepFilletAPI_MakeFillet(shape.wrapped)
+    maker.Add(r1,r2,edge.wrapped)
+    maker.Build()
+    if not maker.IsDone():raise ValueError('Variable-radius fillet failed')
+    result=cq.Shape.cast(maker.Shape())
+    if not result.isValid() or len(result.Solids())!=1 or result.Volume()>=shape.Volume():
+        raise ValueError('Invalid variable-radius fillet')
+    return result

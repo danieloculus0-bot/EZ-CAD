@@ -58,7 +58,7 @@ let inferSketch=true,editDrag=null,snapHint='',isEditingProfile=false;
 const sketchActive=()=>draft?.type==='sketch'||draft?.type==='sketch_setup';
 function newSketchCommand(){if(draft){status('Finish or cancel the active command first',true);return}isEditingProfile=false;draft={id:uid(),name:'Sketch '+(model.features.filter(f=>f.type==='sketch').length+1),type:'sketch_setup',plane:'XY',offset:0};mode='model';points=[];renderForm();draw();status('Select an origin plane to start a sketch')}
 function chooseSketchPlane(plane){const o=readNumeric('new_plane_offset');if(!Number.isFinite(o)||Math.abs(o)>1e6){status('Invalid plane offset',true);return}draft={...draft,type:'sketch',kind:null,plane,offset:o,x:0,y:0,w:60,h:40,r:15,rotation:0,points:[]};mode='sketch';points=[];cursor=null;fit();renderForm();draw();status('Select a sketch tool')}
-startSketch=function(kind){if(draft?.type==='sketch_setup'){status('Select a plane first',true);return}if(draft?.type==='sketch'&&draft.kind===kind)return;if(draft?.type==='sketch'&&draft.kind&&!confirm('Replace the current sketch profile?'))return;if(draft&&draft.type!=='sketch'){status('Finish or cancel the active command first',true);return}const existing=draft?.type==='sketch'?{id:draft.id,name:draft.name,plane:draft.plane,offset:draft.offset,reference:draft.reference}:null;isEditingProfile=false;sessionStart(kind);if(existing){Object.assign(draft,existing);renderForm();draw()}};
+startSketch=function(kind){if(draft?.type==='sketch_setup'){status('Select a plane first',true);return}if(draft?.type==='sketch'&&draft.kind===kind)return;if(draft?.type==='sketch'&&draft.kind&&!confirm('Replace the current sketch profile?'))return;if(draft&&draft.type!=='sketch'){status('Finish or cancel the active command first',true);return}const existing=draft?.type==='sketch'?{id:draft.id,name:draft.name,plane:draft.plane,offset:draft.offset,reference:draft.reference,datum_ref:draft.datum_ref,face_source:draft.face_source,sketch_face:draft.sketch_face}:null;isEditingProfile=false;sessionStart(kind);if(existing){Object.assign(draft,existing);renderForm();draw()}};
 startFeature=function(type){if(sketchActive()){status('Finish Sketch before creating a feature',true);return}return sessionFeature(type)};
 edit=function(f){isEditingProfile=f.type==='sketch';sessionEdit(f);renderForm();draw()};
 renderForm=function(){const active=sketchActive();$('new_sketch').classList.toggle('active',active);$('finish_sketch').disabled=!(draft?.type==='sketch'&&draft.kind);$('cancel_sketch').disabled=!active;
@@ -114,7 +114,30 @@ const wbGroup=document.createElement('div');wbGroup.className='group';wbGroup.in
 const surfaceCommands=[['surface_patch','Patch'],['surface_extrude','Surface Extrude'],['surface_revolve','Surface Revolve'],['surface_sweep','Surface Sweep'],['surface_loft','Surface Loft'],['surface_trim','Trim'],['surface_extend','Extend'],['surface_stitch','Stitch'],['surface_thicken','Thicken']];
 for(const [id,label] of surfaceCommands){const b=document.createElement('button');b.id=id+'_cmd';b.className='tool';b.textContent=label;wbGroup.append(b);b.onclick=()=>startNativeSurface(id,label)}
 const inspectCommand=document.createElement('button');inspectCommand.id='inspect_native_cmd';inspectCommand.className='tool';inspectCommand.textContent='Inspect Geometry';wbGroup.append(inspectCommand);inspectCommand.onclick=()=>inspectNativeGeometry();
+const datumButton=document.createElement('button');datumButton.className='tool';datumButton.id='offset_datum';datumButton.textContent='Offset Plane';wbGroup.append(datumButton);datumButton.onclick=()=>startOffsetDatum();
+const projectCommand=document.createElement('button');projectCommand.className='tool';projectCommand.id='ribbon_project_geometry';projectCommand.textContent='Project Geometry';wbGroup.append(projectCommand);projectCommand.onclick=()=>{if(draft?.type!=='sketch'){status('Start a sketch and choose a plane first',true);return}if(!draft.kind)startSketch('polygon');$('project_geometry')?.click()};
+for(const [id,label,kind] of [['datum_point_cmd','Construction Point','datum_point'],['datum_axis_cmd','Construction Axis','datum_axis'],['body_boolean_cmd','Combine Bodies','body_boolean']]){
+    const button=document.createElement('button');button.id=id;button.className='tool';button.textContent=label;wbGroup.append(button);button.onclick=()=>startConstruction(kind);
+}
+for(const [id,label,type] of [['split_body_cmd','Split Body','split_body'],['press_pull_cmd','Press Pull','press_pull'],['offset_face_cmd','Offset Face','offset_face']]){
+    const button=document.createElement('button');button.id=id;button.className='tool';button.textContent=label;wbGroup.append(button);button.onclick=()=>startNativeFaceOperation(type);
+}
+for(const [id,label,kind] of [['native_rib','Rib','rib'],['native_web','Web','web'],['native_emboss','Emboss','emboss'],['native_boundary_fill','Boundary Fill','boundary_fill']]){
+    const button=document.createElement('button');button.id=id;button.className='tool';button.textContent=label;wbGroup.append(button);button.onclick=()=>startReinforce(kind);
+}
 const specs=[
+['#native_rib','Rib','Straight finite reinforcement','solid','Create','Create a connected finite-width straight rib.','rect'],
+['#native_web','Web','Multiple straight reinforcing segments','solid','Create','Create a connected network of finite-width reinforcing segments.','rect'],
+['#native_emboss','Emboss','Planar raise or recess','solid','Create','Raise or recess a closed sketch linked to a planar face.','rect'],
+['#native_boundary_fill','Boundary Fill','Select bounded solid cell','modify','Modify','Select one exact bounded cell formed by two independent solids.','scale'],
+['#split_body_cmd','Split Body','Plane split separate solids','modify','Modify','Split one native solid with an origin or construction plane.','scale'],
+['#press_pull_cmd','Press Pull','Move planar face by signed distance','modify','Modify','Push or pull a prismatic planar face.','scale'],
+['#offset_face_cmd','Offset Face','Offset planar face','modify','Modify','Apply an exact signed planar face offset to a prismatic solid.','scale'],
+['#datum_point_cmd','Construction Point','Reference point XYZ','solid','Construct','Create an exact construction point.','path'],
+['#datum_axis_cmd','Construction Axis','Reference axis between points','solid','Construct','Create an axis from two points.','path'],
+['#body_boolean_cmd','Combine Bodies','Boolean union cut intersect','modify','Modify','Combine independently created native bodies.','scale'],
+['#ribbon_project_geometry','Project Geometry','Include solid edges, associative sketch reference','sketch','Create','Project existing native edges onto the active sketch plane.','path'],
+['#offset_datum','Offset Plane','Associative construction plane','solid','Construct','Create a signed offset from an origin or previous construction plane.','rect'],
 ...surfaceCommands.map(([id,label])=>['#'+id+'_cmd',label,'Native B-rep surface','surface', ['surface_trim','surface_extend','surface_stitch','surface_thicken'].includes(id)?'Modify':'Create',label+' using exact native B-rep geometry.','rect']),
 ['#inspect_native_cmd','Inspect Geometry','Measure distance area volume interference','modify','Inspect','Read exact edge lengths, face areas, solid bounds and body interference.','scale'],
 ['#wb_parameters','Parameters','Named dimension equations','solid','Design','Edit dimensions and equations with automatic regeneration.','sheet'],
@@ -200,7 +223,7 @@ const no=document.createElement('div');no.className='cad-noresults';no.textConte
 let category='solid', lastMode='', focusCommand=null;const search=$('cad_search');
 function choose(cat){category=cat;search.value='';refresh()}
 function getState(){const fs=model.features.filter(f=>!f.suppressed);return {fs,solid:!!mesh?.properties,sketches:fs.filter(f=>f.type==='sketch'),assembly:fs.some(f=>f.type==='component'),moving:fs.some(f=>f.type==='component'&&['revolute','slider'].includes(f.joint?.kind)&&!f.joint?.coupling)}}
-function prerequisite(c,s){if(c.sel==='#finish_sketch')return draft?.type==='sketch'&&draft.kind?'':'Start a sketch and draw a profile first.';if(c.sel==='#cancel_sketch')return ['sketch','sketch_setup'].includes(draft?.type)?'':'No sketch is being edited.';if(c.sel==='#new_sketch'&&draft)return 'Finish or cancel the current command first.';if(c.sel==='[data-feature="loft"]'&&s.sketches.length<2)return 'Create two or more closed sketches on separate planes first.';if(['[data-feature="extrude"]','[data-feature="revolve"]','[data-feature="sweep"]'].includes(c.sel)&&!s.sketches.length)return 'Create and finish a closed sketch first.';if(['[data-work="hole"]','[data-feature="fillet"]','[data-feature="chamfer"]','[data-feature="shell"]','[data-feature="scale"]','#sheet_export'].includes(c.sel)&&!s.solid)return 'Create a solid part first.';if(c.sel==='#drive_joint'&&!s.moving)return 'Insert parts and define an independent moving joint first.';if(c.sel==='#add_component'&&s.fs.length&&!s.assembly)return 'Start a new empty assembly document first.';if(c.sel==='#flat_export'&&!s.fs.some(f=>['sheet_face','sheet_metal'].includes(f.type)))return 'Create a sheet metal part first.';if(c.sel==='#sm_face'&&s.fs.length)return 'Start an empty document for a sheet metal Face.';if(['#sm_flange','#sm_tab','#sm_slot','#sm_hole','#sm_cut'].includes(c.sel)&&!s.fs.some(f=>f.type==='sheet_face'))return 'Create a native sheet metal Face first.';if(['#sm_unfold','#sm_refold','#sm_flat'].includes(c.sel)&&!s.fs.some(f=>['sheet_face','sheet_metal'].includes(f.type)))return 'Create a sheet metal part first.';if(['[data-work="linear_pattern"]','[data-work="circular_pattern"]','[data-work="mirror"]'].includes(c.sel)&&!s.fs.some(f=>['extrude','revolve','sweep','loft','hole','sheet_metal'].includes(f.type)))return 'Create a repeatable solid or cut feature first.';return ''}
+function prerequisite(c,s){if(c.sel==='#ribbon_project_geometry')return draft?.type==='sketch'&&s.solid?'':'Start a sketch on a plane with an existing solid.';if(c.sel==='#finish_sketch')return draft?.type==='sketch'&&draft.kind?'':'Start a sketch and draw a profile first.';if(c.sel==='#cancel_sketch')return ['sketch','sketch_setup'].includes(draft?.type)?'':'No sketch is being edited.';if(c.sel==='#new_sketch'&&draft)return 'Finish or cancel the current command first.';if(c.sel==='[data-feature="loft"]'&&s.sketches.length<2)return 'Create two or more closed sketches on separate planes first.';if(['[data-feature="extrude"]','[data-feature="revolve"]','[data-feature="sweep"]'].includes(c.sel)&&!s.sketches.length)return 'Create and finish a closed sketch first.';if(['[data-work="hole"]','[data-feature="fillet"]','[data-feature="chamfer"]','[data-feature="shell"]','[data-feature="scale"]','#sheet_export'].includes(c.sel)&&!s.solid)return 'Create a solid part first.';if(c.sel==='#drive_joint'&&!s.moving)return 'Insert parts and define an independent moving joint first.';if(c.sel==='#add_component'&&s.fs.length&&!s.assembly)return 'Start a new empty assembly document first.';if(c.sel==='#flat_export'&&!s.fs.some(f=>['sheet_face','sheet_metal'].includes(f.type)))return 'Create a sheet metal part first.';if(c.sel==='#sm_face'&&s.fs.length)return 'Start an empty document for a sheet metal Face.';if(['#sm_flange','#sm_tab','#sm_slot','#sm_hole','#sm_cut'].includes(c.sel)&&!s.fs.some(f=>f.type==='sheet_face'))return 'Create a native sheet metal Face first.';if(['#sm_unfold','#sm_refold','#sm_flat'].includes(c.sel)&&!s.fs.some(f=>['sheet_face','sheet_metal'].includes(f.type)))return 'Create a sheet metal part first.';if(['[data-work="linear_pattern"]','[data-work="circular_pattern"]','[data-work="mirror"]'].includes(c.sel)&&!s.fs.some(f=>['extrude','revolve','sweep','loft','hole','sheet_metal'].includes(f.type)))return 'Create a repeatable solid or cut feature first.';return ''}
 function context(s){if(draft?.type==='sketch_setup')return ['1 · Choose a plane','Pick the top, front or right plane in Properties.','Choose plane',()=>document.querySelector('[data-plane]')?.focus()];if(draft?.type==='sketch'&&!draft.kind)return ['2 · Draw a shape','Choose a sketch tool, Insert Image, or Auto Sketch.','Show sketch tools',()=>choose('sketch')];if(draft?.type==='sketch')return ['3 · Finish your sketch','Set exact dimensions or drag the profile; a closed sketch need not be fully constrained.','Finish Sketch',()=>$('finish_sketch').click()];if(draft)return ['Editing a feature','Set the dimensions in Properties, then apply or cancel the command.','Show properties',()=>$('form').scrollIntoView({block:'nearest'})];if(s.assembly)return ['Assembly','Insert another part, edit a component to add a joint, or drive an existing joint.','Assembly tools',()=>choose('assembly')];if(s.sketches.length&&!s.solid)return ['4 · Make it 3D','Choose Extrude, Revolve, Sweep or Loft.','Extrude',()=>{choose('solid');document.querySelector('[data-feature="extrude"]').click()}];if(s.solid)return ['Refine your part','Add holes, round or bevel edges, repeat features, or export your design.','Modify tools',()=>choose('modify')];return ['1 · Start your first part','Create a 2D sketch, draw a closed profile, then use Extrude.','Start 2D Sketch',()=>{choose('sketch');$('new_sketch').click()}]}
 function refresh(){const state=getState();const q=search.value.trim().toLowerCase().split(/\s+/).filter(Boolean);let count=0;for(const c of commands){const allowed=category==='all'||category===c.cat||c.cat==='view'||(category==='solid'&&c.sel==='#new_sketch')||(category==='sketch'&&c.sel==='#auto_sketch')||(category==='generation'&&c.sel==='#insert_image');const hay=[c.title,c.sub,c.description,c.cat].join(' ').toLowerCase();const visible=q.length?q.every(v=>hay.includes(v)):allowed;c.b.hidden=!visible;if(visible)count++;const reason=prerequisite(c,state);if(reason)c.b.setAttribute('aria-disabled','true');else c.b.removeAttribute('aria-disabled');c.b.title=c.title+' · '+c.description+(reason?' '+reason:'')}
 for(const g of Object.values(groups))g.hidden=!commands.some(c=>c.g===g&&!c.b.hidden);no.hidden=count!==0;nav.querySelectorAll('[data-cad-tab]').forEach(b=>b.setAttribute('aria-selected',String(!q.length&&b.dataset.cadTab===category)));const [step,tip,label,action]=context(state);$('cad_step').textContent=focusCommand?focusCommand.title:step;$('cad_tip').textContent=focusCommand?(prerequisite(focusCommand,state)||focusCommand.description):tip;$('cad_next').textContent=label;$('cad_next').onclick=action;}
@@ -586,7 +609,7 @@ async function solveDraftRelations(f,constraints){
         if(f.curve_loops?.[0])throw Error('Convert the fitted outer loop to line segments before adding line relations');
         const result=await generationCall({operation:'sketch_relations',points:f.points,holes:f.holes||[],constraints});
         if(draft!==f||JSON.stringify(f.points)!==snapshot||JSON.stringify(f.constraints||[])!==existing)return;
-        f.points=result.points;f.constraints=result.constraints;isEditingProfile=true;points=[];renderForm();draw();status('Sketch relations solved');
+        f.points=result.points;f.constraints=result.constraints;relationReports.set(f,result.constraint_report);isEditingProfile=true;points=[];renderForm();draw();status('Sketch relations solved');
     }catch(e){if(draft===f)status(e.message,true)}
 }
 const relationRender=renderForm;
@@ -1085,4 +1108,559 @@ async function inspectNativeGeometry(){
         result.after(details);
     }catch(e){if(result.isConnected)result.textContent=e.message}
 }
+renderForm();draw();
+
+
+/* Native parametric reliability controls. */
+const relationReports=new WeakMap();
+let relationPick=null;
+function earlierFeatures(f){const i=model.features.findIndex(x=>x.id===f.id);return model.features.slice(0,i<0?model.features.length:i).filter(x=>!x.suppressed)}
+function startOffsetDatum(){
+    if(draft){status('Finish or cancel the active command first',true);return}
+    if(model.features.some(f=>!f.suppressed&&['component','mesh_body','sheet_face','faceted_brep'].includes(f.type))){status('Offset planes currently support native solid part documents',true);return}
+    draft={id:uid(),type:'datum_plane',name:'Offset Plane '+(model.features.filter(f=>f.type==='datum_plane').length+1),plane:'XY',offset:25.4,datum_ref:''};
+    mode='model';renderForm();draw();
+}
+const reliabilityRender=renderForm;
+renderForm=function(){
+    if(draft?.type==='datum_plane'){
+        const f=draft,parents=earlierFeatures(f).filter(x=>x.type==='datum_plane');
+        $('form').innerHTML='<h3>'+escape(f.name)+'</h3>'+select('Origin plane','datum_origin',[['XY','XY'],['XZ','XZ'],['YZ','YZ']],f.plane)+
+          select('Reference plane','datum_parent',[['','Origin plane'],...parents.map(x=>[x.id,x.name])],f.datum_ref||'')+
+          field('Signed offset','f_offset',f.offset)+'<div class="actions"><button class="primary" id="apply">Apply</button><button id="cancel">Cancel</button></div>';
+        $('apply').onclick=()=>{f.plane=$('datum_origin').value;f.datum_ref=$('datum_parent').value;f.offset=readNumeric('f_offset');apply(copy(f))};
+        $('cancel').onclick=cancel;
+        return;
+    }
+    reliabilityRender();
+    const f=draft;if(!f)return;
+    const earlier=earlierFeatures(f),host=$('form');
+    if(f.type==='sketch'&&f.kind){
+        const planes=earlier.filter(x=>x.type==='datum_plane'),sources=earlier.filter(x=>x.type==='sketch'&&x.kind===f.kind&&['rectangle','circle'].includes(f.kind));
+        if(planes.length||sources.length){
+            host.insertAdjacentHTML('beforeend','<h3>Associative references</h3>'+
+                select('Construction plane','assoc_datum',[['','Origin plane'],...planes.map(x=>[x.id,x.name])],f.datum_ref||'')+
+                select('Project parallel profile','assoc_profile',[['','Independent profile'],...sources.map(x=>[x.id,x.name])],f.profile_ref||'')+
+                '<p>Projection links the full rectangle or circle. Edit its source to change the dimensions. Offset is relative to the selected construction plane.</p>');
+            $('assoc_datum').onchange=()=>{formValues();f.datum_ref=$('assoc_datum').value;const p=mesh.datums?.find(x=>x.id===f.datum_ref);if(p){f.plane=p.plane;if($('f_plane'))$('f_plane').value=p.plane}draw()};
+            $('assoc_profile').onchange=()=>{formValues();f.profile_ref=$('assoc_profile').value;const s=mesh.sketch_frames?.[f.profile_ref];if(s){for(const k of ['x','y','w','h','r'])if(s[k]!=null){f[k]=s[k];if($('f_'+k))$('f_'+k).value=displayLength(s[k])}}draw()};
+        }
+    }
+    if(['extrude','revolve','sweep','loft','hole','linear_pattern','circular_pattern','mirror'].includes(f.type)){
+        const sources=earlier.filter(x=>['extrude','revolve','sweep','loft','gear','sheet_metal'].includes(x.type)&&(x.operation||'join')==='join');
+        if(sources.length){
+            host.insertAdjacentHTML('beforeend',select('Cut body target','cut_target',[['','Default / inherited target'],...sources.map(x=>[x.id,x.name])],f.body_target||'')+'<p>Optional for cuts: resolve the target from its additive feature. Ambiguous targets are rejected.</p>');
+            $('cut_target').onchange=()=>{formValues();f.body_target=$('cut_target').value};
+        }
+    }
+    if(!$('rel_type'))return;
+    for(const [value,label] of [['distance_x','Vertex X Distance'],['distance_y','Vertex Y Distance'],['midpoint','Vertex at Edge Midpoint']]){
+        const option=document.createElement('option');option.value=value;option.textContent=label;$('rel_type').append(option);
+    }
+    const type=$('rel_type'),oldToggle=type.onchange,oldAdd=$('rel_add').onclick;
+    function updateRelationFields(){
+        oldToggle?.();const t=type.value;
+        if(['distance_x','distance_y','midpoint'].includes(t))$('rel_j').closest('.field').hidden=false;
+        if(['distance_x','distance_y'].includes(t))$('rel_length').closest('.field').hidden=false;
+    }
+    type.onchange=updateRelationFields;
+    $('rel_add').onclick=()=>{
+        const t=type.value;if(!['distance_x','distance_y','midpoint'].includes(t)){oldAdd();return}
+        const r={type:t,i:Number($('rel_i').value),j:Number($('rel_j').value)};
+        if(t!=='midpoint'){r.value=readNumeric('rel_length');if(!Number.isFinite(r.value)){status('Enter a signed vertex distance',true);return}}
+        solveDraftRelations(f,[...(f.constraints||[]),r]);
+    };
+    $('rel_add').insertAdjacentHTML('beforebegin','<div class="actions"><button id="pick_rel_i">Pick first</button><button id="pick_rel_j">Pick second</button><button id="check_dof">Analyze constraints</button></div><p id="dof_report"></p>');
+    const report=relationReports.get(f);
+    $('dof_report').textContent=report?report.degrees_of_freedom+' local degrees of freedom · rank '+report.rank+' · '+report.residual_count+' residuals (last solve)':'Degrees of freedom not yet analyzed';
+    $('check_dof').onclick=()=>solveDraftRelations(f,f.constraints||[]);
+    for(const key of ['i','j'])$('pick_rel_'+key).onclick=()=>{relationPick={f,key};status('Click a sketch edge or vertex for the relation');draw()};
+};
+window.addEventListener('pointerdown',e=>{
+    if(!relationPick||e.target!==c||e.button!==0||mode!=='sketch')return;
+    const {f,key}=relationPick;if(draft!==f){relationPick=null;return}
+    const t=$('rel_type')?.value;
+    const vertex=t==='fixed'||['distance_x','distance_y'].includes(t)||(t==='midpoint'&&key==='i');
+    const [x,y]=loc(e);let best=-1,dist=14;
+    for(let i=0;i<f.points.length;i++){
+        const a=sketchProject(f.points[i]),b=sketchProject(f.points[(i+1)%f.points.length]);
+        const dx=b[0]-a[0],dy=b[1]-a[1],u=vertex?0:Math.max(0,Math.min(1,((x-a[0])*dx+(y-a[1])*dy)/Math.max(1e-12,dx*dx+dy*dy)));
+        const v=Math.hypot(x-a[0]-u*dx,y-a[1]-u*dy);if(v<dist){best=i;dist=v}
+    }
+    e.preventDefault();e.stopImmediatePropagation();
+    if(best<0){status('Pick closer to a sketch edge or vertex',true);return}
+    $('rel_'+key).value=String(best);relationPick=null;draw();status('Relation geometry selected');
+},true);
+const reliabilityDrawSketch=drawSketch;
+drawSketch=function(){
+    reliabilityDrawSketch();
+    if(draft?.kind!=='polygon'||!$('rel_i'))return;
+    const pts=draft.points||[];
+    for(const key of ['i','j']){
+        if(key==='j'&&$('rel_j').closest('.field').hidden)continue;
+        const i=Number($('rel_'+key).value);if(!pts[i])continue;
+        const a=sketchProject(pts[i]),b=sketchProject(pts[(i+1)%pts.length]);
+        line(a,b,key==='i'?'#bcf36b':'#f3bf73',3);
+    }
+};
+const reliabilityDraw=draw;
+draw=function(){
+    reliabilityDraw();
+    if(mode!=='model')return;
+    const d=mesh.datums?.find(x=>x.id===selected);if(!d)return;
+    const radius=Math.max(25.4,...(mesh.properties?.bounds||[50.8]))*.6;
+    const world=(u,v)=>d.origin.map((o,i)=>o+radius*(u*d.x_dir[i]+v*d.y_dir[i]));
+    const ps=[[-1,-1],[1,-1],[1,1],[-1,1]].map(([u,v])=>project(world(u,v)));
+    ctx.save();ctx.beginPath();ps.forEach((p,i)=>i?ctx.lineTo(p[0],p[1]):ctx.moveTo(p[0],p[1]));ctx.closePath();
+    ctx.fillStyle='#f3bf7322';ctx.fill();ctx.strokeStyle='#f3bf73';ctx.setLineDash([5,4]);ctx.stroke();ctx.restore();
+};
+renderForm();draw();
+
+/* Project actual native solid edges onto the active sketch plane. */
+let projectionPicker=null,projectionPicking=false;
+const projectionUi=renderForm;
+renderForm=function(){
+    projectionUi();
+    const f=draft;if(f?.type!=='sketch'||!f.kind)return;
+    const host=$('form');
+    host.insertAdjacentHTML('beforeend','<h3>Project Geometry</h3><p>Link real solid edges to this sketch. Projected lines and circles remain associative where their source identity survives.</p>'+
+        '<button id="project_geometry">Select source edges</button><div id="projection_panel"></div>'+
+        '<label><input type="checkbox" id="projection_profile" '+(f.projection_profile?'checked':'')+'> Use closed projected loop as profile</label>'+
+        '<p id="projection_count"></p><button id="projection_break">Break Link (keep profile)</button><button id="projection_clear">Clear projected geometry</button>');
+    $('projection_count').textContent=(f.projected_edges?.length||0)+' linked edges';
+    function refreshLinkedFields(){for(const key of ['points','x','y','w','h','r']){const el=$('f_'+key);if(el){el.disabled=!!f.projection_profile;el.setCustomValidity('')}}$('projection_break').disabled=!f.projection_profile||!f.projected_edges?.length;}
+    $('projection_profile').onchange=()=>{f.projection_profile=$('projection_profile').checked;points=[];refreshLinkedFields();draw()};
+    refreshLinkedFields();
+    $('projection_break').disabled=!f.projection_profile||!f.projected_edges?.length;
+    $('projection_break').onclick=async()=>{
+        const base=model,revision=requestId,button=$('projection_break');
+        formValues();const next=copy(base),candidate=copy(f),i=next.features.findIndex(x=>x.id===f.id);
+        if(i<0)next.features.push(candidate);else next.features[i]=candidate;
+        button.disabled=true;
+        try{
+            // Validate the exact live draft against the kernel before unlinking.
+            const result=await build(next);
+            if(draft!==f||model!==base||requestId!==revision)return;
+            const frame=result.sketch_frames?.[f.id];
+            if(!frame||!result.projected_geometry?.[f.id]?.length)throw Error('No resolved projected profile');
+            if(f.kind==='polygon')f.points=copy(frame.points);
+            else if(f.kind==='circle'){f.x=frame.x;f.y=frame.y;f.r=frame.r}
+            else throw Error('Break Link supports a closed polygon or circle');
+            delete f.projected_edges;delete f.projection_source;delete f.projection_profile;
+            projectionPicker=null;projectionPicking=false;points=[];
+            renderForm();draw();status('Link broken in draft; Apply to keep the independent profile');
+        }catch(e){if(draft===f)status(e.message,true)}
+        finally{if(draft===f&&button.isConnected)button.disabled=false}
+    };
+    $('projection_clear').onclick=()=>{delete f.projected_edges;delete f.projection_source;delete f.projection_profile;projectionPicker=null;projectionPicking=false;renderForm();draw()};
+    $('project_geometry').onclick=async()=>{
+        const base=model,serial=requestId,button=$('project_geometry');
+        button.disabled=true;
+        try{
+            let data=mesh;
+            if(model.features.some(x=>x.id===f.id)){
+                const response=await fetch('/api/rebuild',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({model:base,before_feature:f.id})});
+                data=await response.json();if(!response.ok)throw Error(data.error);
+            }
+            if(draft!==f||model!==base||requestId!==serial)return;
+            if(!data.projection_source||data.hybrid||!data.edge_refs?.length)throw Error('No preceding native solid is available');
+            if(f.projection_source&&f.projection_source!==data.projection_source&&f.projected_edges?.length)throw Error('Clear prior projected geometry before selecting a new source');
+            projectionPicker={draft:f,model:base,data};projectionPicking=true;
+            showProjectionChoices();
+            draw();
+        }catch(e){if(draft===f)status(e.message,true)}
+        finally{if(draft===f)button.disabled=false}
+    };
+    if(projectionPicker?.draft===f&&projectionPicker.model===model)showProjectionChoices();
+};
+function sketchLocal(world,f){
+    const d=mesh.datums?.find(x=>x.id===f.datum_ref);
+    const input=projectionPicker?.draft===f?projectionPicker.data:mesh;
+    const face=f.face_source?input.face_meshes?.find(x=>same(x.ref,f.sketch_face))?.plane_frame:null;
+    const frame=d||face||(f.face_source?mesh.sketch_frames?.[f.id]:null);
+    if(frame?.origin&&frame.x_dir&&frame.y_dir){
+        const delta=world.map((v,i)=>v-frame.origin[i]);
+        const dot=a=>a.reduce((sum,v,i)=>sum+v*delta[i],0);
+        return [dot(frame.x_dir),dot(frame.y_dir)];
+    }
+    const plane=f.plane||'XY';
+    return plane==='XZ'?[world[0],world[2]]:plane==='YZ'?[world[1],world[2]]:[world[0],world[1]];
+}
+function showProjectionChoices(){
+    const f=draft,data=projectionPicker.data;
+    const choices=data.edge_refs.map((r,i)=>[String(i),r.kind+' · '+(i+1)+' · center '+r.center.map(v=>Number(displayLength(v).toFixed(3))).join(', ')])
+        .filter(([i])=>['LINE','CIRCLE'].includes(data.edge_refs[Number(i)].kind));
+    const host=$('projection_panel');
+    host.innerHTML=select('Source edge ('+lengthUnit()+')','projection_edge',choices,choices[0]?.[0]||'')+
+      '<button id="projection_add">Add selected edge</button><button id="projection_pick">'+(projectionPicking?'Finish picking':'Pick on sketch')+'</button>'+
+      '<button id="projection_remove">Remove selected link</button><p>Click the projected outline or choose an exact source edge from the list. Overlapping edges require explicit selection.</p>';
+    $('projection_pick').onclick=()=>{projectionPicking=!projectionPicking;$('projection_pick').textContent=projectionPicking?'Finish picking':'Pick on sketch';draw()};
+    $('projection_remove').onclick=()=>{const r=data.edge_refs[Number($('projection_edge').value)];f.projected_edges=(f.projected_edges||[]).filter(x=>!same(x,r));if(!f.projected_edges.length){delete f.projection_source;delete f.projection_profile;$('projection_profile').checked=false;$('projection_profile').onchange()}$('projection_count').textContent=f.projected_edges.length+' linked edges';$('projection_break').disabled=!f.projection_profile;draw()};
+    $('projection_edge').onchange=draw;
+    $('projection_add').disabled=!choices.length;
+    $('projection_add').onclick=()=>{
+        const r=data.edge_refs[Number($('projection_edge').value)];if(!r)return;
+        f.projection_source=data.projection_source;f.projected_edges=f.projected_edges||[];
+        if(!f.projected_edges.some(x=>same(x,r)))f.projected_edges.push(copy(r));
+        $('projection_count').textContent=f.projected_edges.length+' linked edges';$('projection_break').disabled=!f.projection_profile;draw();
+    };
+}
+function projectedPickCandidates(data,f,x,y){
+    const candidates=[];
+    for(const [i,path] of data.edges.entries()){
+        if(!['LINE','CIRCLE'].includes(data.edge_refs[i]?.kind))continue;
+        const ps=path.map(v=>sketchProject(sketchLocal(v,f)));
+        let best=Infinity;
+        for(let j=1;j<ps.length;j++){
+            const a=ps[j-1],b=ps[j],dx=b[0]-a[0],dy=b[1]-a[1];
+            const u=Math.max(0,Math.min(1,((x-a[0])*dx+(y-a[1])*dy)/Math.max(dx*dx+dy*dy,1e-12)));
+            best=Math.min(best,Math.hypot(x-a[0]-u*dx,y-a[1]-u*dy));
+        }
+        if(best<=10)candidates.push({i,distance:best});
+    }
+    return candidates.sort((a,b)=>a.distance-b.distance);
+}
+window.addEventListener('pointerdown',e=>{
+    if(!projectionPicking||e.target!==c||e.button!==0||keyMode||mode!=='sketch'||projectionPicker?.draft!==draft||projectionPicker.model!==model)return;
+    e.preventDefault();e.stopImmediatePropagation();
+    const candidates=projectedPickCandidates(projectionPicker.data,draft,...loc(e));
+    if(!candidates.length){status('No projected edge at that location',true);return}
+    const first=candidates[0];
+    if(candidates.some(x=>x.i!==first.i&&x.distance-first.distance<2)){
+        status('Overlapping projected edges: choose the exact source from the edge list',true);return;
+    }
+    $('projection_edge').value=String(first.i);$('projection_add').click();
+    status('Projected edge linked');
+},true);
+const projectionDraw=drawSketch;
+drawSketch=function(){
+    projectionDraw();
+    const f=draft;if(f?.type!=='sketch')return;
+    const saved=f.projected_edges?.length&&projectionPicker?.draft!==f?(mesh.projected_geometry?.[f.id]||[]):[];
+    ctx.save();ctx.setLineDash([5,3]);
+    for(const curve of saved){
+        let ps=curve.points;
+        if(!ps)ps=Array.from({length:65},(_,i)=>{const a=i*Math.PI/32;return curve.center.map((v,j)=>v+Math.cos(a)*curve.u[j]+Math.sin(a)*curve.v[j])});
+        ps=ps.map(sketchProject);for(let i=1;i<ps.length;i++)line(ps[i-1],ps[i],'#c5a0ff',2);
+    }
+    if(projectionPicker?.draft===f&&projectionPicker.model===model){
+        const data=projectionPicker.data,selected=Number($('projection_edge')?.value??-1);
+        for(let i=0;i<data.edges.length;i++){
+            if(!projectionPicking&&i!==selected&&!f.projected_edges?.some(r=>same(r,data.edge_refs[i])))continue;
+            if(!['LINE','CIRCLE'].includes(data.edge_refs[i]?.kind))continue;
+            const ps=data.edges[i].map(v=>sketchProject(sketchLocal(v,f)));
+            const linked=f.projected_edges?.some(r=>same(r,data.edge_refs[i]));
+            for(let j=1;j<ps.length;j++)line(ps[j-1],ps[j],linked?'#c5a0ff':i===selected?'#f3bf73':'#71808a',linked?2:1);
+        }
+    }
+    ctx.restore();
+};
+renderForm();draw();
+
+/* Linked profile geometry cannot be independently dragged or drawn over. */
+window.addEventListener('pointerdown',e=>{
+    if(e.target===c&&e.button===0&&!keyMode&&mode==='sketch'&&draft?.projection_profile&&
+       !(projectionPicking&&projectionPicker?.draft===draft&&projectionPicker.model===model)){
+        e.preventDefault();e.stopImmediatePropagation();
+        status('Projected profile is driven by its source; Break Link to edit independently');
+    }
+},true);
+
+/* Reusable construction frames and independent native body operations. */
+function startConstruction(type){
+    if(draft){status('Finish or cancel the active command first',true);return}
+    if(mesh.hybrid||model.features.some(f=>!f.suppressed&&['component','sheet_face','sheet_metal','faceted_brep','mesh_body'].includes(f.type))){
+        status('Command requires a native part document',true);return
+    }
+    const defaults={datum_point:{position:[0,0,0],datum_ref:''},datum_axis:{start:[0,0,0],end:[0,0,25.4],start_ref:'',end_ref:''},body_boolean:{target:'',tool:'',operation:'union'}};
+    if(type==='body_boolean'&&Number(mesh.properties?.solids||0)<2){status('Create at least two independent bodies first',true);return}
+    draft={id:uid(),type,name:({datum_point:'Point',datum_axis:'Axis',body_boolean:'Combine'})[type]+' '+(model.features.filter(x=>x.type===type).length+1),...defaults[type]};
+    mode='model';renderForm();draw();
+}
+const constructionRender=renderForm;
+renderForm=function(){
+    const f=draft;
+    if(f&&['datum_point','datum_axis','body_boolean'].includes(f.type)){
+        const earlier=earlierFeatures(f),host=$('form'),pts=earlier.filter(x=>x.type==='datum_point'),planes=earlier.filter(x=>x.type==='datum_plane');
+        const coords=(key,values)=>['x','y','z'].map((a,i)=>field(key+' '+a.toUpperCase(),'f_'+key+i,displayLength(values[i]))).join('');
+        function xyz(key){return [0,1,2].map(i=>{const v=parseLength($('f_'+key+i).value);if(!Number.isFinite(v))throw Error('Invalid '+key+' coordinate');return v})}
+        let html='<h3>'+escape(f.name)+'</h3>';
+        if(f.type==='datum_point')html+=select('Reference plane','point_plane',[['','World'],...planes.map(x=>[x.id,x.name])],f.datum_ref||'')+coords('position',f.position)+'<p>Coordinates in '+lengthUnit()+'.</p>';
+        if(f.type==='datum_axis')html+=select('Start point','axis_start',[['','Enter coordinates'],...pts.map(x=>[x.id,x.name])],f.start_ref||'')+coords('start',f.start)+select('End point','axis_end',[['','Enter coordinates'],...pts.map(x=>[x.id,x.name])],f.end_ref||'')+coords('end',f.end)+'<p>Coordinates in '+lengthUnit()+'. Linked points take precedence.</p>';
+        if(f.type==='body_boolean'){
+            const bodies=earlier.filter(x=>['extrude','revolve','sweep','loft','gear','body_boolean'].includes(x.type)&&['join','new_body','union','intersection','cut'].includes(x.operation||'join')&&(x.type==='body_boolean'||x.operation!=='cut'));
+            const choices=[['','Select body feature'],...bodies.map(x=>[x.id,x.name])];
+            html+=select('Target body','boolean_target',choices,f.target)+select('Tool body','boolean_tool',choices,f.tool)+select('Operation','boolean_operation',[['union','Join'],['cut','Cut'],['intersection','Intersect']],f.operation)+'<p>Both operands are consumed into the result. Choose bodies created independently; other bodies are preserved.</p>';
+        }
+        host.innerHTML=html+'<div class="actions"><button class="primary" id="apply">Apply</button><button id="cancel">Cancel</button></div>';
+        $('apply').onclick=()=>{try{
+            if(f.type==='datum_point'){f.position=xyz('position');f.datum_ref=$('point_plane').value}
+            if(f.type==='datum_axis'){f.start=xyz('start');f.end=xyz('end');f.start_ref=$('axis_start').value;f.end_ref=$('axis_end').value}
+            if(f.type==='body_boolean'){f.target=$('boolean_target').value;f.tool=$('boolean_tool').value;f.operation=$('boolean_operation').value}
+            apply(copy(f));
+        }catch(e){status(e.message,true)}};
+        $('cancel').onclick=cancel;return;
+    }
+    constructionRender();
+    if(!f)return;
+    const host=$('form');
+    if(f.type==='datum_plane'){
+        const earlier=earlierFeatures(f);
+        host.insertAdjacentHTML('beforeend',field('Local X tilt (degrees)','datum_tilt_x',f.tilt_x||0)+field('Local Y tilt (degrees)','datum_tilt_y',f.tilt_y||0)+select('Plane origin point','datum_point_ref',[['','Default origin'],...earlier.filter(x=>x.type==='datum_point').map(x=>[x.id,x.name])],f.point_ref||'')+select('Normal axis','datum_axis_ref',[['','Default normal'],...earlier.filter(x=>x.type==='datum_axis').map(x=>[x.id,x.name])],f.axis_ref||''));
+        const old=$('apply').onclick;$('apply').onclick=()=>{
+            f.tilt_x=readNumeric('datum_tilt_x');f.tilt_y=readNumeric('datum_tilt_y');
+            if(!Number.isFinite(f.tilt_x)||!Number.isFinite(f.tilt_y)){status('Invalid tilt angle',true);return}
+            f.point_ref=$('datum_point_ref').value;f.axis_ref=$('datum_axis_ref').value;old();
+        };
+    }
+    if(f.type==='sketch_setup'){
+        const choices=(mesh.datums||[]).map(x=>[x.id,model.features.find(f=>f.id===x.id)?.name||x.id]);
+        if(choices.length){
+            host.insertAdjacentHTML('beforeend',select('Construction plane','setup_datum',choices,choices[0][0])+'<button id="setup_on_datum">Sketch on construction plane</button>');
+            $('setup_on_datum').onclick=()=>{const id=$('setup_datum').value,d=mesh.datums.find(x=>x.id===id);chooseSketchPlane(d.plane);draft.datum_ref=id;renderForm();draw()};
+        }
+        if(mesh.projection_source&&mesh.face_meshes?.some(x=>x.ref.kind==='PLANE')){
+            host.insertAdjacentHTML('beforeend','<button id="setup_on_face">Select planar face in viewport</button>');
+            $('setup_on_face').onclick=()=>{faceSketchPick=f;status('Click a visible planar face')};
+        }
+    }
+    if(f.type==='sketch'&&f.kind&&f.face_source){
+        host.insertAdjacentHTML('beforeend','<p>Sketch plane is linked to the selected native face.</p>');
+        if($('f_plane'))$('f_plane').disabled=true;
+        if($('assoc_datum'))$('assoc_datum').disabled=true;
+        if($('assoc_profile'))$('assoc_profile').disabled=true;
+    }
+};
+let faceSketchPick=null;
+window.addEventListener('click',e=>{
+    if(e.target!==c||e.button!==0||!draft||draft!==faceSketchPick||draft.type!=='sketch_setup')return;
+    e.preventDefault();e.stopImmediatePropagation();
+    const face=frontFace(...loc(e),mesh).hit;
+    if(face?.ref.kind!=='PLANE'){status('Pick a visible planar face',true);return}
+    const source=mesh.projection_source;faceSketchPick=null;
+    chooseSketchPlane('XY');draft.face_source=source;draft.sketch_face=copy(face.ref);renderForm();draw();
+},true);
+const constructionDraw=draw;
+draw=function(){
+    constructionDraw();
+    if(mode!=='model')return;
+    const item=mesh.construction?.find(x=>x.id===selected);
+    if(item?.kind==='point'){const p=project(item.position);line([p[0]-6,p[1]],[p[0]+6,p[1]],'#f3bf73',2);line([p[0],p[1]-6],[p[0],p[1]+6],'#f3bf73',2)}
+    if(item?.kind==='axis'){const scale=Math.max(25.4,...(mesh.properties?.bounds||[]));const p=sign=>project(item.origin.map((x,i)=>x+sign*scale*item.direction[i]));line(p(-1),p(1),'#f3bf73',2)}
+};
+renderForm();draw();
+
+/* Native split and face movement. Preview is transient, never a model commit. */
+const faceOps=['split_body','press_pull','offset_face'];
+let nativePreview=null,previewEpoch=0,previewTimer=null,constructionSnap=true;
+function startNativeFaceOperation(type){
+    if(draft){status('Finish or cancel the active command first',true);return}
+    if(mesh.hybrid||mesh.sheet||mesh.properties?.solids!==1||model.features.some(x=>!x.suppressed&&x.type==='component')){
+        status('This command requires a single native part solid',true);return
+    }
+    draft={id:uid(),type,name:({'split_body':'Split Body','press_pull':'Press Pull','offset_face':'Offset Face'})[type]+' '+(model.features.filter(f=>f.type===type).length+1),
+      plane:'XY',datum_ref:'',offset:0,distance:5};
+    mode='model';renderForm();draw();
+}
+function readFaceDraft(f){
+    if(f.type==='split_body'){
+        f.plane=$('split_origin').value;f.datum_ref=$('split_datum').value;f.offset=readNumeric('f_offset');
+        if(!Number.isFinite(f.offset))throw Error('Invalid split offset');
+    }else{
+        f.distance=readNumeric('f_distance');
+        if(!Number.isFinite(f.distance)||!f.distance)throw Error('Enter a nonzero face offset');
+        if(!f.face_ref)throw Error('Select a planar face');
+    }
+    return copy(f);
+}
+function requestNativePreview(){
+    clearTimeout(previewTimer);nativePreview=null;const serial=++previewEpoch;
+    const f=draft,base=model,rev=requestId;
+    if(!f||!faceOps.includes(f.type)||!$('live_native_preview')?.checked){draw();return}
+    previewTimer=setTimeout(async()=>{
+        if(draft!==f||model!==base||requestId!==rev||serial!==previewEpoch)return;
+        try{
+            const candidate=readFaceDraft(f),next=copy(base),i=next.features.findIndex(x=>x.id===f.id);
+            if(i<0)next.features.push(candidate);else next.features[i]=candidate;
+            directEquations(next,candidate);
+            const data=await build(next);
+            if(draft!==f||model!==base||requestId!==rev||serial!==previewEpoch)return;
+            nativePreview={draft:f,model:base,data};
+            $('native_preview_note').textContent='Preview: '+data.properties.solids+' solid(s), '+Number((data.properties.volume/lengthScale()**3).toPrecision(7))+' '+lengthUnit()+'³';
+            draw();
+        }catch(e){
+            if(draft===f&&model===base&&serial===previewEpoch&&$('native_preview_note'))$('native_preview_note').textContent=e.message;
+        }
+    },350);
+}
+const nativeFaceRender=renderForm;
+renderForm=function(){
+    clearTimeout(previewTimer);nativePreview=null;++previewEpoch;
+    const f=draft;
+    if(!f||!faceOps.includes(f.type)){
+        nativeFaceRender();
+        if(f?.type==='sketch'&&f.kind&&$('form')){
+            $('form').insertAdjacentHTML('beforeend','<label><input type="checkbox" id="snap_construction" '+(constructionSnap?'checked':'')+'> Snap to construction points and axis intersections</label>');
+            $('snap_construction').onchange=()=>{constructionSnap=$('snap_construction').checked;draw()};
+        }
+        return;
+    }
+    const host=$('form');
+    let html='<h3>'+escape(f.name)+'</h3>';
+    if(f.type==='split_body'){
+        const choices=earlierFeatures(f).filter(x=>x.type==='datum_plane').map(x=>[x.id,x.name]);
+        html+=select('Origin plane','split_origin',[['XY','XY'],['XZ','XZ'],['YZ','YZ']],f.plane)+
+              select('Construction plane','split_datum',[['','Origin plane'],...choices],f.datum_ref||'')+field('Signed offset','f_offset',f.offset)+'<p>Retains both pieces. The split must cross the solid.</p>';
+    }else{
+        html+=field('Signed normal distance','f_distance',f.distance)+'<p id="selection_hint">'+(f.face_ref?'Planar face selected':'Click a visible planar face')+'</p><button id="reselect_input">Reselect on input body</button><p id="reselect_note">Planar prismatic faces only. Positive moves outward.</p>';
+    }
+    host.innerHTML=html+'<label><input id="live_native_preview" type="checkbox" checked> Live preview</label><p id="native_preview_note"></p><div class="actions"><button class="primary" id="apply">Apply</button><button id="cancel">Cancel</button></div>';
+    $('apply').onclick=()=>{try{const candidate=readFaceDraft(f);++previewEpoch;nativePreview=null;apply(candidate)}catch(e){status(e.message,true)}};
+    $('cancel').onclick=cancel;
+    if($('reselect_input'))$('reselect_input').onclick=()=>{++previewEpoch;nativePreview=null;loadSelectionInput(f)};
+    host.querySelectorAll('input,select').forEach(el=>el.addEventListener('input',requestNativePreview));
+    requestNativePreview();
+};
+window.addEventListener('click',e=>{
+    if(e.target!==c||e.button!==0||mode!=='model'||!['press_pull','offset_face'].includes(draft?.type))return;
+    e.preventDefault();e.stopImmediatePropagation();
+    if(model.features.some(f=>f.id===draft.id)&&selectionGeometry()===mesh){status('Reselect on input body first',true);return}
+    const face=frontFace(...loc(e)).hit;
+    if(face?.ref.kind!=='PLANE'){status('Select a planar face',true);return}
+    draft.face_ref=copy(face.ref);$('selection_hint').textContent='Planar face selected';requestNativePreview();
+},true);
+const facePreviewDraw=draw;
+draw=function(){
+    facePreviewDraw();
+    if(mode!=='model'||nativePreview?.draft!==draft||nativePreview.model!==model)return;
+    ctx.save();
+    for(const path of nativePreview.data.edges||[]){
+        const ps=path.map(v=>project(v));
+        for(let i=1;i<ps.length;i++)line(ps[i-1],ps[i],'#c5a0ff',2);
+    }
+    ctx.restore();
+};
+function currentConstructionFrame(f){
+    const datum=mesh.datums?.find(d=>d.id===f.datum_ref);
+    const face=mesh.face_meshes?.find(x=>same(x.ref,f.sketch_face))?.plane_frame;
+    const saved=f.face_source?mesh.sketch_frames?.[f.id]:null;
+    const origin=datum||face||saved||({XY:{origin:[0,0,0],x_dir:[1,0,0],y_dir:[0,1,0],normal:[0,0,1]},XZ:{origin:[0,0,0],x_dir:[1,0,0],y_dir:[0,0,1],normal:[0,-1,0]},YZ:{origin:[0,0,0],x_dir:[0,1,0],y_dir:[0,0,1],normal:[1,0,0]}}[f.plane||'XY']);
+    if(!origin?.normal)return null;
+    return {...origin,origin:origin.origin.map((v,i)=>v+origin.normal[i]*(f.offset||0))};
+}
+function constructionCandidates(f){
+    const frame=currentConstructionFrame(f);if(!frame)return [];
+    const earlier=new Set(earlierFeatures(f).map(x=>x.id)),pts=[];
+    for(const item of mesh.construction||[]){
+        if(!earlier.has(item.id))continue;
+        let p=item.position;
+        if(item.kind==='axis'){
+            const den=dot(item.direction,frame.normal);if(Math.abs(den)<1e-9)continue;
+            const t=dot(sub(frame.origin,item.origin),frame.normal)/den;
+            p=item.origin.map((v,i)=>v+t*item.direction[i]);
+        }
+        if(!p)continue;const delta=sub(p,frame.origin);
+        pts.push({p:[dot(delta,frame.x_dir),dot(delta,frame.y_dir)],kind:item.kind});
+    }
+    return pts;
+}
+const constructionUnproject=sketchUnproject;
+sketchUnproject=function(x,y){
+    const ordinary=constructionUnproject(x,y);
+    if(!constructionSnap||draft?.type!=='sketch'||draft.projection_profile||snapHint==='Close profile')return ordinary;
+    const options=constructionCandidates(draft).map(o=>({...o,d:Math.hypot(...sub(sketchProject(o.p),[x,y]))})).filter(o=>o.d<=8).sort((a,b)=>a.d-b.d);
+    if(options.length&&(!options[1]||options[1].d-options[0].d>1||Math.hypot(...sub(options[0].p,options[1].p))<1e-7)){
+        snapHint=options[0].kind==='axis'?'Construction axis intersection':'Projected construction point';
+        return options[0].p.slice();
+    }
+    return ordinary;
+};
+const constructionSnapDraw=drawSketch;
+drawSketch=function(){
+    constructionSnapDraw();
+    if(!constructionSnap||draft?.type!=='sketch')return;
+    for(const item of constructionCandidates(draft)){const p=sketchProject(item.p);line([p[0]-4,p[1]],[p[0]+4,p[1]],'#f3bf73',1);line([p[0],p[1]-4],[p[0],p[1]+4],'#f3bf73',1)}
+};
+renderForm();draw();
+
+/* Native ribs, webs, planar emboss and bounded-cell fill. */
+const reinforceTypes=['rib','web','emboss','boundary_fill'];
+function startReinforce(type){
+    if(draft){status('Finish or cancel the active command first',true);return}
+    if(mesh.hybrid||mesh.sheet||!mesh.properties||model.features.some(f=>!f.suppressed&&f.type==='component')){status('Create native part solids first',true);return}
+    const defaults=type==='boundary_fill'?{target:'',tool:'',seed:[0,0,0]}:type==='emboss'?{sketch:selectedSketch()?.id||'',distance:2.54,emboss_mode:'raise'}:{plane:'XY',datum_ref:'',offset:0,thickness:2.54,distance:12.7,segments:[[[-12.7,0],[12.7,0]],...(type==='web'?[[[0,-12.7],[0,12.7]]]:[])]};
+    draft={id:uid(),type,name:({rib:'Rib',web:'Web',emboss:'Emboss',boundary_fill:'Boundary Fill'})[type]+' '+(model.features.filter(x=>x.type===type).length+1),...defaults};
+    mode='model';renderForm();draw();
+}
+const reinforceRender=renderForm;
+renderForm=function(){
+    const f=draft;
+    if(f&&reinforceTypes.includes(f.type)){
+        const earlier=earlierFeatures(f),host=$('form');
+        let html='<h3>'+escape(f.name)+'</h3>';
+        if(['rib','web'].includes(f.type)){
+            html+=select('Origin plane','reinforce_plane',[['XY','XY'],['XZ','XZ'],['YZ','YZ']],f.plane)+
+                select('Construction plane','reinforce_datum',[['','Origin plane'],...earlier.filter(x=>x.type==='datum_plane').map(x=>[x.id,x.name])],f.datum_ref||'')+
+                field('Normal offset','f_offset',f.offset)+field('Width','f_thickness',f.thickness)+field('Signed depth','f_distance',f.distance)+
+                field('Segments: [[[x1,y1],[x2,y2]],…] ('+lengthUnit()+')','reinforce_segments',JSON.stringify(f.segments.map(s=>s.map(p=>p.map(displayLength)))),'text')+
+                '<p>Finite straight strips; the result must join the existing solid. Automatic extension to other faces is not implemented.</p>';
+        }else if(f.type==='emboss'){
+            html+=select('Face-linked sketch','emboss_sketch',[['','Select a sketch'],...earlier.filter(x=>x.type==='sketch'&&x.face_source).map(x=>[x.id,x.name])],f.sketch)+select('Operation','emboss_mode',[['raise','Raise'],['recess','Recess']],f.emboss_mode)+field('Depth','f_distance',f.distance)+'<p>Planar emboss or engraving only; complete profile must contact the target body.</p>';
+        }else{
+            const options=[['','Select independent body'],...earlier.filter(x=>['extrude','revolve','sweep','loft','gear','body_boolean','boundary_fill'].includes(x.type)&&x.operation!=='cut').map(x=>[x.id,x.name])];
+            html+=select('First body','fill_target',options,f.target)+select('Second body','fill_tool',options,f.tool)+['X','Y','Z'].map((a,i)=>field('Interior point '+a+' ('+lengthUnit()+')','fill_seed_'+i,displayLength(f.seed[i]),'text')).join('')+'<p>Choose a point strictly inside one of the bounded cells. Both input bodies are consumed; other solids remain.</p>';
+        }
+        host.innerHTML=html+'<div class="actions"><button class="primary" id="apply">Apply</button><button id="cancel">Cancel</button></div>';
+        $('apply').onclick=()=>{try{
+            if(['rib','web'].includes(f.type)){
+                f.plane=$('reinforce_plane').value;f.datum_ref=$('reinforce_datum').value;
+                for(const key of ['offset','thickness','distance']){f[key]=readNumeric('f_'+key);if(!Number.isFinite(f[key]))throw Error('Invalid '+key)}
+                const raw=JSON.parse($('reinforce_segments').value);
+                if(!Array.isArray(raw)||!raw.every(s=>Array.isArray(s)&&s.length===2&&s.every(p=>Array.isArray(p)&&p.length===2)))throw Error('Enter two XY endpoints per segment');
+                f.segments=raw.map(s=>s.map(p=>p.map(v=>{const d=parseLength(v);if(!Number.isFinite(d))throw Error('Invalid segment coordinate');return d})));
+            }else if(f.type==='emboss'){f.sketch=$('emboss_sketch').value;f.emboss_mode=$('emboss_mode').value;f.distance=readNumeric('f_distance');if(!Number.isFinite(f.distance))throw Error('Invalid depth')}
+            else{f.target=$('fill_target').value;f.tool=$('fill_tool').value;f.seed=[0,1,2].map(i=>{const d=parseLength($('fill_seed_'+i).value);if(!Number.isFinite(d))throw Error('Invalid interior point');return d})}
+            apply(copy(f));
+        }catch(e){status(e.message,true)}};
+        $('cancel').onclick=cancel;return;
+    }
+    reinforceRender();
+    if(!f)return;
+    const host=$('form');
+    if(f.type==='fillet'){
+        host.insertAdjacentHTML('beforeend',select('Radius mode','fillet_mode',[['constant','Constant radius'],['variable','Variable radius (linear)']],f.fillet_mode||'constant')+field('End radius','f_end_radius',f.end_radius??f.size)+'<label><input type="checkbox" id="flip_radius" '+(f.flip_radius?'checked':'')+'> Flip radius direction</label><p>Variable mode requires a single picked straight edge. Radius direction follows the kernel contour; use Flip to reverse.</p>');
+        const sync=()=>{$('f_end_radius').disabled=$('fillet_mode').value!=='variable';$('f_end_radius').closest('.field').hidden=$('f_end_radius').disabled};
+        $('fillet_mode').onchange=()=>{f.fillet_mode=$('fillet_mode').value;sync()};
+        const old=$('apply').onclick;
+        $('apply').onclick=()=>{f.fillet_mode=$('fillet_mode').value;f.flip_radius=$('flip_radius').checked;if(f.fillet_mode==='variable'){f.end_radius=readNumeric('f_end_radius');if(!Number.isFinite(f.end_radius)){status('Invalid end radius',true);return}}old()};
+        sync();
+    }
+    if(f.type==='shell'){
+        host.insertAdjacentHTML('beforeend',select('Thickness direction','shell_direction',[['inward','Inward'],['outward','Outward']],f.shell_direction||'inward')+select('Corner style','shell_join',[['arc','Round'],['intersection','Sharp']],f.shell_join||'arc')+'<p id="shell_multi_note">Shift-click opening faces to select multiple. </p>');
+        const sync=()=>{$('shell_multi_note').textContent=(f.face_refs?.length||0)+' multiple opening faces. Shift-click to toggle.'};
+        const old=$('apply').onclick;$('apply').onclick=()=>{f.shell_direction=$('shell_direction').value;f.shell_join=$('shell_join').value;old()};
+        const clear=$('clear_refs');if(clear){const oldClear=clear.onclick;clear.onclick=()=>{delete f.face_refs;oldClear()}}
+        sync();
+    }
+};
+window.addEventListener('click',e=>{
+    if(e.target!==c||e.button!==0||!e.shiftKey||mode!=='model'||draft?.type!=='shell')return;
+    e.preventDefault();e.stopImmediatePropagation();
+    if(model.features.some(x=>x.id===draft.id)&&selectionGeometry()===mesh){status('Reselect on input body first',true);return}
+    const face=frontFace(...loc(e)).hit;if(!face)return;
+    const refs=draft.face_refs||[...(draft.face_ref?[draft.face_ref]:[])],i=refs.findIndex(r=>same(r,face.ref));
+    if(i<0)refs.push(copy(face.ref));else refs.splice(i,1);
+    draft.face_refs=refs;delete draft.face_ref;
+    $('shell_multi_note').textContent=refs.length+' multiple opening faces. Shift-click to toggle.';draw();
+},true);
+const shellMultiDraw=draw;
+draw=function(){
+    shellMultiDraw();
+    if(mode!=='model'||draft?.type!=='shell'||!draft.face_refs?.length)return;
+    const data=selectionGeometry();ctx.save();ctx.fillStyle='#bcf36b55';
+    for(const f of data.face_meshes||[])if(draft.face_refs.some(r=>same(r,f.ref))){
+        for(const t of f.triangles){ctx.beginPath();t.forEach((i,j)=>{const p=project(f.vertices[i]);j?ctx.lineTo(p[0],p[1]):ctx.moveTo(p[0],p[1])});ctx.closePath();ctx.fill()}
+    }
+    ctx.restore();
+};
 renderForm();draw();

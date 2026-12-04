@@ -20,7 +20,7 @@ def _bounds(shape):
     return [[x,y,z],[X,Y,Z]]
 
 
-def prism_context(features, shape):
+def _simple_context(features, shape):
     active = [f for f in features if not f.get('suppressed')]
     if len(active) != 2 or shape is None:
         return None
@@ -57,6 +57,94 @@ def prism_context(features, shape):
                        'plane':plane,
                        'direction':1 if float(extrusion['distance']) > 0 else -1},
             'bounds':bounds, 'scheme':scheme}
+
+
+def prism_context(features, shape):
+    """Keep intact base boundaries and full through-hole rims addressable.
+    Unsupported history deliberately has no persistent context.
+    """
+    active = [f for f in features if not f.get('suppressed')]
+    if len(active) <= 2:
+        return _simple_context(active, shape)
+    if shape is None or len(shape.Solids()) != 1:
+        return None
+    first, extrusion = active[:2]
+    if (first.get('type') != 'sketch' or first.get('datum_ref') or first.get('profile_ref') or first.get('face_source')
+            or extrusion.get('type') != 'extrude' or extrusion.get('operation','join')!='join'
+            or first.get('kind') not in ('rectangle','circle')):
+        return None
+    from .kernel import profile
+    from .modeling import hole_tool, copies
+    base = profile(first).extrude(float(extrusion['distance']), combine=False).val()
+    context = _simple_context(active[:2], base)
+    if context is None:
+        return None
+    lo, hi = context['bounds']
+    axis = {'XY':2,'XZ':1,'YZ':0}[context['source']['plane']]
+    radial = [i for i in range(3) if i != axis]
+    sketches = {first['id']: first}
+    cut_tools, rings = {}, []
+    def register(tool, identity):
+        bounds = _bounds(tool)
+        a,b = bounds
+        lengths = [y-x for x,y in zip(a,b)]
+        # Only full circular cylinders aligned with the base normal and
+        # spanning both original caps qualify. Blind/stepped holes are not
+        # assigned guessed identities.
+        if sorted(f.geomType() for f in tool.Faces()) != ['CYLINDER','PLANE','PLANE']:
+            return
+        if a[axis] > lo[axis]+TOL or b[axis] < hi[axis]-TOL:
+            return
+        radius = lengths[radial[0]]/2
+        if radius <= TOL or not math.isclose(lengths[radial[0]],lengths[radial[1]],abs_tol=TOL):
+            return
+        if not math.isclose(tool.Volume(),math.pi*radius**2*lengths[axis],rel_tol=1e-7,abs_tol=TOL):
+            return
+        for side, height in [('min',lo[axis]),('max',hi[axis])]:
+            center = [(x+y)/2 for x,y in zip(a,b)]
+            center[axis] = height
+            if any(center[j]-radius <= lo[j]+TOL or center[j]+radius >= hi[j]-TOL for j in radial):
+                continue
+            low, high = center.copy(), center.copy()
+            for j in radial:
+                low[j]-=radius
+                high[j]+=radius
+            rings.append({'role':identity+[side], 'center':center,
+                          'measure':2*math.pi*radius,'bounds':[low,high]})
+    for f in active[2:]:
+        t=f.get('type')
+        if t=='sketch':
+            sketches[f['id']]=f
+            continue
+        if t=='hole' and not f.get('body_target'):
+            tool=hole_tool(f)
+            cut_tools[f['id']]=tool
+            register(tool,[f['id'],'hole',f.get('hole_kind','plain'),f.get('plane','XY'),0])
+        elif t=='extrude' and f.get('operation')=='cut' and not f.get('body_target'):
+            s=sketches.get(f.get('sketch'))
+            if s is None or s.get('datum_ref') or s.get('profile_ref'):
+                return None
+            tool=profile(s).extrude(float(f['distance']),combine=False).val()
+            cut_tools[f['id']]=tool
+            register(tool,[f['id'],'cut',s['id'],s.get('plane','XY'),0])
+        elif t in ('linear_pattern','circular_pattern','mirror') and f.get('source') in cut_tools and not f.get('body_target'):
+            for i,tool in enumerate(copies(f,cut_tools[f['source']]),1):
+                register(tool,[f['id'],t,f['source'],f.get('axis','X'),
+                               int(f.get('count',2)) if t=='circular_pattern' else 0,i])
+        else:
+            return None
+    context['cut_rings']=rings
+    return context
+
+
+def _ring_matches(ref, obj_bounds, ring):
+    try:
+        return (ref['kind']=='CIRCLE' and math.dist(ref['center'],ring['center'])<TOL
+                and math.isclose(float(ref['measure']),ring['measure'],rel_tol=1e-8,abs_tol=TOL)
+                and len(obj_bounds)==len(ring['bounds'])==2
+                and all(math.dist(a,b)<TOL for a,b in zip(obj_bounds,ring['bounds'])))
+    except (KeyError,ValueError,TypeError):
+        return False
 
 
 def _role(ref, bounds):
@@ -136,6 +224,12 @@ def _context_role(ref,context):
 def persistent_reference(obj, context):
     ref = reference(obj)
     if context is not None:
+        if ref['kind']=='CIRCLE' and context.get('cut_rings'):
+            matches=[r for r in context['cut_rings'] if _ring_matches(ref,_bounds(obj),r)]
+            if len(matches)==1:
+                ref['topology']={'scheme':'through-cut-ring-v1','source':context['source'],
+                                 'ring':matches[0]}
+                return ref
         role = _context_role(ref,context)
         if role is not None:
             ref['topology'] = {'scheme':context['scheme'], 'source':context['source'],
@@ -148,6 +242,24 @@ def resolve_persistent(objects, ref, context):
         return resolve(objects,ref)
     topology = ref['topology']
     error = 'Selected geometry provenance changed or is ambiguous; reselect'
+    if isinstance(topology,dict) and topology.get('scheme')=='through-cut-ring-v1':
+        saved=topology.get('ring',{})
+        if (context is None or topology.get('source')!=context['source']
+                or not isinstance(saved,dict) or not _ring_matches(ref,saved.get('bounds',[]),saved)):
+            raise ValueError(error)
+        candidates=[r for r in context.get('cut_rings',[]) if r['role']==saved.get('role')]
+        if len(candidates)!=1:
+            raise ValueError(error)
+        ring=candidates[0]
+        # A coincident candidate from a second feature is ambiguous, even
+        # if the Boolean result contains just one physical edge.
+        if sum(_ring_matches({'kind':'CIRCLE','center':ring['center'],'measure':ring['measure']},ring['bounds'],r)
+               for r in context['cut_rings'])!=1:
+            raise ValueError(error)
+        matches=[o for o in objects if _ring_matches(reference(o),_bounds(o),ring)]
+        if len(matches)!=1:
+            raise ValueError(error)
+        return matches[0]
     if (not isinstance(topology,dict) or context is None
             or topology.get('scheme') != context['scheme']
             or topology.get('source') != context['source']):
