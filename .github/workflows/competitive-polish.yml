@@ -1,0 +1,84 @@
+# Competitive beta acceptance. Source-lane evidence is not release qualification.
+name: Competitive CAD benchmark
+on:
+  push:
+    branches: [co/final-competitive-polish-2026-12-04, 'release/beta-*']
+  pull_request:
+    branches: [main, 'release/beta-*']
+    paths:
+      - 'ezcad/**'
+      - 'tests/**'
+      - 'tools/competitive*'
+      - 'tools/compare_reference.py'
+      - '.github/workflows/competitive-polish.yml'
+  workflow_dispatch:
+    inputs:
+      source_snapshots:
+        description: Test pinned separate source snapshots rather than this single checkout
+        type: boolean
+        default: false
+permissions:
+  contents: read
+concurrency:
+  group: competitive-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  benchmark:
+    if: github.event_name != 'pull_request' || startsWith(github.head_ref, 'release/beta-') || github.head_ref == 'co/final-competitive-polish-2026-12-04' || startsWith(github.head_ref, 'co/chatgpt-consolidation-')
+    runs-on: ubuntu-latest
+    timeout-minutes: 55
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix:
+        lane: [parametric, sketch, usability, sheet_metal, assemblies, drawings, mesh, generator, human, reverse_engineering, fair]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install CAD and browser test runtime
+        run: python -m pip install . playwright
+      - name: Install Chromium for interactive benchmark lanes
+        if: contains(fromJSON('["sketch","usability","assemblies","drawings","generator"]'), matrix.lane)
+        run: python -m playwright install --with-deps chromium
+      - name: Stage owner-approved native FAIR engine
+        if: matrix.lane == 'fair'
+        shell: bash
+        run: |
+          set -euo pipefail
+          revision="$(python -c 'import json; print(json.load(open("ezcad/fair-source-lock.json"))["revision"])')"
+          curl -fsSL --retry 3 "https://codeload.github.com/danieloculus0-bot/EZ-FAIR/zip/$revision" -o "$RUNNER_TEMP/fair.zip"
+          unzip -q "$RUNNER_TEMP/fair.zip" -d "$RUNNER_TEMP/fair"
+          src="$RUNNER_TEMP/fair/EZ-FAIR-$revision"
+          python -m pip install -r "$src/requirements.txt"
+          python -c 'import json; print("\n".join(f"{k}=={v}" for k,v in json.load(open("ezcad/fair-source-lock.json"))["dependencies"].items()))' > "$RUNNER_TEMP/fair-constraints.txt"
+          python -m pip install -r "$RUNNER_TEMP/fair-constraints.txt"
+          mkdir "$RUNNER_TEMP/fair-engine"
+          python installer/stage-fair-engine.py "$src" "$RUNNER_TEMP/fair-engine"
+          echo "PYTHONPATH=$RUNNER_TEMP/fair-engine" >> "$GITHUB_ENV"
+      - name: Run explicit benchmark cases
+        shell: bash
+        env:
+          LANE: ${{ matrix.lane }}
+          HEAD_REF: ${{ github.head_ref || github.ref_name }}
+          SOURCE_MODE: ${{ inputs.source_snapshots }}
+        run: |
+          set -euo pipefail
+          args=()
+          if [[ "$HEAD_REF" == "co/final-competitive-polish-2026-12-04" || "$SOURCE_MODE" == "true" ]]; then
+            args+=(--snapshot-manifest tools/competitive-source-snapshots.json)
+          fi
+          python -m tools.competitive_gate --lane "$LANE" --timeout 600 --output "$RUNNER_TEMP/competitive-$LANE.json" "${args[@]}"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: competitive-${{ matrix.lane }}-${{ github.run_id }}
+          path: ${{ runner.temp }}/competitive-${{ matrix.lane }}.json
+          if-no-files-found: error
