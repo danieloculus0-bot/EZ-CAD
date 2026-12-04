@@ -322,6 +322,32 @@ try:
         page.locator('#seq_close').click()
         page.locator('#undo').click();ready()
         assert page.evaluate('JSON.stringify(model)')==original
+        # Native obstacle detour imported and rechecked in the graphical timeline.
+        page.evaluate("""async () => {
+            function part(id,w,h,d,t,parent=null,joint={kind:'fixed'}) {
+                return {id,name:id,type:'component',parent,tx:t[0],ty:t[1],tz:t[2],joint,document:{version:1,units:'mm',features:[{id:'s',type:'sketch',kind:'rectangle',plane:'XY',x:0,y:0,w,h},{id:'e',type:'extrude',sketch:'s',distance:d}]}};
+            }
+            const slide=(axis,min,max)=>({kind:'slider',axis,min,max,value:0});
+            await commit({version:1,units:'mm',features:[part('Base',1,1,1,[0,0,-20]),part('X',1,1,1,[0,0,10],'Base',slide([1,0,0],0,12)),part('Tip',2,2,2,[0,0,10],'X',slide([0,1,0],-6,6)),part('Obstacle',4,4,4,[6,0,0])]},null)
+        }""");ready()
+        page.locator('[data-cad-tab=assembly]').click()
+        original=page.evaluate('JSON.stringify(model)')
+        page.locator('#motion_sequence_editor').click()
+        page.get_by_label('Keyframe 2 X (mm)',exact=True).fill('12')
+        page.locator('#seq_clearance').fill('2')
+        page.locator('#seq_clear_a').select_option('Tip')
+        page.locator('#seq_clear_b').select_option('Obstacle')
+        page.locator('#seq_trace').select_option('Tip')
+        page.locator('#seq_plan').click()
+        page.wait_for_function("sequenceSession?.report?.passed && sequenceSession?.index===0",timeout=120000)
+        assert page.evaluate('sequenceSession.rows.length')>=3
+        assert page.evaluate('sequenceSession.report.frames.every(f=>f.minimum_clearance_mm>=2-1e-7 && f.trace_mm.length===3)')
+        assert page.evaluate('JSON.stringify(model)')==original
+        page.locator('#seq_save').click();ready()
+        assert page.evaluate('model.motion_program.minimum_clearance_mm')==2
+        assert page.evaluate('model.motion_program.trace_component')=='Tip'
+        page.locator('#undo').click();ready()
+        assert page.evaluate('JSON.stringify(model)')==original
         assert not errors,errors
         browser.close()
         print('PASS: sketch edits, sample, sweep creation/edit/undo, native save, STEP export, no JS errors')
