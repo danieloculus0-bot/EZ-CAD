@@ -34,7 +34,11 @@ def dimension_target(feature, field):
     """Return an explicitly whitelisted numeric length location (container, key)."""
     if not isinstance(feature,dict) or not isinstance(field,str):
         raise ValueError("Invalid parameter target")
-    if field in FIELDS.get(feature.get("type"),set()) and field in feature:
+    allowed=FIELDS.get(feature.get("type"),set())
+    if "turned_recipe" in feature:
+        from .mechanical_turned_parametric import fields
+        allowed=allowed|fields(feature)
+    if field in allowed and field in feature:
         return feature,field
     if feature.get("type")!="sketch" or feature.get("kind")!="regions":
         raise ValueError("Invalid parameter target")
@@ -62,6 +66,14 @@ def dimension_target(feature, field):
             return options["center"],0 if key=="cx" else 1
     raise ValueError("Unsupported named sketch dimension")
 
+def _regenerate_turned(model):
+    for feature in model.get("features", []):
+        if "turned_recipe" in feature and not feature.get("suppressed"):
+            from .mechanical_turned_parametric import regenerate
+            regenerate(feature)
+    return model
+
+
 def resolve(model):
     """Return a resolved copy and a receipt. Do not mutate the source document.
 
@@ -75,6 +87,8 @@ def resolve(model):
     if units not in ("in", "mm"):
         raise ValueError("Length unit must be in or mm")
     if not rows:
+        if any("turned_recipe" in f for f in model.get("features",[])):
+            return _regenerate_turned(copy.deepcopy(model)), {}
         return model, {}
     scale = 25.4 if units == "in" else 1.0
     result = copy.deepcopy(model)
@@ -162,4 +176,4 @@ def resolve(model):
             feature[field] = compute(name) * scale
         except (ValueError, ArithmeticError) as exc:
             raise ValueError(f"Parameter {name}: {exc}") from exc
-    return result, {name: {"value": value, "mm": value * scale} for name, value in values.items()}
+    return _regenerate_turned(result), {name: {"value": value, "mm": value * scale} for name, value in values.items()}

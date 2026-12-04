@@ -135,7 +135,9 @@ def compile_assembly(req, source_digest):
                 if abs(x)+rad>=dims['width']/2 or abs(y)+rad>=dims['length']/2 or any(math.hypot(x-a,y-b)<=rad+c for a,b,c in circles):raise ValueError('Hole intersects another hole or plate edge')
                 circles.append((x,y,rad))
             features.extend(hole_features);removed+=tool_volume*len(centers);hole_report.append(summary)
-        doc={'version':1,'units':'in','features':features}
+        from .mechanical_parameters import part_parameters
+        doc={'version':1,'units':'in','features':features,
+             'parameters':part_parameters(p,features)}
         solid=rebuild(doc);expected=area*h-removed
         if not solid.isValid() or len(solid.Solids())!=1 or abs(solid.Volume()-expected)>max(1e-7,expected*1e-7):raise ValueError('Part failed native solid volume verification')
         defs[pid]=doc;report.append({'part_id':pid,'name':name,'volume_mm3':solid.Volume(),'expected_volume_mm3':expected,'dimensions_mm':dims,'dimension_references':d.copy(),'holes':hole_report,'quantity':0})
@@ -155,7 +157,12 @@ def compile_assembly(req, source_digest):
         assembled.append({'id':iid,'type':'component','name':part['name'],'document':copy.deepcopy(defs[pid]),'tx':xyz[0],'ty':xyz[1],'tz':xyz[2],'rx':rotation[0],'ry':rotation[1],'rz':rotation[2],'joint':{'kind':'fixed'}})
     if any(p['quantity']==0 for p in report):raise ValueError('Every defined part must have an instance')
     model={'version':1,'units':'in','features':assembled}
+    relationship_receipts=[]
+    if req.get('mechanical_relationships') is not None:
+        from .mechanical_relationships import apply
+        model['mechanical_relationships']=copy.deepcopy(req['mechanical_relationships'])
+        _,relationship_receipts=apply(model,check_initial=True)
     assembly=Assembly(model,rebuild);pose=assembly.pose();shape=assembly.compound()
     if not shape.isValid() or len(shape.Solids())!=len(instances):raise ValueError('Assembly did not preserve distinct native solids')
     bb=shape.BoundingBox()
-    return {'kind':'mechanical_assembly_plan','model':model,'part_definitions':defs,'bom':report,'measurements':{k:evidence[k] for k in sorted(used)},'placement_evidence':[{'id':i['id'],'part':i['part'],'translation':i['translation'],'rotation_deg':i['rotation_deg'],'basis':i['placement_basis'],'note':i['placement_note']} for i in instances],'source_sha256':source_digest,'native_solids':len(shape.Solids()),'bounds_mm':[bb.xlen,bb.ylen,bb.zlen],'interferences':collisions(pose),'review_required':True,'automatic_image_interpretation':False,'limitations':'Reviewed dimensions and fixed placements only. Plate holes support plain, counterbore, countersink and nominal-drill tapped kinds (no helical thread geometry), blind or through from the top face, with linear X/Y or plate-centred circular patterns. Observed means caller-reviewed, not OCR-verified. Hidden features, tolerances and motion constraints are not inferred.'}
+    return {'kind':'mechanical_assembly_plan','model':model,'part_definitions':defs,'bom':report,'measurements':{k:evidence[k] for k in sorted(used)},'placement_evidence':[{'id':i['id'],'part':i['part'],'translation':i['translation'],'rotation_deg':i['rotation_deg'],'basis':i['placement_basis'],'note':i['placement_note']} for i in instances],'source_sha256':source_digest,'native_solids':len(shape.Solids()),'bounds_mm':[bb.xlen,bb.ylen,bb.zlen],'interferences':collisions(pose),'relationship_receipts':relationship_receipts,'review_required':True,'automatic_image_interpretation':False,'limitations':'Reviewed dimensions and fixed placements only. Plate holes support plain, counterbore, countersink and nominal-drill tapped kinds (no helical thread geometry), blind or through from the top face, with linear X/Y or plate-centred circular patterns. Observed means caller-reviewed, not OCR-verified. Hidden features, tolerances and motion constraints are not inferred.'}

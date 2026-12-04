@@ -73,6 +73,8 @@ class Handler(BaseHTTPRequestHandler):
             self.send(200, HTML.with_name('polish.js').read_bytes(), 'application/javascript; charset=utf-8')
         elif self.path == '/desktop-shell.js':
             self.send(200, HTML.with_name('desktop-shell.js').read_bytes(), 'application/javascript; charset=utf-8')
+        elif self.path == '/assembly-mates.js':
+            self.send(200, HTML.with_name('assembly-mates.js').read_bytes(), 'application/javascript; charset=utf-8')
         elif self.path == '/workshop.js':
             self.send(200, HTML.with_name('workshop.js').read_bytes(), 'application/javascript; charset=utf-8')
         elif self.path == '/':
@@ -256,7 +258,7 @@ class Handler(BaseHTTPRequestHandler):
                     self.send(200,json.dumps(result).encode(),'application/json')
                 elif self.path == '/api/motion':
                     from .agent import execute
-                    if data.get('operation') not in ('motion_scan','fourbar','inverse_kinematics','motion_sequence','swept_envelope'): raise ValueError('Unsupported motion operation')
+                    if data.get('operation') not in ('motion_scan','fourbar','inverse_kinematics','motion_sequence','swept_envelope','cartesian_path','closed_loop_scan','trajectory_plan','timed_trajectory'): raise ValueError('Unsupported motion operation')
                     self.send(200, json.dumps(execute(data)).encode(), 'application/json')
                 elif self.path == '/api/export':
                     fmt = data['format']
