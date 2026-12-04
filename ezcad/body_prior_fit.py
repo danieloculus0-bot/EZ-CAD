@@ -302,6 +302,35 @@ def fit(mesh,source,target,holdout,masks,projections,confirmed_absent_regions=No
                                    holdout_max_relative=float(errors.max()/extent))
         if not receipt['local_correction']['accepted']:
             receipt['reason']='regional_silhouette_evidence_conflict';return None,receipt
+    # A contour-only refinement is optional and never replaces a valid fit
+    # unless a camera reserved for this step confirms the improvement.
+    from .body_contour_refine import refine
+    fitted=apply_transform(transform,[source[k] for k in labels])
+    if not exact_alignment:fitted=move(fitted)
+    if receipt.get('local_correction',{}).get('accepted'):fitted=correct(fitted)
+    try:
+        refined,scores,contour=refine(candidate,masks,projections,target,fitted,
+                                      receipt['silhouette_after'],extent)
+        if contour['accepted']:
+            displacement=np.linalg.norm(refined.vertices-aligned.vertices,axis=1)
+            refined_normals=normals(refined.vertices)
+            verified=regional_gate(old,scores)
+            if (displacement.max()>extent*.2 or
+                np.any(np.einsum('ij,ij->i',base,refined_normals)<.1*np.einsum('ij,ij->i',base,base)) or
+                not .5<=refined.volume/aligned.volume<=1.75 or
+                any(row['status']=='conflict' for row in verified.values()) or
+                min(v['iou'] for v in scores)<.70 or
+                np.mean([v['iou'] for v in scores])<np.mean([v['iou'] for v in old])-.001 or
+                any(y['iou']<x['iou']-.025 or y['excess_fraction']>x['excess_fraction']+.025 or
+                    y['missing_fraction']>x['missing_fraction']+.025 for x,y in zip(old,scores))):
+                contour.update(accepted=False,reason='original_fit_gate_regression')
+            else:
+                candidate=refined
+                receipt.update(silhouette_after=scores,regional_silhouette_evidence=verified,
+                               max_displacement_relative=float(displacement.max()/extent))
+        receipt['contour_refinement']=contour
+    except (ValueError,np.linalg.LinAlgError) as exc:
+        receipt['contour_refinement']={'accepted':False,'reason':str(exc)}
     receipt.update(accepted=True,reason='estimated_reference_candidate_only',
                    limitations='Supplied reference and estimated landmarks; held-out landmark and silhouette agreement do not validate hidden surface anatomy, exact likeness or self-intersections. Candidate is not a replacement for observed geometry.')
     return candidate,receipt
