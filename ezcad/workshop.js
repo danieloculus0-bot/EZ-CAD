@@ -2110,3 +2110,57 @@ style.textContent=`
  new MutationObserver(sync).observe($('status'),{childList:true,characterData:true,subtree:true});
  sync();
 })();
+
+/* restrained desktop finish: keep the dense layout, native drawing colors,
+ * and all existing command semantics. No external assets or animation. */
+(()=>{
+ const style=document.createElement('style');style.id='ez-desktop-finish';
+ style.textContent=`
+ body{--panel:#181f24;--border:#2d3941;--muted:#9baab3;--text:#e0e8ed;--accent:#bcf36b}
+ body>header{background:linear-gradient(110deg,#182128,#11171c 58%);box-shadow:inset 0 1px #ffffff08}
+ body>header .brand{font-size:18px;letter-spacing:1.5px}
+ body>header .badge{background:#253529;border-color:#40583a}
+ .cad-nav{background:#151d23;border-bottom-color:#2e3b44}
+ .cad-nav button{position:relative;border-radius:4px 4px 2px 2px;color:#bdc9d0}
+ .cad-nav button[aria-selected=true]{color:var(--accent);background:#25322a;border-color:#3c5239;box-shadow:inset 0 -2px var(--accent)}
+ .cad-nav input{background:#10171c;border-color:#394750}
+ .cad-ribbon{background:linear-gradient(180deg,#222b32,#1b2329);border-bottom-color:#36434d;box-shadow:inset 0 1px #ffffff06}
+ .cad-ribbon .group{border-right-color:#39464e}
+ .cad-ribbon .group small{color:#a0afb7}
+ .cad-ribbon .tool{border-radius:5px}
+ .cad-ribbon .tool:not([aria-disabled=true]):not(:disabled):hover{background:#304039;border-color:#567449}
+ .cad-ribbon .tool.active{box-shadow:inset 0 0 0 1px #a2d45b55}
+ .cad-ribbon .tool[aria-disabled=true]{opacity:.55}
+ .cad-guidance{background:#141d22;border-bottom-color:#2f3d44}
+ .cad-guidance strong{font-weight:650}
+ .main>.panel{background:var(--panel)}
+ .main>.panel .panelhead{background:#1d272e;color:#bac7cf;font-weight:650;letter-spacing:1px}
+ .main>.panel:not(.right) .tree{padding:6px}
+ .main>.panel:not(.right) .node{border-radius:4px;min-height:28px;color:#c6d1d8}
+ .main>.panel:not(.right) .node.selected{background:#2b3c2f;border-color:#4e6745;color:var(--accent);box-shadow:inset 2px 0 var(--accent)}
+ .main>.panel:not(.right) .node:not(.selected):hover{background:#253139}
+ .viewport{background:radial-gradient(ellipse at 48% 38%,#2b3842 0,#1c262e 53%,#11191f 100%)}
+ .viewportlabel{color:#a7b8c2;letter-spacing:1px}
+ .viewcontrols button{background:#1c272f;border-color:#41515c;color:#c6d5dd;box-shadow:0 1px 2px #0003}
+ .viewcontrols .iso{color:var(--accent);border-color:#526849;background:#222f28}
+ .viewcontrols button:hover{border-color:var(--accent);color:var(--accent)}
+ #form h3{font-weight:650;color:#edf3f6}
+ #form .field label{color:#b8c5ce}
+ #form .field input,#form .field select,#form textarea{background:#10181e;border-color:#394953;border-radius:4px}
+ #form input:focus,#form select:focus,#form textarea:focus{outline:1px solid var(--accent);outline-offset:0;border-color:var(--accent)}
+ #form input:disabled,#form select:disabled{opacity:.6}
+ #form details{border-top:1px solid #303e46;padding-top:3px}
+ #ez_props_actions{background:#1d282e;border-top-color:#3b494f}
+ #ez_props_actions .primary{background:#bcf36b;border-color:#c6f589;color:#172213;font-weight:700}
+ #ez_props_actions .primary:not(:disabled):hover{background:#d0fa94}
+ #ez_props_actions button:not(.primary){background:#27343d;border-color:#40515c}
+ .right>.stats{background:#141e24}
+ .right>.stats .stat b{color:#e0eaee}
+ footer.status{background:#12191f;border-top-color:#32414b;color:#a5b5bf}
+ #ez_document_tabs .ez-doc-tab[data-active=true]{box-shadow:inset 0 2px var(--accent)}
+ .ez-quickbar button:not(:disabled):hover{background:#29363c}
+ .cad-ribbon,.cad-nav,.main>.panel,#form{scrollbar-color:#455762 #182127}
+ button:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
+ `;
+ document.head.append(style);
+})();
