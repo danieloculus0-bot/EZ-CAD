@@ -87,7 +87,17 @@ $('file').onchange=async()=>{const input=$('file'),f=input.files[0];input.value=
 function historyRefs(f) {
   const map={sketch:{datum_ref:["datum_plane"],profile_ref:["sketch"],region_projection_source:["sketch"],region_edge_source:["extrude","revolve","sweep","loft","hole","gear","fillet","chamfer","shell","linear_pattern","circular_pattern","mirror","scale","faceted_brep"]},datum_plane:{datum_ref:["datum_plane"]},extrude:{sketch:["sketch"]},revolve:{sketch:["sketch"]},sweep:{sketch:["sketch"],path_id:["path"]},loft:{sections:["sketch"]},linear_pattern:{source:["extrude","revolve","sweep","loft","hole","gear","faceted_brep"]},circular_pattern:{source:["extrude","revolve","sweep","loft","hole","gear","faceted_brep"]},mirror:{source:["extrude","revolve","sweep","loft","hole","gear","faceted_brep"]}};
   const types={...map[f.type]};
-  if(["extrude","revolve","sweep","loft","hole","linear_pattern","circular_pattern","mirror"].includes(f.type))types.body_target=["extrude","revolve","sweep","loft","gear","faceted_brep"];
+  const solids=["extrude","revolve","sweep","loft","hole","gear","fillet","chamfer","shell","linear_pattern","circular_pattern","mirror","scale","faceted_brep","move_copy","rib","web","emboss","boundary_fill","split_body","press_pull","offset_face","body_boolean"];
+  const additive=["extrude","revolve","sweep","loft","gear","faceted_brep","body_boolean","boundary_fill"];
+  if(f.type==="sketch"){types.face_source=solids;types.projection_source=solids;types.region_edge_source=solids}
+  if(f.type==="datum_plane"){types.point_ref=["datum_point"];types.axis_ref=["datum_axis"]}
+  if(f.type==="datum_point")types.datum_ref=["datum_plane"];
+  if(f.type==="datum_axis"){types.start_ref=["datum_point"];types.end_ref=["datum_point"]}
+  if(["rib","web","split_body"].includes(f.type))types.datum_ref=["datum_plane"];
+  if(f.type==="emboss")types.sketch=["sketch"];
+  if(["body_boolean","boundary_fill"].includes(f.type)){types.target=additive;types.tool=additive}
+
+  if(["extrude","revolve","sweep","loft","hole","linear_pattern","circular_pattern","mirror"].includes(f.type))types.body_target=additive;
   const rows=[];
   for(const [field,allowed] of Object.entries(types)){
     const value=f[field];
@@ -97,7 +107,7 @@ function historyRefs(f) {
   return rows;
 }
 function historyEdit(doc, action, id, arg) {
-  if(doc.features.some(f=>["component","mesh_body","sheet_face","sheet_flange","sheet_tab","sheet_slot","sheet_cut","sheet_hole","sheet_metal"].includes(f.type)))throw Error("History operations currently support native solid parts only");
+  if(doc.features.some(f=>(["component","mesh_body","sheet_face","sheet_flange","sheet_tab","sheet_slot","sheet_cut","sheet_hole","sheet_metal"].includes(f.type)||String(f.type).startsWith("surface_"))))throw Error("History operations currently support native solid parts only");
   const next=JSON.parse(JSON.stringify(doc)), fs=next.features, i=fs.findIndex(f=>f.id===id);
   if(i<0)throw Error("Select a feature first");
   if(action==="rollback"){
@@ -132,7 +142,7 @@ function historyEdit(doc, action, id, arg) {
 }
 
 function markerPosition(doc,id){
-  if(doc.sheet_flat_view||doc.features.some(f=>["component","mesh_body","sheet_face","sheet_flange","sheet_tab","sheet_slot","sheet_cut","sheet_hole","sheet_metal"].includes(f.type)))throw Error("End of Part requires a native solid part");
+  if(doc.sheet_flat_view||doc.features.some(f=>(["component","mesh_body","sheet_face","sheet_flange","sheet_tab","sheet_slot","sheet_cut","sheet_hole","sheet_metal"].includes(f.type)||String(f.type).startsWith("surface_"))))throw Error("End of Part requires a native solid part");
   const ids=doc.features.map((f,i)=>f.id===id?i:-1).filter(i=>i>=0);
   if(ids.length!==1)throw Error("Unknown or ambiguous history marker");
   return ids[0];

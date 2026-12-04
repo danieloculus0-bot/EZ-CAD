@@ -183,3 +183,17 @@ function mixedEditorTests(append,closed,handles,move){
 }
 const mixedCode=html.split('<script id="mixed-curve-editor-script">')[1].split('(function(){')[0];
 console.log(mixedEditorTests(...vm.runInNewContext(mixedCode+'\n[mixedAppend,mixedClosed,mixedHandles,moveMixedHandle]'))+' mixed curve editor assertions passed');
+
+function integratedHistoryTests(edit,position){
+  let n=0;const check=v=>{if(!v)throw Error("integrated history assertion "+n);n++};
+  const reject=(fn,fragment)=>{let m="";try{fn()}catch(e){m=e.message}check(m.includes(fragment))};
+  const doc={features:[{id:"p",type:"datum_point"},{id:"q",type:"datum_point"},{id:"a",type:"datum_axis",start_ref:"p",end_ref:"q"},{id:"d",type:"datum_plane",axis_ref:"a"},{id:"s",type:"sketch",datum_ref:"d"},{id:"e",type:"extrude",sketch:"s"},{id:"f",type:"sketch",face_source:"e"},{id:"b",type:"emboss",sketch:"f"}]};
+  reject(()=>edit(doc,"move","a",-1),"earlier active");
+  reject(()=>edit(doc,"move","d",-1),"earlier active");
+  reject(()=>edit(doc,"move","f",-1),"earlier active");
+  reject(()=>edit(doc,"move","b",-1),"earlier active");
+  reject(()=>position({features:[{id:"s",type:"surface_patch"}]},"s"),"native solid");
+  check(edit(doc,"repair","a",{field:"start_ref",index:null,target:"q"}).features[2].start_ref==="q");
+  return n;
+}
+console.log(integratedHistoryTests(edit,position)+" integrated construction history assertions passed");
