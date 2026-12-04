@@ -277,7 +277,7 @@ def execute(req):
     for spec in closeup_specs:
         if not isinstance(spec,dict):raise ValueError('Invalid close-up specification')
         i=spec.get('view')
-        if type(i) is not int or not 0<=i<len(rows) or i in neutral or i in closeups:
+        if type(i) is not int or not 0<=i<len(rows) or i in neutral or i in closeups or i in joint_extras:
             raise ValueError('Close-up indices must be distinct from canonical surface views')
         if spec.get('hand_side') not in (None,'left','right'):raise ValueError('Invalid close-up hand side')
         closeups[i]=spec
@@ -287,13 +287,13 @@ def execute(req):
         # The opt-in confirms that unselected photos depict the same static
         # shape. Do not silently reinterpret expression/pose variation.
         for i in range(len(rows)):
-            if i not in neutral and i not in closeups and len(closeups)<12:
+            if i not in neutral and i not in closeups and i not in joint_extras and len(closeups)<12:
                 closeups[i]={'view':i,'same_pose_reviewed':True,'automatic':True}
     normalize_pose=req.get('normalize_pose',False)
     if type(normalize_pose) is not bool:raise ValueError('Invalid regional pose normalization option')
     if normalize_pose and (auto_closeups or closeups):
         raise ValueError('Choose same-pose close-up fusion or alternate-pose regional fusion')
-    pose_extras=[i for i in range(len(rows)) if i not in neutral][:12] if normalize_pose else []
+    pose_extras=[i for i in range(len(rows)) if i not in neutral and i not in joint_extras][:12] if normalize_pose else []
     auto_detail=req.get('auto_detail',False)
     if type(auto_detail) is not bool:raise ValueError('Invalid automatic detail option')
     from .body_observations import LABELS as BODY_LABELS
