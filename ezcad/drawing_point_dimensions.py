@@ -7,6 +7,7 @@ reattach to a nearest edge or imply persistent topology naming.
 import math
 from xml.etree import ElementTree as ET
 from .drawing_dimensions import format_size
+from .drawing_angles import resolve_angle, render_angle
 from .drawing_hole_locations import AXES
 
 NS = '{http://www.w3.org/2000/svg}'
@@ -57,13 +58,23 @@ def render_points(root,specs,projected,transforms,slots,mode,occupied):
         raise ValueError('Point dimensions require visible-edge projection')
     rows=[]
     for s in specs:
-        if not isinstance(s,dict) or set(s)-{'id','view','first','second','direction','at','precision','plus','minus'}:
+        if not isinstance(s,dict) or set(s)-{'id','view','first','second','vertex','direction','at','precision','plus','minus'}:
             raise ValueError('Invalid projected point dimension')
         ident=s.get('id');view=s.get('view');direction=s.get('direction')
-        if not isinstance(ident,str) or not ident or ident in occupied or view not in AXES or direction not in ('horizontal','vertical','aligned'):
+        if not isinstance(ident,str) or not ident or ident in occupied or view not in AXES or direction not in ('horizontal','vertical','aligned','angular'):
             raise ValueError('Invalid or duplicate projected point dimension')
         edges=_edges(projected,view)
         a,b=(_resolve(s.get(k),edges) for k in ('first','second'))
+        if direction == 'angular':
+            vertex = _resolve(s.get('vertex'),edges)
+            d = resolve_angle(vertex,a,b,s)
+            render_angle(root,ident,view,d,list(map(transforms[view],(vertex,a,b))),s.get('at'),slots[view])
+            occupied.add(ident)
+            rows.append({**d,'id':ident,'view':view,'direction':direction,
+                         'reference':f'{view} INCLUDED ANGLE','component_id':None})
+            continue
+        if 'vertex' in s:
+            raise ValueError('Vertex is only valid for angular dimensions')
         delta=(b[0]-a[0],b[1]-a[1])
         nominal=(abs(delta[0]) if direction=='horizontal' else abs(delta[1]) if direction=='vertical' else math.hypot(*delta))/25.4
         d=format_size(nominal,s)
