@@ -72,6 +72,9 @@ def sweep_profile(wp, f):
 
 def rebuild(model):
     from .parameters import resolve as resolve_parameters
+    if model.get('hardware_mates'):
+        from .hardware import refresh_hardware
+        model=refresh_hardware(model)
     model, _ = resolve_parameters(model)
     from .sheetmetal import active as sheet_active, build as sheet_build
     if model.get('version')==1 and sheet_active(model):return sheet_build(model)

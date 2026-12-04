@@ -136,6 +136,7 @@ def plan_stack(model, component_id, feature_id, system='inch', axis_tolerance_mm
         raise ValueError('Invalid hole matching tolerances')
     if len(model.get('features',[]))>30:
         raise ValueError('Bolt placement supports up to 30 assembly components')
+    model,_=resolve(model)
     a=Assembly(model,rebuild)
     holes=_through_holes(a,model)
     anchors=[h for h in holes if h['component_id']==component_id and h['feature_id']==feature_id]

@@ -111,6 +111,25 @@ function hardwarePanel(libraryOnly=false){
     host.innerHTML='<div id="hw_panel"><h3>'+ (libraryOnly?'Component Library':'Place Hardware') +'</h3><p>Native editable geometry. Starter hardware is built in; optional packs download only on request.</p><div id="hw_packs"></div><div id="hw_catalog"></div><div id="hw_options"></div><p id="hw_result" role="status"></p><button id="hw_close">Close</button></div>';
     panel=$('hw_panel');
     $('hw_close').onclick=()=>{serial++;renderForm()};
+    if(!libraryOnly&&(base.hardware_mates||[]).length){
+        const box=document.createElement('div');
+        const heading=document.createElement('h3');heading.textContent='Associative stacks';box.append(heading);
+        for(const mate of base.hardware_mates){
+            const line=document.createElement('div'),label=document.createElement('span');
+            label.textContent=(mate.catalog?.thread_label||'Hardware')+' · '+mate.component_id+' ';
+            line.append(label);
+            for(const remove of [false,true]){
+                const b=document.createElement('button');b.textContent=remove?'Remove stack':'Detach';
+                b.onclick=async()=>{if(!same())return;invalidate();const current=serial;
+                    try{const d=await request('/api/hardware',{version:1,operation:'hardware_mate_detach',model:base,parameters:{prefix:mate.prefix,remove}});
+                        if(same()&&current===serial)await commit(d.model,null)
+                    }catch(e){if(same()&&current===serial)report(e.message)}};
+                line.append(b)
+            }
+            box.append(line)
+        }
+        panel.insertBefore(box,$('hw_close'))
+    }
     const report=t=>{if(same())$('hw_result').textContent=t};
     function invalidate(){reviewed=null;serial++;if($('hw_apply'))$('hw_apply').disabled=true;report('Review required before placement.')}
     function options(data){

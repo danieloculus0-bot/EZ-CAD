@@ -44,6 +44,10 @@ def execute(req, output_dir=None):
         shape=rebuild(placement['model'])
         if shape is None or not shape.isValid(): raise ValueError('Placed gear assembly is invalid')
         return {'version':VERSION,'operation':op,**placement,'properties':describe(shape)}
+    if op in ('hardware_refresh','hardware_mate_detach'):
+        from .hardware import refresh_hardware,detach_hardware
+        model=refresh_hardware(req['model']) if op=='hardware_refresh' else detach_hardware(req['model'],**req['parameters'])
+        return {'version':VERSION,'operation':op,'model':model}
     if op=='hardware_catalog':
         from .hardware import starter_catalog
         return {'version':VERSION,'operation':op,**starter_catalog()}

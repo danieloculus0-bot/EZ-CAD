@@ -93,6 +93,9 @@ def assembly_bom(model, prior_items=None, *, include_anchors=True):
     from .kernel import rebuild
     from .motion import Assembly
     from .parameters import resolve
+    if model.get('hardware_mates'):
+        from .hardware import refresh_hardware
+        model=refresh_hardware(model)
     resolved, _ = resolve(model)
     return build_bom(model, Assembly(resolved, rebuild).pose(), prior_items, include_anchors=include_anchors)
 

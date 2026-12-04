@@ -141,7 +141,7 @@ class Handler(BaseHTTPRequestHandler):
             with LOCK:
                 if self.path=='/api/hardware':
                     from .agent import execute
-                    if data.get('operation') not in ('hardware_stack_plan','hardware_stack_place','bolt_pattern_place','gear_pair_place'):
+                    if data.get('operation') not in ('hardware_stack_plan','hardware_stack_place','bolt_pattern_place','gear_pair_place','hardware_mate_detach'):
                         raise ValueError('Unsupported hardware operation')
                     self.send(200,json.dumps(execute(data),allow_nan=False).encode(),'application/json')
                 elif self.path in ('/api/fair','/api/cam'):
@@ -163,7 +163,14 @@ class Handler(BaseHTTPRequestHandler):
                     _, values = resolve(data['model'])
                     self.send(200, json.dumps(values,allow_nan=False).encode(), 'application/json')
                 elif self.path == '/api/rebuild':
-                    result = preview(data['model'], before_feature=data.get('before_feature'))
+                    model=data['model']
+                    if model.get('hardware_mates'):
+                        from .hardware import refresh_hardware
+                        model=refresh_hardware(model)
+                    geometry_model={k:v for k,v in model.items() if k!='hardware_mates'}
+                    result = preview(geometry_model, before_feature=data.get('before_feature'))
+                    if model.get('hardware_mates'):
+                        result['resolved_model']=model
                     self.send(200, json.dumps(result).encode(), 'application/json')
                 elif self.path == '/api/gear':
                     from .gears import dimensions, pair

@@ -4,6 +4,8 @@ Nominal demonstration geometry, not certified product dimensions or modeled thre
 Optional installed data packs are read locally; no automatic downloads.
 """
 import math
+import hashlib
+import json
 from copy import deepcopy
 from .modeling import val
 from .fasteners import plan_stack
@@ -50,12 +52,17 @@ def select_length(lengths_mm, required_mm):
 
 def plan_hardware(model, component_id, feature_id, fastener=None, head_washer=True,
                   nut_washer=True, protrusion_pitches=2, **matching):
+    return _plan_hardware(model,component_id,feature_id,fastener,head_washer,nut_washer,protrusion_pitches,None,**matching)
+
+def _plan_hardware(model, component_id, feature_id, fastener=None, head_washer=True,
+                   nut_washer=True, protrusion_pitches=2, catalog_snapshot=None, **matching):
     if type(head_washer) is not bool or type(nut_washer) is not bool:
         raise ValueError('Washer selections must be boolean')
     extra=val(protrusion_pitches)
     if not 0<=extra<=10: raise ValueError('Choose 0–10 nominal thread pitches of protrusion')
     plan=plan_stack(model,component_id,feature_id,**matching)
-    supported=[e for e in available_catalog()['entries'] if e['system']==plan['system'] and
+    catalog=available_catalog()['entries'] if catalog_snapshot is None else [catalog_snapshot]
+    supported=[e for e in catalog if e['system']==plan['system'] and
                e['designation'] in {c['designation'] for c in plan['candidates']} and
                (fastener is None or e['designation']==fastener)]
     # Do not let the limited starter catalog silently disambiguate a hole.
@@ -64,6 +71,18 @@ def plan_hardware(model, component_id, feature_id, fastener=None, head_washer=Tr
     if len(supported)!=1:
         raise ValueError('Compatible size not available in installed hardware catalogs')
     e=deepcopy(supported[0])
+    # Embedded catalog dimensions are document data, not executable code.
+    # Require consistent nominal size and positive finite geometry on reopen.
+    candidate=next(c for c in plan['candidates'] if c['designation']==e['designation'])
+    for k in ('diameter_mm','pitch_mm','head_flats_mm','head_height_mm','nut_flats_mm',
+              'nut_height_mm','washer_bore_mm','washer_od_mm','washer_thickness_mm'):
+        if val(e[k])<=0: raise ValueError('Invalid embedded hardware dimension')
+    if (abs(e['diameter_mm']-candidate['shank_diameter_mm'])>1e-7
+            or not e['diameter_mm']<=e['washer_bore_mm']<e['washer_od_mm']
+            or min(e['head_flats_mm'],e['nut_flats_mm'])<=e['diameter_mm']):
+        raise ValueError('Embedded hardware size is inconsistent with selected fastener')
+    if not isinstance(e['lengths_mm'],list) or not 1<=len(e['lengths_mm'])<=100 or any(val(x)<=0 for x in e['lengths_mm']):
+        raise ValueError('Invalid embedded hardware length series')
     t=e['washer_thickness_mm']
     entry=t if head_washer else 0
     exit=t if nut_washer else 0
@@ -123,9 +142,23 @@ def hardware_documents(plan):
     return docs
 
 def place_hardware(model, component_id, feature_id, hardware_prefix, **options):
+    """Place a new associative stack and persist the reviewed source identity."""
+    base=refresh_hardware(model) if model.get('hardware_mates') else model
+    from .parameters import resolve
+    resolved,_=resolve(base)
+    receipt=_place_hardware(resolved,component_id,feature_id,hardware_prefix,None,**options)
+    # Preserve user-owned expressions and native part documents.
+    original=deepcopy(base)
+    ids=set(receipt['hardware_ids'].values())
+    original['features'].extend(f for f in receipt['model']['features'] if f['id'] in ids)
+    original['hardware_mates']=receipt['model']['hardware_mates']
+    receipt['model']=original
+    return receipt
+
+def _place_hardware(model, component_id, feature_id, hardware_prefix, catalog_snapshot, **options):
     from .kernel import rebuild
     from .motion import Assembly
-    plan=plan_hardware(model,component_id,feature_id,**options)
+    plan=_plan_hardware(model,component_id,feature_id,catalog_snapshot=catalog_snapshot,**options)
     if not isinstance(hardware_prefix,str) or not hardware_prefix.strip():
         raise ValueError('Enter a hardware component ID prefix')
     docs=hardware_documents(plan)
@@ -141,8 +174,13 @@ def place_hardware(model, component_id, feature_id, hardware_prefix, **options):
     for kind,doc in docs.items():
         d=plan['positions_mm'][kind]
         ox,oy,oz=[p+d*u for p,u in zip(plan['origin_mm'],plan['direction'])]
-        result['features'].append({'id':ids[kind],'type':'component',
-            'name':plan['hardware']['thread_label']+' '+kind.replace('_',' '),
+        # Identical generated part documents receive identical part numbers;
+        # differing bolt lengths necessarily receive distinct part numbers.
+        digest=hashlib.sha256(json.dumps(doc,sort_keys=True,separators=(',',':'),allow_nan=False).encode()).hexdigest()
+        label=plan['hardware']['thread_label']+' '+('washer' if kind.endswith('washer') else kind)
+        if kind=='bolt':label+=' L='+format(plan['length_mm'],'.8g')+' mm'
+        result['features'].append({'id':ids[kind],'type':'component','part_number':'EZHW-'+digest,
+            'name':label,
             'document':doc,'tx':ox,'ty':oy,'tz':oz,'rx':rx,'ry':ry,
             'joint':{'kind':'fixed'}})
     pose=Assembly(result,rebuild).pose()
@@ -157,5 +195,87 @@ def place_hardware(model, component_id, feature_id, hardware_prefix, **options):
             if ident==other or (other in added and other<ident): continue
             if solid.intersect(shape).Volume()>1e-6:
                 raise ValueError(f'Hardware interference: {ident} and {other}')
+    opts={**options,'system':plan['system'],'fastener':plan['hardware']['designation']}
+    # Catalog snapshots stay with the document. The exact source feature and
+    # stack occurrence sequence must still exist on every regeneration.
+    record={'version':1,'prefix':hardware_prefix,'component_id':component_id,
+            'feature_id':feature_id,'options':deepcopy(opts),
+            'catalog':deepcopy(plan['hardware']),'ids':ids,
+            'sources':[[h['component_id'],h['feature_id']] for h in plan['stack']]}
+    result.setdefault('hardware_mates',[]).append(record)
     return {**plan,'model':result,'hardware_ids':ids,'volumes_mm3':volumes,
-            'collision_verified':True,'atomic':True,'associative_mate':False}
+            'collision_verified':True,'atomic':True,'associative_mate':True}
+
+def refresh_hardware(model):
+    """Rebuild all recorded fixed stacks on a copy, or reject the whole edit.
+
+    This is a document transaction: all old generated occurrences are removed
+    before the first stack is replanned. Do not mutate the caller on failure.
+    """
+    mates=model.get('hardware_mates',[])
+    if not mates:return model
+    if not isinstance(mates,list) or len(mates)>15:raise ValueError('Invalid hardware mate table')
+    features=model.get('features',[])
+    by_id={f['id']:f for f in features}
+    if len(by_id)!=len(features):raise ValueError('Duplicate component ID')
+    generated=set()
+    prefixes=set()
+    for r in mates:
+        if not isinstance(r,dict) or r.get('version')!=1:raise ValueError('Invalid hardware mate record')
+        prefix=r.get('prefix')
+        ids=r.get('ids')
+        if (not isinstance(prefix,str) or not prefix or prefix in prefixes
+                or not isinstance(ids,dict) or not {'bolt','nut'}<=set(ids)
+                or set(ids)-{'bolt','nut','head_washer','nut_washer'}
+                or any(v!=f'{prefix}-{k}' or v not in by_id or by_id[v].get('suppressed')
+                       or by_id[v].get('type')!='component' for k,v in ids.items())
+                or generated.intersection(ids.values())):
+            raise ValueError('Hardware mate is incomplete; remove or detach the entire stack before editing its members')
+        generated.update(ids.values());prefixes.add(prefix)
+    for f in features:
+        if f['id'] not in generated and (f.get('parent') in generated
+                or ((f.get('joint') or {}).get('coupling') or {}).get('source') in generated):
+            raise ValueError('A generated hardware component cannot drive an independent component')
+    if any(row.get('feature') in generated for row in model.get('parameters',{}).values()):
+        raise ValueError('Generated hardware dimensions are controlled by their source stack')
+    base=deepcopy(model)
+    base.pop('hardware_mates',None)
+    base['features']=[f for f in base['features'] if f['id'] not in generated]
+    from .parameters import resolve
+    # Preserve the editable parameter table, but use resolved placements for
+    # native planning and collision checks.
+    resolved,_=resolve(base)
+    for r in mates:
+        if r.get('component_id') in generated:raise ValueError('Hardware mate source cannot be generated hardware')
+        try:
+            placed=_place_hardware(resolved,r['component_id'],r['feature_id'],r['prefix'],
+                                   r['catalog'],**r['options'])
+            receipt=placed['model']['hardware_mates'][-1]
+            if receipt['sources']!=r['sources'] or receipt['ids']!=r['ids']:
+                raise ValueError('Mating hole stack changed identity; reselect the original stack')
+        except (KeyError,TypeError,ValueError) as exc:
+            raise ValueError('Hardware mate '+r['prefix']+': '+str(exc)) from exc
+        resolved=placed['model']
+    # Keep user-owned features and parameter expressions exactly as supplied.
+    base['features'].extend(f for f in resolved['features'] if f['id'] in generated)
+    base['hardware_mates']=resolved['hardware_mates']
+    return base
+
+
+def detach_hardware(model, prefix, remove=False):
+    """Explicitly detach a stack or delete it as one transaction."""
+    if type(remove) is not bool:raise ValueError('Remove selection must be boolean')
+    result=deepcopy(model)
+    mates=result.get('hardware_mates',[])
+    found=[r for r in mates if r.get('prefix')==prefix]
+    if len(found)!=1:raise ValueError('Unknown hardware mate')
+    if remove:
+        ids=set(found[0]['ids'].values())
+        if any(f['id'] not in ids and (f.get('parent') in ids or
+                ((f.get('joint') or {}).get('coupling') or {}).get('source') in ids)
+               for f in result['features']):
+            raise ValueError('Hardware stack has dependent components')
+        result['features']=[f for f in result['features'] if f['id'] not in ids]
+    result['hardware_mates']=[r for r in mates if r.get('prefix')!=prefix]
+    if not result['hardware_mates']:result.pop('hardware_mates',None)
+    return result
