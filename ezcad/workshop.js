@@ -1997,3 +1997,44 @@ window.addEventListener('keydown',e=>{if(!menu.hidden&&e.key==='Escape'){e.preve
 document.addEventListener('pointerdown',e=>{if(!menu.hidden&&!menu.contains(e.target))close()},true);
 window.addEventListener('resize',()=>close());window.addEventListener('blur',()=>close());
 })();
+
+/* Compact, single-row engineering ribbon. Keep the actual command buttons
+ * and workspace/search semantics; overflow is horizontal, not vertical. */
+(()=>{
+ const style=document.createElement('style');
+ style.textContent=`
+ body>header{height:40px;min-height:40px;flex:0 0 40px;gap:8px;padding:0 10px}
+ body>header button{padding:4px 8px}
+ .cad-nav{flex:0 0 auto;flex-wrap:nowrap;gap:2px;padding:3px 8px;overflow-x:auto;overflow-y:hidden;scrollbar-width:thin}
+ .cad-nav button{flex:none;white-space:nowrap;padding:4px 7px;font-size:11px}
+ .cad-nav input{flex:0 0 156px;min-width:120px;width:156px;padding:4px 7px;font-size:11px}
+ .cad-ribbon{flex:0 0 auto;flex-wrap:nowrap;align-items:stretch;align-content:normal;min-height:0;max-height:none;gap:5px;padding:3px 8px 2px;overflow-x:auto;overflow-y:hidden;scrollbar-width:thin}
+ .cad-ribbon .group{flex:0 0 auto;flex-wrap:nowrap;align-items:flex-start;align-content:normal;gap:2px;padding:0 7px 13px 0}
+ .cad-ribbon .group small{font-size:9px;letter-spacing:.5px;line-height:11px}
+ .cad-ribbon .tool{flex:none;width:auto;min-width:59px;max-width:108px;height:43px;gap:2px;padding:2px 5px;font-size:10px;line-height:11px}
+ .cad-ribbon .tool svg{height:22px;width:22px}
+ .cad-ribbon .tool .cad-title{font-weight:600;white-space:nowrap}
+ .cad-ribbon .cad-noresults{padding:10px 6px;font-size:11px}
+ .cad-guidance{flex:0 0 auto;min-height:27px;padding:3px 9px;gap:7px;font-size:11px}
+ .cad-guidance span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+ .cad-guidance button{flex:none;padding:3px 6px;font-size:10px}
+ .ez-quickbar{padding:2px 8px;gap:2px}
+ .ez-quickbar button{height:24px;padding:2px 6px}
+ .ez-tabbar{padding:2px 8px 0}
+ .ez-doc-tab button{padding:4px 6px}
+ @media(max-width:1000px){.cad-nav input{flex-basis:126px;width:126px}.cad-guidance strong{max-width:36%;overflow:hidden;text-overflow:ellipsis}}
+ `;
+ document.head.append(style);
+ const ribbon=document.querySelector('.cad-ribbon'),nav=document.querySelector('.cad-nav');
+ if(!ribbon||!nav)return;
+ ribbon.setAttribute('aria-label','CAD commands (scroll horizontally for more tools)');
+ const reset=()=>{ribbon.scrollLeft=0};
+ nav.addEventListener('click',e=>{if(e.target.closest('[data-cad-tab]'))reset()});
+ $('cad_search')?.addEventListener('input',reset);
+ ribbon.addEventListener('wheel',e=>{
+  if(e.ctrlKey||e.shiftKey||Math.abs(e.deltaX)>Math.abs(e.deltaY)||ribbon.scrollWidth<=ribbon.clientWidth)return;
+  const unit=e.deltaMode===1?16:e.deltaMode===2?ribbon.clientWidth:1;
+  const next=Math.max(0,Math.min(ribbon.scrollWidth-ribbon.clientWidth,ribbon.scrollLeft+e.deltaY*unit));
+  if(next!==ribbon.scrollLeft){e.preventDefault();ribbon.scrollLeft=next}
+ },{passive:false});
+})();
