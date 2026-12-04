@@ -7,6 +7,8 @@ from scipy.spatial.transform import Rotation
 
 
 def solve(by_id, spec, resolve):
+    from .mechanical_face_datums import geometry,select
+    face_cache={}
     if not isinstance(spec,dict) or set(spec)!={'grounded','constraints'}:
         raise ValueError('Supply grounded components and simultaneous constraints')
     grounds,rows=spec['grounded'],spec['constraints']
@@ -20,7 +22,11 @@ def solve(by_id, spec, resolve):
     def vec(v):
         if not isinstance(v,list) or len(v)!=3:raise ValueError('Expected local XYZ datum')
         return np.array([num(x) for x in v])
-    def datum(f,d):
+    def datum(f,d,kind):
+        if isinstance(d,dict) and "face_ref" in d:
+            from .kernel import rebuild
+            if f["id"] not in face_cache:face_cache[f["id"]]=geometry(f["document"],rebuild,resolve)
+            return select(face_cache[f["id"]],d,kind)
         if isinstance(d,str) and d in ('X','Y','Z'):
             return np.zeros(3),np.eye(3)['XYZ'.index(d)]
         if isinstance(d,str) and d in ('base','top'):
@@ -42,7 +48,7 @@ def solve(by_id, spec, resolve):
         if kind not in ('coaxial','mate','flush','parallel','perpendicular','point'):raise ValueError('Unknown simultaneous constraint')
         offset=num(row['offset_mm'])
         if kind not in ('mate','flush') and offset!=0:raise ValueError('Offset applies to planar constraints only')
-        pa,da=datum(by_id[a],row['datum_a']);pb,db=datum(by_id[b],row['datum_b'])
+        pa,da=datum(by_id[a],row['datum_a'],kind);pb,db=datum(by_id[b],row['datum_b'],kind)
         pairs.append((kind,a,b,pa,da,pb,db,offset));graph[a].add(b);graph[b].add(a);active.update((a,b))
     reached=set(grounds);todo=list(grounds)
     while todo:

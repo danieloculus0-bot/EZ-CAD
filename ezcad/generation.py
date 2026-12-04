@@ -539,6 +539,11 @@ def text_edit_plan(prompt, model, feature_id):
 
 def execute(req):
     op=req['operation']
+    if op=='mechanical_face_datums':
+        from .mechanical_face_datums import catalog
+        from .kernel import rebuild
+        from .parameters import resolve
+        return catalog(req.get('document'),rebuild,resolve)
     if op=='text_plan':return text_plan(req.get('prompt'))
     if op=='text_edit_plan':return text_edit_plan(req.get('prompt'),req.get('model'),req.get('feature_id'))
     if op=='status':
