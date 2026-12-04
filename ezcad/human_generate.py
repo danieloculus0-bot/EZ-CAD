@@ -269,6 +269,14 @@ def execute(req):
             raise ValueError('Close-up indices must be distinct from canonical surface views')
         if spec.get('hand_side') not in (None,'left','right'):raise ValueError('Invalid close-up hand side')
         closeups[i]=spec
+    auto_closeups=req.get('auto_closeups',False)
+    if type(auto_closeups) is not bool:raise ValueError('Invalid automatic close-up option')
+    if auto_closeups:
+        # The opt-in confirms that unselected photos depict the same static
+        # shape. Do not silently reinterpret expression/pose variation.
+        for i in range(len(rows)):
+            if i not in neutral and i not in closeups and len(closeups)<12:
+                closeups[i]={'view':i,'same_pose_reviewed':True,'automatic':True}
     auto_detail=req.get('auto_detail',False)
     if type(auto_detail) is not bool:raise ValueError('Invalid automatic detail option')
     from .body_observations import LABELS as BODY_LABELS
@@ -334,7 +342,7 @@ def execute(req):
         detail=req.get('detail_observations',[{} for _ in photos])
         if not isinstance(detail,list) or len(detail)!=len(photos) or any(not isinstance(r,dict) for r in detail):
             raise ValueError('Supply fine-feature dictionaries for every capture')
-        if auto_detail:
+        if auto_detail or auto_closeups:
             from .fine_feature_observations import detect
             try:
                 detected,detector_receipt=detect(photos,observations,[*selected,*closeups],
@@ -344,6 +352,11 @@ def execute(req):
             except (ValueError,RuntimeError,ImportError,OSError,cv2.error) as exc:
                 stage['fine_feature_detection']={'status':'optional_detection_failed','reason':str(exc)}
         if closeups:
+            for i,spec in list(closeups.items()):
+                if spec.get('automatic') is True:
+                    closeups[i]={**spec,'coarse_observations':observations[i],
+                        'canonical_observations':[{**observations[j],**detail[j]} for j in selected],
+                        'focal_px_prior':rows[i]['hint']['focal_px_prior']}
             from .detail_closeup import fuse
             # Optional close-ups without masks cannot invalidate a full-body reconstruction.
             missing=[i for i in closeups if rows[i]['mask'] is None]
