@@ -38,6 +38,11 @@ def execute(req, output_dir=None):
     if op=='fourbar': return {'version':VERSION,'operation':op,**fourbar(**req['parameters'])}
     if op=='gear_dimensions': return {'version':VERSION,'operation':op,**gear_dimensions(req['gear'])}
     if op=='gear_pair': return {'version':VERSION,'operation':op,**gear_pair(req['gear'],req['mate'])}
+    if op in ('loop_save','loop_refresh','loop_remove'):
+        from .closed_loop import solve_loop,refresh_loop,remove_loop
+        if op=='loop_refresh':return {'version':VERSION,'operation':op,'model':refresh_loop(req['model'])}
+        fn=solve_loop if op=='loop_save' else remove_loop
+        return {'version':VERSION,'operation':op,**fn(req['model'],**req.get('parameters',{}))}
     if op in ('mate_save','mate_remove','mate_refresh'):
         from .persistent_mates import set_mates,remove_mates,refresh_mates
         if op=='mate_refresh':return {'version':VERSION,'operation':op,'model':refresh_mates(req['model'])}

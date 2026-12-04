@@ -93,6 +93,9 @@ def assembly_bom(model, prior_items=None, *, include_anchors=True):
     from .kernel import rebuild
     from .motion import Assembly
     from .parameters import resolve
+    if model.get('closed_loop') is not None:
+        from .closed_loop import refresh_loop
+        model=refresh_loop(model)
     if model.get('assembly_mates'):
         from .persistent_mates import refresh_mates
         model=refresh_mates(model)

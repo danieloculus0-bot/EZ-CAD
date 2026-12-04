@@ -82,6 +82,7 @@ def suggest(model,moving_id,moving_ref,fixed_id,fixed_ref):
             'automatic_selection':False}
 
 def solve(model,moving_id,mates,tolerance_mm=1e-5,accept_underconstrained=False,*,check_interference=True):
+    if model.get('closed_loop') is not None:raise ValueError('Use loop_save to edit a simultaneous mate graph')
     if model.get('assembly_mates'):
         raise ValueError('Use mate_save to edit a document with saved mates')
     if not isinstance(mates,list) or not 1<=len(mates)<=12:
