@@ -106,9 +106,16 @@ def reconstruct_curves(crop,req,receipt,region,axis,tolerance):
         if not exact:raise ValueError('Fixed radius requires exact tangent fitting')
         fixed=number(fixed,1e-6,1e6)
     search=number(req.get('junction_search_px',12),1,100)
+    constraint_mode=None
     if exact:
-        from .mechanical_turned_tangent import tangent_fit
-        fits=tangent_fit(crop,fits,tolerance,None if fixed is None else fixed/scale,search)
+        if [f['kind'] for f in fits]==['line','arc','arc','line']:
+            from .mechanical_turned_blend import parallel_blend
+            fits=parallel_blend(crop,fits,tolerance,None if fixed is None else fixed/scale,search)
+            constraint_mode='parallel_axial_equal_radius_blend'
+        else:
+            from .mechanical_turned_tangent import tangent_fit
+            fits=tangent_fit(crop,fits,tolerance,None if fixed is None else fixed/scale,search)
+            constraint_mode='line_arc_tangent'
     transitions=junctions(fits,tangent_limit)
     if exact and any(j['angle_mismatch_deg']>1e-7 for j in transitions):
         raise ValueError('Exact tangent constraint did not converge')
@@ -133,11 +140,12 @@ def reconstruct_curves(crop,req,receipt,region,axis,tolerance):
              'entities':entities,'proposed_segments_px':spans,'automatic_segmentation':automatic,
              'tangent_limit_deg':tangent_limit,'require_tangent_junctions':require_tangent,
              'radius_nominal_search_mm':allowance,'nominal_profile':profile,
-             'enforce_exact_tangent':exact,'fixed_radius_mm':fixed,'junction_search_px':search}
+             'enforce_exact_tangent':exact,'fixed_radius_mm':fixed,'junction_search_px':search,
+             'constraint_mode':constraint_mode}
     digest=hashlib.sha256(json.dumps(payload,sort_keys=True,separators=(',',':'),allow_nan=False).encode()).hexdigest()
     out={'kind':'mechanical_turned_profile','profile_mode':'circular_curves',**payload,
          'fit_sha256':digest,'segments':segments,'junctions':transitions,
-         'review_required':True,'limitations':'Continuous line/arc candidates only. Automatic segmentation uses a bounded grid and may require manual span review. Exact tangent mode constrains one line followed by one arc, optionally to an explicitly fixed radius. Other junctions are measured, not constrained. Radius nominal search allowance is user supplied, not radius uncertainty; no implicit snapping. No vertical shoulders, hidden bores or threads inferred.'}
+         'review_required':True,'limitations':'Continuous line/arc candidates only. Automatic segmentation uses a bounded grid and may require manual span review. Exact tangent mode constrains one line followed by one arc, or a line-arc-arc-line S blend with parallel axial lands and equal arc radii, optionally with an explicitly fixed radius. Other junctions are measured, not constrained. Radius nominal search allowance is user supplied, not radius uncertainty; no implicit snapping. No vertical shoulders, hidden bores or threads inferred.'}
     if req.get('reviewed_native_revolve') is not True:return out
     if req.get('expected_fit_sha256')!=digest:
         raise ValueError('Curve fit changed since review')
