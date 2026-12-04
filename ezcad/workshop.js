@@ -2011,7 +2011,7 @@ window.addEventListener('resize',()=>close());window.addEventListener('blur',()=
  .cad-ribbon{flex:0 0 auto;flex-wrap:nowrap;align-items:stretch;align-content:normal;min-height:0;max-height:none;gap:5px;padding:3px 8px 2px;overflow-x:auto;overflow-y:hidden;scrollbar-width:thin}
  .cad-ribbon .group{flex:0 0 auto;flex-wrap:nowrap;align-items:flex-start;align-content:normal;gap:2px;padding:0 7px 13px 0}
  .cad-ribbon .group small{font-size:9px;letter-spacing:.5px;line-height:11px}
- .cad-ribbon .tool{flex:none;width:auto;min-width:59px;max-width:108px;height:43px;gap:2px;padding:2px 5px;font-size:10px;line-height:11px}
+ .cad-ribbon .tool{flex:none;width:auto;min-width:59px;height:43px;gap:2px;padding:2px 5px;font-size:10px;line-height:11px}
  .cad-ribbon .tool svg{height:22px;width:22px}
  .cad-ribbon .tool .cad-title{font-weight:600;white-space:nowrap}
  .cad-ribbon .cad-noresults{padding:10px 6px;font-size:11px}
