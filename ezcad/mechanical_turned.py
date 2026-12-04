@@ -63,6 +63,9 @@ def reconstruct(raw,req):
     x0,y0,x1,y1=region['bounds_px']
     crop=mask[y0:y1,x0:x1]>0
     if axis=='Y':crop=crop.T
+    if req.get('profile_mode')=='circular_curves':
+        from .mechanical_turned_curves import reconstruct_curves
+        return reconstruct_curves(crop,req,receipt,region,axis,tolerance)
     mode=req.get('profile_mode','stepped')
     if mode not in ('stepped','linear_transitions'):
         raise ValueError('Unknown turned profile mode')
