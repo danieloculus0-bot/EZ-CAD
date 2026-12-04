@@ -28,7 +28,10 @@ def match_targets(model, part=None):
     if part is None:
         return {}
     solids = part.Solids()
-    if not 1 < len(solids) <= 32:
+    # An existing explicit target must survive suppression/deletion of an
+    # unrelated solid. Keep the legacy implicit-single-solid picker behavior
+    # for documents that do not yet carry an explicit target.
+    if not 1 <= len(solids) <= 32 or (len(solids) == 1 and not targeted(model)):
         return {}
     fs = [f for f in doc["features"] if not f.get("suppressed")]
     extrudes = [f for f in fs if f.get("type") in ("extrude", "revolve", "sweep", "loft")

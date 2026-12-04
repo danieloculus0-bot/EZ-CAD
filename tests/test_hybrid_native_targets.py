@@ -192,3 +192,52 @@ class NativeTargets(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             export_model(doc,Path(tmp)/'multi.glb','GLB')
             self.assertEqual(len(trimesh.load_scene(Path(tmp)/'multi.glb').graph.nodes_geometry),2)
+
+    def test_explicit_target_survives_suppression_and_reopen(self):
+        doc=fixture()
+        doc['features'][0].update(mesh_operation='intersection',native_target='e1')
+        before=copy.deepcopy(doc)
+        self.assertAlmostEqual(preview(doc)['hybrid']['bodies'][0]['volume'],320,places=3)
+        doc['features'][4]['suppressed']=True
+        saved=copy.deepcopy(doc)
+        p=preview(json.loads(json.dumps(doc)))
+        self.assertEqual(doc,saved)
+        self.assertAlmostEqual(p['hybrid']['bodies'][0]['volume'],320,places=3)
+        self.assertEqual(p['hybrid']['bodies'][0]['native_target'],'e1')
+        self.assertEqual([x['id'] for x in p['hybrid']['bodies'][0]['native_targets']],['e1'])
+        self.assertFalse(p['hybrid']['has_residual_cad'])
+        self.assertEqual(p['edge_refs'],[])
+        self.assertAlmostEqual(p['properties']['volume'],320,places=3)
+        with tempfile.TemporaryDirectory() as tmp:
+            path=Path(tmp)/'target.glb'
+            export_model(doc,path,'GLB')
+            self.assertEqual(len(trimesh.load_scene(path).graph.nodes_geometry),1)
+        # Suppressing the actual target must never silently bind to e2.
+        wrong=copy.deepcopy(before)
+        wrong['features'][2]['suppressed']=True
+        snapshot=copy.deepcopy(wrong)
+        with self.assertRaisesRegex(ValueError,'Native target'):
+            preview(wrong)
+        self.assertEqual(wrong,snapshot)
+        # Restore the unrelated solid and its native editability.
+        doc['features'][4]['suppressed']=False
+        doc['features'][4]['distance']=7
+        q=preview(doc)
+        self.assertAlmostEqual(q['hybrid']['bodies'][0]['volume'],320,places=3)
+        self.assertAlmostEqual(q['hybrid']['cad_bounds'][1][2],7)
+        self.assertEqual(doc['features'][0]['source'],before['features'][0]['source'])
+
+    def test_single_explicit_target_survives_unrelated_feature_deletion(self):
+        doc=fixture()
+        doc['features'][0].update(mesh_operation='intersection',native_target='e1')
+        del doc['features'][3:5]
+        p=preview(doc)
+        self.assertAlmostEqual(p['hybrid']['bodies'][0]['volume'],320,places=3)
+        self.assertEqual(p['hybrid']['bodies'][0]['native_target'],'e1')
+        self.assertFalse(p['hybrid']['has_residual_cad'])
+        doc['features'][0]['mesh_operation']='separate'
+        del doc['features'][0]['native_target']
+        q=preview(doc)
+        self.assertTrue(q['hybrid']['bodies'][0]['editable'])
+        self.assertTrue(q['hybrid']['bodies'][0]['mesh_boolean_available'])
+        self.assertEqual(q['hybrid']['bodies'][0]['native_targets'],[])
