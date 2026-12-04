@@ -336,10 +336,13 @@ def execute(req):
             raise ValueError('Supply fine-feature dictionaries for every capture')
         if auto_detail:
             from .fine_feature_observations import detect
-            detected,detector_receipt=detect(photos,observations,[*selected,*closeups],
-                {i:s['hand_side'] for i,s in closeups.items() if s.get('hand_side')})
-            detail=[{**a,**b} for a,b in zip(detected,detail)]
-            stage['fine_feature_detection']=detector_receipt
+            try:
+                detected,detector_receipt=detect(photos,observations,[*selected,*closeups],
+                    {i:s['hand_side'] for i,s in closeups.items() if s.get('hand_side')})
+                detail=[{**a,**b} for a,b in zip(detected,detail)]
+                stage['fine_feature_detection']=detector_receipt
+            except (ValueError,RuntimeError,ImportError,OSError,cv2.error) as exc:
+                stage['fine_feature_detection']={'status':'optional_detection_failed','reason':str(exc)}
         if closeups:
             from .detail_closeup import fuse
             # Optional close-ups without masks cannot invalidate a full-body reconstruction.
