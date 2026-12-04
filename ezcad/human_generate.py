@@ -196,23 +196,28 @@ def build_surface(rows,report,neutral_indices,resolution=128,detail=True,coheren
     # Preserve the original hull as a valid, explicitly labeled lower-detail
     # result if the supplied capture cannot support dense stereo.
     if detail:
-        options=[]
-        for i,j in combinations(ids,2):
-            if rows[i]['gray'].shape!=rows[j]['gray'].shape or max(rows[i]['gray'].shape)>2048:continue
-            x=cameras[i][:3,3]-center;y=cameras[j][:3,3]-center
-            angle=np.degrees(np.arccos(np.clip(x@y/(np.linalg.norm(x)*np.linalg.norm(y)),-1,1)))
-            if 4<=angle<=25:options.append((abs(angle-12),i,j))
-        used=set();pairs=[]
-        for _,i,j in sorted(options)[:24]:
-            if len(pairs)>=4:break
-            if i in used and j in used:continue
+        from .human_stereo_inputs import normalize_pair,pair_candidates,next_pair
+        options=pair_candidates(ids,cameras,center)
+        used=set();left_used=set();accepted=[];pairs=[]
+        stage['dense_candidate_pairs']=len(options)
+        for _ in range(min(24,len(options))):
+            if len(pairs)>=6:break
+            chosen=next_pair(options,used,accepted)
+            i,j,angle,direction=chosen
+            options=[p for p in options if p[:2]!=(i,j)]
+            if i in left_used and j in left_used:continue
             for left,right in ((i,j),(j,i)):
+                if left in left_used:continue
                 W=cameras[left];relative=np.linalg.inv(cameras[right])@W
                 calibration={'left_intrinsic':estimates[left]['intrinsics'],'right_intrinsic':estimates[right]['intrinsics'],
                     'left_distortion':[0.]*5,'right_distortion':[0.]*5,'right_from_left_rotation':relative[:3,:3].tolist(),
                     'right_from_left_translation_mm':relative[:3,3].tolist(),'left_camera_to_world':W.tolist()}
                 try:
-                    images,geo,_=rectify(rows[left]['gray'],rows[right]['gray'],rows[left]['mask'],rows[right]['mask'],calibration)
+                    normalized,normalization=normalize_pair(rows[left],rows[right],
+                        calibration['left_intrinsic'],calibration['right_intrinsic'])
+                    (lg,lm,L),(rg,rm,R)=normalized
+                    calibration.update(left_intrinsic=L.tolist(),right_intrinsic=R.tolist())
+                    images,geo,_=rectify(lg,rg,lm,rm,calibration)
                     world=np.asarray(geo['camera_to_world']);local=(result.vertices-world[:3,3])@world[:3,:3]
                     near=float(local[:,2].min())
                     if near<=1:continue
@@ -222,8 +227,9 @@ def build_surface(rows,report,neutral_indices,resolution=128,detail=True,coheren
                     if disparity is None:continue
                     patch,receipt=stereo(*images,geo['focal_px'],geo['baseline_mm'],geo['cx'],geo['cy'],disparity,2)
                     pairs.append({'patch':patch,'camera_to_world':world,'focal_px':geo['focal_px'],'cx':geo['cx'],'cy':geo['cy'],'step':2})
-                    stage['dense_pairs'].append({'views':[left,right],'depth_samples':receipt['valid_depth_pixels']})
-                    used.add(left);break
+                    stage['dense_pairs'].append({'views':[left,right],'depth_samples':receipt['valid_depth_pixels'],
+                        'baseline_angle_deg':angle,'normalization':normalization})
+                    left_used.add(left);used.update((left,right));accepted.append(direction);break
                 except (ValueError,cv2.error):continue
         if len(pairs)>=2:
             try:
