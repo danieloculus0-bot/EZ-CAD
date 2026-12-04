@@ -81,6 +81,8 @@ def rebuild(model):
     if any(f.get("type")=="component" and not f.get("suppressed") for f in features):
         from .motion import Assembly
         return Assembly(model, rebuild).compound()
+    from .datum import register_plane, linked_sketch
+    planes = {}
     sketches = {}
     paths = {}
     shape = None
@@ -99,9 +101,13 @@ def rebuild(model):
             if components and t != 'component':
                 raise ValueError('Assembly supports component placement only')
             if t == 'mesh_body':raise ValueError('Use hybrid preview/export for mesh documents')
+            if t == 'datum_plane':
+                register_plane(f, planes)
+                continue
             if t == 'sketch':
-                profile(f)
-                sketches[fid] = f
+                sketch = linked_sketch(f, planes)
+                profile(sketch)
+                sketches[fid] = sketch
                 continue
             if t == 'path':
                 path_points(f)
@@ -219,7 +225,7 @@ def preview(model, before_feature=None, timeline_count=None):
         if before_feature is not None:
             raise ValueError('Choose one history preview mode')
         features = model.get('features', [])
-        native_types = {'sketch', 'path', 'extrude', 'revolve', 'sweep', 'loft',
+        native_types = {'datum_plane', 'sketch', 'path', 'extrude', 'revolve', 'sweep', 'loft',
                         'gear', 'hole', 'linear_pattern', 'circular_pattern',
                         'mirror', 'scale', 'fillet', 'chamfer', 'shell'}
         if any(f.get('type') not in native_types for f in features):
@@ -245,8 +251,10 @@ def preview(model, before_feature=None, timeline_count=None):
         elif len([f for f in model['features'] if not f.get('suppressed')])==1 and any(f['type']=='sheet_metal' and not f.get('suppressed') for f in model['features']):
             f=next(f for f in model['features'] if f['type']=='sheet_metal' and not f.get('suppressed'));shape=sheet_flat(f).extrude(float(f['thickness'])).val()
         else:raise ValueError('Flat pattern requires a native sheet metal document')
+    from .datum import plane_receipts
+    datums = plane_receipts(model.get('features', []))
     if shape is None:
-        return {'vertices': [], 'triangles': [], 'edges': [], 'properties': None}
+        return {'vertices': [], 'triangles': [], 'edges': [], 'properties': None, 'datums': datums}
     bb = shape.BoundingBox()
     verts, faces = shape.tessellate(0.12, 0.15)
     edges = []
@@ -259,7 +267,7 @@ def preview(model, before_feature=None, timeline_count=None):
         edge_refs.append(reference(e))
         pts, _ = e.sample(2 if e.geomType() == 'LINE' else 36)
         edges.append([list(p.toTuple()) for p in pts])
-    return {'sheet':sheet_info(model) if sheet else None,'sheet_flat_view':bool(model.get('sheet_flat_view')), 'vertices': [list(v.toTuple()) for v in verts], 'triangles': [list(t) for t in faces], 'edges': edges, 'edge_refs': edge_refs, 'face_meshes': face_meshes,
+    return {'datums': datums,'sheet':sheet_info(model) if sheet else None,'sheet_flat_view':bool(model.get('sheet_flat_view')), 'vertices': [list(v.toTuple()) for v in verts], 'triangles': [list(t) for t in faces], 'edges': edges, 'edge_refs': edge_refs, 'face_meshes': face_meshes,
             'properties': {'volume': shape.Volume(), 'area': shape.Area(), 'solids': len(shape.Solids()),
                            'bounds': [bb.xlen, bb.ylen, bb.zlen], 'center': list(bb.center.toTuple())}}
 

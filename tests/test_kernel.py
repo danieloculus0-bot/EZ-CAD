@@ -73,6 +73,29 @@ class Geometry(unittest.TestCase):
         with self.assertRaises(ValueError):
             rebuild(model(annular, ext(sketch='p',taper=5)))
 
+    def test_associative_offset_planes(self):
+        for base, axis, sign in [('XY',2,1),('XZ',1,-1),('YZ',0,1)]:
+            with self.subTest(plane=base):
+                d=dict(id='d',type='datum_plane',base_plane=base,offset=25.4)
+                child=dict(id='d2',type='datum_plane',datum_ref='d',offset=12.7)
+                sketch=rect(datum_ref='d2',offset=2.54)
+                m=model(d,child,sketch,ext())
+                solid=rebuild(m)
+                self.assertAlmostEqual(solid.Volume(),8000)
+                self.assertAlmostEqual(solid.Center().toTuple()[axis],sign*45.64)
+                d['offset']=50.8
+                self.assertAlmostEqual(rebuild(m).Center().toTuple()[axis],sign*71.04)
+                self.assertAlmostEqual(preview(m)['datums'][1]['offset'],63.5)
+                self.assertEqual(sketch['offset'],2.54)
+                self.assertIsNone(preview(m,timeline_count=2)['properties'])
+                for bad in (model(sketch,d,child,ext()),model(d,dict(child,suppressed=True),sketch,ext()),model(child,d,sketch,ext())):
+                    with self.assertRaises(ValueError):
+                        rebuild(bad)
+        m=model(dict(id='d',type='datum_plane',base_plane='XY',offset=0),
+                rect(datum_ref='d'),ext())
+        m['units']='in'
+        m['parameters']={'d1':dict(feature='d',field='offset',expression='1 1/2 in')}
+        self.assertAlmostEqual(rebuild(m).Center().z,43.1)
     def test_edit_rebuild(self): self.assertAlmostEqual(rebuild(model(rect(w=50),ext())).Volume(),10000)
     def test_cut(self):
         s=dict(type='sketch',id='c',kind='circle',x=0,y=0,r=4)

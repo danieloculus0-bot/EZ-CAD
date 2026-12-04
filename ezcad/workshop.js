@@ -48,12 +48,12 @@ const sessionRender=renderForm,sessionStart=startSketch,sessionFeature=startFeat
 let inferSketch=true,editDrag=null,snapHint='',isEditingProfile=false;
 const sketchActive=()=>draft?.type==='sketch'||draft?.type==='sketch_setup';
 function newSketchCommand(){if(draft){status('Finish or cancel the active command first',true);return}isEditingProfile=false;draft={id:uid(),name:'Sketch '+(model.features.filter(f=>f.type==='sketch').length+1),type:'sketch_setup',plane:'XY',offset:0};mode='model';points=[];renderForm();draw();status('Select an origin plane to start a sketch')}
-function chooseSketchPlane(plane){const o=readNumeric('new_plane_offset');if(!Number.isFinite(o)||Math.abs(o)>1e6){status('Invalid plane offset',true);return}draft={...draft,type:'sketch',kind:null,plane,offset:o,x:0,y:0,w:60,h:40,r:15,rotation:0,points:[]};mode='sketch';points=[];cursor=null;fit();renderForm();draw();status('Select a sketch tool')}
-startSketch=function(kind){if(draft?.type==='sketch_setup'){status('Select a plane first',true);return}if(draft?.type==='sketch'&&draft.kind===kind)return;if(draft?.type==='sketch'&&draft.kind&&!confirm('Replace the current sketch profile?'))return;if(draft&&draft.type!=='sketch'){status('Finish or cancel the active command first',true);return}const existing=draft?.type==='sketch'?{id:draft.id,name:draft.name,plane:draft.plane,offset:draft.offset,reference:draft.reference}:null;isEditingProfile=false;sessionStart(kind);if(existing){Object.assign(draft,existing);renderForm();draw()}};
+function chooseSketchPlane(plane, datumRef=''){const o=readNumeric('new_plane_offset');if(!Number.isFinite(o)||Math.abs(o)>1e6){status('Invalid plane offset',true);return}draft={...draft,type:'sketch',kind:null,plane,datum_ref:datumRef,offset:o,x:0,y:0,w:60,h:40,r:15,rotation:0,points:[]};mode='sketch';points=[];cursor=null;fit();renderForm();draw();status('Select a sketch tool')}
+startSketch=function(kind){if(draft?.type==='sketch_setup'){status('Select a plane first',true);return}if(draft?.type==='sketch'&&draft.kind===kind)return;if(draft?.type==='sketch'&&draft.kind&&!confirm('Replace the current sketch profile?'))return;if(draft&&draft.type!=='sketch'){status('Finish or cancel the active command first',true);return}const existing=draft?.type==='sketch'?{id:draft.id,name:draft.name,plane:draft.plane,offset:draft.offset,datum_ref:draft.datum_ref,reference:draft.reference}:null;isEditingProfile=false;sessionStart(kind);if(existing){Object.assign(draft,existing);renderForm();draw()}};
 startFeature=function(type){if(sketchActive()){status('Finish Sketch before creating a feature',true);return}return sessionFeature(type)};
 edit=function(f){isEditingProfile=f.type==='sketch';sessionEdit(f);renderForm();draw()};
 renderForm=function(){const active=sketchActive();$('new_sketch').classList.toggle('active',active);$('finish_sketch').disabled=!(draft?.type==='sketch'&&draft.kind);$('cancel_sketch').disabled=!active;
-if(draft?.type==='sketch_setup'){$('vlabel').textContent='SELECT SKETCH PLANE';$('hint').textContent='Choose an origin plane in Properties';$('form').innerHTML='<h3>Start 2D Sketch</h3><p>Choose an origin plane. Offset creates a parallel construction plane.</p>'+field('Plane offset (mm)','new_plane_offset',draft.offset)+'<div class="plane-choice"><button data-plane="XY"><b>XY</b> Top</button><button data-plane="XZ"><b>XZ</b> Front</button><button data-plane="YZ"><b>YZ</b> Right</button></div><button id="cancel">Cancel</button>';$('form').querySelectorAll('[data-plane]').forEach(b=>b.onclick=()=>chooseSketchPlane(b.dataset.plane));$('cancel').onclick=cancel;return}
+if(draft?.type==='sketch_setup'){$('vlabel').textContent='SELECT SKETCH PLANE';$('hint').textContent='Choose an origin plane in Properties';$('form').innerHTML='<h3>Start 2D Sketch</h3><p>Choose an origin plane. Offset creates a parallel construction plane.</p>'+field('Plane offset (mm)','new_plane_offset',draft.offset)+'<div class="plane-choice"><button data-plane="XY"><b>XY</b> Top</button><button data-plane="XZ"><b>XZ</b> Front</button><button data-plane="YZ"><b>YZ</b> Right</button></div><button id="cancel">Cancel</button>';$('form').querySelectorAll('[data-plane]').forEach(b=>b.onclick=()=>chooseSketchPlane(b.dataset.plane));const datums=model.features.filter(f=>f.type==='datum_plane'&&!f.suppressed);if(datums.length){$('cancel').insertAdjacentHTML('beforebegin',select('Construction plane','new_datum',datums.map(f=>[f.id,f.name]),datums[0].id)+'<button id="use_datum">Sketch on construction plane</button>');$('use_datum').onclick=()=>{const id=$('new_datum').value;const receipt=mesh.datums?.find(d=>d.id===id);chooseSketchPlane(receipt?.plane||'XY',id)}}$('cancel').onclick=cancel;return}
 if(draft?.type==='sketch'&&!draft.kind){$('vlabel').textContent='SKETCH SPACE · '+draft.plane;$('hint').textContent='Choose a profile tool from the ribbon or Properties';$('form').innerHTML='<h3>'+escape(draft.name)+'</h3><p>'+escape(draft.plane)+' plane · offset '+fmt(draft.offset)+' mm. Choose the geometry to create.</p><div class="sketch-tool-grid">'+[['rectangle','Rectangle'],['circle','Circle'],['polygon','Polyline'],['ellipse','Ellipse'],['slot','Slot']].map(([k,l])=>'<button data-profile="'+k+'">'+l+'</button>').join('')+'</div><button id="cancel">Cancel Sketch</button>';$('form').querySelectorAll('[data-profile]').forEach(b=>b.onclick=()=>startSketch(b.dataset.profile));$('cancel').onclick=cancel;return}
 sessionRender();if($('start'))$('start').onclick=newSketchCommand;if(draft?.type==='sketch'&&draft.kind){$('form').insertAdjacentHTML('afterbegin','<p style="color:var(--accent);margin-top:0">2D SKETCH ACTIVE</p>');$('apply').textContent='Finish Sketch';const a=$('form').querySelector('.actions');const hint=isEditingProfile?'Drag a vertex or resize handle. Explicit polygon constraints remain enforced on regeneration.':'Near-horizontal and vertical polyline segments snap without locking. Closed profiles can extrude without fully constraining them.';a.insertAdjacentHTML('beforebegin','<label style="display:flex;gap:7px;align-items:center;color:var(--muted);margin:10px 0"><input type="checkbox" id="soft_infer" '+(inferSketch?'checked':'')+'> Auto infer H/V and closure</label><p>'+hint+'</p>');$('soft_infer').onchange=e=>{inferSketch=e.target.checked;snapHint='';draw()}}};
 function inferPoint(p,anchor,tolerance){if(!anchor)return {p,kind:''};const dx=Math.abs(p[0]-anchor[0]),dy=Math.abs(p[1]-anchor[1]);if(dy<=tolerance&&dy<=dx)return {p:[p[0],anchor[1]],kind:'Horizontal'};if(dx<=tolerance)return {p:[anchor[0],p[1]],kind:'Vertical'};return {p,kind:''}}
@@ -102,7 +102,9 @@ renderForm();draw();
 const genGroup=document.createElement('div');genGroup.className='group';genGroup.innerHTML='<button class="tool" id="mesh_import">Import Mesh</button><button class="tool" id="mesh_base">Add Base</button><button class="tool" id="mesh_combine">Combine Mesh</button><button class="tool" id="insert_image">Insert Image</button><button class="tool" id="auto_sketch">Auto Sketch</button><button class="tool" id="pdf_to_cad">PDF to CAD</button><button class="tool" id="image_to_mesh">Image to Mesh</button><button class="tool" id="multi_view">Multi-View Reconstruction</button>';document.querySelector('.ribbon').append(genGroup);$('mesh_import').onclick=importMeshPanel;$('mesh_base').onclick=addMeshBase;$('mesh_combine').onclick=combineMeshPanel;$('insert_image').onclick=insertSketchImage;$('auto_sketch').onclick=()=>generationPanel('trace');$('pdf_to_cad').onclick=()=>generationPanel('pdf');$('image_to_mesh').onclick=()=>generationPanel('photo');$('multi_view').onclick=multiViewPanel;
 const smGroup=document.createElement('div');smGroup.className='group';smGroup.innerHTML='<button class="tool" id="sm_face">Face</button><button class="tool" id="sm_flange">Flange</button><button class="tool" id="sm_tab">Tab</button><button class="tool" id="sm_slot">Slot</button><button class="tool" id="sm_hole">Hole</button><button class="tool" id="sm_cut">Cut</button><button class="tool" id="sm_unfold">Unfold</button><button class="tool" id="sm_refold">Refold</button><button class="tool" id="sm_flat">Flat Pattern</button>';document.querySelector('.ribbon').append(smGroup);for(const key of ['face','flange','tab','slot','hole','cut'])$('sm_'+key).onclick=()=>startSheetFeature(key);$('sm_unfold').onclick=()=>sheetView(true);$('sm_refold').onclick=()=>sheetView(false);$('sm_flat').onclick=sheetPatternPanel;
 const wbGroup=document.createElement('div');wbGroup.className='group';wbGroup.innerHTML='<button class="tool" id="wb_fair">FAI Report</button><button class="tool" id="wb_cam">Facing Preview</button><button class="tool" id="wb_parameters">Parameters</button>';document.querySelector('.ribbon').append(wbGroup);$('wb_fair').onclick=()=>window.EZWorkbenches?.fair();$('wb_cam').onclick=()=>window.EZWorkbenches?.cam();$('wb_parameters').onclick=()=>window.EZWorkbenches?.parameters();
+const datumButton=document.createElement('button');datumButton.className='tool';datumButton.id='construct_plane';datumButton.textContent='Offset Plane';wbGroup.append(datumButton);datumButton.onclick=()=>startDatumPlane();
 const specs=[
+['#construct_plane','Offset Plane','Datum construction work plane','solid','Construct','Create an associative parallel reference plane at a signed offset.','rect'],
 ['#wb_parameters','Parameters','Named dimension equations','solid','Design','Edit dimensions and equations with automatic regeneration.','sheet'],
 ['#wb_fair','FAI Report','Inspection balloons and workbook','fair','Inspection','Extract, review and export first article characteristics.','sheet'],
 ['#wb_cam','Facing Preview','Local machining workbench','cam','Machining','Plan a facing operation from the active solid.','flat'],
@@ -644,12 +646,13 @@ function multiViewPanel(){
 renderForm();draw();
 
 /* Native part timeline: rollback is a temporary view, never a truncated document. */
-const timelineTypes = new Set(['sketch','path','extrude','revolve','sweep','loft','gear','hole','linear_pattern','circular_pattern','mirror','scale','fillet','chamfer','shell']);
+const timelineTypes = new Set(['datum_plane','sketch','path','extrude','revolve','sweep','loft','gear','hole','linear_pattern','circular_pattern','mirror','scale','fillet','chamfer','shell']);
 let timelineView=null, timelineSerial=0;
 function timelineSupported(){
     return model.features.length>0 && model.features.every(f=>timelineTypes.has(f.type));
 }
 function timelineDependencies(f){
+    if(['datum_plane','sketch'].includes(f.type)&&f.datum_ref)return [f.datum_ref];
     if(f.type==='loft')return f.sections||[];
     if(['extrude','revolve','sweep'].includes(f.type))return [f.sketch,...(f.type==='sweep'&&f.path_id?[f.path_id]:[])];
     if(['linear_pattern','circular_pattern','mirror'].includes(f.type))return [f.source];
@@ -756,3 +759,43 @@ window.addEventListener('keydown',e=>{
 const timelineHost=document.createElement('section');timelineHost.id='timeline_controls';
 timelineHost.style.cssText='padding:8px;border-top:1px solid var(--border);margin-top:8px';
 $('tree').after(timelineHost);timelineRefresh();
+
+/* Associative construction planes. Stored features are independent of visibility. */
+function startDatumPlane(){
+    if(draft||timelineView){status('Finish the current command or history preview first',true);return}
+    if(model.features.some(f=>!timelineTypes.has(f.type))){status('Construction planes currently support native solid parts',true);return}
+    const parent=model.features.find(f=>f.id===selected&&f.type==='datum_plane'&&!f.suppressed);
+    draft={id:uid(),type:'datum_plane',name:'Offset Plane '+(model.features.filter(f=>f.type==='datum_plane').length+1),
+        base_plane:'XY',offset:25.4,datum_ref:parent?.id||''};
+    mode='model';renderForm();draw();
+}
+const datumRender=renderForm;
+renderForm=function(){
+    if(draft?.type!=='datum_plane'){datumRender();return}
+    const f=draft,index=model.features.findIndex(x=>x.id===f.id);
+    const parents=model.features.slice(0,index<0?model.features.length:index).filter(x=>x.type==='datum_plane'&&!x.suppressed);
+    $('vlabel').textContent='CONSTRUCTION · OFFSET PLANE';
+    $('form').innerHTML='<h3>'+escape(f.name)+'</h3><p>Associative plane. Positive offset follows the reference plane normal.</p>'+
+        select('Origin plane','datum_origin',[['XY','XY'],['XZ','XZ'],['YZ','YZ']],f.base_plane)+
+        select('Parent plane (overrides origin)','datum_parent',[['','Origin plane'],...parents.map(x=>[x.id,x.name])],f.datum_ref||'')+
+        field('Signed offset','f_offset',f.offset)+'<div class="actions"><button class="primary" id="apply">Apply feature</button><button id="cancel">Cancel</button></div>';
+    $('apply').onclick=()=>{f.base_plane=$('datum_origin').value;f.datum_ref=$('datum_parent').value;f.offset=readNumeric('f_offset');apply(copy(f))};
+    $('cancel').onclick=cancel;
+    timelineRefresh();
+};
+const datumDraw=draw;
+draw=function(){
+    datumDraw();
+    if(mode!=='model')return;
+    const data=timelineView?.model===model?timelineView.data:mesh;
+    const id=draft?.type==='datum_plane'?draft.id:selected;
+    const d=data.datums?.find(p=>p.id===id);
+    if(!d)return;
+    const extent=Math.max(25.4,...(data.properties?.bounds||[50.8]))*.6;
+    const world=(u,v)=>d.origin.map((o,i)=>o+extent*(u*d.x_dir[i]+v*d.y_dir[i]));
+    const ps=[[-1,-1],[1,-1],[1,1],[-1,1]].map(([u,v])=>project(world(u,v)));
+    ctx.save();ctx.beginPath();ps.forEach((q,i)=>i?ctx.lineTo(q[0],q[1]):ctx.moveTo(q[0],q[1]));ctx.closePath();
+    ctx.fillStyle='#f3bf7322';ctx.fill();ctx.strokeStyle='#f3bf73';ctx.lineWidth=1.5;ctx.setLineDash([5,4]);ctx.stroke();
+    ctx.setLineDash([]);ctx.font='12px Segoe UI';ctx.fillStyle='#f3bf73';ctx.fillText(model.features.find(f=>f.id===id)?.name||'Offset plane',ps[0][0]+5,ps[0][1]-5);ctx.restore();
+};
+renderForm();draw();

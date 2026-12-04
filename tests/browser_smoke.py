@@ -215,6 +215,30 @@ try:
         assert abs(volume()-final_volume)<.02
         page.locator('#undo').click();ready()
         assert page.evaluate('JSON.stringify(model)')==original
+        # A saved construction plane drives linked sketches and downstream geometry.
+        page.evaluate("async ()=>await commit({version:1,units:'in',features:[]},null)")
+        page.locator('[data-cad-tab=all]').click()
+        page.locator('#construct_plane').click()
+        page.locator('#f_offset').fill('1 1/2')
+        page.locator('#apply').click();ready()
+        assert page.evaluate('mesh.datums[0].offset')==38.1
+        page.locator('#new_sketch').click()
+        page.locator('#use_datum').click()
+        page.locator('[data-tool="rectangle"]').click()
+        page.locator('#f_w').fill('2')
+        page.locator('#f_h').fill('1')
+        page.locator('#finish_sketch').click();ready()
+        page.locator('[data-cad-tab=all]').click()
+        page.locator('[data-feature="extrude"]').click()
+        page.locator('#f_distance').fill('1/2')
+        page.locator('#apply').click();ready()
+        assert abs(page.evaluate('mesh.properties.center[2]')-44.45)<1e-6
+        page.get_by_text('Offset Plane 1',exact=True).dblclick()
+        page.locator('#f_offset').fill('2')
+        page.locator('#apply').click();ready()
+        assert abs(page.evaluate('mesh.properties.center[2]')-57.15)<1e-6
+        page.locator('#undo').click();ready()
+        assert abs(page.evaluate('mesh.properties.center[2]')-44.45)<1e-6
         assert not errors,errors
         browser.close()
         print('PASS: sketch edits, sample, sweep creation/edit/undo, native save, STEP export, no JS errors')
