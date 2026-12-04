@@ -25,6 +25,64 @@ class FairTest(unittest.TestCase):
             self.assertIsNone(archive.testzip())
 
 
+    def test_approved_source_and_title_block_output_parity(self):
+        import json
+        import tempfile
+        from pathlib import Path
+        import pymupdf
+        from openpyxl import load_workbook
+        from hybrid_extraction import extract_pdf_dimensions_hybrid
+        from ez_fair_enhancements import ExtractionSettings
+        from extractor_active import add_pdf_balloons
+        from default_fai_template import create_neutral_fai_template
+        from fai_template_writer import fill_fai_template_pages
+        from ezcad.fair_engine import source_lock
+
+        status = wb.status()["fair"]
+        self.assertEqual(status["revision"], source_lock()["revision"])
+        self.assertTrue(status["source_verified"])
+        with pymupdf.open() as doc:
+            page = doc.new_page()
+            page.insert_text((120, 150), "1.25", fontsize=12)
+            page.insert_text((120, 200), "2.125 +.005/-.005", fontsize=12)
+            page.insert_text((150, 740), "TWO PLACE DECIMAL 0.037", fontsize=9)
+            page.insert_text((150, 755), "THREE PLACE DECIMAL 0.005", fontsize=9)
+            raw = doc.tobytes()
+        result = wb.fair({"operation": "inspect", "pdf": base64.b64encode(raw).decode(), "ocr": False})
+        row = next((r for r in result["rows"] if r["nominal"] == 1.25), None)
+        self.assertIsNotNone(row, result["rows"])
+        self.assertEqual(row["metadata"].get("tolerance_source"), "drawing_title_block")
+        self.assertAlmostEqual(row["lsl"], 1.213)
+        self.assertAlmostEqual(row["usl"], 1.287)
+        package = wb.fair({"operation":"export", "session":result["session"],
+                           "rows":[{"id":r["id"]} for r in result["rows"]]})
+        with tempfile.TemporaryDirectory() as tmp, zipfile.ZipFile(io.BytesIO(package)) as archive:
+            root = Path(tmp)
+            drawing = root / "drawing.pdf"
+            drawing.write_bytes(raw)
+            chars = extract_pdf_dimensions_hybrid(drawing, ExtractionSettings(enable_ocr_fallback=False))
+            self.assertEqual(len(chars), len(result["rows"]))
+            direct_pdf = add_pdf_balloons(drawing, chars, root / "direct.pdf")
+            master = create_neutral_fai_template(root / "master.xlsx")
+            direct_book = fill_fai_template_pages(master, chars, root / "direct.xlsx")[0]
+            with pymupdf.open(direct_pdf) as direct, pymupdf.open(stream=archive.read("drawing_BALLOONED.pdf"), filetype="pdf") as integrated:
+                self.assertEqual(len(direct), len(integrated))
+                for a, b in zip(direct, integrated):
+                    self.assertEqual(a.rect, b.rect)
+                    self.assertEqual(a.get_pixmap().samples, b.get_pixmap().samples)
+            a = load_workbook(direct_book, data_only=False)
+            b = load_workbook(io.BytesIO(archive.read("drawing_FAI.xlsx")), data_only=False)
+            try:
+                self.assertEqual(a.sheetnames, b.sheetnames)
+                for name in a.sheetnames:
+                    self.assertEqual(list(a[name].values), list(b[name].values))
+                    self.assertEqual(str(a[name].merged_cells), str(b[name].merged_cells))
+            finally:
+                a.close()
+                b.close()
+            self.assertEqual(json.loads(archive.read("review.json"))["fair_engine"]["revision"], status["revision"])
+
+
 @unittest.skipUnless(wb.status()["cam"]["available"], "CAM not bundled")
 class CamTest(unittest.TestCase):
     def test_active_solid_facing(self):

@@ -22,24 +22,23 @@ function Get-PinnedSource($name,$revision){
     if(!(Test-Path $folder)){throw "Missing pinned source $name"}
     return $folder
 }
-$fair=Get-PinnedSource 'EZ-FAIR' '51208687be42b91c9ffed75fc5ae8f108b330e8f'
+$fairLock=Get-Content -Raw ezcad/fair-source-lock.json | ConvertFrom-Json
+$fair=Get-PinnedSource 'EZ-FAIR' $fairLock.revision
 $cam=Get-PinnedSource 'EZ-CAM' 'e7fa46bfc0028a76fc5a4fb36cc64bcb785e66b8'
 python -m pip install --only-binary=:all: --target $site -r requirements.txt -r (Join-Path $fair 'requirements.txt')
 if($LASTEXITCODE){throw 'Combined dependency wheel installation failed'}
-# The CAD ribbon is the GUI. Keep the actual FAIR engine, not its legacy Tk desktop.
-$fairModules=@('dimension_tolerance','extractor_active','extractor_engine','extractor_fraction_weld_patch','extractor_precision_patch','ez_fai_builder','ez_fair_enhancements','fai_template_writer','hybrid_extraction','default_fai_template','ocr_support')
-foreach($name in $fairModules){Copy-Item (Join-Path $fair "$name.py") $site}
-python installer/prepare-fair-engine.py (Join-Path $site 'ez_fai_builder.py')
-if($LASTEXITCODE){throw 'FAIR headless source preparation failed'}
+# Stage only hash-verified source; keep the existing CAD-native GUI.
+python installer/stage-fair-engine.py $fair $site
+if($LASTEXITCODE){throw 'Approved FAIR source staging failed'}
 Copy-Item -Recurse (Join-Path $cam 'ezcam') $site
 $notices=Join-Path $runtime 'licenses'
 New-Item -ItemType Directory -Force $notices | Out-Null
 Copy-Item (Join-Path $fair 'LICENSE') (Join-Path $notices 'EZ-FAIR-LICENSE.txt')
 Copy-Item (Join-Path $cam 'LICENSE') (Join-Path $notices 'EZ-CAM-LICENSE.txt')
-@('EZ-FAIR 51208687be42b91c9ffed75fc5ae8f108b330e8f','EZ-CAM e7fa46bfc0028a76fc5a4fb36cc64bcb785e66b8','Application sources MIT; third-party libraries retain their own terms and metadata.') | Set-Content -Encoding ascii (Join-Path $notices 'WORKBENCH-SOURCES.txt')
+@(("EZ-FAIR " + $fairLock.revision),'EZ-CAM e7fa46bfc0028a76fc5a4fb36cc64bcb785e66b8','Application sources MIT; third-party libraries retain their own terms and metadata.') | Set-Content -Encoding ascii (Join-Path $notices 'WORKBENCH-SOURCES.txt')
 Copy-Item -Recurse ezcad (Join-Path $site 'ezcad')
 @('python312.zip','.','Lib\site-packages','import site') | Set-Content -Encoding ascii (Join-Path $runtime 'python312._pth')
-python -m pip install pillow
+python -m pip install 'Pillow==13.0.0'
 if($LASTEXITCODE){throw 'Icon dependency failed'}
 python installer/make_icon.py
 if($LASTEXITCODE){throw 'Icon generation failed'}
