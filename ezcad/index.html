@@ -480,6 +480,27 @@ function exactSketchEntity(entities,index,dimension,value){
   if(next.some(o=>Array.isArray(o)&&Math.hypot(o[0][0]-o[1][0],o[0][1]-o[1][1])<1e-6))throw Error("Dimension collapses a connected line");
   return next;
 }
+function inferEntityRelations(entities,start, tangentFrom=null) {
+  const rows=[],near=(a,b)=>Math.hypot(a[0]-b[0],a[1]-b[1])<=1e-8;
+  const endpoints=e=>Array.isArray(e)?[["start",e[0]],["end",e[1]]]:e.arc?[["start",e.arc[0]],["end",e.arc[2]]]:[];
+  for(let i=start;i<entities.length;i++){
+    const e=entities[i];
+    if(Array.isArray(e)){
+      const [a,b]=e;
+      if(near([a[0],a[1]],[b[0],a[1]]))rows.push({type:"vertical",a:i});
+      else if(near([a[0],a[1]],[a[0],b[1]]))rows.push({type:"horizontal",a:i});
+    }
+    for(const [role,p] of endpoints(e)){
+      const matches=[];
+      for(let j=0;j<i;j++)for(const [other,q] of endpoints(entities[j]))if(near(p,q))matches.push({a:j,point_a:other,b:i,point_b:role});
+      if(matches.length){
+        const selected=matches.find(m=>m.a===tangentFrom&&role==="start"&&e.arc&&m.point_a==="end")||matches[0];
+        rows.push({type:selected.a===tangentFrom&&role==="start"&&e.arc&&selected.point_a==="end"?"tangent":"coincident",...selected});
+      }
+    }
+  }
+  return rows;
+}
 (function(){
   let session=null;
   const active=()=>session&&session.feature===draft&&mode==="sketch";
@@ -487,15 +508,17 @@ function exactSketchEntity(entities,index,dimension,value){
     if(draft?.type!=="sketch"||mode!=="sketch"){status("Start a sketch and choose a plane first",true);return}
     if(draft.kind&&!draft.region_entities){status("Start a fresh sketch for the multi-entity Line tool",true);return}
     draft.kind="regions";draft.regions=draft.regions||[];
-    session={feature:draft,entities:copy(draft.region_entities||[]),tool:"line",anchor:null,tangent:null,arcPoints:[],press:null,preview:null,busy:false,revision:0,undo:[],selectedEntity:null,constraints:copy(draft.region_constraints||[]),report:null};
+    session={feature:draft,entities:copy(draft.region_entities||[]),tool:"line",anchor:null,tangent:null,arcPoints:[],press:null,preview:null,busy:false,revision:0,undo:[],selectedEntity:null,constraints:copy(draft.region_constraints||[]),report:null,auto:false,relationPick:null,chainSource:null};
     points=[];renderForm();draw();
   }
-  function clearChain(){session.anchor=null;session.tangent=null;session.arcPoints=[];session.press=null;session.preview=null}
+  function clearChain(){session.anchor=null;session.tangent=null;session.arcPoints=[];session.press=null;session.preview=null;session.chainSource=null;session.relationPick=null}
   function selectTool(tool){if(!active()||session.busy)return;clearChain();session.selectedEntity=null;session.tool=tool;renderForm();draw()}
   function point(e,orthogonal=false){return sketchSnap(sketchUnproject(...loc(e)),session.entities,8/view.zoom,session.anchor,orthogonal&&!e.altKey)}
   function segment(p){return [session.anchor,p]}
-  function replaceEntities(next){const s=session;s.undo.push(copy(s.entities));s.entities=next;s.revision++;s.feature.region_entities=copy(next);s.feature.regions=[];s.preview=null}
-  function append(e){replaceEntities([...session.entities,e])}
+  function saveUndo(){const s=session;s.undo.push({entities:copy(s.entities),constraints:copy(s.constraints)})}
+  function syncEntities(){const s=session;s.revision++;s.report=null;s.feature.region_entities=copy(s.entities);s.feature.region_constraints=copy(s.constraints);s.feature.regions=[];s.preview=null}
+  function replaceEntities(next,inferred=[]){const s=session;saveUndo();s.entities=next;s.constraints.push(...inferred);syncEntities()}
+  function append(e,tangentFrom=null,allowAuto=true){const s=session,next=[...s.entities,e];replaceEntities(next,s.auto&&allowAuto?inferEntityRelations(next,s.entities.length,tangentFrom):[])}
   function pick(p){
     const s=session,dist=(a,b)=>Math.hypot(a[0]-b[0],a[1]-b[1]),distance=(p,a,b)=>{const d=[b[0]-a[0],b[1]-a[1]],q=d[0]**2+d[1]**2;if(!q)return dist(p,a);const t=Math.max(0,Math.min(1,((p[0]-a[0])*d[0]+(p[1]-a[1])*d[1])/q));return dist(p,[a[0]+t*d[0],a[1]+t*d[1]])};
     const ranks=s.entities.map((e,i)=>{let d;if(Array.isArray(e))d=distance(p,...e);else if(e.circle)d=Math.abs(dist(p,e.circle.slice(0,2))-e.circle[2]);else{const pts=sampledRegionLoop({start:e.arc[0],segments:[{arc:e.arc.slice(1)}]});d=Math.min(...pts.slice(1).map((b,j)=>distance(p,pts[j],b)))}return {i,d}}).filter(x=>x.d<=8/view.zoom).sort((a,b)=>a.d-b.d);
@@ -531,14 +554,16 @@ function exactSketchEntity(entities,index,dimension,value){
     const s=session,f=draft;
     $("vlabel").textContent="SKETCH SPACE · "+f.plane;
     $("hint").textContent="Line: click endpoints · drag from last endpoint for tangent arc · Esc ends chain";
-    $("form").innerHTML='<h3>Draw sketch entities</h3><p>Click successive points for lines. Press and drag from the last endpoint to draw a tangent arc. Continue with a line or another arc. Alt bypasses horizontal/vertical inference.</p><div class="actions"><button id="entity_line">Line</button><button id="entity_circle">Circle</button><button id="entity_rect">Rectangle</button><button id="entity_arc">3-point Arc</button><button id="entity_trim">Trim</button><button id="entity_extend">Extend</button><button id="entity_dimension">Dimension</button></div><p id="entity_count"></p><details id="constraint_panel"><summary>Geometric constraints</summary><p>Entity numbers are shown on the canvas. Add explicit constraints, then solve. Fixed targets and dimensions use document units.</p><select id="relation_type"></select><select id="relation_a"></select><select id="relation_point_a"></select><select id="relation_b"></select><select id="relation_point_b"></select><input id="relation_value" placeholder="Length/radius or fixed X,Y"><select id="relation_mode"><option value="external">External / left</option><option value="internal">Internal / right</option></select><button id="relation_add">Add constraint</button><button id="relation_solve">Solve</button><div id="relation_list"></div><p id="relation_report"></p></details><div id="entity_dim_panel" hidden><label id="entity_dim_label"></label><input id="entity_dim_value" type="text"><button id="entity_dim_apply">Set dimension</button></div><div class="actions"><button id="entity_end">End chain</button><button id="entity_undo">Undo entity</button></div><p>Circle and rectangle: click two points or drag. Arc: click start, point on arc, end.</p><div class="actions"><button id="apply" class="primary">Finish sketch</button><button id="cancel">Cancel</button></div>';
+    $("form").innerHTML='<h3>Draw sketch entities</h3><p>Click successive points for lines. Press and drag from the last endpoint to draw a tangent arc. Continue with a line or another arc. Alt bypasses horizontal/vertical inference and persistent inferred constraints.</p><div class="actions"><button id="entity_line">Line</button><button id="entity_circle">Circle</button><button id="entity_rect">Rectangle</button><button id="entity_arc">3-point Arc</button><button id="entity_trim">Trim</button><button id="entity_extend">Extend</button><button id="entity_dimension">Dimension</button></div><p id="entity_count"></p><label><input id="entity_auto" type="checkbox"> Persist inferred constraints</label><details id="constraint_panel"><summary>Geometric constraints</summary><p>Entity numbers are shown on the canvas. Add explicit constraints, then solve. Fixed targets and dimensions use document units.</p><select id="relation_type"></select><select id="relation_a"></select><select id="relation_point_a"></select><button id="relation_pick_a">Pick A on canvas</button><select id="relation_b"></select><select id="relation_point_b"></select><button id="relation_pick_b">Pick B on canvas</button><input id="relation_value" placeholder="Length/radius or fixed X,Y"><select id="relation_mode"><option value="external">External / left</option><option value="internal">Internal / right</option></select><button id="relation_add">Add constraint</button><button id="relation_solve">Solve</button><div id="relation_list"></div><p id="relation_report"></p></details><div id="entity_dim_panel" hidden><label id="entity_dim_label"></label><input id="entity_dim_value" type="text"><button id="entity_dim_apply">Set dimension</button></div><div class="actions"><button id="entity_end">End chain</button><button id="entity_undo">Undo entity</button></div><p>Circle and rectangle: click two points or drag. Arc: click start, point on arc, end.</p><div class="actions"><button id="apply" class="primary">Finish sketch</button><button id="cancel">Cancel</button></div>';
     for(const [id,t] of [["entity_line","line"],["entity_circle","circle"],["entity_rect","rectangle"],["entity_arc","arc"],["entity_trim","trim"],["entity_extend","extend"],["entity_dimension","dimension"]]){$(id).classList.toggle("active",s.tool===t);$(id).onclick=()=>selectTool(t);$(id).disabled=s.busy}
     $("entity_count").textContent=s.entities.length+" entities · "+s.tool;
+    $("entity_auto").checked=s.auto;$("entity_auto").disabled=s.busy;$("entity_auto").onchange=()=>{s.auto=$("entity_auto").checked;status(s.auto?"Persistent inference enabled":"Loose snapping only")};
+    for(const role of ["a","b"]){$("relation_pick_"+role).disabled=s.busy;$("relation_pick_"+role).onclick=()=>{s.relationPick=role;status("Pick "+role.toUpperCase()+" on canvas; click near an endpoint for point constraints")}}
     function option(el,v,label){const o=document.createElement("option");o.value=v;o.textContent=label;el.append(o)}
     for(const t of ["coincident","tangent","perpendicular","parallel","equal","concentric","horizontal","vertical","fixed","length","radius"])option($("relation_type"),t,t);
     s.entities.forEach((e,i)=>{const name=(i+1)+" · "+(Array.isArray(e)?"Line":e.circle?"Circle":"Arc");option($("relation_a"),String(i),name);option($("relation_b"),String(i),name)});
     for(const id of ["relation_point_a","relation_point_b"])for(const point of ["start","end","center"])option($(id),point,point);
-    const list=$("relation_list");s.constraints.forEach((row,i)=>{const line=document.createElement("div"),b=document.createElement("button");line.textContent=row.type+" "+(row.a+1)+(row.b===undefined?"":" / "+(row.b+1))+" ";b.textContent="Remove";b.disabled=s.busy;b.onclick=()=>{s.constraints.splice(i,1);s.report=null;s.revision++;f.region_constraints=copy(s.constraints);renderForm();$("constraint_panel").open=true};line.append(b);list.append(line)});
+    const list=$("relation_list");s.constraints.forEach((row,i)=>{const line=document.createElement("div"),b=document.createElement("button");line.textContent=row.type+" "+(row.a+1)+(row.b===undefined?"":" / "+(row.b+1))+" ";b.textContent="Remove";b.disabled=s.busy;b.onclick=()=>{saveUndo();s.constraints.splice(i,1);syncEntities();renderForm();$("constraint_panel").open=true};line.append(b);list.append(line)});
     $("constraint_panel").open=!!s.constraints.length;
     $("relation_report").textContent=s.report?"Local degrees of freedom: "+s.report.degrees_of_freedom+" · residual "+s.report.max_residual.toExponential(2):"Not yet solved";
     $("relation_add").disabled=s.busy||!s.entities.length;$("relation_solve").disabled=s.busy||!s.entities.length;
@@ -550,7 +575,7 @@ function exactSketchEntity(entities,index,dimension,value){
         if(["length","radius"].includes(type)){row.value=parseLength(raw);if(!Number.isFinite(row.value)||row.value<=0)throw Error("Enter a positive dimension")}
         if(type==="fixed"){row.target=raw.split(",").map(parseLength);if(row.target.length!==2||!row.target.every(Number.isFinite))throw Error("Enter fixed X,Y coordinates")}
         if(type==="tangent"){row.mode=$("relation_mode").value;row.side=row.mode==="external"?1:-1}
-        s.constraints.push(row);s.revision++;s.report=null;f.region_constraints=copy(s.constraints);renderForm();$("constraint_panel").open=true;
+        saveUndo();s.constraints.push(row);syncEntities();renderForm();$("constraint_panel").open=true;
       }catch(e){status(e.message,true)}
     };
     $("relation_solve").onclick=async()=>{
@@ -559,17 +584,17 @@ function exactSketchEntity(entities,index,dimension,value){
         const response=await fetch("/api/sketch-constraints",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({segments:s.entities,constraints:s.constraints})});
         const data=await response.json();if(!response.ok)throw Error(data.error||"Constraint solve failed");
         if(!active()||session!==s||revision!==s.revision)return;
-        s.entities=data.entities;f.region_entities=copy(s.entities);f.regions=[];s.report=data.report;clearChain();status("Constraints solved");
+        saveUndo();s.entities=data.entities;syncEntities();s.report=data.report;clearChain();status("Constraints solved");
       }catch(e){if(active()&&session===s)status(e.message,true)}
       finally{if(active()&&session===s){s.busy=false;renderForm();$("constraint_panel").open=true;draw()}}
     };
     if(s.tool==="dimension"&&s.selectedEntity!==null){
       const e=s.entities[s.selectedEntity],kind=Array.isArray(e)?"length":e?.circle?"radius":null;
       if(kind){$("entity_dim_panel").hidden=false;$("entity_dim_label").textContent=kind+" ("+lengthUnit()+")";$("entity_dim_value").value=String((kind==="radius"?e.circle[2]:Math.hypot(e[1][0]-e[0][0],e[1][1]-e[0][1]))/lengthScale());
-        $("entity_dim_apply").onclick=()=>{try{if(s.constraints.length)throw Error("Use a driving length or radius constraint in the constraint panel");replaceEntities(exactSketchEntity(s.entities,s.selectedEntity,kind,parseLength($("entity_dim_value").value)));renderForm();draw()}catch(e){status(e.message,true)}}}
+        $("entity_dim_apply").onclick=()=>{try{const value=parseLength($("entity_dim_value").value);if(!Number.isFinite(value)||value<=1e-6||value>1e6)throw Error("Enter a positive finite dimension");if(s.constraints.length||s.auto){saveUndo();s.constraints=s.constraints.filter(c=>!(c.type===kind&&c.a===s.selectedEntity));s.constraints.push({type:kind,a:s.selectedEntity,value});syncEntities();renderForm();$("constraint_panel").open=true;$("relation_solve").click()}else{replaceEntities(exactSketchEntity(s.entities,s.selectedEntity,kind,value));renderForm();draw()}}catch(e){status(e.message,true)}}}
     }
     $("entity_end").onclick=()=>{clearChain();draw()};
-    $("entity_undo").onclick=()=>{if(s.busy)return;if(s.constraints.length){status("Remove constraints before undoing entity topology",true);return}if(!s.undo.length)return;s.entities=s.undo.pop();s.revision++;f.region_entities=copy(s.entities);f.regions=[];s.selectedEntity=null;clearChain();renderForm();draw()};
+    $("entity_undo").onclick=()=>{if(s.busy)return;if(!s.undo.length)return;const old=s.undo.pop();s.entities=old.entities;s.constraints=old.constraints;syncEntities();s.selectedEntity=null;clearChain();renderForm();draw()};
     $("apply").disabled=s.busy;
     $("apply").onclick=async()=>{
       if(!s.entities.length){status("Draw a closed profile first",true);return}
@@ -586,7 +611,7 @@ function exactSketchEntity(entities,index,dimension,value){
     $("cancel").onclick=()=>{session=null;cancel()};
   };
   function consume(e){e.preventDefault();e.stopImmediatePropagation()}
-  function complete(p,dragged,fromAnchor){
+  function complete(p,dragged,fromAnchor,allowAuto=true){
     const s=session,a=s.anchor;
     if(["trim","extend","dimension"].includes(s.tool)){
       const i=pick(p);
@@ -598,25 +623,25 @@ function exactSketchEntity(entities,index,dimension,value){
       if(!a){s.anchor=p;return}
       if(Math.hypot(p[0]-a[0],p[1]-a[1])<1e-6)return;
       if(dragged&&fromAnchor&&s.tangent){
-        const arc=tangentSegment(a,p,s.tangent);append(arc.entity);s.tangent=arc.tangent;
-      }else{append([a,p]);s.tangent=[p[0]-a[0],p[1]-a[1]]}
-      s.anchor=p;
+        const arc=tangentSegment(a,p,s.tangent);append(arc.entity,s.chainSource,allowAuto);s.tangent=arc.tangent;
+      }else{append([a,p],null,allowAuto);s.tangent=[p[0]-a[0],p[1]-a[1]]}
+      s.chainSource=s.entities.length-1;s.anchor=p;
     }else if(s.tool==="arc"){
       s.arcPoints.push(p);
       if(s.arcPoints.length===3){
         const [a,b,c]=s.arcPoints,d=(b[0]-a[0])*(c[1]-a[1])-(b[1]-a[1])*(c[0]-a[0]);
         if(Math.abs(d)<1e-8){s.arcPoints.pop();throw Error("Choose a non-collinear arc endpoint")}
-        append({arc:[a,b,c]});clearChain();
+        append({arc:[a,b,c]},null,allowAuto);clearChain();
       }
     }else{
       if(!a){s.anchor=p;return}
       if(s.tool==="circle"){
         const radius=Math.hypot(p[0]-a[0],p[1]-a[1]);if(radius<1e-6)return;
-        append({circle:[...a,radius]});
+        append({circle:[...a,radius]},null,allowAuto);
       }else{
         if(Math.abs(p[0]-a[0])<1e-6||Math.abs(p[1]-a[1])<1e-6)return;
         const corners=[a,[p[0],a[1]],p,[a[0],p[1]]];
-        replaceEntities([...s.entities,...corners.map((q,i)=>[q,corners[(i+1)%4]])]);
+        const next=[...s.entities,...corners.map((q,i)=>[q,corners[(i+1)%4]])];replaceEntities(next,s.auto&&allowAuto?inferEntityRelations(next,s.entities.length):[]);
       }
       clearChain();
     }
@@ -642,9 +667,15 @@ function exactSketchEntity(entities,index,dimension,value){
     if(!active()||session.busy||!session.press||session.press.id!==e.pointerId)return;
     consume(e);const s=session,press=s.press,dragged=Math.hypot(...loc(e).map((v,i)=>v-press.screen[i]))>5;s.press=null;
     try{
+      if(s.relationPick){
+        const role=s.relationPick,p=sketchUnproject(...loc(e)),i=pick(p),entity=s.entities[i];
+        const points=Array.isArray(entity)?[["start",entity[0]],["end",entity[1]]]:entity.arc?[["start",entity.arc[0]],["end",entity.arc[2]]]:[["center",entity.circle.slice(0,2)]];
+        points.sort((a,b)=>Math.hypot(a[1][0]-p[0],a[1][1]-p[1])-Math.hypot(b[1][0]-p[0],b[1][1]-p[1]));
+        $("relation_"+role).value=String(i);$("relation_point_"+role).value=points[0][0];s.selectedEntity=i;s.relationPick=null;draw();status("Selected entity "+(i+1)+" for "+role.toUpperCase());return;
+      }
       const p=["trim","extend","dimension"].includes(s.tool)?sketchUnproject(...loc(e)):point(e,s.tool==="line"&&!(dragged&&press.fromAnchor));
       if(!s.anchor&&dragged&&["circle","rectangle"].includes(s.tool))s.anchor=press.p;
-      complete(p,dragged,press.fromAnchor);renderForm();draw();
+      complete(p,dragged,press.fromAnchor,!e.altKey);renderForm();draw();
     }catch(err){status(err.message,true);draw()}
   },true);
   window.addEventListener("pointercancel",()=>{if(active()){session.press=null;session.preview=null;draw()}},true);

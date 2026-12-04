@@ -89,3 +89,15 @@ function modifyTests(modify,dimension,hits){
   return n;
 }
 console.log(modifyTests(...vm.runInNewContext(gestureCode+'\n[modifySketchLine,exactSketchEntity,lineBoundaryHits]'))+' trim, extend and dimensional edit assertions passed');
+
+function inferenceTests(infer){
+ let n=0;const check=v=>{if(!v)throw Error("inference assertion "+n);n++};
+ const e=[[[0,0],[10,0]],{arc:[[10,0],[17.0710678119,2.9289321881],[20,10]]},[[20,10],[0,10]],[[0,10],[0,0]]];
+ const a=infer(e,1,0);check(a.some(c=>c.type==="tangent"&&c.a===0&&c.b===1));check(!a.some(c=>c.type==="coincident"&&c.a===0&&c.b===1));
+ check(a.some(c=>c.type==="horizontal"&&c.a===2));check(a.some(c=>c.type==="vertical"&&c.a===3));check(a.some(c=>c.type==="coincident"&&c.a===0&&c.b===3&&c.point_b==="end"));check(!a.some(c=>c.type==="fixed"));
+ check(infer([[[0,0],[5,.001]]],0).length===0);
+ const rect=[[[0,0],[5,0]],[[5,0],[5,3]],[[5,3],[0,3]],[[0,3],[0,0]]];const b=infer(rect,0);check(b.filter(c=>c.type==="horizontal").length===2);check(b.filter(c=>c.type==="vertical").length===2);check(b.filter(c=>c.type==="coincident").length===4);
+ check(infer(e,1,null).some(c=>c.type==="coincident"&&c.a===0&&c.b===1));
+ return n;
+}
+console.log(inferenceTests(vm.runInNewContext(gestureCode+'\ninferEntityRelations'))+' automatic constraint inference assertions passed');
