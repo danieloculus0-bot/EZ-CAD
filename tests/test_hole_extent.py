@@ -84,12 +84,53 @@ class FollowsThickness(unittest.TestCase):
         expected = 4 + math.pi * 0.25 * 0.5 - math.pi * R ** 2 * (0.5 + 1.0)
         self.assertAlmostEqual(vol(m), expected, places=9)
 
+    def _axis_hits(self, shape, x):
+        from OCP.BRepIntCurveSurface import BRepIntCurveSurface_Inter
+        from OCP.gp import gp_Dir, gp_Lin, gp_Pnt
+        inter = BRepIntCurveSurface_Inter()
+        inter.Init(shape.wrapped, gp_Lin(gp_Pnt(x, 0, 0), gp_Dir(0, 0, 1)), 1e-7)
+        out = []
+        while inter.More():
+            out.append(round(inter.W() / IN, 6)); inter.Next()
+        return sorted(out)
+
+    def test_patterned_counterbore_recessed_into_raised_boss(self):
+        # The seed sits on the 0.5 in plate; the copy lands on a boss whose
+        # top is at 1.0 in. The copy's head must be a recess at the boss
+        # top, not a void buried at the seed's height inside the boss.
+        boss = [dict(type='sketch', id='b', kind='circle', x=1.5 * IN, y=0, r=0.5 * IN, offset=0.5 * IN),
+                dict(type='extrude', id='eb', sketch='b', distance=0.5 * IN)]
+        cb = hole(hole_kind='counterbore', head_diameter=0.44 * IN, head_depth=0.25 * IN)
+        for pattern in (dict(type='linear_pattern', id='p', source='h', axis='X', spacing=3 * IN, count=2),
+                        dict(type='circular_pattern', id='p', source='h', axis='Z', angle=180, count=2)):
+            with self.subTest(pattern=pattern['type']):
+                shape = rebuild(plate(0.5, *boss, cb, pattern))
+                self.assertEqual(self._axis_hits(shape, -1.3 * IN), [0.0, 0.25])
+                self.assertEqual(self._axis_hits(shape, 1.7 * IN), [0.0, 0.75])
+                self.assertEqual(self._axis_hits(shape, 1.6 * IN), [])
+                expected = 4 + math.pi * .25 * .5 - math.pi * .22 ** 2 * .5 - math.pi * R ** 2 * (.25 + .75)
+                self.assertAlmostEqual(shape.Volume() / IN ** 3, expected, places=9)
+
+    def test_patterned_countersink_on_raised_boss(self):
+        boss = [dict(type='sketch', id='b', kind='circle', x=1.5 * IN, y=0, r=0.5 * IN, offset=0.5 * IN),
+                dict(type='extrude', id='eb', sketch='b', distance=0.5 * IN)]
+        cs = hole(hole_kind='countersink', head_diameter=0.5 * IN, included_angle=90)
+        pattern = dict(type='linear_pattern', id='p', source='h', axis='X', spacing=3 * IN, count=2)
+        shape = rebuild(plate(0.5, *boss, cs, pattern))
+        # At r = 0.2 in a 90-degree countersink of 0.5 in diameter is 0.05 in deep.
+        self.assertEqual(self._axis_hits(shape, -1.3 * IN), [0.0, 0.45])
+        self.assertEqual(self._axis_hits(shape, 1.7 * IN), [0.0, 0.95])
+
     def test_equation_driven_thickness(self):
         m = plate(0.5, hole())
         m['parameters'] = {'W': {'feature': 's', 'field': 'w', 'expression': ''},
                            'T': {'feature': 'e', 'field': 'distance', 'expression': 'W/8'}}
         m['features'][0]['w'] = 6 * IN
         self.assertAlmostEqual(vol(m), 6 * 2 * 0.75 - math.pi * R ** 2 * 0.75, places=9)
+
+    def test_missing_input_is_named(self):
+        with self.assertRaisesRegex(ValueError, 'Missing required value: included angle'):
+            rebuild(plate(0.5, hole(hole_kind='countersink', head_diameter=0.5 * IN)))
 
     def test_errors(self):
         with self.assertRaisesRegex(ValueError, 'does not lie over the solid'):

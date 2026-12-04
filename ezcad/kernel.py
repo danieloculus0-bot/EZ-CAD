@@ -145,6 +145,7 @@ def rebuild(model, projection_receipts=None, holes=None):
     used = set()
     tools = {}
     targets = {}
+    hole_features = {}
     from .modeling import targeted_cut
     def apply_tool(shape, tool, operation, target):
         if target:
@@ -326,6 +327,7 @@ def rebuild(model, projection_receipts=None, holes=None):
             elif t == 'hole':
                 from .hole_extent import hole_solid
                 resolved_hole, solid = hole_solid(f, shape)
+                hole_features[fid] = f
                 if holes is not None:
                     holes[fid] = resolved_hole
                 shape = apply_tool(shape, solid, 'cut', f.get('body_target'))
@@ -333,7 +335,13 @@ def rebuild(model, projection_receipts=None, holes=None):
                 targets[fid] = f.get('body_target')
             elif t in ('linear_pattern','circular_pattern','mirror'):
                 tool, op = dependency(tools, f.get('source'), 'Pattern or mirror source')
-                for solid in copies(f, tool):
+                seed = hole_features.get(f.get('source'))
+                instances = None
+                if seed is not None and t != 'mirror':
+                    from .hole_extent import patterned_instances
+                    instances = patterned_instances(seed, f, shape, copies)
+                pattern_tools = [solid for _, solid in instances] if instances is not None else copies(f, tool)
+                for solid in pattern_tools:
                     shape = apply_tool(shape,solid,op,f.get('body_target') or targets.get(f.get('source')))
             elif t == 'sheet_metal':
                 solid = sheet_solid(f)

@@ -31,6 +31,13 @@ def kernel_failure(exc):
 def explain(feature, exc, units='in'):
     """Return a user-facing message for a failed feature."""
     kind = feature.get('type') if isinstance(feature, dict) else None
+    if isinstance(exc, KeyError) and exc.args and isinstance(exc.args[0], str):
+        # A bare KeyError prints as "'included_angle'", which tells the user
+        # nothing. Name the missing input instead.
+        field = exc.args[0].replace('_', ' ')
+        return f'Missing required value: {field}. Edit the feature and enter it.'
+    if isinstance(exc, (TypeError, ValueError)) and 'could not convert' in str(exc):
+        return f'{exc}. Enter a number, a fraction such as 1/4, or an expression.'
     if not kernel_failure(exc):
         return str(exc)
     size = length(feature.get('size'), units) if isinstance(feature, dict) else '?'

@@ -104,3 +104,31 @@ def hole_solid(feature, shape):
         shaft = cq.Solid.makeCylinder(float(resolved['diameter']) / 2, lead, origin, plane.zDir)
         tool = tool.fuse(shaft).clean()
     return resolved, tool
+
+
+def patterned_instances(feature, pattern, shape, copies):
+    """Cutting tools for each patterned copy of a surface-start hole.
+
+    A rigid copy of the seed tool keeps the seed's entry height, so a
+    counterbore patterned onto a raised boss became a buried void inside the
+    boss instead of a recess at its top. Each copy is re-resolved at its own
+    location instead: the hole centre is moved by the pattern transform and
+    drilled from the local surface. Returns ``None`` when the transform
+    changes the drilling direction (e.g. rotation about a horizontal axis);
+    the caller then keeps the rigid copy.
+    """
+    if feature.get('start', 'plane') != 'surface':
+        return None
+    plane = cq.Plane.named(feature.get('plane', 'XY'))
+    x, y = float(feature['x']), float(feature['y'])
+    center = plane.toWorldCoords((x, y, 0))
+    probe = cq.Compound.makeCompound([cq.Vertex.makeVertex(*center.toTuple()),
+                                      cq.Vertex.makeVertex(*(center + plane.zDir).toTuple())])
+    out = []
+    for moved in copies(pattern, probe):
+        a, b = (cq.Vector(*v.toTuple()) for v in moved.Vertices())
+        if (b - a - plane.zDir).Length > 1e-9:
+            return None
+        local = plane.toLocalCoords(a)
+        out.append(hole_solid(dict(feature, x=local.x, y=local.y), shape))
+    return out
