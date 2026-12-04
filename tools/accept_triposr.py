@@ -6,6 +6,7 @@ import numpy as np
 from PIL import Image
 from ezcad.generation import execute, engine_config, probe_device
 from ezcad.hybrid import load_body, MAX_MESH_BYTES
+from ezcad import single_view_fidelity
 
 def surface_fidelity(candidate, reference, samples=2048):
     """Compare two already aligned CAD meshes, in normalized millimetres.
@@ -118,6 +119,38 @@ def fidelity_self_test():
     assert abs(different['volume_error_mm3']+120000)<1e-6
     return {'actual_neural_inference':False,'same_geometry':same,'reduced_height_geometry':different}
 
+def fixture_views(path):
+    """Named orthographic views from an engineering_fixture.json receipt."""
+    if path is None:return []
+    if not 0<path.stat().st_size<=65536:raise ValueError('Fixture receipt must be 1 byte to 64 KiB')
+    data=json.loads(path.read_text(encoding='utf-8'))
+    views=[]
+    for key,name in (('input_camera','fixture_input'),('held_out_camera','fixture_held_out')):
+        cam=data.get(key)
+        if cam is None:continue
+        if not isinstance(cam,dict) or cam.get('projection')!='orthographic':raise ValueError('Fixture cameras must be orthographic')
+        views.append((name,cam['yaw_deg'],cam['elevation_deg']))
+    return views
+
+def reference_metrics(candidate, reference, samples=2048, extra_views=(), orientation=None):
+    """Objective reference metrics on fixed CAD axes and, if supplied, after the
+    reference-assisted proper-axis rotation reported by axis_orientation_fidelity.
+
+    Exact sample-to-triangle Chamfer, F-score, normal consistency and fixed
+    orthographic silhouette IoU. No fitting beyond the reported diagnostic.
+    """
+    views=tuple(single_view_fidelity.DEFAULT_VIEWS)+tuple(extra_views)
+    report={'fixed_axes':single_view_fidelity.compare(candidate,reference,samples,views=views)}
+    if orientation is not None:
+        transform=np.eye(4)
+        transform[:3,:3]=np.asarray(orientation['rotation_matrix'],dtype=float)
+        transform[:3,3]=np.asarray(orientation['translation_mm'],dtype=float)
+        aligned=candidate.copy()
+        aligned.apply_transform(transform)
+        report['orientation_aligned']=single_view_fidelity.compare(aligned,reference,samples,views=views)
+        report['orientation_aligned']['alignment']='reference-assisted proper signed-axis rotation and bounding-box-centre translation from orientation_diagnostic'
+    return report
+
 def topology_metrics(mesh):
     """Measure edge incidence and component area without repairing geometry."""
     counts=np.bincount(mesh.edges_unique_inverse,minlength=len(mesh.edges_unique))
@@ -180,6 +213,7 @@ def reconstruct(a,cfg,raw,actual_device,resolution,output,foreground_ratio=.85,d
         receipt['fidelity']['candidate_sha256']=candidate_hash
         receipt['fidelity']['reference_sampling_baseline_mm']=surface_fidelity(reference,reference,a.samples)['symmetric_mean_mm']
         receipt['orientation_diagnostic']=axis_orientation_fidelity(candidate,reference,a.samples)
+        receipt['reference_metrics']=reference_metrics(candidate,reference,a.samples,fixture_views(a.fixture),receipt['orientation_diagnostic'])
     else:
         receipt['fidelity']=None
         receipt['fidelity_limitation']='No matched ground truth supplied; topology is not reconstruction accuracy.'
@@ -205,6 +239,7 @@ def main():
             except ValueError:pass
             else:raise AssertionError('Invalid extraction threshold accepted')
         result['boundary_statistics_self_test']='passed'
+        result['single_view_fidelity']=single_view_fidelity.self_test()
         print(json.dumps(result,indent=2));return
     p=argparse.ArgumentParser()
     p.add_argument('--engine',type=Path,required=True)
@@ -213,6 +248,7 @@ def main():
     p.add_argument('--device',default='cpu')
     p.add_argument('--reference',type=Path,help='Optional matched ground-truth STL/GLB, already aligned in CAD orientation')
     p.add_argument('--samples',type=int,default=2048)
+    p.add_argument('--fixture',type=Path,help='Optional engineering_fixture.json; adds its input and held-out orthographic views to silhouette metrics')
     p.add_argument('--resolutions',type=int,nargs='+',choices=[128,192,256,384],default=[128,192,256])
     p.add_argument('--threshold-trials',type=float,nargs='*',default=[15,35],help='Additional 128-resolution isovalue trials; baseline 25 is unchanged')
     p.add_argument('--framing-trials',type=float,nargs='*',default=[.70,.60],help='Additional 128-resolution trials with reduced foreground occupancy')
