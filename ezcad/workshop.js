@@ -974,3 +974,80 @@ draw=function(){
     ctx.fillStyle='#f3bf7322';ctx.fill();ctx.strokeStyle='#f3bf73';ctx.setLineDash([5,4]);ctx.stroke();ctx.restore();
 };
 renderForm();draw();
+
+/* Project actual native solid edges onto the active sketch plane. */
+let projectionPicker=null;
+const projectionUi=renderForm;
+renderForm=function(){
+    projectionUi();
+    const f=draft;if(f?.type!=='sketch'||!f.kind)return;
+    const host=$('form');
+    host.insertAdjacentHTML('beforeend','<h3>Project Geometry</h3><p>Link real solid edges to this sketch. Projected lines and circles remain associative where their source identity survives.</p>'+
+        '<button id="project_geometry">Select source edges</button><div id="projection_panel"></div>'+
+        '<label><input type="checkbox" id="projection_profile" '+(f.projection_profile?'checked':'')+'> Use closed projected loop as profile</label>'+
+        '<p id="projection_count"></p><button id="projection_clear">Clear projected geometry</button>');
+    $('projection_count').textContent=(f.projected_edges?.length||0)+' linked edges';
+    $('projection_profile').onchange=()=>{f.projection_profile=$('projection_profile').checked;draw()};
+    $('projection_clear').onclick=()=>{delete f.projected_edges;delete f.projection_source;delete f.projection_profile;projectionPicker=null;renderForm();draw()};
+    $('project_geometry').onclick=async()=>{
+        const base=model,serial=requestId,button=$('project_geometry');
+        button.disabled=true;
+        try{
+            let data=mesh;
+            if(model.features.some(x=>x.id===f.id)){
+                const response=await fetch('/api/rebuild',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({model:base,before_feature:f.id})});
+                data=await response.json();if(!response.ok)throw Error(data.error);
+            }
+            if(draft!==f||model!==base||requestId!==serial)return;
+            if(!data.projection_source||data.hybrid||!data.edge_refs?.length)throw Error('No preceding native solid is available');
+            if(f.projection_source&&f.projection_source!==data.projection_source&&f.projected_edges?.length)throw Error('Clear prior projected geometry before selecting a new source');
+            projectionPicker={draft:f,model:base,data};
+            showProjectionChoices();
+            draw();
+        }catch(e){if(draft===f)status(e.message,true)}
+        finally{if(draft===f)button.disabled=false}
+    };
+    if(projectionPicker?.draft===f&&projectionPicker.model===model)showProjectionChoices();
+};
+function sketchLocal(world,f){
+    const d=mesh.datums?.find(x=>x.id===f.datum_ref),plane=d?.plane||f.plane||'XY';
+    // CadQuery named-plane local X/Y axes: XY=(X,Y), XZ=(X,Z), YZ=(Y,Z).
+    return plane==='XZ'?[world[0],world[2]]:plane==='YZ'?[world[1],world[2]]:[world[0],world[1]];
+}
+function showProjectionChoices(){
+    const f=draft,data=projectionPicker.data;
+    const choices=data.edge_refs.map((r,i)=>[String(i),r.kind+' · '+(i+1)+' · center '+r.center.map(v=>Number(displayLength(v).toFixed(3))).join(', ')])
+        .filter(([i])=>['LINE','CIRCLE'].includes(data.edge_refs[Number(i)].kind));
+    const host=$('projection_panel');
+    host.innerHTML=select('Source edge ('+lengthUnit()+')','projection_edge',choices,choices[0]?.[0]||'')+'<button id="projection_add">Add selected edge</button><p>Highlighted edge is shown on the sketch plane. Select distinct edges for a closed profile.</p>';
+    $('projection_edge').onchange=draw;
+    $('projection_add').disabled=!choices.length;
+    $('projection_add').onclick=()=>{
+        const r=data.edge_refs[Number($('projection_edge').value)];if(!r)return;
+        f.projection_source=data.projection_source;f.projected_edges=f.projected_edges||[];
+        if(!f.projected_edges.some(x=>same(x,r)))f.projected_edges.push(copy(r));
+        $('projection_count').textContent=f.projected_edges.length+' linked edges';draw();
+    };
+}
+const projectionDraw=drawSketch;
+drawSketch=function(){
+    projectionDraw();
+    const f=draft;if(f?.type!=='sketch')return;
+    const saved=mesh.projected_geometry?.[f.id]||[];
+    ctx.save();ctx.setLineDash([5,3]);
+    for(const curve of saved){
+        let ps=curve.points;
+        if(!ps)ps=Array.from({length:65},(_,i)=>{const a=i*Math.PI/32;return curve.center.map((v,j)=>v+Math.cos(a)*curve.u[j]+Math.sin(a)*curve.v[j])});
+        ps=ps.map(sketchProject);for(let i=1;i<ps.length;i++)line(ps[i-1],ps[i],'#c5a0ff',2);
+    }
+    if(projectionPicker?.draft===f&&projectionPicker.model===model){
+        const data=projectionPicker.data,selected=Number($('projection_edge')?.value??-1);
+        for(let i=0;i<data.edges.length;i++){
+            if(i!==selected&&!f.projected_edges?.some(r=>same(r,data.edge_refs[i])))continue;
+            const ps=data.edges[i].map(v=>sketchProject(sketchLocal(v,f)));
+            for(let j=1;j<ps.length;j++)line(ps[j-1],ps[j],i===selected?'#f3bf73':'#c5a0ff',2);
+        }
+    }
+    ctx.restore();
+};
+renderForm();draw();

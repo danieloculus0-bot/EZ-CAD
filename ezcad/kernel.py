@@ -70,7 +70,7 @@ def sweep_profile(wp, f):
     wire = path_wire(wp.plane, f)
     return wp.sweep(wire, makeSolid=True, combine=False, transition=transition).val()
 
-def rebuild(model):
+def rebuild(model, projection_receipts=None):
     from .parameters import resolve as resolve_parameters
     model, _ = resolve_parameters(model)
     from .sheetmetal import active as sheet_active, build as sheet_build
@@ -87,6 +87,8 @@ def rebuild(model):
     features, _, _ = materialize(features)
     sketches = {}
     paths = {}
+    projection_sources={}
+    requested={f.get('projection_source') for f in features if f.get('type')=='sketch' and not f.get('suppressed') and f.get('projected_edges')}
     def dependency(mapping, key, kind):
         if not isinstance(key, str) or key not in mapping:
             raise ValueError(f"{kind} reference {key!r} must identify an earlier active feature; restore or reselect it")
@@ -121,6 +123,18 @@ def rebuild(model):
             if t == 'datum_plane':
                 continue
             if t == 'sketch':
+                if f.get('projected_edges') or f.get('projection_profile'):
+                    from .projection import project_edges, linked_profile
+                    source, context = dependency(projection_sources,f.get('projection_source'),'Projection source')
+                    plane=cq.Plane.named(f.get('plane','XY'))
+                    plane.origin=plane.toWorldCoords((0,0,number(f.get('offset',0))))
+                    curves=project_edges(source,context,f.get('projected_edges'),plane)
+                    if f.get('projection_profile'):
+                        if f.get('profile_ref'):
+                            raise ValueError('Choose either projected edges or a linked sketch profile')
+                        f=linked_profile(f,curves)
+                    if projection_receipts is not None:
+                        projection_receipts[fid]={'curves':curves,'profile':f}
                 profile(f)
                 sketches[fid] = f
                 continue
@@ -211,6 +225,8 @@ def rebuild(model):
                 raise ValueError('Unsupported feature type')
             if not shape.isValid() or not shape.Solids() or shape.Volume() <= 1e-9:
                 raise ValueError('Operation did not produce a valid positive-volume solid')
+            if fid in requested:
+                projection_sources[fid]=(shape,prism_context(features[:i+1],shape))
         except Exception as exc:
             raise ValueError(f"Feature {i+1} ({f.get('name', f.get('type', '?'))}): {exc}") from exc
     return shape
@@ -222,7 +238,7 @@ def preview(model, before_feature=None):
         # Resolve the complete parameter graph before slicing feature history:
         # an earlier dimension may depend on a later named dimension.
         ids = [i for i, f in enumerate(model.get('features', []))
-               if f['id'] == before_feature and f['type'] in ('fillet', 'chamfer', 'shell')]
+               if f['id'] == before_feature and f['type'] in ('fillet', 'chamfer', 'shell', 'sketch')]
         if len(ids) != 1:
             raise ValueError('Unknown edge or face treatment feature')
         model = {**model, 'features': model['features'][:ids[0]]}
@@ -230,7 +246,8 @@ def preview(model, before_feature=None):
     if active(model):return hybrid_preview(model)
     from .sheetmetal import active as sheet_active, build as sheet_build, info as sheet_info
     sheet=sheet_active(model)
-    shape = rebuild(model)
+    projections={}
+    shape = rebuild(model, projection_receipts=projections)
     if model.get('sheet_flat_view'):
         if sheet:shape=sheet_build(model,True)
         elif len([f for f in model['features'] if not f.get('suppressed')])==1 and any(f['type']=='sheet_metal' and not f.get('suppressed') for f in model['features']):
@@ -242,8 +259,13 @@ def preview(model, before_feature=None):
              'origin':list(cq.Plane.named(base).toWorldCoords((0,0,distance)).toTuple()),
              'x_dir':list(cq.Plane.named(base).xDir.toTuple()),
              'y_dir':list(cq.Plane.named(base).yDir.toTuple())} for key,(base,distance) in planes.items()]
-    frames={key:{k:f[k] for k in ('plane','offset','kind','x','y','w','h','r') if k in f}
+    frames={key:{k:f[k] for k in ('plane','offset','kind','x','y','w','h','r','points') if k in f}
             for key,f in sketch_frames.items()}
+    for key,receipt in projections.items():
+        frames[key].update({k:receipt['profile'][k] for k in ('x','y','w','h','r','points') if k in receipt['profile']})
+    projected={key:r['curves'] for key,r in projections.items()}
+    source_features=[f for f in model.get('features',[]) if not f.get('suppressed') and f.get('type') not in ('sketch','datum_plane','path')]
+    source_id=source_features[-1]['id'] if source_features and not sheet else None
     if shape is None:
         return {'vertices': [], 'triangles': [], 'edges': [], 'properties': None,'datums':datums,'sketch_frames':frames}
     conversions = []
@@ -265,7 +287,7 @@ def preview(model, before_feature=None):
         edge_refs.append(persistent_reference(e, context))
         pts, _ = e.sample(2 if e.geomType() == 'LINE' else 36)
         edges.append([list(p.toTuple()) for p in pts])
-    return {'datums':datums,'sketch_frames':frames,'conversions':conversions,'sheet':sheet_info(model) if sheet else None,'sheet_flat_view':bool(model.get('sheet_flat_view')), 'vertices': [list(v.toTuple()) for v in verts], 'triangles': [list(t) for t in faces], 'edges': edges, 'edge_refs': edge_refs, 'face_meshes': face_meshes,
+    return {'projected_geometry':projected,'projection_source':source_id,'datums':datums,'sketch_frames':frames,'conversions':conversions,'sheet':sheet_info(model) if sheet else None,'sheet_flat_view':bool(model.get('sheet_flat_view')), 'vertices': [list(v.toTuple()) for v in verts], 'triangles': [list(t) for t in faces], 'edges': edges, 'edge_refs': edge_refs, 'face_meshes': face_meshes,
             'properties': {'volume': shape.Volume(), 'area': shape.Area(), 'solids': len(shape.Solids()),
                            'bounds': [bb.xlen, bb.ylen, bb.zlen], 'center': list(bb.center.toTuple())}}
 
@@ -292,6 +314,10 @@ def export_model(model, path, fmt, sketch_id=None, view='iso', body_id=None):
         from .datum import materialize
         _, _, sketches = materialize(model['features'])
         s = sketches.get(sketch_id)
+        if s and s.get('projection_profile'):
+            receipts={}
+            rebuild(model, projection_receipts=receipts)
+            s=receipts[sketch_id]['profile']
         if s is None:
             raise ValueError('Select a sketch for DXF export')
         wp = profile({**s, 'plane': 'XY', 'offset': 0})

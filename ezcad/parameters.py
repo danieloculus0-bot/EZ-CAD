@@ -56,7 +56,7 @@ def resolve(model):
         field = row.get("field")
         if f is None or field not in FIELDS.get(f.get("type"), set()) or field not in f:
             raise ValueError("Invalid parameter target: " + name)
-        if f.get('type')=='sketch' and f.get('profile_ref') and field in ('x','y','w','h','r'):
+        if f.get('type')=='sketch' and (f.get('profile_ref') or f.get('projection_profile')) and field in ('x','y','w','h','r'):
             raise ValueError("Projected profile dimensions must be driven on the source sketch: " + name)
         if type(f[field]) not in (float, int):
             raise ValueError("Parameter target must be numeric: " + name)
