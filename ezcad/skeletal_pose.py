@@ -86,7 +86,12 @@ def evaluate_groups(groups,canonical,observations,masks,allowed,extent,tolerance
         P={i:np.asarray(p,float) for i,p in zip(ids,cameras)}
         if any(p.shape!=(3,4) or not np.isfinite(p).all() or abs(np.linalg.det(p[:,:3]))<1e-12 for p in P.values()):raise ValueError('Invalid alternate pose camera')
         used.update(ids)
-        points,evidence=triangulate_joints(observations,P,masks,ids,tolerance)
-        results.append({'views':ids,'joint_evidence':evidence,'posed_joints':points,**normalize(canonical,points,extent)})
+        # Automatically estimated group cameras carry the detector-scale
+        # tolerance they were validated at; never tighter than requested.
+        scale=group.get('effective_tolerance_px',0.)
+        if type(scale) not in (int,float) or not 0<=scale<=64:raise ValueError('Invalid group tolerance')
+        points,evidence=triangulate_joints(observations,P,masks,ids,max(tolerance,float(scale)))
+        results.append({'views':ids,'joint_evidence':evidence,'posed_joints':points,**normalize(canonical,points,extent),
+                        **({'camera_estimation':group['camera_estimation']} if isinstance(group.get('camera_estimation'),dict) else {})})
     return {'groups':results,'canonical_modified':False,'alternate_pose_used_for_global_hull':False,
             'camera_calibration_verified':False,'surface_mapping_authorized':False}
