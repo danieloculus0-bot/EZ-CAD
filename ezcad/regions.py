@@ -21,7 +21,7 @@ def validate_regions(sketch):
         raise ValueError('Sketch requires 1–32 closed regions')
     accepted={}
     polygons=[]
-    curved=any(isinstance(r,dict) and (isinstance(r.get('outer'),dict) or any(isinstance(h,dict) for h in r.get('holes',[]) if isinstance(r.get('holes'),list))) for r in rows)
+    curved=any(isinstance(r,dict) and (isinstance(r.get('outer'),dict) or (isinstance(r.get('holes',[]),list) and any(isinstance(h,dict) for h in r.get('holes',[])))) for r in rows)
     if curved and sketch.get('region_partition'):
         raise ValueError('Curved loops require explicit regions, not line partition mode')
     unit_solids=[]

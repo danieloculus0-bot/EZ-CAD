@@ -45,3 +45,17 @@ function markerTests(position){
 }
 const position=vm.runInNewContext(code+'\nmarkerPosition');
 console.log(markerTests(position)+' marker assertions passed');
+
+function curveTests(map, sample, select){
+  let count=0;const check=v=>{if(!v)throw Error("region assertion "+count);count++};
+  const circle={circle:[1,2,3]},arc={start:[-10,0],segments:[{arc:[[0,10],[10,0]]},{line:[-10,0]}]};
+  check(map(circle,x=>x*25.4).circle[2]===3*25.4);
+  const a=sample(arc);check(a.length>20);check(a.some(p=>p[1]>9.99));check(a.every(p=>p[1]>=-1e-7));check(a[0][0]===-10&&a.at(-1)[0]===-10);
+  const c=sample(circle);check(c.length===96);check(c.every(p=>Math.abs(Math.hypot(p[0]-1,p[1]-2)-3)<1e-9));
+  check(select([{id:"left"},{id:"right"}],["right"])[0]==="right");
+  let err=false;try{select([{id:"left"}],["right"])}catch(e){err=true}check(err);
+  return count;
+}
+const regionCode=html.split('<script id="closed-regions-script">')[1].split('(function(){')[0];
+const curveFns=vm.runInNewContext(regionCode+'\n[mapRegionLoop,sampledRegionLoop,regionSelection]');
+console.log(curveTests(...curveFns)+' region selection and curve preview assertions passed');
