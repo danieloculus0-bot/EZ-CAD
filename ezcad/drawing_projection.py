@@ -29,7 +29,7 @@ class ProjectedCircle(list):
         x,y=center
         west=(x-radius,y);east=(x+radius,y);north=(x,y+radius);south=(x,y-radius)
         rounded=lambda p:tuple(round(v,7) for v in p)
-        self.signature=tuple(map(rounded,(west,north,east)))
+        self.signature=tuple(map(rounded,(west,north,east,south)))
         self.snap_points={k:rounded(p) for k,p in zip(
             ('circle_center','tangent_left','tangent_top','tangent_right','tangent_bottom'),
             (center,west,north,east,south))}

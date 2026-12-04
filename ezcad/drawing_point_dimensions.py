@@ -65,7 +65,7 @@ def _resolve(ref,edges,arcs=None,sketch=None,view=None):
         return entity['points'][i]
     if isinstance(ref,dict) and set(ref)=={'arc','t'}:
         raw=ref['arc'];kind=ref['t']
-        if kind not in ('arc_center','arc_apex','circle_center','tangent_left','tangent_top','tangent_right','tangent_bottom') or not isinstance(raw,list) or len(raw)!=3 or any(not isinstance(p,list) or len(p)!=2 or any(type(v) not in (int,float) or not math.isfinite(v) for v in p) for p in raw):
+        if kind not in ('arc_center','arc_apex','circle_center','tangent_left','tangent_top','tangent_right','tangent_bottom') or not isinstance(raw,list) or len(raw)!=(3 if kind in ('arc_center','arc_apex') else 4) or any(not isinstance(p,list) or len(p)!=2 or any(type(v) not in (int,float) or not math.isfinite(v) for v in p) for p in raw):
             raise ValueError('Invalid projected semicircle reference')
         signature=tuple(tuple(round(v,7) for v in p) for p in raw)
         if signature not in (arcs or {}) or kind not in arcs[signature]:
