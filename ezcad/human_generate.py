@@ -310,7 +310,7 @@ def execute(req):
     # Unlike head expression changes, arbitrary limb movement invalidates a
     # global rigid-pose solve. Only the reviewed same-pose group seeds body cameras.
     eligible=[i for i in eligible if i not in closeups and i not in pose_extras]
-    if scope=='body':eligible=[i for i in eligible if i in neutral]
+    if scope=='body' or normalize_pose:eligible=[i for i in eligible if i in neutral]
     if len(eligible)<3:raise ValueError('Fewer than three views have adequate stable landmark evidence')
     views=[{**rows[i]['hint'],'observations':observations[i]} for i in eligible]
     from .auto_camera import auto_bootstrap
