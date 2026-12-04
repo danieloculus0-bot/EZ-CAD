@@ -134,7 +134,7 @@ def build_surface(rows,report,neutral_indices,resolution=128,detail=True,coheren
     from .visual_hull import reconstruct
     from .dense_surface import reconstruct as stereo
     from .stereo_rectify import rectify
-    from .multi_adaptive import refine
+    from .iterative_dense import refine_iterative
     estimates={v['view']:v for v in report['camera_estimates'] if v['accepted']}
     projections={v['view']:np.asarray(v['projection'],dtype=float) for v in report['views'] if v['accepted'] and v['view'] in estimates}
     cameras={i:_camera(P,estimates[i]['intrinsics']) for i,P in projections.items()}
@@ -227,8 +227,13 @@ def build_surface(rows,report,neutral_indices,resolution=128,detail=True,coheren
                 except (ValueError,cv2.error):continue
         if len(pairs)>=2:
             try:
-                improved,receipt=refine(result,pairs,8.,3.,2,passes=1,face_budget=250000,residual_mm=1.)
-                if receipt['accepted_step']>0 and improved.is_volume:
+                # Apply bounded adaptive detail followed by repeated fixed-ray
+                # checks. Do not accept a surface just because the training
+                # normal offsets improved: each camera's depth residual and
+                # the original closed-volume topology must also pass.
+                improved,receipt=refine_iterative(result,pairs,8.,3.,2,iterations=3,
+                    adaptive_detail={'passes':2,'face_budget':250000,'residual_mm':1.})
+                if receipt['accepted_iterations']>0 and improved.is_volume:
                     result=improved;stage.update(dense_status='accepted',dense_refinement=receipt)
                 else:stage['dense_status']='no_accepted_improvement'
             except ValueError as exc:stage.update(dense_status='rejected',dense_reason=str(exc))
