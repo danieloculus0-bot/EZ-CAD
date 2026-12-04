@@ -7,6 +7,8 @@ from decimal import Decimal
 def inspection_csv(dimensions, annotations):
     stream = io.StringIO(newline='')
     writer = csv.writer(stream, lineterminator='\r\n')
+    from .drawing_fair import expanded_hole_requirements
+    dimensions=list(expanded_hole_requirements(dimensions))
     angular = any(d.get('kind') == 'ANGULAR' for d in dimensions)
     writer.writerow(['ID','TYPE','REFERENCE','REQUIREMENT','LOWER IN','UPPER IN','REVIEW','ACTUAL','RESULT'] +
                     (['LOWER DEG','UPPER DEG','UNITS'] if angular else []))

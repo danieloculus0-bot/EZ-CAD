@@ -66,6 +66,16 @@ def _dimension_rect(group, page_size):
     return _point_rect(x, y, page_size)
 
 
+def expanded_hole_requirements(dimensions):
+    for d in dimensions:
+        yield d
+        for a in d.get('additional',[]):
+            yield {**a,'id':d['id']+':'+a['requirement'],'parent_id':d['id'],
+                   'feature_id':d['feature_id'],'role':a['requirement'],'view':d['view'],
+                   'reference':d['view']+' '+d['feature_id']+' '+a['requirement'],
+                   'component_id':None}
+
+
 def native_rows(result):
     """Return exact characteristic fields and explicitly excluded reference items."""
     root = ET.fromstring(result['svg'])
@@ -79,7 +89,7 @@ def native_rows(result):
                          page_index=0, rect=rect, raw_text=raw, actual='',
                          tooling='', comments='', metadata={**title, **extra,
                          'native_drawing_id':ident, 'units':units}))
-    for d in result['dimensions']:
+    for d in expanded_hole_requirements(result['dimensions']):
         if d['notation'] == 'basic' or d['label'].endswith(' (REF)'):
             excluded.append({'id':d['id'], 'requirement':d['label'],
                              'reason':'basic or reference dimension; not independently toleranced'})
@@ -96,7 +106,9 @@ def native_rows(result):
                      'member_index':i,'group_quantity':d['quantity']})
             continue
         kind=d.get('kind','LINEAR')
-        if kind.startswith('HOLE_') or kind=='PROJECTED_LINEAR':
+        if d.get('parent_id'):
+            reference=d['reference']+(' (deg)' if kind=='ANGULAR' else '')
+        elif kind.startswith('HOLE_') or kind=='PROJECTED_LINEAR':
             reference=d['reference']
             kind='LINEAR'
         elif kind == 'PROJECTED_DIAMETER':
@@ -109,7 +121,7 @@ def native_rows(result):
             view = VIEW[d['axis']]
             reference = view+' '+d['axis']+' '+(d['component_id'] or 'ALL')
         add(kind,d['id'],reference,float(d['nominal_text']),float(d['lower_text']),
-            float(d['upper_text']),d['label'],_dimension_rect(dims[d['id']],page_size),
+            float(d['upper_text']),d['label'],_point_rect(*d['at'],page_size) if d.get('parent_id') else _dimension_rect(dims[d['id']],page_size),
             {'tolerance_status':'review_required' if d.get('manual_reference') else 'explicit','tolerance_source':'native_drawing',
              **({'review_required':True,'manual_reference':True} if d.get('manual_reference') else {}),
              'notation':d['notation'],'nominal_text':d['nominal_text'],
