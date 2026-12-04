@@ -31,6 +31,20 @@ class JointDenseCorrespondence(unittest.TestCase):
         self.assertFalse(correspond(m,a,c+100,[-10,0,0],[0,0,0],20.)[0])
         np.testing.assert_array_equal(v,m.vertices)
 
+    def test_adaptive_correspondence_weights_and_budget(self):
+        m,v,n,c=self.fixture()
+        p,q=consensus(c,c+.002*n,.05,pixel_spacing=.05,span=10.)
+        weights={}
+        x,y,count=correspond(m,p,p,[-10,0,0],[0,0,0],20.,quality=[q,q],weights_out=weights)
+        self.assertGreater(count,256)
+        self.assertGreater(len(x),128)
+        self.assertLessEqual(len(x),256)
+        self.assertEqual(set(x),set(weights))
+        low=np.full(len(q),.1);lower={}
+        a,b,_=correspond(m,p,p,[-10,0,0],[0,0,0],20.,quality=[low,low],weights_out=lower)
+        self.assertLess(len(a),len(x))
+        self.assertTrue(all(.0<w<=.1 for w in lower.values()))
+
     def test_pairs_need_disjoint_unique_camera_centers(self):
         K=np.array([[500.,0,250],[0,500.,250],[0,0,1.]])
         def camera(angle):
