@@ -253,6 +253,7 @@ def execute(req):
     scope=req.get('scope','head')
     if scope not in ('head','body'):raise ValueError('Choose head or full-body reconstruction')
     if 'anatomical_prior' in req and scope!='body':raise ValueError('Anatomical reference option requires body mode')
+    if 'skeletal_pose_groups' in req and scope!='body':raise ValueError('Skeletal pose groups require body mode')
     reference_candidate=None
     fine_candidate=None
     photos=req.get('images');rows=_load(photos,req.get('masks'))
@@ -337,6 +338,18 @@ def execute(req):
         if 'anatomical_prior' in req:
             from .body_prior_candidate import optional_candidate
             reference_candidate=optional_candidate(req['anatomical_prior'],report,masks,matrices,req.get('confirmed_absent_regions'))
+    if 'skeletal_pose_groups' in req:
+        from .skeletal_pose import evaluate_groups
+        groups=req['skeletal_pose_groups']
+        allowed=set(range(len(rows)))-set(req['neutral_indices'])-set(closeups)
+        # Only explicit alternate-pose groups with supplied common-frame
+        # camera matrices enter the joint solver. Never use their masks for hull.
+        missing=[i for i in allowed if rows[i]['mask'] is None]
+        if missing:
+            try:_segment(rows,photos,missing)
+            except (ValueError,cv2.error):pass
+        stage['skeletal_pose_normalization']=evaluate_groups(groups,report['fixed_anchors'],observations,
+            [r['mask'] for r in rows],allowed,float(max(mesh.extents)),req.get('max_error_px',2.))
     if 'detail_observations' in req or auto_detail or closeups or normalize_pose:
         from .anatomical_features import reconstruct
         from .body_prior_fit import silhouette_scores
