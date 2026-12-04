@@ -18,6 +18,21 @@ class Motion(unittest.TestCase):
         a=Assembly(assembly('slider'),rebuild);r=scan(a,'arm',0,-20,5);self.assertFalse(r['passed']);self.assertEqual([f['value'] for f in r['frames'] if f['interferences']],[-15,-20]);self.assertAlmostEqual(r['frames'][-1]['interferences'][0]['volume_mm3'],1000)
     def test_chain(self):
         m=assembly();m['features'].append({'id':'tip','type':'component','document':part(),'parent':'arm','tx':10});s=Assembly(m,rebuild).pose({'arm':90})['tip'];self.assertAlmostEqual(s.Center().x,0);self.assertAlmostEqual(s.Center().y,30)
+    def test_omitted_slider_limits_are_not_angle_limits(self):
+        m=assembly('slider')
+        joint=m['features'][1]['joint']
+        del joint['min']; del joint['max']
+        a=Assembly(m,rebuild)
+        self.assertAlmostEqual(a.pose({'arm':254})['arm'].Center().x,274)
+        self.assertAlmostEqual(a.pose({'arm':-254})['arm'].Center().x,-234)
+        joint['max']=25.4
+        with self.assertRaisesRegex(ValueError,'outside limits'):
+            Assembly(m,rebuild).pose({'arm':26})
+        m=assembly()
+        del m['features'][1]['joint']['min']; del m['features'][1]['joint']['max']
+        with self.assertRaisesRegex(ValueError,'outside limits'):
+            Assembly(m,rebuild).pose({'arm':181})
+
     def test_limits(self):
         a=Assembly(assembly(),rebuild)
         with self.assertRaises(ValueError):a.pose({'arm':91})
