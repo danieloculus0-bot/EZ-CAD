@@ -348,17 +348,25 @@ def execute(req):
     reference_fallback=req.get('face_reference_fallback',True)
     if type(reference_fallback) is not bool:raise ValueError('Invalid face reference fallback option')
     local_neutral=[j for j,i in enumerate(eligible) if i in neutral]
+    body_fallback=req.get('body_reference_fallback',True)
+    if type(body_fallback) is not bool:raise ValueError('Invalid body reference fallback option')
     try:
         report=auto_bootstrap(views,stable,local_neutral,[],req.get('max_error_px',2.))
     except (ValueError,cv2.error) as exc:
-        if scope!='head' or not reference_fallback:raise
-        from .face_reference_camera import initialize
+        if not (reference_fallback if scope=='head' else body_fallback):raise
+        if scope=='body':
+            from .body_reference_camera import initialize
+        else:
+            from .face_reference_camera import initialize
         try:
             report=initialize(views,stable,local_neutral,req.get('max_error_px',2.))
         except (ValueError,cv2.error,np.linalg.LinAlgError) as failure:
             raise ValueError(str(exc)+'; reference initialization: '+str(failure)) from failure
         report['reference_initialization']['original_failure']=str(exc)[:800]
         report['reference_initialization']['selected_views']=[eligible[j] for j in report['reference_initialization']['selected_views']]
+        if 'rejected_views' in report['reference_initialization']:
+            report['reference_initialization']['rejected_views']={str(eligible[int(j)]):reason
+                for j,reason in report['reference_initialization']['rejected_views'].items()}
     for v in report['views']:v['view']=eligible[v['view']]
     for v in report['camera_estimates']:v['view']=eligible[v['view']]
     coherence=req.get('silhouette_coherence',True)
@@ -366,7 +374,9 @@ def execute(req):
     pose=None
     if scope=='body':
         from .body_observations import screen,joint_candidates
-        pose=screen(observations,report,neutral,req.get('max_error_px',2.))
+        # Reference-seeded body cameras report the detector-scale tolerance
+        # they were validated at; regional screening must use the same scale.
+        pose=screen(observations,report,neutral,max(req.get('max_error_px',2.),report.get('effective_tolerance_px',0.)))
         neutral=[i for i in neutral if i not in pose['rejected_surface_views']]
     mesh,stage=build_surface(rows,report,neutral,req.get('resolution',128),req.get('dense_detail',True) is True,coherence,scope)
     if 'reference_initialization' in report:stage['reference_camera_initialization']=report['reference_initialization']
