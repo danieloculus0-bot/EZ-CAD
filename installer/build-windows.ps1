@@ -44,7 +44,9 @@ python installer/make_icon.py
 if($LASTEXITCODE){throw 'Icon generation failed'}
 & "$runtime\python.exe" -c "import cadquery, cv2, pdfplumber, ezcad.kernel; from ezcad.workbenches import status; assert all(v['available'] for v in status().values()), status(); print('Bundled runtime import OK')"
 if($LASTEXITCODE){throw 'Bundled runtime smoke failed'}
-& "$runtime\python.exe" -c "import sys,unittest;sys.path.insert(0,r'tests');r=unittest.TextTestRunner(verbosity=2).run(unittest.defaultTestLoader.discover('tests'));sys.exit(not r.wasSuccessful())"
+# Keep the embedded runtime authoritative; append the checkout solely for
+# source-only verification helpers (e.g. tools.feature_fidelity).
+& "$runtime\python.exe" -c "import sys,unittest;from pathlib import Path;import ezcad;assert Path(ezcad.__file__).resolve().is_relative_to(Path(sys.executable).resolve().parent),ezcad.__file__;sys.path.insert(0,str(Path('tests').resolve()));sys.path.append(str(Path.cwd()));r=unittest.TextTestRunner(verbosity=2).run(unittest.defaultTestLoader.discover('tests'));sys.exit(not r.wasSuccessful())"
 if($LASTEXITCODE){throw 'Bundled geometry tests failed'}
 $csc=Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
 & $csc /nologo /target:winexe /platform:x64 /reference:System.Windows.Forms.dll /reference:System.Drawing.dll /win32icon:build\ezcad.ico /out:build\EZ-CAD.exe installer\Launcher.cs
