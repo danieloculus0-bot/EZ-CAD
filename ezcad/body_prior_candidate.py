@@ -4,7 +4,7 @@ import hashlib
 import numpy as np
 
 
-def candidate(options,report,masks,projections,confirmed_absent):
+def candidate(options,report,masks,projections,confirmed_absent,*,observed_mesh=None):
     if not isinstance(options,dict) or options.get('reference_authorized') is not True:
         raise ValueError('Confirm authorization for the supplied reference mesh')
     if set(options)-{'reference_authorized','prior','source_landmarks','holdout_labels','reference_absent_regions','provider'}:
@@ -40,6 +40,25 @@ def candidate(options,report,masks,projections,confirmed_absent):
     if result is None:return {'available':False,'reconstruction':receipt}
     import trimesh
     from .generation import reconstruction_quality
+    completion=None
+    if observed_mesh is not None:
+        from .anatomical_gap_completion import complete
+        try:
+            trial,gap=complete(observed_mesh,result,masks,projections,target)
+            receipt['gap_completion']=gap
+            if gap['accepted']:
+                trial=trial.copy();trial.visual=trimesh.visual.ColorVisuals(mesh=trial)
+                trial.apply_transform(trimesh.transformations.rotation_matrix(-np.pi/2,[1,0,0]))
+                gap_data=trial.export(file_type='glb')
+                if len(gap_data)>MAX_MESH_BYTES:raise ValueError('Completion candidate exceeds native byte budget')
+                gap_quality=reconstruction_quality(gap_data)
+                if not gap_quality['watertight'] or gap_quality['volume_mm3'] is None:
+                    raise ValueError('Completion candidate failed native reload')
+                completion={'available':True,'estimated':True,'geometry_only':True,'native_import':True,
+                            'glb':base64.b64encode(gap_data).decode(),'artifact_sha256':hashlib.sha256(gap_data).hexdigest(),
+                            'quality':gap_quality,'reconstruction':gap}
+        except (ValueError,TypeError,KeyError,np.linalg.LinAlgError) as exc:
+            receipt['gap_completion']={'accepted':False,'reason':str(exc),'observed_reconstruction_replaced':False}
     result.visual=trimesh.visual.ColorVisuals(mesh=result)
     result.apply_transform(trimesh.transformations.rotation_matrix(-np.pi/2,[1,0,0]))
     data=result.export(file_type='glb')
@@ -49,12 +68,12 @@ def candidate(options,report,masks,projections,confirmed_absent):
         raise ValueError('Reference candidate failed native reload')
     return {'available':True,'estimated':True,'geometry_only':True,'native_import':True,
             'glb':base64.b64encode(data).decode(),'artifact_sha256':hashlib.sha256(data).hexdigest(),
-            'quality':quality,'reconstruction':receipt}
+            'quality':quality,'reconstruction':receipt,**({'gap_completion_candidate':completion} if completion is not None else {})}
 
 
-def optional_candidate(options,report,masks,projections,confirmed_absent):
+def optional_candidate(options,report,masks,projections,confirmed_absent,*,observed_mesh=None):
     # An unqualified reference must not abort a valid measured reconstruction.
-    try:return candidate(options,report,masks,projections,confirmed_absent)
+    try:return candidate(options,report,masks,projections,confirmed_absent,observed_mesh=observed_mesh)
     except (ValueError,TypeError,KeyError,np.linalg.LinAlgError) as exc:
         return {'available':False,'reconstruction':{'accepted':False,
                  'reason':str(exc),'observed_reconstruction_replaced':False}}
