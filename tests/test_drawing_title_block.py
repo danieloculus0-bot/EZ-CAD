@@ -20,7 +20,8 @@ class TitleBlockTests(unittest.TestCase):
         self.assertAlmostEqual(float(cells[0].get('width')), 10.5*3/11)
         self.assertAlmostEqual(float(cells[0].get('height')), .4)
         self.assertAlmostEqual(float(cells[0].get('y')), 8.25-.71)
-        self.assertEqual(actual['rows'][1]['cells'][2]['text'], '0.5:1')
+        # Reductions read 1:2 per drafting convention, not 0.5:1.
+        self.assertEqual(actual['rows'][1]['cells'][2]['text'], '1:2')
         self.assertIn('Synthetic part', ET.tostring(root,encoding='unicode'))
 
     def test_suppress_without_destroying_template(self):

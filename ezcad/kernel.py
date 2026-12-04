@@ -516,7 +516,18 @@ def preview(model, before_feature=None, history_before=None):
             'properties': {'volume': sum(s.Volume() for s in shape.Solids()) if surface else shape.Volume(), 'area': shape.Area(), 'solids': len(shape.Solids()),
                            'bounds': [bb.xlen, bb.ylen, bb.zlen], 'center': list(bb.center.toTuple())}}
 
-def export_model(model, path, fmt, sketch_id=None, view='iso', body_id=None):
+def export_model(model, path, fmt, sketch_id=None, view='iso', body_id=None, quality=None, name='Part'):
+    from .native_mesh_export import FORMATS as MESH_FORMATS, tolerances
+    tolerances(quality)
+    if fmt in MESH_FORMATS and body_id is None:
+        from .hybrid import active
+        from .parameters import resolve as resolve_parameters
+        if not active(resolve_parameters(model)[0]):
+            from .native_mesh_export import export_native_mesh
+            shape = rebuild(model)
+            if shape is None:
+                raise ValueError('No solid to export')
+            return export_native_mesh(shape, path, fmt, quality, name)
     if fmt == '3MF':
         from .threemf import export_model_3mf
         return export_model_3mf(model, path, body_id=body_id)

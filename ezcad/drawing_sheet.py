@@ -140,13 +140,24 @@ def render_sheet(model, posed_shapes, prior_items=None, scale=None, title='Assem
         lo = tuple(min(p[i] for p in pts) for i in (0,1))
         hi = tuple(max(p[i] for p in pts) for i in (0,1))
         x,y,w,h = slots[name]
-        limit = min(limit, (w-.4)*25.4/max(hi[0]-lo[0],1e-9),
-                    (h-.7)*25.4/max(hi[1]-lo[1],1e-9))
+        fit = min((w-.4)*25.4/max(hi[0]-lo[0],1e-9), (h-.7)*25.4/max(hi[1]-lo[1],1e-9))
+        if name == 'ISO':
+            # A pictorial view is reference only and may be drawn at its own,
+            # smaller scale (noted under the view) rather than forcing the
+            # dimensioned orthographic views down to fit the small ISO slot.
+            iso_limit = fit
+        else:
+            limit = min(limit, fit)
         projected[name] = (visible,hidden,lo,hi)
     if scale is None:
         scale = next((s for s in SCALES if s <= limit), None)
     if scale is None or not math.isfinite(scale) or scale <= 0 or scale > limit:
         raise ValueError('Requested scale does not fit ANSI '+sheet)
+    view_scale = {}
+    if 'ISO' in projected:
+        view_scale['ISO'] = scale if scale <= iso_limit else next((s for s in SCALES if s <= iso_limit), None)
+        if view_scale['ISO'] is None:
+            raise ValueError('Isometric view does not fit ANSI '+sheet)
     ET.register_namespace('', NS)
     root = ET.Element('{'+NS+'}svg', width=f'{sw:g}in', height=f'{sh:g}in', viewBox=f'0 0 {sw:g} {sh:g}')
     def el(tag, **attrs):
@@ -159,7 +170,9 @@ def render_sheet(model, posed_shapes, prior_items=None, scale=None, title='Assem
     el('rect',x=.25,y=.25,width=sw-.5,height=sh-.5,fill='none',stroke='black',stroke_width=.02)
     transforms = {}
     view_frames = {}
+    sheet_scale = scale
     for name,(visible,hidden,lo,hi) in projected.items():
+        scale = view_scale.get(name, sheet_scale)
         x,y,w,h = slots[name]
         dx,dy = view_offsets.get(name,(0,0))
         if abs(dx)+(hi[0]-lo[0])*scale/50.8 > w/2-.2+1e-8 or abs(dy)+(hi[1]-lo[1])*scale/50.8 > h/2-.35+1e-8:
@@ -171,7 +184,7 @@ def render_sheet(model, posed_shapes, prior_items=None, scale=None, title='Assem
         transforms[name] = xy
         if name in ('TOP','FRONT','RIGHT'):
             view_frames[name] = {'origin':list(xy((0,0))), 'scale':scale, 'region':[x,y,w,h],
-                                 'min_in':[v/25.4 for v in lo], 'max_in':[v/25.4 for v in hi]}
+                                 'min_in':[round(v/25.4,12) for v in lo], 'max_in':[round(v/25.4,12) for v in hi]}
         text(x,y-.12,name,data_view_handle=name)
         is_section = name == 'SECTION A-A'
         if is_section:
@@ -189,6 +202,10 @@ def render_sheet(model, posed_shapes, prior_items=None, scale=None, title='Assem
                    data_view=name,data_edge=kind,**style)
         if name not in ('ISO', 'SECTION A-A'):
             text(x,y+h+.12,f'{(hi[0]-lo[0])/25.4:.3f} x {(hi[1]-lo[1])/25.4:.3f} in (REF)')
+        elif name == 'ISO' and scale != sheet_scale:
+            from .drawing_title_block import scale_label
+            text(x,y+h+.12,'SCALE '+scale_label(scale),data_view_scale='ISO')
+    scale = sheet_scale
     if section:
         cutting_plane(el, text, section, projected, transforms)
     if detail:

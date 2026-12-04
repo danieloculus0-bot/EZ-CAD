@@ -5,6 +5,13 @@ import io
 import math
 from xml.etree import ElementTree as ET
 
+
+def scale_label(scale):
+    """Drafting scale notation: 2:1 for enlargements, 1:2 for reductions."""
+    scale = float(scale)
+    return f'{scale:g}:1' if scale >= 1 else f'1:{1/scale:g}'
+
+
 NS = 'http://www.w3.org/2000/svg'
 SIZES = {'A': (11, 8.5), 'B': (17, 11)}
 MIN_CELL = .20
@@ -22,7 +29,7 @@ def default_block(title='Assembly', revision='', scale=1, sheet='A'):
         {'height': .31, 'cells': [
             {'weight': 2, 'label': 'DRAWN BY', 'text': ''},
             {'weight': 2, 'label': 'DATE', 'text': ''},
-            {'weight': 2, 'label': 'SCALE', 'text': f'{scale:g}:1', 'binding':'scale'},
+            {'weight': 2, 'label': 'SCALE', 'text': scale_label(scale), 'binding':'scale'},
             {'weight': 2, 'label': 'UNITS / SIZE', 'text': f'IN / ANSI {sheet}', 'binding':'sheet'},
             {'weight': 2, 'label': 'SHEET', 'text': '1 / 1'}]}]}
 
@@ -98,7 +105,7 @@ def render(root, block, width, bottom, left=.25, scale=1, sheet='A'):
     block = normalize(block, width)
     for row in block['rows']:
         for cell in row['cells']:
-            if cell.get('binding')=='scale': cell['text'] = f'{scale:g}:1'
+            if cell.get('binding')=='scale': cell['text'] = scale_label(scale)
             if cell.get('binding')=='sheet': cell['text'] = f'IN / ANSI {sheet}'
     if not block['visible']:
         return block
