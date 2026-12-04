@@ -77,12 +77,21 @@ def infer(req, width, height, source_digest):
     if not isinstance(profile,str) or profile not in PROFILES:raise ValueError('Unknown engineering nominal profile')
     results=[]
     for row in targets:
+        feature=row.get('feature')
+        if feature not in (None,'hole_diameter'):raise ValueError('Unknown target feature; use hole_diameter or omit')
         points,length,error=span(row);raw=length*scale;lo=(length-error)*lower;hi=(length+error)*upper
-        ranking=nominal_candidates(raw,lo,hi,row.get('profile',profile));suggestion=ranking['suggested_nominal']
+        target_profile=row.get('profile',profile)
+        ranking=nominal_candidates(raw,lo,hi,target_profile);suggestion=ranking['suggested_nominal']
         proposal=None
         if suggestion is not None:
             proposal={'value':suggestion['value'],'unit':suggestion['unit'],'basis':'inferred','note':f"Image scale estimate {raw:.6g} mm; nominal hypothesis, not a stated dimension; review required."}
-        results.append({'id':row['id'],'endpoints_px':points,'span_px':length,'endpoint_error_px':error/2,'raw_mm':raw,'interval_mm':[lo,hi],'basis':'inferred','review_required':True,'measurement_proposal':proposal,**ranking})
+        entry={'id':row['id'],'endpoints_px':points,'span_px':length,'endpoint_error_px':error/2,'raw_mm':raw,'interval_mm':[lo,hi],'basis':'inferred','review_required':True,'measurement_proposal':proposal,**ranking}
+        if feature=='hole_diameter':
+            # Drill, tap-drill and clearance series inside the same propagated interval; never widened.
+            from .hole_standards import match_hole_diameter
+            entry['feature']=feature
+            entry['hole_standard']=match_hole_diameter(raw,lo,hi,'metric' if target_profile=='metric' else 'inch')
+        results.append(entry)
     return {'kind':'mechanical_scale_inference','source_sha256':source_digest,'image_size_px':[width,height],
             'anchors':evidence,'scale_mm_per_px':scale,'scale_interval_mm_per_px':[lower,upper],'measurements':results,'review_required':True,
-            'limitations':'Same metric-rectified plane only; no unmeasured depth, hidden features or manufacturing tolerance inferred. Intervals propagate supplied endpoint and anchor bounds, not statistical confidence. Nominals are hypotheses, never replacements for observed dimensions.'}
+            'limitations':'Same metric-rectified plane only; no unmeasured depth, hidden features or manufacturing tolerance inferred. Intervals propagate supplied endpoint and anchor bounds, not statistical confidence. Nominals and standard hole sizes are hypotheses, never replacements for observed dimensions.'}
