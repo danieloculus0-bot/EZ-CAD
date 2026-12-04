@@ -48,6 +48,13 @@ def blend(mesh,records,anchors,extent):
         cap=min(.02*span,.005*extent)
         if np.any(distances>.04*span) or len(set(idx))!=len(idx) or np.linalg.norm(t-origin[idx],axis=1).max()>cap:
             report['reason']='ambiguous_or_excessive_surface_association';return mesh,report
+        weights=r.get('surface_sample_weights')
+        if weights is None:confidence=np.ones(len(keys))
+        elif isinstance(weights,dict) and set(weights)==set(keys):confidence=np.asarray([weights[k] for k in keys],float)
+        else:
+            report['reason']='invalid_surface_sample_weights';return mesh,report
+        if confidence.shape!=(len(keys),) or not np.isfinite(confidence).all() or np.any((confidence<=0)|(confidence>1)):
+            report['reason']='invalid_surface_sample_weights';return mesh,report
         # Deterministic holdout: never used in the displacement field.
         train=np.arange(len(keys))%3!=0
         if set(idx[train])&held_ids or set(idx[~train])&training_ids:
@@ -56,11 +63,19 @@ def blend(mesh,records,anchors,extent):
         for j in np.flatnonzero(~train):
             holdouts.append((name,int(idx[j]),c[j],t[j],span))
         local_num=np.zeros_like(origin);local_den=np.zeros(len(origin))
-        for j in np.flatnonzero(train):
+        # Normalize dense clusters so many nearby samples cannot overpower
+        # a better observation solely by their multiplicity. Manual samples
+        # retain the original behavior.
+        train_idx=np.flatnonzero(train)
+        density=np.ones(len(keys))
+        if weights is not None:
+            local_tree=cKDTree(origin[idx[train]])
+            density[train]=np.maximum(1.,local_tree.query_ball_point(origin[idx[train]],.025*span,return_length=True))
+        for j in train_idx:
             radius=.25*span
             ids=np.asarray(tree.query_ball_point(origin[idx[j]],radius),int)
             d=np.linalg.norm(origin[ids]-origin[idx[j]],axis=1)/radius
-            w=np.maximum(0.,1.-d)**4*(1.+4.*d)
+            w=np.maximum(0.,1.-d)**4*(1.+4.*d)*confidence[j]/density[j]
             delta=t[j]-origin[idx[j]]
             local_num[ids]+=w[:,None]*delta;local_den[ids]+=w
         fields.append((local_num,local_den,cap))
@@ -89,7 +104,8 @@ def blend(mesh,records,anchors,extent):
             t=np.clip((d-radius)/radius,0.,1.);shift*= (t*t*(3-2*t))[:,None]
     vertices=origin+shift
     trial=mesh.copy();trial.vertices=vertices
-    report.update(overlap_vertex_count=overlap,changed_vertices=int(np.count_nonzero(np.any(shift!=0,axis=1))),
+    report.update(confidence_weighting_used=any(r.get('surface_sample_weights') is not None for r in groups),
+                  overlap_vertex_count=overlap,changed_vertices=int(np.count_nonzero(np.any(shift!=0,axis=1))),
                   max_displacement_relative=float(np.linalg.norm(shift,axis=1).max()/extent))
     if report['max_displacement_relative']>.005+1e-9 or not geometry_ok(mesh,trial):
         report['reason']='geometry_integrity';return mesh,report
