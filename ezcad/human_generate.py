@@ -260,7 +260,7 @@ def execute(req):
     if observations is None:
         from .face_observations import detect
         detected=detect({'images':photos,'allow_estimate':True})['views']
-        observations=[{k:p for k,p in v['candidates'].items() if k in stable} for v in detected]
+        observations=[v['candidates'] for v in detected]
         origin='automatic_local_landmark_candidates'
     else:origin='supplied_observations'
     if not isinstance(observations,list) or len(observations)!=len(rows) or any(not isinstance(o,dict) for o in observations):
@@ -271,14 +271,27 @@ def execute(req):
               if len(set(o)&set(stable))>=12 or
               (len(set(o)&set(stable))>=8 and rows[i]['hint']['focal_px_prior'] is not None)]
     if len(eligible)<3:raise ValueError('Fewer than three views have adequate stable landmark evidence')
-    views=[{**rows[i]['hint'],'observations':observations[i]} for i in eligible]
+    views=[{**rows[i]['hint'],'observations':{k:p for k,p in observations[i].items() if k in stable}} for i in eligible]
     from .auto_camera import auto_bootstrap
     report=auto_bootstrap(views,stable,[j for j,i in enumerate(eligible) if i in neutral],[],req.get('max_error_px',2.))
     for v in report['views']:v['view']=eligible[v['view']]
     for v in report['camera_estimates']:v['view']=eligible[v['view']]
     coherence=req.get('silhouette_coherence',True)
     if type(coherence) is not bool:raise ValueError('Invalid silhouette coherence option')
+    expression=None
+    if origin=='automatic_local_landmark_candidates':
+        from .expression_screen import assess
+        projections={v['view']:np.asarray(v['projection'],float) for v in report['views'] if v['accepted']}
+        estimates={v['view']:v for v in report['camera_estimates'] if v['accepted']}
+        ids=[i for i in neutral if i in projections and i in estimates]
+        if len(ids)>=4:
+            cameras={i:_camera(projections[i],estimates[i]['intrinsics']) for i in ids}
+            center=np.mean(list(report['fixed_anchors'].values()),axis=0)
+            refs=_spread(ids,cameras,center,limit=12)
+            expression=assess(observations,projections,ids,refs,stable,req.get('max_error_px',2.))
+            neutral=[i for i in neutral if i not in expression['rejected_surface_views']]
     mesh,stage=build_surface(rows,report,neutral,req.get('resolution',128),req.get('dense_detail',True) is True,coherence)
+    if expression is not None:stage['expression_consistency']=expression
     if not mesh.is_volume:raise ValueError('No closed positive-volume model generated')
     from .generation import reconstruction_quality
     from .hybrid import MAX_MESH_BYTES
