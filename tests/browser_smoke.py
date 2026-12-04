@@ -267,6 +267,43 @@ try:
             assert page.locator('#region_convert_'+mode).is_disabled()
         assert page.locator('#region_open').is_enabled()
         assert not errors,errors
+        # Desktop shell: use a fresh page so prior fixture tabs do not affect assertions.
+        desktop=browser.new_page(viewport={'width':1440,'height':900},accept_downloads=True)
+        desktop_errors=[];desktop.on('pageerror',lambda e:desktop_errors.append(str(e)))
+        desktop.goto(url)
+        def desktop_ready():
+            desktop.wait_for_function("document.querySelector('#status').textContent==='Geometry regenerated'")
+        assert desktop.locator('#ez_menu_file').is_visible()
+        assert desktop.locator('#qa_undo').is_disabled()
+        desktop.locator('#sample').click();desktop_ready()
+        first=desktop.evaluate('JSON.stringify(model)')
+        assert desktop.locator('#ez_doc_dirty').is_visible()
+        assert desktop.locator('#qa_undo').is_enabled()
+        desktop.locator('#ez_menu_file').click()
+        desktop.locator('#ez_file_new').click();desktop_ready()
+        assert desktop.locator('.ez-doc-tab').count()==2
+        assert desktop.evaluate('model.features.length===0 && history.length===0')
+        desktop.locator('[role=tab]').first.click();desktop_ready()
+        assert desktop.evaluate('JSON.stringify(model)')==first
+        desktop.locator('#qa_undo').click();desktop_ready()
+        assert desktop.evaluate('model.features.length')==0
+        desktop.keyboard.press('Control+y');desktop_ready()
+        assert desktop.evaluate('JSON.stringify(model)')==first
+        desktop.locator('#ez_menu_file').click()
+        desktop.once('dialog',lambda dialog:dialog.accept('desktop-fixture.ezcad'))
+        with desktop.expect_download() as saved:
+            desktop.locator('#ez_file_save_as').click()
+        assert saved.value.suggested_filename=='desktop-fixture.ezcad'
+        assert desktop.locator('#ez_doc_dirty').is_hidden()
+        desktop.locator('#ez_menu_file').click()
+        assert desktop.locator('#ez_recent_0').inner_text().startswith('Recent: desktop-fixture.ezcad')
+        desktop.locator('#ez_recent_0').click();desktop_ready()
+        assert desktop.evaluate('JSON.stringify(model)')==first
+        assert desktop.evaluate('history.length===0 && future.length===0')
+        desktop.locator('#ez_menu_file').click();desktop.locator('#ez_file_close').click();desktop_ready()
+        assert desktop.locator('.ez-doc-tab').count()==2
+        assert not desktop_errors,desktop_errors
+        desktop.close()
         browser.close()
         print('PASS: sketch edits, sample, sweep creation/edit/undo, native save, STEP export, no JS errors')
 finally:
