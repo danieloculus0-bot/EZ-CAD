@@ -146,3 +146,25 @@ def model_callouts(model, shape, holes):
         except (ValueError, KeyError, TypeError) as exc:
             rows.append({'feature_id': fid, 'error': str(exc)})
     return rows
+
+
+def thread_catalog():
+    """Standard internal threads with their nominal tap drills, for pickers.
+
+    Unified sizes come from the tap-drill table (UNC before UNF per size);
+    metric sizes use the ISO coarse pitch and the D - P tap drill.
+    """
+    rows = []
+    for (size, tpi), (series, drill) in sorted(
+            INCH_TAP_DRILLS.items(), key=lambda kv: (INCH_SCREW_MAJOR[kv[0][0]], kv[1][0] != 'UNC')):
+        tap = drill_diameter_in(drill) * INCH
+        rows.append({'id': f'{size}-{tpi} {series}', 'system': 'unified', 'designation': f'{size}-{tpi} {series}-{INCH_CLASS}',
+                     'major_mm': INCH_SCREW_MAJOR[size] * INCH, 'pitch_mm': INCH / tpi,
+                     'tap_drill': drill, 'tap_mm': tap,
+                     'label': f'{size}-{tpi} {series} · tap {drill} (Ø{length(tap, "in")})'})
+    for major, pitch in sorted(METRIC_COARSE_PITCH.items()):
+        tap = round(major - pitch, 3)
+        rows.append({'id': f'M{major:g}x{pitch:g}', 'system': 'metric', 'designation': f'M{major:g}X{pitch:g}-{METRIC_CLASS}',
+                     'major_mm': float(major), 'pitch_mm': float(pitch), 'tap_drill': f'{tap:g} mm', 'tap_mm': tap,
+                     'label': f'M{major:g}×{pitch:g} · tap {tap:g} mm'})
+    return rows

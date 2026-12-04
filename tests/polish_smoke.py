@@ -147,10 +147,16 @@ try:
         page.locator('#tree .node').nth(2).click()
         assert page.locator('#hole_callout code').all_inner_texts() == ['Ø.250 THRU']
         page.evaluate("edit(model.features.find(f=>f.type==='hole'))")
+        assert not page.locator('#f_head_diameter').is_visible() and not page.locator('#f_pitch').is_visible()
         page.locator('#f_hole_kind').select_option('tapped')
-        page.locator('#f_diameter').fill('.201')
-        page.locator('#f_major_diameter').fill('1/4')
-        page.locator('#f_pitch').fill('1/20')
+        # Thread picker: one choice fills major diameter, pitch and tap drill.
+        page.wait_for_selector('#f_thread')
+        assert page.locator('#f_thread').input_value() == '1/4-20 UNC'
+        page.locator('#f_thread').select_option('#10-32 UNF')
+        assert [page.locator('#'+i).input_value() for i in ('f_major_diameter', 'f_pitch', 'f_diameter')] == ['0.19', '0.03125', '0.159']
+        page.locator('#f_thread').select_option('1/4-20 UNC')
+        assert page.locator('#f_diameter').input_value() == '0.201'
+        assert not page.locator('#f_head_diameter').is_visible()
         page.locator('#apply').click()
         settle(page)
         page.locator('[data-work=linear_pattern]').click()

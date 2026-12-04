@@ -104,15 +104,88 @@ download = function (blob, name) {
     return baseDownload(blob, name);
 };
 
-/* ---------- Hole form: show only the inputs the chosen start/termination use ---------- */
-function syncHoleFields() {
-    if (draft?.type !== 'hole' || !document.getElementById('f_start')) return;
-    const show = (id, visible) => { const el = document.getElementById(id)?.closest('.field'); if (el) el.hidden = !visible; };
-    const start = document.getElementById('f_start').value, extent = document.getElementById('f_extent').value;
-    show('f_offset', start === 'plane');
-    show('f_depth', extent === 'distance');
-    for (const id of ['f_start', 'f_extent']) document.getElementById(id).addEventListener('change', syncHoleFields);
+/* ---------- Hole form: thread picker, and only the inputs that apply ---------- */
+let threadCatalog = null;
+const threadsLoaded = fetch('/api/threads').then(r => r.ok ? r.json() : []).catch(() => [])
+    .then(rows => { threadCatalog = rows; if (draft?.type === 'hole') syncHoleFields(); });
+const HOLE_FIELDS = {
+    plain: [], tapped: ['f_thread', 'f_major_diameter', 'f_pitch'],
+    counterbore: ['f_head_diameter', 'f_head_depth'], countersink: ['f_head_diameter', 'f_included_angle'],
+};
+const KIND_ONLY = ['f_thread', 'f_major_diameter', 'f_pitch', 'f_head_diameter', 'f_head_depth', 'f_included_angle'];
+const byId = id => document.getElementById(id);
+const fieldOf = id => byId(id)?.closest('.field');
+const near = (a, b) => Math.abs(a - b) <= 1e-6 * Math.max(1, Math.abs(b));
+function matchingThread() {
+    if (!threadCatalog) return null;
+    const major = parseLength(byId('f_major_diameter')?.value), pitch = parseLength(byId('f_pitch')?.value);
+    return threadCatalog.find(t => near(t.major_mm, major) && near(t.pitch_mm, pitch)) || null;
 }
+function setLength(id, mm) {
+    const el = byId(id);
+    if (el) el.value = String(Number(displayLength(mm).toPrecision(8)));
+}
+function applyThread(t) {
+    setLength('f_major_diameter', t.major_mm);
+    setLength('f_pitch', t.pitch_mm);
+    setLength('f_diameter', t.tap_mm);
+    formValues();
+}
+function ensureThreadPicker() {
+    if (byId('f_thread') || !threadCatalog?.length || !fieldOf('f_major_diameter')) return;
+    const wrap = document.createElement('div');
+    wrap.className = 'field';
+    const label = document.createElement('label');
+    label.htmlFor = 'f_thread';
+    label.textContent = 'Thread size';
+    const pick = document.createElement('select');
+    pick.id = 'f_thread';
+    pick.append(new Option('Custom (enter major diameter and pitch)', ''));
+    for (const [system, title] of [['unified', 'Unified inch (UNC / UNF)'], ['metric', 'ISO metric coarse']]) {
+        const group = document.createElement('optgroup');
+        group.label = title;
+        for (const t of threadCatalog.filter(x => x.system === system)) group.append(new Option(t.label, t.id));
+        pick.append(group);
+    }
+    pick.addEventListener('change', () => {
+        const t = threadCatalog.find(x => x.id === pick.value);
+        if (t) applyThread(t);
+        syncHoleFields();
+    });
+    wrap.append(label, pick);
+    // Typing a custom size deselects the standard entry.
+    for (const id of ['f_major_diameter', 'f_pitch']) byId(id).addEventListener('input', () => { pick.value = matchingThread()?.id || ''; });
+    (fieldOf('f_hole_kind') || fieldOf('f_major_diameter')).after(wrap);
+}
+function syncHoleFields() {
+    if (draft?.type !== 'hole' || !byId('f_start')) return;
+    const show = (id, visible) => { const el = fieldOf(id); if (el) el.hidden = !visible; };
+    show('f_offset', byId('f_start').value === 'plane');
+    show('f_depth', byId('f_extent').value === 'distance');
+    const kindSelect = byId('f_hole_kind'), kind = kindSelect?.value || 'plain';
+    // Remember the type the form opened with: an existing tapped hole keeps
+    // its (possibly custom) thread; only a switch to Tapped gets a default.
+    if (kindSelect && !kindSelect.dataset.initialKind) kindSelect.dataset.initialKind = kind;
+    if (kind === 'tapped') {
+        ensureThreadPicker();
+        const pick = byId('f_thread');
+        if (pick) {
+            const t = matchingThread();
+            if (!t && kindSelect.dataset.initialKind !== 'tapped' && !pick.dataset.defaulted) {
+                const fallback = threadCatalog.find(x => x.id === (lengthUnit() === 'mm' ? 'M6x1' : '1/4-20 UNC'));
+                if (fallback) { applyThread(fallback); pick.value = fallback.id; }
+            } else pick.value = t?.id || '';
+            pick.dataset.defaulted = '1';
+        }
+    }
+    for (const id of KIND_ONLY) show(id, (HOLE_FIELDS[kind] || []).includes(id));
+    const drill = fieldOf('f_diameter')?.querySelector('label');
+    if (drill) drill.textContent = drill.textContent.replace(/^(Tap drill|Drill) diameter/, kind === 'tapped' ? 'Tap drill diameter' : 'Drill diameter');
+    for (const el of [byId('f_start'), byId('f_extent'), kindSelect]) {
+        if (el && !el.dataset.holeSync) { el.dataset.holeSync = '1'; el.addEventListener('change', syncHoleFields); }
+    }
+}
+window.ezThreadsLoaded = threadsLoaded;
 
 /* ---------- Hole callout readout for the selected hole ---------- */
 function holeCallout() {

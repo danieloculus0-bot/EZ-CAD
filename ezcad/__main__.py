@@ -62,6 +62,9 @@ class Handler(BaseHTTPRequestHandler):
             self.send(200, HTML.with_name('drawing_editor.js').read_bytes(), 'application/javascript; charset=utf-8')
         elif self.path == '/hybrid-region.js':
             self.send(200, HTML.with_name('hybrid-region.js').read_bytes(), 'application/javascript; charset=utf-8')
+        elif self.path == '/api/threads':
+            from .native_hole_callouts import thread_catalog
+            self.send(200, json.dumps(thread_catalog()).encode(), 'application/json')
         elif self.path == '/polish.js':
             self.send(200, HTML.with_name('polish.js').read_bytes(), 'application/javascript; charset=utf-8')
         elif self.path == '/workshop.js':

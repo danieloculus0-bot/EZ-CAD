@@ -8,7 +8,7 @@ import unittest
 
 from ezcad.hole_callouts import parse_hole_callout
 from ezcad.kernel import preview, rebuild
-from ezcad.native_hole_callouts import callout, length, model_callouts, thread_designation
+from ezcad.native_hole_callouts import callout, length, model_callouts, thread_catalog, thread_designation
 
 IN = 25.4
 
@@ -111,6 +111,24 @@ class Text(unittest.TestCase):
         self.assertEqual(length(6.6, 'mm'), '6.6')
         with self.assertRaises(ValueError):
             callout(hole(), True, quantity=0)
+
+
+class Catalog(unittest.TestCase):
+    def test_catalog_entries_are_consistent(self):
+        rows = thread_catalog()
+        self.assertEqual(len({r['id'] for r in rows}), len(rows))
+        for r in rows:
+            with self.subTest(thread=r['id']):
+                self.assertEqual(thread_designation(r['major_mm'], r['pitch_mm'])[0], r['designation'])
+                self.assertLess(r['tap_mm'], r['major_mm'])
+                # A hole drilled at the catalog tap size has no drill warning.
+                [row] = callouts(plate(.5, hole(diameter=r['tap_mm'], hole_kind='tapped',
+                                                major_diameter=r['major_mm'], pitch=r['pitch_mm'])))
+                self.assertEqual(row['notes'], [])
+                self.assertEqual(row['text'], r['designation'] + ' THRU')
+        ids = [r['id'] for r in rows]
+        self.assertLess(ids.index('1/4-20 UNC'), ids.index('1/4-28 UNF'))
+        self.assertIn('M6x1', ids)
 
 
 class Preview(unittest.TestCase):
