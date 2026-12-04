@@ -177,13 +177,21 @@ def render(mesh, points, K, R, t, size, normals=None, min_cos=.17):
 
 
 def capture(mesh, truth, focal=1000., size=(600, 800), centers=None, noise_px=0., seed=0, expressive=(), expression_mm=None):
-    """Known-camera capture. Views in `expressive` observe displaced mobile landmarks."""
+    """Known-camera capture. Views in `expressive` observe displaced mobile landmarks.
+
+    `focal` may be one value or a per-view sequence (mixed lenses or zoom).
+    """
     w, h = size
-    K = np.array([[focal, 0, (w-1)/2], [0, focal, (h-1)/2], [0, 0, 1.]])
     rng = np.random.default_rng(seed)
     shift = {} if expression_mm is None else {k: np.asarray(v, float) for k, v in expression_mm.items()}
     views = []; normals = surface_normals(mesh, truth)
-    for i, C in enumerate(ring() if centers is None else centers):
+    centers = ring() if centers is None else centers
+    focals = np.broadcast_to(np.asarray(focal, float), (len(centers),))
+    for i, C in enumerate(centers):
+        f = float(focals[i])
+        K = np.array([[f, 0, (w-1)/2], [0, f, (h-1)/2], [0, 0, 1.]])
+        # Keep the subject's image size comparable across focal lengths.
+        C = np.array([0, -20, 10.])+(np.asarray(C, float)-[0, -20, 10.])*f/1000.
         R, t = look_at(C)
         pts = {k: p+shift.get(k, 0)*(i in expressive) for k, p in truth.items()}
         mask, obs = render(mesh, pts, K, R, t, size, normals)
@@ -194,6 +202,90 @@ def capture(mesh, truth, focal=1000., size=(600, 800), centers=None, noise_px=0.
         views.append({'K': K, 'R': R, 't': t, 'P': K@np.column_stack([R, t]), 'mask': mask,
                       'observations': obs, 'exact': exact, 'center': np.asarray(C, float)})
     return views
+
+
+# Solid (3D) texture: a fixed set of plane waves evaluated at surface points,
+# so every photograph sees the same marks at the same physical locations.
+_TEX = np.random.default_rng(20261204)
+_DIRS = _TEX.normal(size=(40, 3)); _DIRS /= np.linalg.norm(_DIRS, axis=1, keepdims=True)
+_FREQ = np.exp(_TEX.uniform(np.log(1/24.), np.log(1/1.6), 40))  # cycles per mm
+_PHASE = _TEX.uniform(0, 2*np.pi, 40); _AMP = _FREQ**-.35
+LIGHT = np.array([.45, .55, .70])/np.linalg.norm([.45, .55, .70])
+
+
+def albedo(points, contrast=.18):
+    """Band-limited mottling (1.6–24 mm wavelengths) attached to the geometry."""
+    phase = 2*np.pi*(np.asarray(points, float)@(_DIRS*_FREQ[:, None]).T)+_PHASE
+    field = (np.sin(phase)*_AMP).sum(-1)/np.sqrt((_AMP**2).sum()/2)
+    return np.clip(.55+contrast*np.tanh(.7*field), .05, .95)
+
+
+def shade(points, normals, center, specular=.12):
+    """Fixed world light: Lambert plus a view-dependent highlight."""
+    n = normals/np.maximum(np.linalg.norm(normals, axis=-1, keepdims=True), 1e-12)
+    lam = np.clip(n@LIGHT, 0, 1)
+    view = center-points; view /= np.maximum(np.linalg.norm(view, axis=-1, keepdims=True), 1e-12)
+    r = 2*lam[..., None]*n-LIGHT
+    spec = np.clip(np.einsum('...i,...i->...', r, view), 0, 1)**24
+    return .30+.70*lam+specular*spec
+
+
+def render_photo(mesh, view, contrast=.18, specular=.12, gain=1., gamma=1., noise=1.5, jpeg=None, seed=0, supersample=2):
+    """Physically coherent RGBA photograph of a known mesh from a known camera.
+
+    Texture is a function of the 3D surface point, shading uses one fixed world
+    light, visibility comes from a depth-ordered triangle buffer. Per-view
+    exposure (gain, gamma), sensor noise and optional JPEG compression are
+    applied after rendering. Alpha is the exact silhouette from `capture`.
+    """
+    K, R, t, mask = view['K'], view['R'], view['t'], view['mask']
+    h, w = mask.shape; s = supersample
+    A = np.array([[s, 0, (s-1)/2], [0, s, (s-1)/2], [0, 0, 1.]]); Ks = A@K
+    v = np.asarray(mesh.vertices); f = np.asarray(mesh.faces); C = -R.T@t
+    cam = v@R.T+t; uv = cam[:, :2]/cam[:, 2:]*[Ks[0, 0], Ks[1, 1]]+Ks[:2, 2]
+    front = np.flatnonzero(np.einsum('ij,ij->i', mesh.face_normals, C-mesh.triangles_center) > 0)
+    order = front[np.argsort(-cam[f[front], 2].mean(1))]
+    ids = np.full((h*s, w*s), -1, np.int32); fixed = np.round(uv*16).astype(np.int32)
+    for k in order:
+        cv2.fillConvexPoly(ids, fixed[f[k]], (int(k),), lineType=cv2.LINE_8, shift=4)
+    yy, xx = np.nonzero(ids >= 0); face = ids[yy, xx]
+    d = np.column_stack([xx, yy, np.ones(len(xx))])@np.linalg.inv(Ks).T@R
+    a, b, c = v[f[face, 0]], v[f[face, 1]], v[f[face, 2]]
+    n = mesh.face_normals[face]
+    lam = np.einsum('ij,ij->i', n, a-C)/np.einsum('ij,ij->i', n, d)
+    X = C+lam[:, None]*d
+    # Barycentric interpolation of vertex normals for smooth shading.
+    v0, v1, v2 = b-a, c-a, X-a
+    d00 = np.einsum('ij,ij->i', v0, v0); d01 = np.einsum('ij,ij->i', v0, v1); d11 = np.einsum('ij,ij->i', v1, v1)
+    d20 = np.einsum('ij,ij->i', v2, v0); d21 = np.einsum('ij,ij->i', v2, v1); den = d00*d11-d01*d01
+    bb = (d11*d20-d01*d21)/den; cc = (d00*d21-d01*d20)/den; aa = 1-bb-cc
+    vn = mesh.vertex_normals; N = aa[:, None]*vn[f[face, 0]]+bb[:, None]*vn[f[face, 1]]+cc[:, None]*vn[f[face, 2]]
+    value = albedo(X, contrast)*shade(X, N, C, specular)
+    img = np.full((h*s, w*s, 3), .42, np.float32)
+    img[yy, xx] = value[:, None]*np.array([1., .82, .70])
+    img = cv2.resize(img, (w, h), interpolation=cv2.INTER_AREA)
+    rng = np.random.default_rng(seed)
+    img = np.clip(gain*img, 0, 1)**gamma*255+rng.normal(0, noise, img.shape)
+    img = np.clip(np.rint(img), 0, 255).astype(np.uint8)
+    if jpeg is not None:
+        ok, buf = cv2.imencode('.jpg', img[:, :, ::-1], [cv2.IMWRITE_JPEG_QUALITY, int(jpeg)])
+        img = cv2.imdecode(buf, cv2.IMREAD_COLOR)[:, :, ::-1]
+    return np.dstack([img, mask.astype(np.uint8)*255])
+
+
+def photos(mesh, views, textured=True, contrast=.18, specular=.12, exposure=.15, noise=1.5, jpeg=90, seed=0):
+    """Encoded capture photos. `textured=False` reproduces the legacy pattern."""
+    import base64, io
+    from PIL import Image
+    if not textured:
+        return [png(v['mask'], i) for i, v in enumerate(views)]
+    rng = np.random.default_rng(seed+101); out = []
+    for i, v in enumerate(views):
+        gain = float(np.exp(rng.uniform(-exposure, exposure))); gamma = float(np.exp(rng.uniform(-exposure, exposure)/2))
+        rgba = render_photo(mesh, v, contrast, specular, gain, gamma, noise, jpeg, seed+i)
+        f = io.BytesIO(); Image.fromarray(rgba, 'RGBA').save(f, format='PNG')
+        out.append(base64.b64encode(f.getvalue()).decode())
+    return out
 
 
 def png(mask, shade=0):
@@ -231,27 +323,27 @@ def scene(spacing=2., noise_px=.3, seed=0, **capture_args):
     return reference, truth, capture(reference, truth, noise_px=noise_px, seed=seed, **capture_args)
 
 
-def run_exact(resolution=64, spacing=2., noise_px=.3, seed=0, prepared=None):
-    """Surface stage only, with exact cameras: the silhouette-hull error floor."""
+def run_exact(resolution=64, spacing=2., noise_px=.3, seed=0, prepared=None, dense=False, images=None):
+    """Surface stage only, with exact cameras: isolates surface error from camera error."""
     from ezcad.human_generate import build_surface, _load
     reference, truth, views = prepared or scene(spacing, noise_px, seed)
-    rows = _load([png(v['mask'], i) for i, v in enumerate(views)], None)
+    rows = _load(images or [png(v['mask'], i) for i, v in enumerate(views)], None)
     report = exact_camera_report(views, truth)
-    mesh, stage = build_surface(rows, report, list(range(len(views))), resolution, False)
+    mesh, stage = build_surface(rows, report, list(range(len(views))), resolution, dense)
     align, _ = split_alignment(report['fixed_anchors'])
     return stage, _evaluate(mesh, report['fixed_anchors'], reference, truth, views, align, False), reference, truth, views
 
 
-def run_pipeline(resolution=64, spacing=2., noise_px=.3, seed=0, prepared=None):
+def run_pipeline(resolution=64, spacing=2., noise_px=.3, seed=0, prepared=None, dense=False, images=None):
     """Full local photo pipeline (estimated focal and pose, unpatched), then fidelity."""
     from ezcad.human_generate import execute
     from ezcad.hybrid import load_body
     reference, truth, views = prepared or scene(spacing, noise_px, seed)
     req = {'operation': 'human_generate', 'allow_estimate': True,
-           'images': [png(v['mask'], i) for i, v in enumerate(views)],
+           'images': images or [png(v['mask'], i) for i, v in enumerate(views)],
            'observations': [v['observations'] for v in views],
            'neutral_indices': list(range(len(views))), 'stable_labels': list(STABLE),
-           'resolution': resolution, 'dense_detail': False}
+           'resolution': resolution, 'dense_detail': dense}
     result = execute(req)
     # Reload the exported artifact exactly as CAD insertion would, in the
     # frame of relative_bounds, which is also the frame of alignment_landmarks.
@@ -279,6 +371,26 @@ def summary(report):
                         for k, r in s['regions'].items()}}
 
 
+def benchmark(resolution=128, spacing=2., noise_px=.3, seed=0, photo_options=None, **capture_args):
+    """Four configurations on one textured capture: exact/estimated cameras x silhouette/dense."""
+    import time
+    reference, truth, views = scene(spacing, noise_px, seed, **capture_args)
+    images = photos(reference, views, seed=seed, **(photo_options or {}))
+    out = {'subject': 'synthetic parametric head (no real person)', 'noise_px': noise_px, 'seed': seed,
+           'views': len(views), 'photo_options': photo_options or {}, 'units': 'synthetic mm (normalized benchmark, not verified real-world accuracy)'}
+    for name, runner in (('exact', run_exact), ('estimated', run_pipeline)):
+        for dense in (False, True):
+            key = name+('_dense' if dense else '_silhouette'); start = time.time()
+            try:
+                result, report, *_ = runner(resolution, prepared=(reference, truth, views), dense=dense, images=images)
+                stage = result if name == 'exact' else result['reconstruction']
+                out[key] = {**summary(report), 'dense_status': stage.get('dense_status'), 'wall_s': round(time.time()-start, 1),
+                            'surface_evidence': stage.get('surface_evidence')}
+            except ValueError as exc:
+                out[key] = {'failed': str(exc)}
+    return out
+
+
 if __name__ == '__main__':
     import argparse, json
     parser = argparse.ArgumentParser(description=__doc__.split('\n')[0])
@@ -286,16 +398,18 @@ if __name__ == '__main__':
     parser.add_argument('--spacing', type=float, default=2.)
     parser.add_argument('--noise-px', type=float, default=.3)
     parser.add_argument('--seed', type=int, default=0)
+    parser.add_argument('--contrast', type=float, default=.18, help='surface texture contrast (low values: smooth skin)')
+    parser.add_argument('--jpeg', type=int, default=90)
+    parser.add_argument('--focal-spread', type=float, default=0., help='per-view focal multipliers up to this fraction')
+    parser.add_argument('--rear', action='store_true', help='add rear views (separate coverage scenario)')
     a = parser.parse_args()
-    out = {'subject': 'synthetic parametric head (no real person)', 'noise_px': a.noise_px, 'seed': a.seed}
-    prepared = scene(a.spacing, a.noise_px, a.seed)
-    stage, exact, reference, _, views = run_exact(a.resolution, prepared=prepared)
-    out.update(views=len(views), reference_faces=len(reference.faces), exact_cameras=summary(exact))
-    try:
-        result, estimated, _, _, _ = run_pipeline(a.resolution, prepared=prepared)
-        out['estimated_cameras'] = summary(estimated)
-        out['estimated_focal_px'] = [round(c['focal_px'], 1) for c in result['reconstruction']['camera_estimates'] if c['accepted']]
-        out['true_focal_px'] = float(views[0]['K'][0, 0])
-    except ValueError as exc:
-        out['estimated_cameras'] = {'failed': str(exc)}
-    print(json.dumps(out, indent=1))
+    capture_args = {}
+    centers = ring()
+    if a.rear:
+        centers = centers+ring(yaws=(110, 145, 180, -145, -110), extra=())
+        capture_args['centers'] = centers
+    if a.focal_spread:
+        rng = np.random.default_rng(a.seed+7)
+        capture_args['focal'] = 1000.*np.exp(rng.uniform(-a.focal_spread, a.focal_spread, len(centers)))
+    print(json.dumps(benchmark(a.resolution, a.spacing, a.noise_px, a.seed,
+                               {'contrast': a.contrast, 'jpeg': a.jpeg}, **capture_args), indent=1))

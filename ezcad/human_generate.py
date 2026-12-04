@@ -131,7 +131,7 @@ def _select(rows,projections,ids,cameras,center,radius):
     except ValueError as exc:
         return _spread(ids,cameras,center),{'method':'direction_spread','reason':f'coherence selection unavailable: {exc}'}
     receipt=dict(receipt)
-    receipt['rejected_incoherent']=[ids[j] for j in receipt['rejected_incoherent']]
+    receipt['rejected_incoherent']=[{**r,'view':ids[r['view']]} for r in receipt['rejected_incoherent']]
     receipt['selected']=[ids[j] for j in chosen]
     for r in receipt['coherence']:r['view']=ids[r['view']]
     receipt.pop('selection_order',None)
@@ -190,6 +190,19 @@ def build_surface(rows,report,neutral_indices,resolution=128,detail=True):
     stage={'hull':hull,'hull_views':selected,'hull_view_selection':selection,'dense_pairs':[],'dense_status':'disabled' if not detail else 'insufficient_evidence'}
     # Preserve the original hull as a valid, explicitly labeled lower-detail
     # result if the supplied capture cannot support dense stereo.
+    if detail:
+        # Primary dense path: multi-view photo-consistency over every accepted
+        # unclipped view, carving the conservative hull where photographs agree.
+        from .photo_refine import refine as photo_refine
+        try:
+            improved,receipt=photo_refine(result,[{'gray':rows[i]['gray'],'mask':rows[i]['mask'],'projection':projections[i]} for i in ids])
+            evidence=receipt.pop('vertex_evidence')
+            result=improved
+            stage.update(dense_status='accepted',dense_method='multi_view_photo_consistency',dense_refinement=receipt,
+                         surface_evidence={'observed_vertices':int((evidence=='observed').sum()),'inferred_vertices':int((evidence=='inferred').sum())})
+            detail=False
+        except (ValueError,cv2.error,np.linalg.LinAlgError) as exc:
+            stage['multi_view_dense_reason']=str(exc)[:400]
     if detail:
         options=[]
         for i,j in combinations(ids,2):
