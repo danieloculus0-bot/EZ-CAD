@@ -279,10 +279,23 @@ function parseRegionRows(raw, parseLoop) {
     originalRender();
     if(draft?.type==="sketch"&&draft.kind==="regions"){
       const f=draft,host=$("form");
-      host.innerHTML="<h3>Closed sketch regions</h3>"+select("Sketch plane","f_plane",[["XY","XY"],["XZ","XZ"],["YZ","YZ"]],f.plane)+field("Plane offset","f_offset",f.offset)+"<p>Coordinates in "+lengthUnit()+". Each region has a stable ID, an outer loop and optional inner loops. Add disconnected regions or an island within a hole. IDs are used by downstream extrusions.</p><textarea id='region_rows' rows='12' style='width:100%;font-family:monospace'></textarea><div class='actions'><button id='apply' class='primary'>Finish sketch</button><button id='cancel'>Cancel</button></div>";
+      host.innerHTML="<h3>Closed sketch regions</h3>"+select("Sketch plane","f_plane",[["XY","XY"],["XZ","XZ"],["YZ","YZ"]],f.plane)+field("Plane offset","f_offset",f.offset)+"<p>Coordinates in "+lengthUnit()+". Each region has a stable ID, an outer loop and optional inner loops. Add disconnected regions or an island within a hole. IDs are used by downstream extrusions.</p><textarea id='region_rows' rows='12' style='width:100%;font-family:monospace'></textarea><details><summary>Detect regions from intersecting lines</summary><p>Enter line segments as [[startXY,endXY], ...] in document units. Open or unused lines must be trimmed first. Changed cell geometry requires explicit reselection.</p><textarea id='region_lines' rows='6' style='width:100%;font-family:monospace'></textarea><button id='region_detect'>Detect closed cells</button></details><div class='actions'><button id='apply' class='primary'>Finish sketch</button><button id='cancel'>Cancel</button></div>";
       const input=$("region_rows");input.value=showRows(f.regions);
       function read(){try{f.regions=parseRegionRows(input.value,parseSketchPoints);f.plane=$("f_plane").value;f.offset=readNumeric("f_offset");input.setCustomValidity("");draw();return true}catch(e){input.setCustomValidity(e.message);return false}}
       input.oninput=read;$("f_plane").onchange=read;$("f_offset").oninput=read;
+      $("region_detect").onclick=async()=>{
+        const original=input.value,raw=$("region_lines").value;
+        try{
+          const lines=JSON.parse(raw);
+          if(!Array.isArray(lines))throw Error("Enter an array of line segments");
+          const segments=lines.map(seg=>{if(!Array.isArray(seg)||seg.length!==2)throw Error("Line requires two endpoints");return seg.map(p=>{if(!Array.isArray(p)||p.length!==2)throw Error("XY endpoints required");return p.map(v=>{const n=parseLength(v);if(!Number.isFinite(n))throw Error("Invalid line dimension");return n})})});
+          const response=await fetch("/api/sketch-regions",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({segments})});
+          const data=await response.json();if(!response.ok)throw Error(data.error);
+          if(draft!==f||!input.isConnected||input.value!==original||$("region_lines").value!==raw)return;
+          f.region_partition=true;f.regions=data.regions;input.value=showRows(f.regions);draw();
+          status(data.regions.length+" closed cells detected · review IDs before Finish Sketch");
+        }catch(e){if(draft===f)status(e.message,true)}
+      };
       $("apply").onclick=()=>{if(read())apply(copy(f));else{status(input.validationMessage,true);input.reportValidity()}};
       $("cancel").onclick=cancel;return;
     }
@@ -305,7 +318,20 @@ function parseRegionRows(raw, parseLoop) {
         const s=model.features.find(x=>x.id===selectSketch.value&&x.kind==="regions");
         if(!s)return;
         const heading=document.createElement("p");heading.textContent="Select closed extrusion regions:";box.append(heading);
-        for(const r of s.regions){const label=document.createElement("label"),check=document.createElement("input");check.type="checkbox";check.value=r.id;check.checked=(f.region_ids||[]).includes(r.id);label.style.display="block";label.append(check,document.createTextNode(" "+r.id));box.append(label)}
+        const ns="http://www.w3.org/2000/svg", svg=document.createElementNS(ns,"svg");
+        const vertices=s.regions.flatMap(r=>[r.outer,...(r.holes||[])].flat());
+        const xs=vertices.map(p=>p[0]),ys=vertices.map(p=>-p[1]),loX=Math.min(...xs),loY=Math.min(...ys),w=Math.max(...xs)-loX,h=Math.max(...ys)-loY,pad=Math.max(w,h,1)*.08;
+        svg.setAttribute("viewBox",[loX-pad,loY-pad,w+2*pad,h+2*pad].join(" "));
+        svg.setAttribute("aria-label","Click sketch regions to select extrusion profiles");svg.style.cssText="width:100%;height:170px;background:#101719;border:1px solid #394849";
+        box.append(svg);
+        for(const r of s.regions){
+          const label=document.createElement("label"),check=document.createElement("input"),path=document.createElementNS(ns,"path");
+          check.type="checkbox";check.value=r.id;check.checked=(f.region_ids||[]).includes(r.id);label.style.display="block";label.append(check,document.createTextNode(" "+r.id));box.append(label);
+          path.setAttribute("d",[r.outer,...(r.holes||[])].map(loop=>loop.map((p,i)=>(i?"L":"M")+p[0]+" "+(-p[1])).join(" ")+" Z").join(" "));
+          path.setAttribute("fill-rule","evenodd");path.setAttribute("stroke","#bcf36b");path.setAttribute("stroke-width","1.5");path.setAttribute("vector-effect","non-scaling-stroke");path.style.cursor="pointer";
+          const paint=()=>path.setAttribute("fill",check.checked?"#bcf36b99":"#82959b44");
+          check.addEventListener("change",paint);path.addEventListener("click",()=>{check.checked=!check.checked;paint()});paint();svg.append(path);
+        }
       }
       selectSketch.addEventListener("change",()=>{delete f.region_ids;choices()});choices();
       const old=$("apply").onclick;$("apply").onclick=()=>{

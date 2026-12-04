@@ -34,8 +34,9 @@ def validate_regions(sketch):
         holes=[_loop(h) for h in holes]
         validate_polygon(outer,holes)
         material=Polygon(outer,holes)
-        if any(not material.disjoint(p) for p in polygons):
-            raise ValueError('Closed regions overlap or touch; split or repair them')
+        for p in polygons:
+            if not material.disjoint(p) and (not sketch.get('region_partition') or material.intersection(p).area>1e-9):
+                raise ValueError('Closed regions overlap or touch; split or repair them')
         polygons.append(material)
         accepted[key]=(outer,holes)
     return accepted
@@ -61,4 +62,11 @@ def extrude_regions(sketch,ids,distance):
         if not solid.isValid() or len(solid.Solids())!=1 or solid.Volume()<=1e-9:
             raise ValueError('Region extrusion did not produce one valid solid')
         solids.append(solid)
-    return solids[0] if len(solids)==1 else cq.Compound.makeCompound(solids)
+    if len(solids)==1:
+        return solids[0]
+    if sketch.get('region_partition'):
+        result=solids[0].fuse(*solids[1:]).clean()
+        if not result.isValid():
+            raise ValueError('Selected adjacent regions cannot form valid solids')
+        return result
+    return cq.Compound.makeCompound(solids)

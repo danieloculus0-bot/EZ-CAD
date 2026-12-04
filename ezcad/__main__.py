@@ -145,6 +145,9 @@ class Handler(BaseHTTPRequestHandler):
                     from .parameters import resolve
                     _, values = resolve(data['model'])
                     self.send(200, json.dumps(values,allow_nan=False).encode(), 'application/json')
+                elif self.path == '/api/sketch-regions':
+                    from .region_arrangement import detect_regions
+                    self.send(200,json.dumps({'regions':detect_regions(data['segments'])},allow_nan=False).encode(),'application/json')
                 elif self.path == '/api/rebuild':
                     result = preview(data['model'], before_feature=data.get('before_feature'), history_before=data.get('history_before'))
                     self.send(200, json.dumps(result).encode(), 'application/json')
