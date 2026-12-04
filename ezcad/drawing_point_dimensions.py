@@ -22,6 +22,15 @@ def _edges(projected,view):
     return sorted(edges)
 
 
+def _arcs(projected,view):
+    # Only true visible circular semicircles recognized by the projection kernel.
+    result={}
+    for path in projected[view][0]:
+        if hasattr(path,'signature'):
+            result[path.signature]={'arc_center':path.center,'arc_apex':path.apex}
+    return result
+
+
 def point_targets(projected,transforms,display_mode):
     if display_mode=='wireframe':
         return []
@@ -34,10 +43,22 @@ def point_targets(projected,transforms,display_mode):
                 point=tuple(a+(b-a)*t for a,b in zip(*edge))
                 targets.append({'view':view,'edge':[list(p) for p in edge],'t':t,'kind':kind,
                                 'point':list(transforms[view](point))})
+        for signature,points in sorted(_arcs(projected,view).items()):
+            for kind,point in points.items():
+                targets.append({'view':view,'arc':[list(p) for p in signature],'t':kind,'kind':kind,
+                                'point':list(transforms[view](point))})
     return targets
 
 
-def _resolve(ref,edges):
+def _resolve(ref,edges,arcs=None):
+    if isinstance(ref,dict) and set(ref)=={'arc','t'}:
+        raw=ref['arc'];kind=ref['t']
+        if kind not in ('arc_center','arc_apex') or not isinstance(raw,list) or len(raw)!=3 or any(not isinstance(p,list) or len(p)!=2 or any(type(v) not in (int,float) or not math.isfinite(v) for v in p) for p in raw):
+            raise ValueError('Invalid projected semicircle reference')
+        signature=tuple(tuple(round(v,7) for v in p) for p in raw)
+        if signature not in (arcs or {}):
+            raise ValueError('Stale projected semicircle reference; reselect geometry')
+        return arcs[signature][kind]
     if not isinstance(ref,dict) or set(ref)!={'edge','t'}:
         raise ValueError('Invalid projected point reference')
     t=ref['t'];raw=ref['edge']
@@ -64,9 +85,10 @@ def render_points(root,specs,projected,transforms,slots,mode,occupied):
         if not isinstance(ident,str) or not ident or ident in occupied or view not in AXES or direction not in ('horizontal','vertical','aligned','angular'):
             raise ValueError('Invalid or duplicate projected point dimension')
         edges=_edges(projected,view)
-        a,b=(_resolve(s.get(k),edges) for k in ('first','second'))
+        arcs=_arcs(projected,view)
+        a,b=(_resolve(s.get(k),edges,arcs) for k in ('first','second'))
         if direction == 'angular':
-            vertex = _resolve(s.get('vertex'),edges)
+            vertex = _resolve(s.get('vertex'),edges,arcs)
             d = resolve_angle(vertex,a,b,s)
             render_angle(root,ident,view,d,list(map(transforms[view],(vertex,a,b))),s.get('at'),slots[view])
             occupied.add(ident)
@@ -113,6 +135,9 @@ def render_points(root,specs,projected,transforms,slots,mode,occupied):
         ET.SubElement(g,NS+'text',{'x':str(tx),'y':str(ty),'font-size':'.105','font-family':'monospace',
             'text-anchor':'middle','transform':f'rotate({angle} {tx} {ty})','data-location-label':'true'}).text=d['label']
         occupied.add(ident)
+        kinds=[s[k].get('t') for k in ('first','second')]
+        # Distinguish inspection intent without asserting that arbitrary arcs form a slot.
+        description='ARC APEX TO APEX' if kinds==['arc_apex']*2 else 'ARC CENTER TO CENTER' if kinds==['arc_center']*2 else 'POINT TO POINT'
         rows.append({**d,'id':ident,'kind':'PROJECTED_LINEAR','view':view,'direction':direction,
-                     'reference':f'{view} {direction.upper()} POINT TO POINT','component_id':None})
+                     'reference':f'{view} {direction.upper()} {description}','component_id':None})
     return rows

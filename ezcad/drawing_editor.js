@@ -394,7 +394,7 @@ function openEditor(){
     const direction=choice.trim().toLowerCase();
     if(!['horizontal','vertical','aligned','angular'].includes(direction)){note.textContent='Invalid dimension direction';return;}
     const svg=paper.querySelector('svg'),refs=last.point_targets||[];
-    if(!refs.length){note.textContent='No eligible visible straight edges';return;}
+    if(!refs.length){note.textContent='No eligible visible edge or semicircle snaps';return;}
     const layer=document.createElementNS(NS,'g');layer.dataset.snapOverlay='true';svg.append(layer);
     const cursor=svg.style.cursor;svg.style.cursor='crosshair';
     let first=null,second=null,vertex=null;
@@ -416,6 +416,8 @@ function openEditor(){
         const active=r===hover||r===vertex||r===first||r===second;
         const [x,y]=r.point,style={stroke:active?'#e09b12':'#2185c5','stroke-width':active?.025:.012,fill:'none','pointer-events':'none'};
         if(r.kind==='midpoint')make('path',{...style,d:'M'+x+' '+(y-.045)+' L'+(x+.045)+' '+(y+.035)+' L'+(x-.045)+' '+(y+.035)+' Z'});
+        else if(r.kind==='arc_center')make('circle',{...style,cx:x,cy:y,r:.043});
+        else if(r.kind==='arc_apex')make('path',{...style,d:'M'+x+' '+(y-.05)+' L'+(x+.05)+' '+y+' L'+x+' '+(y+.05)+' L'+(x-.05)+' '+y+' Z'});
         else make('rect',{...style,x:x-.033,y:y-.033,width:.066,height:.066});
       }
       if(p&&angular&&vertex&&first){
@@ -442,12 +444,12 @@ function openEditor(){
       if(e.button!==0)return;e.preventDefault();e.stopImmediatePropagation();
       const p=point(e);
       if(angular&&!vertex){vertex=candidate(p);if(!vertex)return;note.textContent='Snap to a point on the first ray';}
-      else if(!first){first=candidate(p);if(!first)return;note.textContent=angular?'Snap to a point on the second ray':'Snap to second endpoint or midpoint';}
+      else if(!first){first=candidate(p);if(!first)return;note.textContent=angular?'Snap to a point on the second ray':'Snap to second endpoint, midpoint, arc center or apex';}
       else if(!second){second=candidate(p);if(!second)return;note.textContent=angular?'Click to place the angular dimension arc':'Click to place point dimension';}
       else{
         cancelSnap();
         try{const tol=toleranceInput(old,angular);if(!tol){note.textContent='Dimension cancelled';return;}
-          const ref=r=>({edge:r.edge,t:r.t});
+          const ref=r=>r.arc?{arc:r.arc,t:r.t}:{edge:r.edge,t:r.t};
           const d={id:id||(globalThis.crypto?.randomUUID?.()||'point-'+Date.now()),view:first.view,first:ref(first),second:ref(second),direction,at:p,...(angular?{vertex:ref(vertex)}:{}),...tol};
           refresh(block,sheet,dimensions,ledger,annotations,scale,displayMode,section,detail,breakView,holeDimensions,holeLocations,[...pointDimensions.filter(v=>v.id!==id),d]);
         }catch(err){note.textContent=err.message;}return;
@@ -457,7 +459,7 @@ function openEditor(){
     const move=e=>redraw(point(e)),key=e=>{if(e.key==='Escape'){e.preventDefault();e.stopImmediatePropagation();cancelSnap();note.textContent='Dimension command cancelled';}};
     svg.addEventListener('pointermove',move);svg.addEventListener('click',click,true);document.addEventListener('keydown',key,true);
     snapSession={cleanup(){svg.removeEventListener('pointermove',move);svg.removeEventListener('click',click,true);document.removeEventListener('keydown',key,true);layer.remove();svg.style.cursor=cursor;}};
-    note.textContent=angular?'Snap to the angle vertex. Esc cancels.':'Snap to first endpoint (square) or midpoint (triangle). Esc cancels.';redraw();
+    note.textContent=angular?'Snap to the angle vertex. Esc cancels.':'Snap: endpoint □, midpoint △, arc center ○, arc apex ◇. Esc cancels.';redraw();
   }
   function holeDialog(id=null){beginSnap(holeDimensions.find(d=>d.id===id)?.measure||'diameter',id);}
   function locationDialog(id=null){

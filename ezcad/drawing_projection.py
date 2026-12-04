@@ -6,9 +6,36 @@ The kernel determines visibility; discretization affects display only.
 import math
 import cadquery as cq
 from OCP.BRepLib import BRepLib
+from OCP.BRepAdaptor import BRepAdaptor_Curve
 from OCP.HLRAlgo import HLRAlgo_Projector
 from OCP.HLRBRep import HLRBRep_Algo, HLRBRep_HLRToShape
 from OCP.gp import gp_Ax2, gp_Dir, gp_Pnt
+
+
+class ProjectedSemicircle(list):
+    """Display samples plus exact native circular-arc reference geometry."""
+    def __init__(self, points, center, apex):
+        super().__init__(points)
+        endpoints=sorted(tuple(round(v,7) for v in p) for p in (points[0],points[-1]))
+        self.signature=(endpoints[0],tuple(round(v,7) for v in apex),endpoints[1])
+        self.center=tuple(round(v,7) for v in center)
+        self.apex=tuple(round(v,7) for v in apex)
+
+
+def _semicircle(edge, points):
+    if edge.geomType()!='CIRCLE':
+        return points
+    circle=BRepAdaptor_Curve(edge.wrapped).Circle()
+    radius=circle.Radius()
+    loc=circle.Location()
+    center=(loc.X(),loc.Y())
+    if radius<=1e-6 or abs(edge.Length()-math.pi*radius)>max(1e-6,radius*1e-7):
+        return points
+    # Exact kernel arc midpoint, not a bounding box or tessellation extremum.
+    apex=edge.positionAt(.5).toTuple()[:2]
+    if abs(math.dist(center,apex)-radius)>1e-6 or math.dist(center,tuple((a+b)/2 for a,b in zip(points[0],points[-1])))>1e-6:
+        return points
+    return ProjectedSemicircle(points,center,apex)
 
 
 def project_edges(shapes, basis, *, max_edges=4000):
@@ -45,7 +72,7 @@ def project_edges(shapes, basis, *, max_edges=4000):
                 if not all(math.isfinite(v) for p in points for v in p):
                     raise ValueError('Nonfinite projected drawing geometry')
                 if any(math.dist(points[0], p) > 1e-8 for p in points[1:]):
-                    paths[name].append(points)
+                    paths[name].append(_semicircle(edge,points))
     if not paths['visible']:
         raise ValueError('Projection has no visible edges')
     return paths
