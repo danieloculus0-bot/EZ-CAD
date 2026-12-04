@@ -116,15 +116,17 @@ def _downsample(row,P,limit=1024):
     h,w=row['gray'].shape;s=min(1.,limit/max(h,w))
     if s==1:return row['mask'],P
     nw,nh=max(1,round(w*s)),max(1,round(h*s));sx,sy=nw/w,nh/h
-    # Pixel center transform matching OpenCV resize.
+    # Pixel-center transform. Plain INTER_NEAREST samples floor(x/s), which is
+    # biased by about half an output pixel against this transform; the exact
+    # variant samples pixel centers, so masks and projections stay aligned.
     A=np.array([[sx,0,(sx-1)/2],[0,sy,(sy-1)/2],[0,0,1.]])
     # The hull solver requires square pixels. Pad to a square before resizing
     # if integer rounding introduced unequal scales.
     if not np.isclose(sx,sy,rtol=1e-5):
         side=max(h,w);canvas=np.zeros((side,side),np.uint8);canvas[:h,:w]=row['mask']
-        mask=cv2.resize(canvas,(limit,limit),interpolation=cv2.INTER_NEAREST)>0
+        mask=cv2.resize(canvas,(limit,limit),interpolation=cv2.INTER_NEAREST_EXACT)>0
         A=np.array([[s,0,(s-1)/2],[0,s,(s-1)/2],[0,0,1.]])
-    else:mask=cv2.resize(row['mask'].astype(np.uint8),(nw,nh),interpolation=cv2.INTER_NEAREST)>0
+    else:mask=cv2.resize(row['mask'].astype(np.uint8),(nw,nh),interpolation=cv2.INTER_NEAREST_EXACT)>0
     return mask,A@P
 
 
@@ -245,4 +247,7 @@ def execute(req):
         'reconstruction':{'method':'local_photo_camera_hull_dense_pipeline','observation_origin':origin,
             'camera_estimates':report['camera_estimates'],'accepted_pose_views':[v['view'] for v in report['views'] if v['accepted']],
             'mask_sources':[row['mask_source'] for row in rows],**stage,
+            # Stable anchors in the relative_bounds frame, so the mesh can be
+            # checked against an independent reference (human_fidelity).
+            'alignment_landmarks':{k:[float(x) for x in p] for k,p in report['fixed_anchors'].items()},
             'limitations':'Same static shape and expression for surface views; estimated intrinsics, no physical scale, no verified exact likeness. Silhouette-only unless dense evidence is accepted.'}}
