@@ -162,8 +162,40 @@ try:
         from playwright.sync_api import expect
         state=editor.locator('[data-drawing-save-state]')
         expect(state).to_have_text('No unsaved drawing changes')
+        # Drag a real diameter label: only paper placement may change.
+        diameter=editor.locator('[data-diameter-label]')
+        box=diameter.bounding_box()
+        assert box
+        before_hole=saved['hole_dimensions'][0]
+        start=[box['x']+box['width']/2,box['y']+box['height']/2]
+        factor=svg.evaluate('(s)=>Math.hypot(s.getScreenCTM().a,s.getScreenCTM().b)')
+        with page.expect_response(lambda r:'/api/drawing' in r.url and r.request.method=='POST') as moved:
+            page.mouse.move(*start)
+            page.mouse.down()
+            page.mouse.move(start[0]+.12*factor,start[1]+.10*factor,steps=8)
+            page.mouse.up()
+        assert moved.value.ok
+        after_hole=moved.value.request.post_data_json['drawing']['hole_dimensions'][0]
+        assert {k:v for k,v in after_hole.items() if k!='at'}=={k:v for k,v in before_hole.items() if k!='at'}
+        assert abs(after_hole['at'][0]-before_hole['at'][0]-.12)<.02
+        expect(state).to_have_text('Unsaved drawing changes')
+        undo=editor.get_by_role('button',name='Undo drawing',exact=True)
+        redo=editor.get_by_role('button',name='Redo drawing',exact=True)
+        with page.expect_response(lambda r:'/api/drawing' in r.url and r.request.method=='POST') as undone:
+            undo.click()
+        assert undone.value.ok
+        assert undone.value.request.post_data_json['drawing']['hole_dimensions'][0]==before_hole
+        expect(state).to_have_text('No unsaved drawing changes')
+        with page.expect_response(lambda r:'/api/drawing' in r.url and r.request.method=='POST') as redone:
+            redo.click()
+        assert redone.value.ok
+        assert redone.value.request.post_data_json['drawing']['hole_dimensions'][0]==after_hole
+        expect(state).to_have_text('Unsaved drawing changes')
+        undo.click()
+        expect(state).to_have_text('No unsaved drawing changes')
         editor.get_by_role('button',name='Suppress title block',exact=True).click()
         expect(state).to_have_text('Unsaved drawing changes')
+        expect(redo).to_be_disabled()
         answers.append(False)
         editor.get_by_role('button',name='Close',exact=True).click()
         expect(editor).to_be_visible()
@@ -182,6 +214,8 @@ try:
         assert reopened.value.ok
         expect(editor.locator('[data-angle-dimension] text')).to_have_text('90.00° ±0.25°')
         expect(state).to_have_text('No unsaved drawing changes')
+        expect(undo).to_be_disabled()
+        expect(redo).to_be_disabled()
         with page.expect_download() as ev:
             editor.get_by_role('button',name='Save drawing setup',exact=True).click()
         roundtrip=json.loads(Path(ev.value.path()).read_text(encoding='utf-8'))
