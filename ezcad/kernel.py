@@ -6,6 +6,8 @@ from .advanced import path_points, path_wire, loft_solid
 from .drafting import constrained_polygon, drawing_sheet
 from .modeling import hole_tool, copies, combine, reference, resolve, sheet_solid, sheet_flat, component_solid
 
+from .topology import prism_context, persistent_reference, resolve_persistent
+
 PLANES = {'XY': 'XY', 'XZ': 'XZ', 'YZ': 'YZ'}
 SELECTORS = {'all': None, 'vertical': '|Z', 'top': '>Z', 'bottom': '<Z', 'x': '|X', 'y': '|Y'}
 
@@ -83,6 +85,10 @@ def rebuild(model):
         return Assembly(model, rebuild).compound()
     sketches = {}
     paths = {}
+    def dependency(mapping, key, kind):
+        if not isinstance(key, str) or key not in mapping:
+            raise ValueError(f"{kind} reference {key!r} must identify an earlier active feature; restore or reselect it")
+        return mapping[key]
     shape = None
     used = set()
     tools = {}
@@ -109,16 +115,17 @@ def rebuild(model):
                 continue
             if t in ('extrude', 'revolve', 'sweep', 'loft'):
                 if t != 'loft':
-                    wp = profile(sketches[f['sketch']])
+                    wp = profile(dependency(sketches, f.get('sketch'), 'Sketch'))
                 if t == 'loft':
-                    solid = loft_solid([sketches[k] for k in f['sections']], profile, f.get('ruled', False))
+                    solid = loft_solid([dependency(sketches, k, 'Loft section') for k in f['sections']], profile, f.get('ruled', False))
                 elif t == 'extrude':
                     d = number(f['distance'])
                     if d == 0:
                         raise ValueError('Extrusion distance cannot be zero')
                     solid = wp.extrude(d, combine=False).val()
                 elif t == 'sweep':
-                    solid = sweep_profile(wp, {**f, **({k: paths[f['path_id']][k] for k in ('path', 'curve') if k in paths[f['path_id']]} if f.get('path_id') else {})})
+                    path = dependency(paths, f['path_id'], 'Sweep path') if f.get('path_id') else {}
+                    solid = sweep_profile(wp, {**f, **{k: path[k] for k in ('path', 'curve') if k in path}})
                 else:
                     angle = positive(f['angle'])
                     if angle > 360:
@@ -145,7 +152,7 @@ def rebuild(model):
                 shape = combine(shape, solid, 'cut')
                 tools[fid] = (solid, 'cut')
             elif t in ('linear_pattern','circular_pattern','mirror'):
-                tool, op = tools[f['source']]
+                tool, op = dependency(tools, f.get('source'), 'Pattern or mirror source')
                 for solid in copies(f, tool):
                     shape = combine(shape, solid, op)
             elif t == 'sheet_metal':
@@ -169,16 +176,17 @@ def rebuild(model):
             elif t in ('fillet', 'chamfer', 'shell'):
                 if shape is None:
                     raise ValueError('Feature requires a solid')
+                context = prism_context(features[:i], shape)
                 wp = cq.Workplane('XY').newObject([shape])
                 if t == 'shell':
                     side = f.get('side', 'top')
                     if side not in ('top', 'bottom'):
                         raise ValueError('Shell opening must be top or bottom')
-                    faces = wp.newObject([resolve(shape.Faces(), f['face_ref'])]) if f.get('face_ref') else wp.faces(SELECTORS[side])
+                    faces = wp.newObject([resolve_persistent(shape.Faces(), f['face_ref'], context)]) if f.get('face_ref') else wp.faces(SELECTORS[side])
                     shape = faces.shell(-positive(f['size'])).val()
                 else:
                     sel = SELECTORS[f.get('edges', 'all')]
-                    edges = wp.newObject([resolve(shape.Edges(), r) for r in f['edge_refs']]) if f.get('edge_refs') else (wp.edges(sel) if sel else wp.edges())
+                    edges = wp.newObject([resolve_persistent(shape.Edges(), r, context) for r in f['edge_refs']]) if f.get('edge_refs') else (wp.edges(sel) if sel else wp.edges())
                     if not edges.size():
                         raise ValueError('No edges match selector')
                     shape = getattr(edges, t)(positive(f['size'])).val()
@@ -220,15 +228,16 @@ def preview(model, before_feature=None):
             _, receipt = convert_mesh(f)
             conversions.append({'id': f['id'], **receipt})
     bb = shape.BoundingBox()
+    context = prism_context(model.get('features', []), shape) if not model.get('sheet_flat_view') else None
     verts, faces = shape.tessellate(0.12, 0.15)
     edges = []
     edge_refs = []
     face_meshes = []
     for face in shape.Faces():
         v,t = face.tessellate(0.12, 0.15)
-        face_meshes.append({'vertices':[list(p.toTuple()) for p in v], 'triangles':[list(i) for i in t], 'ref':reference(face)})
+        face_meshes.append({'vertices':[list(p.toTuple()) for p in v], 'triangles':[list(i) for i in t], 'ref':persistent_reference(face, context)})
     for e in shape.Edges():
-        edge_refs.append(reference(e))
+        edge_refs.append(persistent_reference(e, context))
         pts, _ = e.sample(2 if e.geomType() == 'LINE' else 36)
         edges.append([list(p.toTuple()) for p in pts])
     return {'conversions':conversions,'sheet':sheet_info(model) if sheet else None,'sheet_flat_view':bool(model.get('sheet_flat_view')), 'vertices': [list(v.toTuple()) for v in verts], 'triangles': [list(t) for t in faces], 'edges': edges, 'edge_refs': edge_refs, 'face_meshes': face_meshes,
