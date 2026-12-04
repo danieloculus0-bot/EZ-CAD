@@ -73,3 +73,19 @@ function gestureTests(arc,snap){
 }
 const gestureCode=html.split('<script id="multi-entity-script">')[1].split('(function(){')[0];
 console.log(gestureTests(...vm.runInNewContext(gestureCode+'\n[tangentSegment,sketchSnap]'))+' tangent gesture assertions passed');
+
+function modifyTests(modify,dimension,hits){
+  let n=0;const check=x=>{if(!x)throw Error("modify assertion "+n);n++};
+  const lines=[[[0,0],[10,0]],[[3,-2],[3,2]],[[7,-2],[7,2]]],original=JSON.stringify(lines);
+  let a=modify(lines,0,[5,0],"trim");check(a.length===4);check(a[0][1][0]===3&&a[1][0][0]===7);
+  a=modify(lines,0,[1,0],"trim");check(a[0][0][0]===3);check(JSON.stringify(lines)===original);
+  const extended=modify([[[0,0],[5,0]],[[9,-1],[9,1]],[[8,-2],[8,2]]],0,[5,0],"extend");check(extended[0][1][0]===8);
+  const circle=modify([[[0,0],[2,0]],{circle:[5,0,1]}],0,[2,0],"extend");check(circle[0][1][0]===4);
+  const arc={arc:[[4,-1],[5,0],[4,1]]};check(hits([[0,0],[2,0]],[arc],-1)[0]===2.5);
+  const chain=[[[0,0],[4,0]],[[4,0],[4,3]]],d=dimension(chain,0,"length",6);check(d[0][1][0]===6&&d[1][0][0]===6);
+  check(dimension([{circle:[1,2,3]}],0,"radius",8)[0].circle[2]===8);
+  let rejected=false;try{dimension([chain[0],{arc:[[4,0],[5,1],[4,2]]}],0,"length",6)}catch{rejected=true}check(rejected);
+  rejected=false;try{modify(lines,0,[3,0],"trim")}catch{rejected=true}check(rejected);
+  return n;
+}
+console.log(modifyTests(...vm.runInNewContext(gestureCode+'\n[modifySketchLine,exactSketchEntity,lineBoundaryHits]'))+' trim, extend and dimensional edit assertions passed');

@@ -409,6 +409,77 @@ function sketchSnap(p,entities,tolerance,anchor,orthogonal){
   return p;
 }
 
+function lineBoundaryHits(line, entities, skip){
+  const [a,b]=line,dx=b[0]-a[0],dy=b[1]-a[1],len2=dx*dx+dy*dy;
+  if(len2<1e-12)throw Error("Degenerate line");
+  const hits=[];
+  const add=t=>{if(Number.isFinite(t)&&!hits.some(x=>Math.abs(x-t)*Math.sqrt(len2)<1e-7))hits.push(t)};
+  for(let i=0;i<entities.length;i++){
+    if(i===skip)continue;
+    const e=entities[i];
+    if(Array.isArray(e)){
+      const [c,d]=e,ex=d[0]-c[0],ey=d[1]-c[1],cx=c[0]-a[0],cy=c[1]-a[1],den=dx*ey-dy*ex;
+      if(Math.abs(den)<=1e-12*Math.sqrt(len2*Math.max(ex*ex+ey*ey,1e-12)))continue;
+      const t=(cx*ey-cy*ex)/den,u=(cx*dy-cy*dx)/den;
+      if(u>=-1e-9&&u<=1+1e-9)add(t);
+    }else if(e.circle||e.arc){
+      let cx,cy,r,accept=()=>true;
+      if(e.circle)[cx,cy,r]=e.circle;
+      else{
+        const [[x,y],[u,v],[w,z]]=e.arc,d=2*(x*(v-z)+u*(z-y)+w*(y-v));
+        if(Math.abs(d)<1e-12)continue;
+        const aa=x*x+y*y,bb=u*u+v*v,cc=w*w+z*z;
+        cx=(aa*(v-z)+bb*(z-y)+cc*(y-v))/d;cy=(aa*(w-u)+bb*(x-w)+cc*(u-x))/d;r=Math.hypot(x-cx,y-cy);
+        const wrap=n=>(n%(2*Math.PI)+2*Math.PI)%(2*Math.PI),start=Math.atan2(y-cy,x-cx),mid=wrap(Math.atan2(v-cy,u-cx)-start),end=wrap(Math.atan2(z-cy,w-cx)-start),ccw=mid<=end;
+        accept=p=>{const t=wrap(Math.atan2(p[1]-cy,p[0]-cx)-start);return t<1e-8||2*Math.PI-t<1e-8||(ccw?t<=end+1e-8:t>=end-1e-8)};
+      }
+      const x=a[0]-cx,y=a[1]-cy,h=x*dx+y*dy,k=x*x+y*y-r*r,disc=h*h-len2*k;
+      if(disc<0)continue;
+      for(const t of [(-h-Math.sqrt(disc))/len2,(-h+Math.sqrt(disc))/len2])if(accept([a[0]+t*dx,a[1]+t*dy]))add(t);
+    }
+  }
+  return hits.sort((a,b)=>a-b);
+}
+function modifySketchLine(entities,index,p,operation){
+  const e=entities[index];
+  if(!Array.isArray(e)||e.length!==2)throw Error("Select a straight line to trim or extend");
+  const [a,b]=e,dx=b[0]-a[0],dy=b[1]-a[1],l2=dx*dx+dy*dy;
+  if(l2<1e-12)throw Error("Degenerate line");
+  const t=((p[0]-a[0])*dx+(p[1]-a[1])*dy)/l2,at=u=>[a[0]+u*dx,a[1]+u*dy],eps=1e-7/Math.sqrt(l2);
+  const hits=lineBoundaryHits(e,entities,index),next=JSON.parse(JSON.stringify(entities));
+  if(operation==="trim"){
+    const cuts=[0,...hits.filter(u=>u>eps&&u<1-eps),1];
+    if(cuts.length===2)throw Error("No interior intersection to trim");
+    if(cuts.slice(1,-1).some(u=>Math.abs(u-t)<eps))throw Error("Select a segment between intersections");
+    const i=cuts.findIndex((u,j)=>j<cuts.length-1&&t>=u-eps&&t<=cuts[j+1]+eps);
+    if(i<0)throw Error("Select the portion to remove");
+    const pieces=[];
+    if(cuts[i]>eps)pieces.push([a,at(cuts[i])]);
+    if(cuts[i+1]<1-eps)pieces.push([at(cuts[i+1]),b]);
+    next.splice(index,1,...pieces);
+  }else if(operation==="extend"){
+    const end=t>=.5;
+    const candidates=hits.filter(u=>end?u>1+eps:u<-eps);
+    if(!candidates.length)throw Error("No boundary beyond the selected endpoint");
+    next[index]=end?[a,at(candidates[0])]:[at(candidates.at(-1)),b];
+  }else throw Error("Unknown line operation");
+  return next;
+}
+function exactSketchEntity(entities,index,dimension,value){
+  if(!Number.isFinite(value)||value<=1e-6||value>1e6)throw Error("Enter a positive finite dimension");
+  const e=entities[index],next=JSON.parse(JSON.stringify(entities));
+  if(dimension==="radius"&&e?.circle){next[index]={circle:[...e.circle.slice(0,2),value]};return next}
+  if(dimension!=="length"||!Array.isArray(e)||e.length!==2)throw Error("Select a line for length or a circle for radius");
+  const [a,b]=e,dx=b[0]-a[0],dy=b[1]-a[1],l=Math.hypot(dx,dy);
+  if(l<1e-6)throw Error("Degenerate line");
+  const target=[a[0]+dx/l*value,a[1]+dy/l*value];
+  // Move coincident straight-line endpoints as a group, but never distort a curve silently.
+  const same=p=>Math.hypot(p[0]-b[0],p[1]-b[1])<1e-7;
+  if(entities.some(o=>o?.arc&&(same(o.arc[0])||same(o.arc[2]))))throw Error("Connected arc requires an explicit tangent constraint edit");
+  for(const o of next)if(Array.isArray(o))for(let i=0;i<2;i++)if(same(o[i]))o[i]=[...target];
+  if(next.some(o=>Array.isArray(o)&&Math.hypot(o[0][0]-o[1][0],o[0][1]-o[1][1])<1e-6))throw Error("Dimension collapses a connected line");
+  return next;
+}
 (function(){
   let session=null;
   const active=()=>session&&session.feature===draft&&mode==="sketch";
@@ -416,14 +487,22 @@ function sketchSnap(p,entities,tolerance,anchor,orthogonal){
     if(draft?.type!=="sketch"||mode!=="sketch"){status("Start a sketch and choose a plane first",true);return}
     if(draft.kind&&!draft.region_entities){status("Start a fresh sketch for the multi-entity Line tool",true);return}
     draft.kind="regions";draft.regions=draft.regions||[];
-    session={feature:draft,entities:copy(draft.region_entities||[]),tool:"line",anchor:null,tangent:null,arcPoints:[],press:null,preview:null,busy:false,revision:0};
+    session={feature:draft,entities:copy(draft.region_entities||[]),tool:"line",anchor:null,tangent:null,arcPoints:[],press:null,preview:null,busy:false,revision:0,undo:[],selectedEntity:null};
     points=[];renderForm();draw();
   }
   function clearChain(){session.anchor=null;session.tangent=null;session.arcPoints=[];session.press=null;session.preview=null}
-  function selectTool(tool){if(!active()||session.busy)return;clearChain();session.tool=tool;renderForm();draw()}
+  function selectTool(tool){if(!active()||session.busy)return;clearChain();session.selectedEntity=null;session.tool=tool;renderForm();draw()}
   function point(e,orthogonal=false){return sketchSnap(sketchUnproject(...loc(e)),session.entities,8/view.zoom,session.anchor,orthogonal&&!e.altKey)}
   function segment(p){return [session.anchor,p]}
-  function append(e){session.entities.push(e);session.revision++;session.feature.region_entities=copy(session.entities);session.feature.regions=[];session.preview=null}
+  function replaceEntities(next){const s=session;s.undo.push(copy(s.entities));s.entities=next;s.revision++;s.feature.region_entities=copy(next);s.feature.regions=[];s.preview=null}
+  function append(e){replaceEntities([...session.entities,e])}
+  function pick(p){
+    const s=session,dist=(a,b)=>Math.hypot(a[0]-b[0],a[1]-b[1]),distance=(p,a,b)=>{const d=[b[0]-a[0],b[1]-a[1]],q=d[0]**2+d[1]**2;if(!q)return dist(p,a);const t=Math.max(0,Math.min(1,((p[0]-a[0])*d[0]+(p[1]-a[1])*d[1])/q));return dist(p,[a[0]+t*d[0],a[1]+t*d[1]])};
+    const ranks=s.entities.map((e,i)=>{let d;if(Array.isArray(e))d=distance(p,...e);else if(e.circle)d=Math.abs(dist(p,e.circle.slice(0,2))-e.circle[2]);else{const pts=sampledRegionLoop({start:e.arc[0],segments:[{arc:e.arc.slice(1)}]});d=Math.min(...pts.slice(1).map((b,j)=>distance(p,pts[j],b)))}return {i,d}}).filter(x=>x.d<=8/view.zoom).sort((a,b)=>a.d-b.d);
+    if(!ranks.length)throw Error("Select an entity");
+    if(ranks.length>1&&Math.abs(ranks[0].d-ranks[1].d)<1/view.zoom)throw Error("Ambiguous selection; click away from the intersection");
+    return ranks[0].i;
+  }
   function strokeEntity(e,color){
     let pts;
     if(Array.isArray(e))pts=e;
@@ -435,7 +514,7 @@ function sketchSnap(p,entities,tolerance,anchor,orthogonal){
   const previousDraw=drawSketch;
   drawSketch=function(){
     previousDraw();if(!active())return;
-    for(const e of session.entities)strokeEntity(e,"#bcf36b");
+    session.entities.forEach((e,i)=>strokeEntity(e,i===session.selectedEntity?"#ffb85c":"#bcf36b"));
     if(session.preview)strokeEntity(session.preview,"#59c5ff");
     const a=session.anchor;if(a){const [x,y]=sketchProject(a);ctx.fillStyle="#59c5ff";ctx.fillRect(x-3,y-3,6,6)}
     for(const p of session.arcPoints){const [x,y]=sketchProject(p);ctx.fillStyle="#59c5ff";ctx.fillRect(x-3,y-3,6,6)}
@@ -452,11 +531,16 @@ function sketchSnap(p,entities,tolerance,anchor,orthogonal){
     const s=session,f=draft;
     $("vlabel").textContent="SKETCH SPACE · "+f.plane;
     $("hint").textContent="Line: click endpoints · drag from last endpoint for tangent arc · Esc ends chain";
-    $("form").innerHTML='<h3>Draw sketch entities</h3><p>Click successive points for lines. Press and drag from the last endpoint to draw a tangent arc. Continue with a line or another arc. Alt bypasses horizontal/vertical inference.</p><div class="actions"><button id="entity_line">Line</button><button id="entity_circle">Circle</button><button id="entity_rect">Rectangle</button><button id="entity_arc">3-point Arc</button></div><p id="entity_count"></p><div class="actions"><button id="entity_end">End chain</button><button id="entity_undo">Undo entity</button></div><p>Circle and rectangle: click two points or drag. Arc: click start, point on arc, end.</p><div class="actions"><button id="apply" class="primary">Finish sketch</button><button id="cancel">Cancel</button></div>';
-    for(const [id,t] of [["entity_line","line"],["entity_circle","circle"],["entity_rect","rectangle"],["entity_arc","arc"]]){$(id).classList.toggle("active",s.tool===t);$(id).onclick=()=>selectTool(t);$(id).disabled=s.busy}
+    $("form").innerHTML='<h3>Draw sketch entities</h3><p>Click successive points for lines. Press and drag from the last endpoint to draw a tangent arc. Continue with a line or another arc. Alt bypasses horizontal/vertical inference.</p><div class="actions"><button id="entity_line">Line</button><button id="entity_circle">Circle</button><button id="entity_rect">Rectangle</button><button id="entity_arc">3-point Arc</button><button id="entity_trim">Trim</button><button id="entity_extend">Extend</button><button id="entity_dimension">Dimension</button></div><p id="entity_count"></p><div id="entity_dim_panel" hidden><label id="entity_dim_label"></label><input id="entity_dim_value" type="text"><button id="entity_dim_apply">Set dimension</button></div><div class="actions"><button id="entity_end">End chain</button><button id="entity_undo">Undo entity</button></div><p>Circle and rectangle: click two points or drag. Arc: click start, point on arc, end.</p><div class="actions"><button id="apply" class="primary">Finish sketch</button><button id="cancel">Cancel</button></div>';
+    for(const [id,t] of [["entity_line","line"],["entity_circle","circle"],["entity_rect","rectangle"],["entity_arc","arc"],["entity_trim","trim"],["entity_extend","extend"],["entity_dimension","dimension"]]){$(id).classList.toggle("active",s.tool===t);$(id).onclick=()=>selectTool(t);$(id).disabled=s.busy}
     $("entity_count").textContent=s.entities.length+" entities · "+s.tool;
+    if(s.tool==="dimension"&&s.selectedEntity!==null){
+      const e=s.entities[s.selectedEntity],kind=Array.isArray(e)?"length":e?.circle?"radius":null;
+      if(kind){$("entity_dim_panel").hidden=false;$("entity_dim_label").textContent=kind+" ("+lengthUnit()+")";$("entity_dim_value").value=String((kind==="radius"?e.circle[2]:Math.hypot(e[1][0]-e[0][0],e[1][1]-e[0][1]))/lengthScale());
+        $("entity_dim_apply").onclick=()=>{try{replaceEntities(exactSketchEntity(s.entities,s.selectedEntity,kind,parseLength($("entity_dim_value").value)));renderForm();draw()}catch(e){status(e.message,true)}}}
+    }
     $("entity_end").onclick=()=>{clearChain();draw()};
-    $("entity_undo").onclick=()=>{if(s.busy)return;s.entities.pop();s.revision++;f.region_entities=copy(s.entities);f.regions=[];clearChain();renderForm();draw()};
+    $("entity_undo").onclick=()=>{if(s.busy)return;if(!s.undo.length)return;s.entities=s.undo.pop();s.revision++;f.region_entities=copy(s.entities);f.regions=[];s.selectedEntity=null;clearChain();renderForm();draw()};
     $("apply").disabled=s.busy;
     $("apply").onclick=async()=>{
       if(!s.entities.length){status("Draw a closed profile first",true);return}
@@ -475,6 +559,11 @@ function sketchSnap(p,entities,tolerance,anchor,orthogonal){
   function consume(e){e.preventDefault();e.stopImmediatePropagation()}
   function complete(p,dragged,fromAnchor){
     const s=session,a=s.anchor;
+    if(["trim","extend","dimension"].includes(s.tool)){
+      const i=pick(p);
+      if(s.tool==="dimension"){s.selectedEntity=i;return}
+      replaceEntities(modifySketchLine(s.entities,i,p,s.tool));s.selectedEntity=null;return;
+    }
     if(s.tool==="line"){
       if(!a){s.anchor=p;return}
       if(Math.hypot(p[0]-a[0],p[1]-a[1])<1e-6)return;
@@ -497,13 +586,14 @@ function sketchSnap(p,entities,tolerance,anchor,orthogonal){
       }else{
         if(Math.abs(p[0]-a[0])<1e-6||Math.abs(p[1]-a[1])<1e-6)return;
         const corners=[a,[p[0],a[1]],p,[a[0],p[1]]];
-        for(let i=0;i<4;i++)append([corners[i],corners[(i+1)%4]]);
+        replaceEntities([...s.entities,...corners.map((q,i)=>[q,corners[(i+1)%4]])]);
       }
       clearChain();
     }
   }
   window.addEventListener("pointerdown",e=>{
-    if(!active()||session.busy||e.target!==c||e.button!==0||keyMode)return;
+    if(!active()||e.target!==c||e.button!==0||keyMode)return;
+    if(session.busy){consume(e);return}
     consume(e);c.focus();const p=point(e),a=session.anchor;
     session.press={id:e.pointerId,p,screen:loc(e),fromAnchor:!!a&&Math.hypot(p[0]-a[0],p[1]-a[1])<1e-6};
     c.setPointerCapture(e.pointerId);
@@ -522,7 +612,7 @@ function sketchSnap(p,entities,tolerance,anchor,orthogonal){
     if(!active()||session.busy||!session.press||session.press.id!==e.pointerId)return;
     consume(e);const s=session,press=s.press,dragged=Math.hypot(...loc(e).map((v,i)=>v-press.screen[i]))>5;s.press=null;
     try{
-      const p=point(e,s.tool==="line"&&!(dragged&&press.fromAnchor));
+      const p=["trim","extend","dimension"].includes(s.tool)?sketchUnproject(...loc(e)):point(e,s.tool==="line"&&!(dragged&&press.fromAnchor));
       if(!s.anchor&&dragged&&["circle","rectangle"].includes(s.tool))s.anchor=press.p;
       complete(p,dragged,press.fromAnchor);renderForm();draw();
     }catch(err){status(err.message,true);draw()}
