@@ -59,6 +59,23 @@ try:
                 elif answer is True:d.accept()
                 else:d.accept(answer)
         page.on('dialog',dialog)
+        # Independently toleranced verified blind-hole manufacturing callout.
+        editor.get_by_role('button',name='Manufacturing hole callout',exact=True).click()
+        verified=next(r for r in data['snap_targets'] if r.get('manufacturing',{}).get('termination')=='blind')
+        click([verified['center'][0]+verified['radius'],verified['center'][1]])
+        answers.extend(['3','.005,.002','3','.001,.001'])
+        with page.expect_response(lambda r:'/api/drawing' in r.url and r.request.method=='POST') as manufactured:
+            click([4,1.1])
+        assert manufactured.value.ok
+        d=manufactured.value.json()['dimensions'][0]
+        assert d['additional'][0]['requirement']=='depth_in'
+        assert (d['additional'][0]['lower_text'],d['additional'][0]['upper_text'])==('0.117','0.119')
+        from playwright.sync_api import expect
+        expect(editor.locator('[data-hole-requirement=depth_in]')).to_have_text('DEPTH 0.118 ±0.001')
+        with page.expect_response(lambda r:'/api/drawing' in r.url and r.request.method=='POST') as restored:
+            editor.get_by_role('button',name='Undo drawing',exact=True).click()
+        assert restored.value.ok
+        expect(editor.locator('[data-hole-dimension]')).to_have_count(0)
         editor.get_by_role('button',name='Hole diameter',exact=True).click()
         overlay=editor.locator('[data-snap-overlay]')
         overlay.wait_for()
