@@ -154,3 +154,27 @@ class DrawingSheetTests(unittest.TestCase):
             recovered=[((x-f['origin'][0])/scale,(f['origin'][1]-y)/scale) for x,y in points]
             self.assertAlmostEqual(min(p[0] for p in recovered),.5,places=5)
             self.assertAlmostEqual(max(p[1] for p in recovered),.75,places=5)
+
+
+    def test_multiple_auxiliary_views_distinct_labels_scales_and_slots(self):
+        part=cq.Workplane('XY').box(25.4,12.7,6.35).val()
+        model={'version':1,'features':[]}
+        pose={'part':part}
+        section=dict(kind='section',label='A',slot=0,scale=1,spec=dict(view='FRONT',offset_in=0))
+        detail=dict(kind='detail',label='B',slot=1,scale=1,spec=dict(view='TOP',center_in=[.5,0],radius_in=.2,scale=1))
+        result=render_sheet(model,pose,scale=1,auxiliary_views=[section,detail])
+        root=ET.fromstring(result['svg'])
+        self.assertTrue(root.findall(".//*[@data-view='SECTION A-A']"))
+        self.assertTrue(root.findall(".//*[@data-view='DETAIL B']"))
+        self.assertEqual(len(root.findall(".//*[@data-cutting-plane='A-A']")),1)
+        self.assertEqual(len(root.findall(".//*[@data-detail-callout='B']")),1)
+        second=dict(section,label='C',slot=1,scale=.5,spec=dict(view='RIGHT',offset_in=0))
+        both=render_sheet(model,pose,scale=1,auxiliary_views=[section,second])
+        both_root=ET.fromstring(both['svg'])
+        self.assertTrue(both_root.findall(".//*[@data-view='SECTION C-C']"))
+        self.assertEqual(len(both_root.findall(".//*[@data-cutting-plane='C-C']")),1)
+        self.assertEqual(both['auxiliary_views'][1]['scale'],.5)
+        for invalid in ([section,dict(detail,slot=0)],[section,dict(detail,label='A')],[section,detail,second]):
+            with self.subTest(invalid=invalid),self.assertRaises(ValueError):
+                render_sheet(model,pose,scale=1,auxiliary_views=invalid)
+        self.assertAlmostEqual(part.Volume(),25.4*12.7*6.35)

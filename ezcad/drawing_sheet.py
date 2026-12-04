@@ -46,12 +46,37 @@ def normalize_view_offsets(offsets):
     return result
 
 
-def render_sheet(model, posed_shapes, prior_items=None, scale=None, title='Assembly', revision='', sheet='A', title_block=None, dimensions=None, annotations=None, display_mode='visible', section=None, detail=None, break_view=None, hole_dimensions=None, hole_locations=None, point_dimensions=None, view_offsets=None, balloon_positions=None):
+def normalize_auxiliary_views(items):
+    if items is None:
+        return []
+    if not isinstance(items,list) or len(items)>2:
+        raise ValueError('Up to two auxiliary views in the fourth drawing region')
+    result=[]; occupied=set(); labels=set()
+    for item in items:
+        if not isinstance(item,dict) or set(item)!={'kind','label','slot','spec','scale'}:
+            raise ValueError('Invalid auxiliary view')
+        kind, label, slot, k = (item[v] for v in ('kind','label','slot','scale'))
+        if kind not in ('section','detail') or label not in ('A','B','C','D') or label in labels or type(slot) is not int or slot not in (0,1) or slot in occupied:
+            raise ValueError('Unique auxiliary labels and slots required')
+        if type(k) not in (int,float) or not math.isfinite(k) or not 0<k<=100:
+            raise ValueError('Invalid auxiliary scale')
+        spec=(validate_section if kind=='section' else validate_detail)(item['spec'])
+        if spec is None or (kind=='detail' and spec['scale']!=k):
+            raise ValueError('Invalid auxiliary specification or scale mismatch')
+        labels.add(label);occupied.add(slot)
+        result.append(dict(kind=kind,label=label,slot=slot,spec=spec,scale=k))
+    return sorted(result,key=lambda a:a['slot'])
+
+
+def render_sheet(model, posed_shapes, prior_items=None, scale=None, title='Assembly', revision='', sheet='A', title_block=None, dimensions=None, annotations=None, display_mode='visible', section=None, detail=None, break_view=None, hole_dimensions=None, hole_locations=None, point_dimensions=None, view_offsets=None, balloon_positions=None, auxiliary_views=None):
     if scale is not None and (type(scale) not in (int, float) or not math.isfinite(scale) or scale <= 0):
         raise ValueError('Drawing scale must be a finite positive number or automatic')
     section = validate_section(section)
     detail = validate_detail(detail)
     break_view = validate_break(break_view)
+    auxiliary_views = normalize_auxiliary_views(auxiliary_views)
+    if auxiliary_views and any(v is not None for v in (section,detail,break_view)):
+        raise ValueError('Remove legacy auxiliary view before using multiple auxiliary views')
     view_offsets = normalize_view_offsets(view_offsets)
     if view_offsets and any(v is not None for v in (section, detail, break_view)):
         raise ValueError('Reset view positions before creating section, detail or break views')
@@ -96,7 +121,7 @@ def render_sheet(model, posed_shapes, prior_items=None, scale=None, title='Assem
         slots['SECTION A-A'] = slots.pop('ISO')
         offset_mm = section['offset_in'] * 25.4 * CUTS[section['view']][2]
         section_paths, section_faces = section_geometry(posed_shapes.values(), views['SECTION A-A'], offset_mm)
-    if detail or break_view:
+    if detail or break_view or auxiliary_views:
         views.pop('ISO')
     for name,basis in views.items():
         if name == 'SECTION A-A':
@@ -167,6 +192,40 @@ def render_sheet(model, posed_shapes, prior_items=None, scale=None, title='Assem
         draw_detail(el, text, detail, projected, transforms, slots, scale, display_mode)
     if break_view:
         draw_break(el, text, break_view, projected, slots, display_mode)
+    if auxiliary_views:
+        ax,ay,aw,ah = slots['ISO']
+        # Keep two nonoverlapping independently assigned cells; no scale guessing.
+        gap=.24
+        cellh=(ah-gap)/2
+        for item in auxiliary_views:
+            label,kind,spec,k = (item[v] for v in ('label','kind','spec','scale'))
+            region=(ax,ay+item['slot']*(cellh+gap),aw,cellh)
+            if kind=='detail':
+                draw_detail(el,text,spec,projected,transforms,{**slots,'ISO':region},scale,display_mode,label)
+                continue
+            basis=VIEWS[spec['view']]
+            offset=spec['offset_in']*25.4*CUTS[spec['view']][2]
+            paths,faces=section_geometry(posed_shapes.values(),basis,offset)
+            points=[p for path in paths['visible']+paths['hidden'] for p in path]
+            if not points:
+                raise ValueError('Empty auxiliary section')
+            lo=[min(p[i] for p in points) for i in (0,1)]
+            hi=[max(p[i] for p in points) for i in (0,1)]
+            x,y,w,h=region
+            if (hi[0]-lo[0])*k/25.4>w-.20 or (hi[1]-lo[1])*k/25.4>h-.30:
+                raise ValueError('Auxiliary section scale does not fit its slot')
+            def xy(p):
+                return (x+w/2+(p[0]-(lo[0]+hi[0])/2)*k/25.4,
+                        y+h/2-(p[1]-(lo[1]+hi[1])/2)*k/25.4)
+            name='SECTION '+label+'-'+label
+            text(x,y-.12,f'{name} ({k:g}:1)',.13,data_auxiliary_label=label)
+            for stroke in hatch_faces(faces,basis,offset,HATCH_PITCH_IN*25.4/k):
+                a,b=map(xy,stroke)
+                el('line',x1=a[0],y1=a[1],x2=b[0],y2=b[1],stroke='black',stroke_width=.005,data_section_hatch=label+'-'+label)
+            for curve in paths['visible']:
+                el('polyline',points=' '.join(f'{a:.6f},{b:.6f}' for a,b in map(xy,curve)),
+                   fill='none',stroke='black',stroke_width=.012,data_view=name,data_edge='visible')
+            cutting_plane(el,text,spec,projected,transforms,label)
     resolved_dims = render_dimensions(root, posed_shapes, dimensions if dimensions is not None else [], transforms, slots)
     resolved_dims += render_holes(root,model,posed_shapes,hole_dimensions if hole_dimensions is not None else [],
                                   projected,transforms,slots,scale,{d['id'] for d in resolved_dims})
@@ -230,7 +289,7 @@ def render_sheet(model, posed_shapes, prior_items=None, scale=None, title='Assem
             'snap_targets':snap_targets(model,posed_shapes,projected,transforms,scale,display_mode),
             'point_targets':point_targets(projected,transforms,display_mode),
             'dimensions':resolved_dims, 'annotations':gdt, 'display_mode':display_mode, 'section':section, 'detail':detail, 'break_view':break_view,
-            'view_offsets':view_offsets, 'balloon_positions':custom, 'view_frames':view_frames,
+            'view_offsets':view_offsets, 'balloon_positions':custom, 'view_frames':view_frames, 'auxiliary_views':auxiliary_views,
             'projection':'sampled_wireframe_reference' if display_mode == 'wireframe' else 'brep_hidden_line'}
 
 
