@@ -72,6 +72,9 @@ def sweep_profile(wp, f):
 
 def rebuild(model):
     from .parameters import resolve as resolve_parameters
+    if model.get('assembly_mates'):
+        from .persistent_mates import refresh_mates
+        model=refresh_mates(model)
     if model.get('hardware_mates'):
         from .hardware import refresh_hardware
         model=refresh_hardware(model)

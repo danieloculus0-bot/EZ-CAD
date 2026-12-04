@@ -141,7 +141,7 @@ class Handler(BaseHTTPRequestHandler):
             with LOCK:
                 if self.path=='/api/hardware':
                     from .agent import execute
-                    if data.get('operation') not in ('hardware_stack_plan','hardware_stack_place','bolt_pattern_place','gear_pair_place','hardware_mate_detach','radial_support_plan','radial_support_place','mate_faces','mate_suggest','mate_solve'):
+                    if data.get('operation') not in ('hardware_stack_plan','hardware_stack_place','bolt_pattern_place','gear_pair_place','hardware_mate_detach','radial_support_plan','radial_support_place','mate_faces','mate_suggest','mate_solve','mate_save','mate_remove','mate_refresh'):
                         raise ValueError('Unsupported hardware operation')
                     self.send(200,json.dumps(execute(data),allow_nan=False).encode(),'application/json')
                 elif self.path in ('/api/fair','/api/cam'):
@@ -164,12 +164,15 @@ class Handler(BaseHTTPRequestHandler):
                     self.send(200, json.dumps(values,allow_nan=False).encode(), 'application/json')
                 elif self.path == '/api/rebuild':
                     model=data['model']
+                    if model.get('assembly_mates'):
+                        from .persistent_mates import refresh_mates
+                        model=refresh_mates(model)
                     if model.get('hardware_mates'):
                         from .hardware import refresh_hardware
                         model=refresh_hardware(model)
-                    geometry_model={k:v for k,v in model.items() if k!='hardware_mates'}
+                    geometry_model={k:v for k,v in model.items() if k not in ('hardware_mates','assembly_mates')}
                     result = preview(geometry_model, before_feature=data.get('before_feature'))
-                    if model.get('hardware_mates'):
+                    if model.get('hardware_mates') or model.get('assembly_mates'):
                         result['resolved_model']=model
                     self.send(200, json.dumps(result).encode(), 'application/json')
                 elif self.path == '/api/gear':

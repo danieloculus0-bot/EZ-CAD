@@ -81,7 +81,9 @@ def suggest(model,moving_id,moving_ref,fixed_id,fixed_ref):
     return {'suggestions':_types(g,h),'moving_kind':g['kind'],'fixed_kind':h['kind'],
             'automatic_selection':False}
 
-def solve(model,moving_id,mates,tolerance_mm=1e-5,accept_underconstrained=False):
+def solve(model,moving_id,mates,tolerance_mm=1e-5,accept_underconstrained=False,*,check_interference=True):
+    if model.get('assembly_mates'):
+        raise ValueError('Use mate_save to edit a document with saved mates')
     if not isinstance(mates,list) or not 1<=len(mates)<=12:
         raise ValueError('Select 1–12 mates')
     if type(accept_underconstrained) is not bool:raise ValueError('Invalid acceptance selection')
@@ -137,6 +139,9 @@ def solve(model,moving_id,mates,tolerance_mm=1e-5,accept_underconstrained=False)
     candidate=deepcopy(original)
     target=next(x for x in candidate['features'] if x['id']==moving_id)
     target.update(dict(zip(('rx','ry','rz','tx','ty','tz'),map(val,[rx,ry,rz,*t]))))
+    if not check_interference:
+        receipt.update(model=candidate,collision_verified=False)
+        return receipt
     from .kernel import rebuild
     evaluated,_=resolve(candidate)
     posed=Assembly(evaluated,rebuild).pose()
