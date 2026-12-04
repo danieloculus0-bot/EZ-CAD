@@ -152,7 +152,7 @@ class Clearance(unittest.TestCase):
     def test_clearance_hole_callout(self):
         [row] = callouts(plate(.5, hole(diameter=.281 * IN)))
         self.assertEqual(row['text'], 'Ø.281 THRU')
-        self.assertEqual(set(hole_standards()), {'threads', 'clearance'})
+        self.assertEqual(set(hole_standards()), {'threads', 'clearance', 'heads'})
 
 
 class Preview(unittest.TestCase):

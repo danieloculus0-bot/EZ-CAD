@@ -157,6 +157,15 @@ try:
         assert page.locator('#f_clearance').input_value() == '1/4 close'
         page.locator('#f_hole_kind').select_option('counterbore')
         assert page.locator('#f_clearance').is_visible() and page.locator('#f_head_depth').is_visible()
+        # Socket head preset fills drill, counterbore diameter and depth.
+        page.wait_for_selector('#f_screw_head')
+        page.locator('#f_screw_head').select_option('1/4 SHCS')
+        assert [page.locator('#'+i).input_value() for i in ('f_diameter', 'f_head_diameter', 'f_head_depth')] == ['0.281', '0.4375', '0.25']
+        assert page.locator('#f_clearance').input_value() == '1/4 normal'
+        page.locator('#f_hole_kind').select_option('countersink')
+        assert page.locator('label[for=f_screw_head]').inner_text() == 'Flat head cap screw'
+        page.locator('#f_screw_head').select_option('#10 FHCS')
+        assert [page.locator('#'+i).input_value() for i in ('f_diameter', 'f_head_diameter', 'f_included_angle')] == ['0.221', '0.411', '82']
         page.locator('#f_hole_kind').select_option('tapped')
         assert not page.locator('#f_clearance').is_visible()
         # Thread picker: one choice fills major diameter, pitch and tap drill.

@@ -193,4 +193,5 @@ def clearance_catalog():
 
 
 def hole_standards():
-    return {'threads': thread_catalog(), 'clearance': clearance_catalog()}
+    from .screw_heads import head_catalog
+    return {'threads': thread_catalog(), 'clearance': clearance_catalog(), 'heads': head_catalog()}
