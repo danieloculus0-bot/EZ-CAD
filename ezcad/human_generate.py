@@ -243,6 +243,40 @@ def build_surface(rows,report,neutral_indices,resolution=128,detail=True):
     return result,stage
 
 
+def _feature_refine(rows,report,observations,neutral,stable):
+    """Refine landmark cameras with image features; register landmark-poor views."""
+    from .feature_bundle import refine,_triangulate
+    est={v['view']:v for v in report['camera_estimates'] if v['accepted']}
+    cams={v['view']:(np.asarray(est[v['view']]['intrinsics'],float),np.asarray(v['projection'],float))
+          for v in report['views'] if v['accepted'] and v['view'] in est}
+    candidates=[i for i in neutral if i not in cams and rows[i]['mask'] is not None]
+    masks=[r['mask'] if r['mask'] is not None else np.zeros(r['gray'].shape,bool) for r in rows]
+    try:
+        refined,receipt=refine([r['gray'] for r in rows],masks,cams,dict(enumerate(observations)),stable,candidates)
+    except (ValueError,cv2.error,np.linalg.LinAlgError) as exc:
+        return {'accepted':False,'reason':str(exc)[:400]}
+    receipt.pop('landmark_points',None)
+    if not receipt['accepted']:return receipt
+    views={v['view']:v for v in report['views']};estimates={v['view']:v for v in report['camera_estimates']}
+    for i,(K,P) in refined.items():
+        new=i not in cams
+        view=views.get(i)
+        if view is None:view={'view':i};report['views'].append(view)
+        view.update(accepted=True,projection=P.tolist())
+        if new:view['registration']='feature_pnp'
+        e=estimates.get(i)
+        if e is None:e={'view':i};report['camera_estimates'].append(e)
+        e.update(accepted=True,intrinsics=K.tolist(),focal_px=float(K[0,0]),
+                 focal_method='feature_bundle_registration' if new else 'feature_bundle_refined')
+    # Re-triangulate landmark anchors with the refined cameras.
+    for key in list(report['fixed_anchors']):
+        seen=[i for i in refined if key in observations[i]]
+        if len(seen)>=2:
+            X=_triangulate([refined[i][1] for i in seen],[np.asarray(observations[i][key],float) for i in seen])
+            if X is not None:report['fixed_anchors'][key]=X.tolist()
+    return receipt
+
+
 def execute(req):
     if req.get('allow_estimate') is not True:raise ValueError('Confirm estimated reconstruction')
     photos=req.get('images');rows=_load(photos,req.get('masks'))
@@ -269,7 +303,11 @@ def execute(req):
     report=auto_bootstrap(views,stable,[j for j,i in enumerate(eligible) if i in neutral],[],req.get('max_error_px',2.))
     for v in report['views']:v['view']=eligible[v['view']]
     for v in report['camera_estimates']:v['view']=eligible[v['view']]
+    feature_receipt=None
+    if req.get('feature_refinement',True) is True:
+        feature_receipt=_feature_refine(rows,report,observations,neutral,stable)
     mesh,stage=build_surface(rows,report,neutral,req.get('resolution',128),req.get('dense_detail',True) is True)
+    if feature_receipt is not None:stage['feature_camera_refinement']=feature_receipt
     if not mesh.is_volume:raise ValueError('No closed positive-volume model generated')
     from .generation import reconstruction_quality
     from .hybrid import MAX_MESH_BYTES
