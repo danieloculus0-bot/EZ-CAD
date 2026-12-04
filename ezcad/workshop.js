@@ -20,7 +20,7 @@ function selectionGeometry(){
 }
 async function loadSelectionInput(f){
     const base=model, revision=requestId;
-    const button=$('reselect_input');if(button)button.disabled=true;
+    const button=$('reselect_input')||$('extent_pick_face');if(button)button.disabled=true;
     try{
         status('Loading feature input geometry…');
         const response=await fetch('/api/rebuild',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({model:base,before_feature:f.id})});

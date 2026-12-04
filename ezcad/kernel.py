@@ -125,7 +125,15 @@ def rebuild(model):
                     solid = loft_solid([dependency(sketches, k, 'Loft section') for k in f['sections']], profile, f.get('ruled', False))
                 elif t == 'extrude':
                     from .modeling import extrusion_solid
-                    solid = extrusion_solid(wp,f,shape,prism_context(features[:i],shape) if f.get('extent')=='to_face' else None)
+                    # Termination references describe the input solid, not the
+                    # intervening sketches or paths that do not change it.
+                    context=None
+                    if f.get('extent')=='to_face':
+                        prefix=features[:i]
+                        while prefix and (prefix[-1].get('suppressed') or prefix[-1]['type'] in ('sketch','path','datum_plane')):
+                            prefix=prefix[:-1]
+                        context=prism_context(prefix,shape)
+                    solid = extrusion_solid(wp,f,shape,context)
                 elif t == 'sweep':
                     path = dependency(paths, f['path_id'], 'Sweep path') if f.get('path_id') else {}
                     solid = sweep_profile(wp, {**f, **{k: path[k] for k in ('path', 'curve') if k in path}})
@@ -241,7 +249,10 @@ def preview(model, before_feature=None):
             _, receipt = convert_mesh(f)
             conversions.append({'id': f['id'], **receipt})
     bb = shape.BoundingBox()
-    context = prism_context(model.get('features', []), shape) if not model.get('sheet_flat_view') else None
+    prefix=model.get('features', [])
+    while prefix and (prefix[-1].get('suppressed') or prefix[-1]['type'] in ('sketch','path','datum_plane')):
+        prefix=prefix[:-1]
+    context = prism_context(prefix, shape) if not model.get('sheet_flat_view') else None
     verts, faces = shape.tessellate(0.12, 0.15)
     edges = []
     edge_refs = []
