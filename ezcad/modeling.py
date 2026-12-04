@@ -61,6 +61,8 @@ def combine(shape,tool,operation):
         result=shape.cut(tool).clean()
         if shape.Volume()-result.Volume()<1e-9: raise ValueError('Cut does not intersect solid')
         return result
+    if operation=='new_body':
+        return tool if shape is None else cq.Compound.makeCompound(shape.Solids()+tool.Solids())
     if operation!='join': raise ValueError('Invalid operation')
     return tool if shape is None else shape.fuse(tool).clean()
 
@@ -119,3 +121,25 @@ def component_solid(f,rebuild):
     for a,key in [('X','rx'),('Y','ry'),('Z','rz')]:
         s=s.rotate((0,0,0),axis(a),val(f.get(key,0)))
     return s.translate(tuple(val(f.get(k,0)) for k in ('tx','ty','tz')))
+
+def body_boolean(shape, source, tool, operation):
+    """Resolve still-independent bodies by exact OCCT identity, not overlap."""
+    if shape is None or operation not in ('union','cut','intersection'):
+        raise ValueError('Invalid body Boolean')
+    bodies=shape.Solids()
+    def find(original):
+        original=original.Solids()
+        if len(original)!=1:raise ValueError('Boolean operand must be a single solid')
+        matches=[i for i,b in enumerate(bodies) if b.isSame(original[0])]
+        if len(matches)!=1:raise ValueError('Boolean body identity changed; select an independent body')
+        return matches[0]
+    i,j=find(source),find(tool)
+    if i==j:raise ValueError('Boolean operands must be distinct bodies')
+    a,b=bodies[i],bodies[j]
+    result={'union':a.fuse,'cut':a.cut,'intersection':a.intersect}[operation](b).clean()
+    if not result.isValid() or not result.Solids() or result.Volume()<=1e-9:
+        raise ValueError('Boolean produced no valid solid')
+    if operation=='cut' and a.Volume()-result.Volume()<1e-9:
+        raise ValueError('Boolean cut does not intersect target')
+    remaining=[v for index,v in enumerate(bodies) if index not in (i,j)]+result.Solids()
+    return (remaining[0] if len(remaining)==1 else cq.Compound.makeCompound(remaining)),result

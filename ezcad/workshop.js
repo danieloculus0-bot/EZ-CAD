@@ -49,7 +49,7 @@ let inferSketch=true,editDrag=null,snapHint='',isEditingProfile=false;
 const sketchActive=()=>draft?.type==='sketch'||draft?.type==='sketch_setup';
 function newSketchCommand(){if(draft){status('Finish or cancel the active command first',true);return}isEditingProfile=false;draft={id:uid(),name:'Sketch '+(model.features.filter(f=>f.type==='sketch').length+1),type:'sketch_setup',plane:'XY',offset:0};mode='model';points=[];renderForm();draw();status('Select an origin plane to start a sketch')}
 function chooseSketchPlane(plane){const o=readNumeric('new_plane_offset');if(!Number.isFinite(o)||Math.abs(o)>1e6){status('Invalid plane offset',true);return}draft={...draft,type:'sketch',kind:null,plane,offset:o,x:0,y:0,w:60,h:40,r:15,rotation:0,points:[]};mode='sketch';points=[];cursor=null;fit();renderForm();draw();status('Select a sketch tool')}
-startSketch=function(kind){if(draft?.type==='sketch_setup'){status('Select a plane first',true);return}if(draft?.type==='sketch'&&draft.kind===kind)return;if(draft?.type==='sketch'&&draft.kind&&!confirm('Replace the current sketch profile?'))return;if(draft&&draft.type!=='sketch'){status('Finish or cancel the active command first',true);return}const existing=draft?.type==='sketch'?{id:draft.id,name:draft.name,plane:draft.plane,offset:draft.offset,reference:draft.reference}:null;isEditingProfile=false;sessionStart(kind);if(existing){Object.assign(draft,existing);renderForm();draw()}};
+startSketch=function(kind){if(draft?.type==='sketch_setup'){status('Select a plane first',true);return}if(draft?.type==='sketch'&&draft.kind===kind)return;if(draft?.type==='sketch'&&draft.kind&&!confirm('Replace the current sketch profile?'))return;if(draft&&draft.type!=='sketch'){status('Finish or cancel the active command first',true);return}const existing=draft?.type==='sketch'?{id:draft.id,name:draft.name,plane:draft.plane,offset:draft.offset,reference:draft.reference,datum_ref:draft.datum_ref,face_source:draft.face_source,sketch_face:draft.sketch_face}:null;isEditingProfile=false;sessionStart(kind);if(existing){Object.assign(draft,existing);renderForm();draw()}};
 startFeature=function(type){if(sketchActive()){status('Finish Sketch before creating a feature',true);return}return sessionFeature(type)};
 edit=function(f){isEditingProfile=f.type==='sketch';sessionEdit(f);renderForm();draw()};
 renderForm=function(){const active=sketchActive();$('new_sketch').classList.toggle('active',active);$('finish_sketch').disabled=!(draft?.type==='sketch'&&draft.kind);$('cancel_sketch').disabled=!active;
@@ -104,7 +104,13 @@ const smGroup=document.createElement('div');smGroup.className='group';smGroup.in
 const wbGroup=document.createElement('div');wbGroup.className='group';wbGroup.innerHTML='<button class="tool" id="wb_fair">FAI Report</button><button class="tool" id="wb_cam">Facing Preview</button><button class="tool" id="wb_parameters">Parameters</button>';document.querySelector('.ribbon').append(wbGroup);$('wb_fair').onclick=()=>window.EZWorkbenches?.fair();$('wb_cam').onclick=()=>window.EZWorkbenches?.cam();$('wb_parameters').onclick=()=>window.EZWorkbenches?.parameters();
 const datumButton=document.createElement('button');datumButton.className='tool';datumButton.id='offset_datum';datumButton.textContent='Offset Plane';wbGroup.append(datumButton);datumButton.onclick=()=>startOffsetDatum();
 const projectCommand=document.createElement('button');projectCommand.className='tool';projectCommand.id='ribbon_project_geometry';projectCommand.textContent='Project Geometry';wbGroup.append(projectCommand);projectCommand.onclick=()=>{if(draft?.type!=='sketch'){status('Start a sketch and choose a plane first',true);return}if(!draft.kind)startSketch('polygon');$('project_geometry')?.click()};
+for(const [id,label,kind] of [['datum_point_cmd','Construction Point','datum_point'],['datum_axis_cmd','Construction Axis','datum_axis'],['body_boolean_cmd','Combine Bodies','body_boolean']]){
+    const button=document.createElement('button');button.id=id;button.className='tool';button.textContent=label;wbGroup.append(button);button.onclick=()=>startConstruction(kind);
+}
 const specs=[
+['#datum_point_cmd','Construction Point','Reference point XYZ','solid','Construct','Create an exact construction point.','path'],
+['#datum_axis_cmd','Construction Axis','Reference axis between points','solid','Construct','Create an axis from two points.','path'],
+['#body_boolean_cmd','Combine Bodies','Boolean union cut intersect','modify','Modify','Combine independently created native bodies.','scale'],
 ['#ribbon_project_geometry','Project Geometry','Include solid edges, associative sketch reference','sketch','Create','Project existing native edges onto the active sketch plane.','path'],
 ['#offset_datum','Offset Plane','Associative construction plane','solid','Construct','Create a signed offset from an origin or previous construction plane.','rect'],
 ['#wb_parameters','Parameters','Named dimension equations','solid','Design','Edit dimensions and equations with automatic regeneration.','sheet'],
@@ -1118,3 +1124,87 @@ window.addEventListener('pointerdown',e=>{
         status('Projected profile is driven by its source; Break Link to edit independently');
     }
 },true);
+
+/* Reusable construction frames and independent native body operations. */
+function startConstruction(type){
+    if(draft){status('Finish or cancel the active command first',true);return}
+    if(mesh.hybrid||model.features.some(f=>!f.suppressed&&['component','sheet_face','sheet_metal','faceted_brep','mesh_body'].includes(f.type))){
+        status('Command requires a native part document',true);return
+    }
+    const defaults={datum_point:{position:[0,0,0],datum_ref:''},datum_axis:{start:[0,0,0],end:[0,0,25.4],start_ref:'',end_ref:''},body_boolean:{target:'',tool:'',operation:'union'}};
+    if(type==='body_boolean'&&Number(mesh.properties?.solids||0)<2){status('Create at least two independent bodies first',true);return}
+    draft={id:uid(),type,name:({datum_point:'Point',datum_axis:'Axis',body_boolean:'Combine'})[type]+' '+(model.features.filter(x=>x.type===type).length+1),...defaults[type]};
+    mode='model';renderForm();draw();
+}
+const constructionRender=renderForm;
+renderForm=function(){
+    const f=draft;
+    if(f&&['datum_point','datum_axis','body_boolean'].includes(f.type)){
+        const earlier=earlierFeatures(f),host=$('form'),pts=earlier.filter(x=>x.type==='datum_point'),planes=earlier.filter(x=>x.type==='datum_plane');
+        const coords=(key,values)=>['x','y','z'].map((a,i)=>field(key+' '+a.toUpperCase(),'f_'+key+i,displayLength(values[i]))).join('');
+        function xyz(key){return [0,1,2].map(i=>{const v=parseLength($('f_'+key+i).value);if(!Number.isFinite(v))throw Error('Invalid '+key+' coordinate');return v})}
+        let html='<h3>'+escape(f.name)+'</h3>';
+        if(f.type==='datum_point')html+=select('Reference plane','point_plane',[['','World'],...planes.map(x=>[x.id,x.name])],f.datum_ref||'')+coords('position',f.position)+'<p>Coordinates in '+lengthUnit()+'.</p>';
+        if(f.type==='datum_axis')html+=select('Start point','axis_start',[['','Enter coordinates'],...pts.map(x=>[x.id,x.name])],f.start_ref||'')+coords('start',f.start)+select('End point','axis_end',[['','Enter coordinates'],...pts.map(x=>[x.id,x.name])],f.end_ref||'')+coords('end',f.end)+'<p>Coordinates in '+lengthUnit()+'. Linked points take precedence.</p>';
+        if(f.type==='body_boolean'){
+            const bodies=earlier.filter(x=>['extrude','revolve','sweep','loft','gear','body_boolean'].includes(x.type)&&['join','new_body','union','intersection','cut'].includes(x.operation||'join')&&(x.type==='body_boolean'||x.operation!=='cut'));
+            const choices=[['','Select body feature'],...bodies.map(x=>[x.id,x.name])];
+            html+=select('Target body','boolean_target',choices,f.target)+select('Tool body','boolean_tool',choices,f.tool)+select('Operation','boolean_operation',[['union','Join'],['cut','Cut'],['intersection','Intersect']],f.operation)+'<p>Both operands are consumed into the result. Choose bodies created independently; other bodies are preserved.</p>';
+        }
+        host.innerHTML=html+'<div class="actions"><button class="primary" id="apply">Apply</button><button id="cancel">Cancel</button></div>';
+        $('apply').onclick=()=>{try{
+            if(f.type==='datum_point'){f.position=xyz('position');f.datum_ref=$('point_plane').value}
+            if(f.type==='datum_axis'){f.start=xyz('start');f.end=xyz('end');f.start_ref=$('axis_start').value;f.end_ref=$('axis_end').value}
+            if(f.type==='body_boolean'){f.target=$('boolean_target').value;f.tool=$('boolean_tool').value;f.operation=$('boolean_operation').value}
+            apply(copy(f));
+        }catch(e){status(e.message,true)}};
+        $('cancel').onclick=cancel;return;
+    }
+    constructionRender();
+    if(!f)return;
+    const host=$('form');
+    if(f.type==='datum_plane'){
+        const earlier=earlierFeatures(f);
+        host.insertAdjacentHTML('beforeend',field('Local X tilt (degrees)','datum_tilt_x',f.tilt_x||0)+field('Local Y tilt (degrees)','datum_tilt_y',f.tilt_y||0)+select('Plane origin point','datum_point_ref',[['','Default origin'],...earlier.filter(x=>x.type==='datum_point').map(x=>[x.id,x.name])],f.point_ref||'')+select('Normal axis','datum_axis_ref',[['','Default normal'],...earlier.filter(x=>x.type==='datum_axis').map(x=>[x.id,x.name])],f.axis_ref||''));
+        const old=$('apply').onclick;$('apply').onclick=()=>{
+            f.tilt_x=readNumeric('datum_tilt_x');f.tilt_y=readNumeric('datum_tilt_y');
+            if(!Number.isFinite(f.tilt_x)||!Number.isFinite(f.tilt_y)){status('Invalid tilt angle',true);return}
+            f.point_ref=$('datum_point_ref').value;f.axis_ref=$('datum_axis_ref').value;old();
+        };
+    }
+    if(f.type==='sketch_setup'){
+        const choices=(mesh.datums||[]).map(x=>[x.id,model.features.find(f=>f.id===x.id)?.name||x.id]);
+        if(choices.length){
+            host.insertAdjacentHTML('beforeend',select('Construction plane','setup_datum',choices,choices[0][0])+'<button id="setup_on_datum">Sketch on construction plane</button>');
+            $('setup_on_datum').onclick=()=>{const id=$('setup_datum').value,d=mesh.datums.find(x=>x.id===id);chooseSketchPlane(d.plane);draft.datum_ref=id;renderForm();draw()};
+        }
+        if(mesh.projection_source&&mesh.face_meshes?.some(x=>x.ref.kind==='PLANE')){
+            host.insertAdjacentHTML('beforeend','<button id="setup_on_face">Select planar face in viewport</button>');
+            $('setup_on_face').onclick=()=>{faceSketchPick=f;status('Click a visible planar face')};
+        }
+    }
+    if(f.type==='sketch'&&f.kind&&f.face_source){
+        host.insertAdjacentHTML('beforeend','<p>Sketch plane is linked to the selected native face.</p>');
+        if($('f_plane'))$('f_plane').disabled=true;
+        if($('assoc_datum'))$('assoc_datum').disabled=true;
+        if($('assoc_profile'))$('assoc_profile').disabled=true;
+    }
+};
+let faceSketchPick=null;
+window.addEventListener('click',e=>{
+    if(e.target!==c||e.button!==0||!draft||draft!==faceSketchPick||draft.type!=='sketch_setup')return;
+    e.preventDefault();e.stopImmediatePropagation();
+    const face=frontFace(...loc(e),mesh).hit;
+    if(face?.ref.kind!=='PLANE'){status('Pick a visible planar face',true);return}
+    const source=mesh.projection_source;faceSketchPick=null;
+    chooseSketchPlane('XY');draft.face_source=source;draft.sketch_face=copy(face.ref);renderForm();draw();
+},true);
+const constructionDraw=draw;
+draw=function(){
+    constructionDraw();
+    if(mode!=='model')return;
+    const item=mesh.construction?.find(x=>x.id===selected);
+    if(item?.kind==='point'){const p=project(item.position);line([p[0]-6,p[1]],[p[0]+6,p[1]],'#f3bf73',2);line([p[0],p[1]-6],[p[0],p[1]+6],'#f3bf73',2)}
+    if(item?.kind==='axis'){const scale=Math.max(25.4,...(mesh.properties?.bounds||[]));const p=sign=>project(item.origin.map((x,i)=>x+sign*scale*item.direction[i]));line(p(-1),p(1),'#f3bf73',2)}
+};
+renderForm();draw();

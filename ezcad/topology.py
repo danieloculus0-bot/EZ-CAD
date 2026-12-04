@@ -69,7 +69,7 @@ def prism_context(features, shape):
     if shape is None or len(shape.Solids()) != 1:
         return None
     first, extrusion = active[:2]
-    if (first.get('type') != 'sketch' or first.get('datum_ref') or first.get('profile_ref')
+    if (first.get('type') != 'sketch' or first.get('datum_ref') or first.get('profile_ref') or first.get('face_source')
             or extrusion.get('type') != 'extrude' or extrusion.get('operation','join')!='join'
             or first.get('kind') not in ('rectangle','circle')):
         return None

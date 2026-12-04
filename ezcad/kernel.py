@@ -23,8 +23,14 @@ def positive(x):
         raise ValueError('Dimension must be greater than zero')
     return v
 
+def sketch_workplane(s):
+    from .datum import from_frame
+    if s.get('_frame'):
+        return cq.Workplane(from_frame(s['_frame']))
+    return cq.Workplane(PLANES[s.get('plane','XY')]).workplane(offset=number(s.get('offset',0)))
+
 def profile(s):
-    wp = cq.Workplane(PLANES[s.get('plane', 'XY')]).workplane(offset=number(s.get('offset', 0)))
+    wp=sketch_workplane(s)
     kind = s['kind']
     if kind == 'rectangle':
         return wp.center(number(s['x']), number(s['y'])).rect(positive(s['w']), positive(s['h']))
@@ -57,7 +63,7 @@ def profile(s):
             wp=wp.polyline(loop).close()
         if s.get('curve_loops') is not None:
             from .contour_fit import fitted_profile
-            fitted=fitted_profile(cq.Workplane(PLANES[s.get('plane','XY')]).workplane(offset=number(s.get('offset',0))),s,points,inner)
+            fitted=fitted_profile(sketch_workplane(s),s,points,inner)
             if fitted is not None:return fitted
         return wp
     raise ValueError('Unsupported profile type')
@@ -88,7 +94,8 @@ def rebuild(model, projection_receipts=None):
     sketches = {}
     paths = {}
     projection_sources={}
-    requested={f.get('projection_source') for f in features if f.get('type')=='sketch' and not f.get('suppressed') and f.get('projected_edges')}
+    requested={key for f in features if f.get('type')=='sketch' and not f.get('suppressed')
+               for key in (f.get('projection_source'),f.get('face_source')) if key}
     def dependency(mapping, key, kind):
         if not isinstance(key, str) or key not in mapping:
             raise ValueError(f"{kind} reference {key!r} must identify an earlier active feature; restore or reselect it")
@@ -120,14 +127,20 @@ def rebuild(model, projection_receipts=None):
             if components and t != 'component':
                 raise ValueError('Assembly supports component placement only')
             if t == 'mesh_body':raise ValueError('Use hybrid preview/export for mesh documents')
-            if t == 'datum_plane':
+            if t in ('datum_plane','datum_point','datum_axis'):
                 continue
             if t == 'sketch':
+                if f.get('face_source'):
+                    from .datum import face_frame,frame
+                    if f.get('datum_ref') or f.get('profile_ref'):
+                        raise ValueError('Choose one sketch plane reference')
+                    source,context=dependency(projection_sources,f['face_source'],'Sketch face source')
+                    face=resolve_persistent(source.Faces(),f.get('sketch_face'),context)
+                    f['_frame']=frame(face_frame(face,f.get('offset',0)))
                 if f.get('projected_edges') or f.get('projection_profile'):
                     from .projection import project_edges, linked_profile
                     source, context = dependency(projection_sources,f.get('projection_source'),'Projection source')
-                    plane=cq.Plane.named(f.get('plane','XY'))
-                    plane.origin=plane.toWorldCoords((0,0,number(f.get('offset',0))))
+                    plane=sketch_workplane(f).plane
                     curves=project_edges(source,context,f.get('projected_edges'),plane)
                     if f.get('projection_profile'):
                         if f.get('profile_ref'):
@@ -136,6 +149,8 @@ def rebuild(model, projection_receipts=None):
                     if projection_receipts is not None:
                         projection_receipts[fid]={'curves':curves,'profile':f}
                 profile(f)
+                if projection_receipts is not None and fid not in projection_receipts:
+                    projection_receipts[fid]={'curves':[],'profile':f}
                 sketches[fid] = f
                 continue
             if t == 'path':
@@ -167,6 +182,14 @@ def rebuild(model, projection_receipts=None):
                 shape = apply_tool(shape, solid, op, f.get('body_target'))
                 tools[fid] = (solid, op)
                 targets[fid] = f.get('body_target')
+            elif t == 'body_boolean':
+                from .modeling import body_boolean
+                source,op=dependency(tools,f.get('target'),'Boolean target')
+                tool,tool_op=dependency(tools,f.get('tool'),'Boolean tool')
+                if op not in ('join','new_body') or tool_op not in ('join','new_body'):
+                    raise ValueError('Boolean references must identify additive bodies')
+                shape,result=body_boolean(shape,source,tool,f.get('operation','union'))
+                tools[fid]=(result,'new_body')
             elif t == 'faceted_brep':
                 from .hybrid_conversion import build as convert_mesh
                 solid, _ = convert_mesh(f)
@@ -255,19 +278,20 @@ def preview(model, before_feature=None):
         else:raise ValueError('Flat pattern requires a native sheet metal document')
     from .datum import materialize
     resolved_features, planes, sketch_frames = materialize(model.get('features',[])) if not sheet else ([],{}, {})
-    datums=[{'id':key,'plane':base,'offset':distance,
-             'origin':list(cq.Plane.named(base).toWorldCoords((0,0,distance)).toTuple()),
-             'x_dir':list(cq.Plane.named(base).xDir.toTuple()),
-             'y_dir':list(cq.Plane.named(base).yDir.toTuple())} for key,(base,distance) in planes.items()]
+    from .datum import frame
+    datums=[{'id':key,'plane':base,'offset':distance,**frame(p)} for key,(base,distance,p) in planes.items()]
+    construction=[{'id':f['id'],**f['_construction']} for f in resolved_features if '_construction' in f]
     frames={key:{k:f[k] for k in ('plane','offset','kind','x','y','w','h','r','points') if k in f}
             for key,f in sketch_frames.items()}
     for key,receipt in projections.items():
         frames[key].update({k:receipt['profile'][k] for k in ('x','y','w','h','r','points') if k in receipt['profile']})
-    projected={key:r['curves'] for key,r in projections.items()}
-    source_features=[f for f in model.get('features',[]) if not f.get('suppressed') and f.get('type') not in ('sketch','datum_plane','path')]
+    for key,receipt in projections.items():
+        frames[key].update(frame(sketch_workplane(receipt['profile']).plane))
+    projected={key:r['curves'] for key,r in projections.items() if r['curves']}
+    source_features=[f for f in model.get('features',[]) if not f.get('suppressed') and f.get('type') not in ('sketch','datum_plane','datum_point','datum_axis','path')]
     source_id=source_features[-1]['id'] if source_features and not sheet else None
     if shape is None:
-        return {'vertices': [], 'triangles': [], 'edges': [], 'properties': None,'datums':datums,'sketch_frames':frames}
+        return {'vertices': [], 'triangles': [], 'edges': [], 'properties': None,'construction':construction,'datums':datums,'sketch_frames':frames}
     conversions = []
     for f in model.get('features', []):
         if f.get('type') == 'faceted_brep' and not f.get('suppressed'):
@@ -290,7 +314,7 @@ def preview(model, before_feature=None):
         edge_refs.append(persistent_reference(e, context))
         pts, _ = e.sample(2 if e.geomType() == 'LINE' else 36)
         edges.append([list(p.toTuple()) for p in pts])
-    return {'projected_geometry':projected,'projection_source':source_id,'datums':datums,'sketch_frames':frames,'conversions':conversions,'sheet':sheet_info(model) if sheet else None,'sheet_flat_view':bool(model.get('sheet_flat_view')), 'vertices': [list(v.toTuple()) for v in verts], 'triangles': [list(t) for t in faces], 'edges': edges, 'edge_refs': edge_refs, 'face_meshes': face_meshes,
+    return {'projected_geometry':projected,'projection_source':source_id,'construction':construction,'datums':datums,'sketch_frames':frames,'conversions':conversions,'sheet':sheet_info(model) if sheet else None,'sheet_flat_view':bool(model.get('sheet_flat_view')), 'vertices': [list(v.toTuple()) for v in verts], 'triangles': [list(t) for t in faces], 'edges': edges, 'edge_refs': edge_refs, 'face_meshes': face_meshes,
             'properties': {'volume': shape.Volume(), 'area': shape.Area(), 'solids': len(shape.Solids()),
                            'bounds': [bb.xlen, bb.ylen, bb.zlen], 'center': list(bb.center.toTuple())}}
 
@@ -317,7 +341,7 @@ def export_model(model, path, fmt, sketch_id=None, view='iso', body_id=None):
         from .datum import materialize
         _, _, sketches = materialize(model['features'])
         s = sketches.get(sketch_id)
-        if s and s.get('projection_profile'):
+        if s and (s.get('projection_profile') or s.get('face_source')):
             receipts={}
             rebuild(model, projection_receipts=receipts)
             s=receipts[sketch_id]['profile']
