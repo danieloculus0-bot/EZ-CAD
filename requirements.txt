@@ -2,7 +2,7 @@ cadquery==2.8.0
 scipy>=1.13,<2
 
 pdfplumber>=0.11.9,<0.12
-Pillow>=10,<13
+Pillow>=10,<14
 opencv-python-headless>=4.10,<5
 shapely>=2,<3
 
