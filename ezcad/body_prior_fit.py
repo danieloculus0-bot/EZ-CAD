@@ -38,7 +38,76 @@ def _warp(source,target,extent):
     return move
 
 
-def silhouette_scores(mesh,masks,projections):
+# MediaPipe body labels; distal windows require more than a wrist/ankle.
+# Windows are shared between baseline and candidate and are not body-part
+# segmentations. Overlapping anatomy may hide defects in a given view.
+REGIONAL_LABELS={
+    'torso':('b11','b12','b23','b24'),
+    'left_arm':('b11','b13','b15'), 'right_arm':('b12','b14','b16'),
+    'left_leg':('b23','b25','b27'), 'right_leg':('b24','b26','b28'),
+    'left_hand':('b15','b17','b19','b21'), 'right_hand':('b16','b18','b20','b22'),
+    'left_foot':('b27','b29','b31'), 'right_foot':('b28','b30','b32')}
+
+
+def regional_windows(mask,rendered,P,anchors):
+    if not anchors:return {}
+    y,x=np.nonzero(mask)
+    if not len(x):return {}
+    h,w=mask.shape
+    radius=max(4.,.055*float(np.hypot(np.ptp(x),np.ptp(y))))
+    camera=-np.linalg.solve(P[:,:3],P[:,3])
+    rows={}
+    for name,labels in REGIONAL_LABELS.items():
+        keys=[k for k in labels if k in anchors]
+        if len(keys)<(3 if name=='torso' else 2):continue
+        points=np.asarray([anchors[k] for k in keys],float)
+        projected=points@P[:,:3].T+P[:,3]
+        if (projected[:,2]<=1e-8).any():continue
+        uv=projected[:,:2]/projected[:,2,None]
+        if not np.isfinite(uv).all() or np.max(abs(uv))>1e6:continue
+        x0,y0=np.floor(uv.min(0)-radius).astype(int)
+        x1,y1=np.ceil(uv.max(0)+radius).astype(int)+1
+        # Cropping is missing evidence, not a successful local fit.
+        if x0<0 or y0<0 or x1>w or y1>h:continue
+        m=mask[y0:y1,x0:x1];q=rendered[y0:y1,x0:x1]
+        count=int(m.sum())
+        if count<20:continue
+        direction=points.mean(0)-camera
+        norm=np.linalg.norm(direction)
+        if norm<=1e-8:continue
+        missing=int((m&~q).sum());excess=int((q&~m).sum())
+        rows[name]={'anchor_count':len(keys),'observed_pixels':count,
+                    'iou':(count-missing)/(count+excess),
+                    'missing_fraction':missing/count,'excess_fraction':excess/count,
+                    'view_direction':(direction/norm).tolist()}
+    return rows
+
+
+def regional_gate(old,new):
+    # A single image can be occluded or ambiguous. Require independent viewing
+    # axes for rejection; report single-view disagreement without claiming fit.
+    def independent(rows):
+        return any(abs(float(np.dot(a['view_direction'],b['view_direction'])))<np.cos(np.deg2rad(12))
+                   for i,a in enumerate(rows) for b in rows[i+1:])
+    result={}
+    for name in REGIONAL_LABELS:
+        pairs=[(i,a['regions'][name],b['regions'][name]) for i,(a,b) in enumerate(zip(old,new))
+               if name in a.get('regions',{}) and name in b.get('regions',{})]
+        bad=[(i,b) for i,a,b in pairs if
+             b['iou']<.35 or a['iou']-b['iou']>.12 or
+             b['missing_fraction']-a['missing_fraction']>.12 or
+             b['excess_fraction']-a['excess_fraction']>.12]
+        enough=independent([b for _,_,b in pairs])
+        conflict=independent([b for _,b in bad])
+        status=('conflict' if conflict else 'ambiguous' if bad else
+                'window_agreement' if enough else 'insufficient_evidence')
+        result[name]={'status':status,'independent_views':enough,'view_count':len(pairs),
+                      'conflicting_view_indices':[i for i,_ in bad],
+                      'min_candidate_iou':min((b['iou'] for _,_,b in pairs),default=None)}
+    return result
+
+
+def silhouette_scores(mesh,masks,projections,anchors=None):
     from .body_region_coverage import raster
     from .visual_hull import prepare_views
     if not 3<=len(masks)==len(projections)<=12:raise ValueError('Require 3–12 reviewed silhouettes')
@@ -59,6 +128,7 @@ def silhouette_scores(mesh,masks,projections):
         intersection=int((m&q).sum());union=int((m|q).sum())
         out.append({'iou':intersection/union,'missing_fraction':int((m&~q).sum())/int(m.sum()),
                     'excess_fraction':int((q&~m).sum())/int(m.sum())})
+        if anchors:out[-1]['regions']=regional_windows(m,q,P,anchors)
     return out
 
 
@@ -118,12 +188,16 @@ def fit(mesh,source,target,holdout,masks,projections,confirmed_absent_regions=No
     candidate=aligned.copy();candidate.vertices=vertices
     if not candidate.is_volume or candidate.body_count!=aligned.body_count or candidate.euler_number!=aligned.euler_number or not .5<=candidate.volume/aligned.volume<=1.75:
         receipt['reason']='deformation_topology_or_volume';return None,receipt
-    old=silhouette_scores(aligned,masks,projections);new=silhouette_scores(candidate,masks,projections)
+    old=silhouette_scores(aligned,masks,projections,target);new=silhouette_scores(candidate,masks,projections,target)
     receipt.update(silhouette_before=old,silhouette_after=new,max_displacement_relative=float(shifts.max()/extent))
     if (min(v['iou'] for v in new)<.70 or
         np.mean([v['iou'] for v in new])<np.mean([v['iou'] for v in old])-.001 or
         any(b['iou']<a['iou']-.025 or b['excess_fraction']>a['excess_fraction']+.025 or b['missing_fraction']>a['missing_fraction']+.025 for a,b in zip(old,new))):
         receipt['reason']='silhouette_evidence_conflict';return None,receipt
+    regions=regional_gate(old,new)
+    receipt['regional_silhouette_evidence']=regions
+    if any(row['status']=='conflict' for row in regions.values()):
+        receipt['reason']='regional_silhouette_evidence_conflict';return None,receipt
     receipt.update(accepted=True,reason='estimated_reference_candidate_only',
                    limitations='Supplied reference and estimated landmarks; held-out landmark and silhouette agreement do not validate hidden surface anatomy, exact likeness or self-intersections. Candidate is not a replacement for observed geometry.')
     return candidate,receipt
