@@ -90,7 +90,7 @@ def rebuild(model, projection_receipts=None):
         from .motion import Assembly
         return Assembly(model, rebuild).compound()
     from .datum import materialize
-    features, _, _ = materialize(features)
+    features, datum_planes, _ = materialize(features)
     sketches = {}
     paths = {}
     projection_sources={}
@@ -182,6 +182,25 @@ def rebuild(model, projection_receipts=None):
                 shape = apply_tool(shape, solid, op, f.get('body_target'))
                 tools[fid] = (solid, op)
                 targets[fid] = f.get('body_target')
+            elif t == 'split_body':
+                from .modeling import split_body
+                from .datum import offset_plane
+                if f.get('datum_ref'):
+                    _,_,plane=dependency(datum_planes,f['datum_ref'],'Split plane')
+                    if not any(x['id']==f['datum_ref'] and not x.get('suppressed') for x in features[:i]):
+                        raise ValueError('Split plane must be an earlier active construction plane')
+                else:
+                    plane=cq.Plane.named(PLANES[f.get('plane','XY')])
+                shape=split_body(shape,offset_plane(plane,f.get('offset',0)))
+            elif t in ('press_pull','offset_face'):
+                from .modeling import press_pull
+                prefix=features[:i]
+                while prefix and (prefix[-1].get('suppressed') or prefix[-1]['type'] in ('sketch','datum_plane','datum_axis','datum_point','path')):
+                    prefix=prefix[:-1]
+                context=prism_context(prefix,shape)
+                if shape is None:raise ValueError('Face movement requires solid geometry')
+                face=resolve_persistent(shape.Faces(),f.get('face_ref'),context)
+                shape=press_pull(shape,face,f['distance'],t=='offset_face')
             elif t == 'body_boolean':
                 from .modeling import body_boolean
                 source,op=dependency(tools,f.get('target'),'Boolean target')
@@ -261,7 +280,7 @@ def preview(model, before_feature=None):
         # Resolve the complete parameter graph before slicing feature history:
         # an earlier dimension may depend on a later named dimension.
         ids = [i for i, f in enumerate(model.get('features', []))
-               if f['id'] == before_feature and f['type'] in ('fillet', 'chamfer', 'shell', 'sketch')]
+               if f['id'] == before_feature and f['type'] in ('fillet', 'chamfer', 'shell', 'sketch','press_pull','offset_face')]
         if len(ids) != 1:
             raise ValueError('Unknown edge or face treatment feature')
         model = {**model, 'features': model['features'][:ids[0]]}

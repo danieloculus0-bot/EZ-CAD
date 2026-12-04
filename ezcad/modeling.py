@@ -143,3 +143,45 @@ def body_boolean(shape, source, tool, operation):
         raise ValueError('Boolean cut does not intersect target')
     remaining=[v for index,v in enumerate(bodies) if index not in (i,j)]+result.Solids()
     return (remaining[0] if len(remaining)==1 else cq.Compound.makeCompound(remaining)),result
+
+def split_body(shape, plane):
+    """Exact B-rep plane split of one native solid; conserve material."""
+    if shape is None or len(shape.Solids())!=1:
+        raise ValueError('Split Body currently requires exactly one solid')
+    from itertools import product
+    from .topology import _bounds
+    lo,hi=_bounds(shape)
+    local=[plane.toLocalCoords(cq.Vector(*v)) for v in product(*zip(lo,hi))]
+    span=2*(max(max(abs(v.x),abs(v.y)) for v in local)+1)
+    cutter=cq.Face.makePlane(span,span,plane.origin,plane.zDir)
+    result=shape.split(cutter)
+    solids=result.Solids()
+    if len(solids)<2 or not result.isValid() or any(s.Volume()<=1e-9 for s in solids):
+        raise ValueError('Construction plane must split the solid into valid pieces')
+    if not math.isclose(sum(s.Volume() for s in solids),shape.Volume(),rel_tol=1e-8,abs_tol=1e-6):
+        raise ValueError('Split failed material conservation')
+    return cq.Compound.makeCompound(solids)
+
+def press_pull(shape,face,distance,offset_only=False):
+    """Move a planar face of a single prismatic solid along its outward normal.
+
+    Signed offset is exact only when adjacent faces are planar and normal to
+    the selected face. Press Pull uses the same validated local prism operation.
+    Other surface treatments must use a future general offset kernel.
+    """
+    d=val(distance)
+    if not d:raise ValueError('Face movement cannot be zero')
+    if shape is None or len(shape.Solids())!=1 or face.geomType()!='PLANE':
+        raise ValueError('Face movement requires one solid and a planar face')
+    n=face.normalAt()
+    adjacent=[f for f in shape.Faces() if not f.isSame(face) and any(e.isSame(a) for e in face.Edges() for a in f.Edges())]
+    if not adjacent or any(f.geomType()!='PLANE' or abs(f.normalAt().dot(n))>1e-7 for f in adjacent):
+        raise ValueError('Face movement requires perpendicular planar adjacent faces')
+    tool=cq.Solid.extrudeLinear(face.outerWire(),face.innerWires(),n.multiply(d))
+    result=(shape.fuse(tool) if d>0 else shape.cut(tool)).clean()
+    if not result.isValid() or len(result.Solids())!=1:
+        raise ValueError('Face movement must retain one valid solid')
+    expected=shape.Volume()+d*face.Area()
+    if expected<=1e-9 or not math.isclose(result.Volume(),expected,rel_tol=1e-8,abs_tol=1e-6):
+        raise ValueError('Face movement intersects or extends beyond available material')
+    return result

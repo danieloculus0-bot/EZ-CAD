@@ -107,7 +107,13 @@ const projectCommand=document.createElement('button');projectCommand.className='
 for(const [id,label,kind] of [['datum_point_cmd','Construction Point','datum_point'],['datum_axis_cmd','Construction Axis','datum_axis'],['body_boolean_cmd','Combine Bodies','body_boolean']]){
     const button=document.createElement('button');button.id=id;button.className='tool';button.textContent=label;wbGroup.append(button);button.onclick=()=>startConstruction(kind);
 }
+for(const [id,label,type] of [['split_body_cmd','Split Body','split_body'],['press_pull_cmd','Press Pull','press_pull'],['offset_face_cmd','Offset Face','offset_face']]){
+    const button=document.createElement('button');button.id=id;button.className='tool';button.textContent=label;wbGroup.append(button);button.onclick=()=>startNativeFaceOperation(type);
+}
 const specs=[
+['#split_body_cmd','Split Body','Plane split separate solids','modify','Modify','Split one native solid with an origin or construction plane.','scale'],
+['#press_pull_cmd','Press Pull','Move planar face by signed distance','modify','Modify','Push or pull a prismatic planar face.','scale'],
+['#offset_face_cmd','Offset Face','Offset planar face','modify','Modify','Apply an exact signed planar face offset to a prismatic solid.','scale'],
 ['#datum_point_cmd','Construction Point','Reference point XYZ','solid','Construct','Create an exact construction point.','path'],
 ['#datum_axis_cmd','Construction Axis','Reference axis between points','solid','Construct','Create an axis from two points.','path'],
 ['#body_boolean_cmd','Combine Bodies','Boolean union cut intersect','modify','Modify','Combine independently created native bodies.','scale'],
@@ -1214,5 +1220,138 @@ draw=function(){
     const item=mesh.construction?.find(x=>x.id===selected);
     if(item?.kind==='point'){const p=project(item.position);line([p[0]-6,p[1]],[p[0]+6,p[1]],'#f3bf73',2);line([p[0],p[1]-6],[p[0],p[1]+6],'#f3bf73',2)}
     if(item?.kind==='axis'){const scale=Math.max(25.4,...(mesh.properties?.bounds||[]));const p=sign=>project(item.origin.map((x,i)=>x+sign*scale*item.direction[i]));line(p(-1),p(1),'#f3bf73',2)}
+};
+renderForm();draw();
+
+/* Native split and face movement. Preview is transient, never a model commit. */
+const faceOps=['split_body','press_pull','offset_face'];
+let nativePreview=null,previewEpoch=0,previewTimer=null,constructionSnap=true;
+function startNativeFaceOperation(type){
+    if(draft){status('Finish or cancel the active command first',true);return}
+    if(mesh.hybrid||mesh.sheet||mesh.properties?.solids!==1||model.features.some(x=>!x.suppressed&&x.type==='component')){
+        status('This command requires a single native part solid',true);return
+    }
+    draft={id:uid(),type,name:({'split_body':'Split Body','press_pull':'Press Pull','offset_face':'Offset Face'})[type]+' '+(model.features.filter(f=>f.type===type).length+1),
+      plane:'XY',datum_ref:'',offset:0,distance:5};
+    mode='model';renderForm();draw();
+}
+function readFaceDraft(f){
+    if(f.type==='split_body'){
+        f.plane=$('split_origin').value;f.datum_ref=$('split_datum').value;f.offset=readNumeric('f_offset');
+        if(!Number.isFinite(f.offset))throw Error('Invalid split offset');
+    }else{
+        f.distance=readNumeric('f_distance');
+        if(!Number.isFinite(f.distance)||!f.distance)throw Error('Enter a nonzero face offset');
+        if(!f.face_ref)throw Error('Select a planar face');
+    }
+    return copy(f);
+}
+function requestNativePreview(){
+    clearTimeout(previewTimer);nativePreview=null;const serial=++previewEpoch;
+    const f=draft,base=model,rev=requestId;
+    if(!f||!faceOps.includes(f.type)||!$('live_native_preview')?.checked){draw();return}
+    previewTimer=setTimeout(async()=>{
+        if(draft!==f||model!==base||requestId!==rev||serial!==previewEpoch)return;
+        try{
+            const candidate=readFaceDraft(f),next=copy(base),i=next.features.findIndex(x=>x.id===f.id);
+            if(i<0)next.features.push(candidate);else next.features[i]=candidate;
+            directEquations(next,candidate);
+            const data=await build(next);
+            if(draft!==f||model!==base||requestId!==rev||serial!==previewEpoch)return;
+            nativePreview={draft:f,model:base,data};
+            $('native_preview_note').textContent='Preview: '+data.properties.solids+' solid(s), '+Number((data.properties.volume/lengthScale()**3).toPrecision(7))+' '+lengthUnit()+'³';
+            draw();
+        }catch(e){
+            if(draft===f&&model===base&&serial===previewEpoch&&$('native_preview_note'))$('native_preview_note').textContent=e.message;
+        }
+    },350);
+}
+const nativeFaceRender=renderForm;
+renderForm=function(){
+    clearTimeout(previewTimer);nativePreview=null;++previewEpoch;
+    const f=draft;
+    if(!f||!faceOps.includes(f.type)){
+        nativeFaceRender();
+        if(f?.type==='sketch'&&f.kind&&$('form')){
+            $('form').insertAdjacentHTML('beforeend','<label><input type="checkbox" id="snap_construction" '+(constructionSnap?'checked':'')+'> Snap to construction points and axis intersections</label>');
+            $('snap_construction').onchange=()=>{constructionSnap=$('snap_construction').checked;draw()};
+        }
+        return;
+    }
+    const host=$('form');
+    let html='<h3>'+escape(f.name)+'</h3>';
+    if(f.type==='split_body'){
+        const choices=earlierFeatures(f).filter(x=>x.type==='datum_plane').map(x=>[x.id,x.name]);
+        html+=select('Origin plane','split_origin',[['XY','XY'],['XZ','XZ'],['YZ','YZ']],f.plane)+
+              select('Construction plane','split_datum',[['','Origin plane'],...choices],f.datum_ref||'')+field('Signed offset','f_offset',f.offset)+'<p>Retains both pieces. The split must cross the solid.</p>';
+    }else{
+        html+=field('Signed normal distance','f_distance',f.distance)+'<p id="selection_hint">'+(f.face_ref?'Planar face selected':'Click a visible planar face')+'</p><button id="reselect_input">Reselect on input body</button><p id="reselect_note">Planar prismatic faces only. Positive moves outward.</p>';
+    }
+    host.innerHTML=html+'<label><input id="live_native_preview" type="checkbox" checked> Live preview</label><p id="native_preview_note"></p><div class="actions"><button class="primary" id="apply">Apply</button><button id="cancel">Cancel</button></div>';
+    $('apply').onclick=()=>{try{const candidate=readFaceDraft(f);++previewEpoch;nativePreview=null;apply(candidate)}catch(e){status(e.message,true)}};
+    $('cancel').onclick=cancel;
+    if($('reselect_input'))$('reselect_input').onclick=()=>{++previewEpoch;nativePreview=null;loadSelectionInput(f)};
+    host.querySelectorAll('input,select').forEach(el=>el.addEventListener('input',requestNativePreview));
+    requestNativePreview();
+};
+window.addEventListener('click',e=>{
+    if(e.target!==c||e.button!==0||mode!=='model'||!['press_pull','offset_face'].includes(draft?.type))return;
+    e.preventDefault();e.stopImmediatePropagation();
+    if(model.features.some(f=>f.id===draft.id)&&selectionGeometry()===mesh){status('Reselect on input body first',true);return}
+    const face=frontFace(...loc(e)).hit;
+    if(face?.ref.kind!=='PLANE'){status('Select a planar face',true);return}
+    draft.face_ref=copy(face.ref);$('selection_hint').textContent='Planar face selected';requestNativePreview();
+},true);
+const facePreviewDraw=draw;
+draw=function(){
+    facePreviewDraw();
+    if(mode!=='model'||nativePreview?.draft!==draft||nativePreview.model!==model)return;
+    ctx.save();
+    for(const path of nativePreview.data.edges||[]){
+        const ps=path.map(v=>project(v));
+        for(let i=1;i<ps.length;i++)line(ps[i-1],ps[i],'#c5a0ff',2);
+    }
+    ctx.restore();
+};
+function currentConstructionFrame(f){
+    const datum=mesh.datums?.find(d=>d.id===f.datum_ref);
+    const face=mesh.face_meshes?.find(x=>same(x.ref,f.sketch_face))?.plane_frame;
+    const saved=f.face_source?mesh.sketch_frames?.[f.id]:null;
+    const origin=datum||face||saved||({XY:{origin:[0,0,0],x_dir:[1,0,0],y_dir:[0,1,0],normal:[0,0,1]},XZ:{origin:[0,0,0],x_dir:[1,0,0],y_dir:[0,0,1],normal:[0,-1,0]},YZ:{origin:[0,0,0],x_dir:[0,1,0],y_dir:[0,0,1],normal:[1,0,0]}}[f.plane||'XY']);
+    if(!origin?.normal)return null;
+    return {...origin,origin:origin.origin.map((v,i)=>v+origin.normal[i]*(f.offset||0))};
+}
+function constructionCandidates(f){
+    const frame=currentConstructionFrame(f);if(!frame)return [];
+    const earlier=new Set(earlierFeatures(f).map(x=>x.id)),pts=[];
+    for(const item of mesh.construction||[]){
+        if(!earlier.has(item.id))continue;
+        let p=item.position;
+        if(item.kind==='axis'){
+            const den=dot(item.direction,frame.normal);if(Math.abs(den)<1e-9)continue;
+            const t=dot(sub(frame.origin,item.origin),frame.normal)/den;
+            p=item.origin.map((v,i)=>v+t*item.direction[i]);
+        }
+        if(!p)continue;const delta=sub(p,frame.origin);
+        pts.push({p:[dot(delta,frame.x_dir),dot(delta,frame.y_dir)],kind:item.kind});
+    }
+    return pts;
+}
+const constructionUnproject=sketchUnproject;
+sketchUnproject=function(x,y){
+    const ordinary=constructionUnproject(x,y);
+    if(!constructionSnap||draft?.type!=='sketch'||draft.projection_profile||snapHint==='Close profile')return ordinary;
+    const options=constructionCandidates(draft).map(o=>({...o,d:Math.hypot(...sub(sketchProject(o.p),[x,y]))})).filter(o=>o.d<=8).sort((a,b)=>a.d-b.d);
+    if(options.length&&(!options[1]||options[1].d-options[0].d>1||Math.hypot(...sub(options[0].p,options[1].p))<1e-7)){
+        snapHint=options[0].kind==='axis'?'Construction axis intersection':'Projected construction point';
+        return options[0].p.slice();
+    }
+    return ordinary;
+};
+const constructionSnapDraw=drawSketch;
+drawSketch=function(){
+    constructionSnapDraw();
+    if(!constructionSnap||draft?.type!=='sketch')return;
+    for(const item of constructionCandidates(draft)){const p=sketchProject(item.p);line([p[0]-4,p[1]],[p[0]+4,p[1]],'#f3bf73',1);line([p[0],p[1]-4],[p[0],p[1]+4],'#f3bf73',1)}
 };
 renderForm();draw();

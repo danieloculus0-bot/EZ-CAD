@@ -10,6 +10,7 @@ import re
 FIELDS = {
     "sketch": {"x", "y", "w", "h", "r", "offset"},
     "datum_plane": {"offset"},
+    "split_body": {"offset"}, "press_pull": {"distance"}, "offset_face": {"distance"},
     "extrude": {"distance"},
     "fillet": {"size"}, "chamfer": {"size"}, "shell": {"size"},
     "hole": {"x", "y", "diameter", "depth", "head_diameter", "head_depth", "offset", "pitch", "major_diameter"},
