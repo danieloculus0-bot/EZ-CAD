@@ -79,22 +79,56 @@ try:
         click([3,2.8])
         editor.locator('[data-point-dimension]').wait_for()
         assert editor.locator('[data-point-dimension] text').text_content()=='0.500 ±0.003'
+        # Pick an actual rectangle vertex and the two incident rays.
+        top=[r for r in data['point_targets'] if r['view']=='TOP' and r['t'] in (0,1)]
+        va,vb=next((a,b) for a in top for b in top
+                   if a['point']==b['point'] and a['edge']!=b['edge'])
+        a=next(r for r in top if r['edge']==va['edge'] and r['t']==1-va['t'])
+        b=next(r for r in top if r['edge']==vb['edge'] and r['t']==1-vb['t'])
+        place=[va['point'][0]+.3,va['point'][1]]
+        editor.get_by_role('button',name='Angular dimension',exact=True).click()
+        click(va['point'])
+        page.keyboard.press('Escape')
+        overlay.wait_for(state='detached')
+        assert editor.locator('[data-angle-dimension]').count()==0
+        editor.get_by_role('button',name='Angular dimension',exact=True).click()
+        answers.extend(['2','.5,.25'])
+        click(va['point'])
+        click(a['point'])
+        click(b['point'])
+        page.mouse.move(*svg.evaluate('(s,p)=>{const q=new DOMPoint(...p).matrixTransform(s.getScreenCTM());return [q.x,q.y]}',place))
+        assert overlay.locator('text').text_content()=='90.00°'
+        click(place)
+        angle=editor.locator('[data-angle-dimension]')
+        angle.wait_for()
+        assert angle.locator('text').text_content()=='90.00° +0.50°/-0.25°'
+        angle.focus()
+        page.keyboard.press('Enter')
+        answers.extend(['2','.25,.25'])
+        click(va['point'])
+        click(a['point'])
+        click(b['point'])
+        click(place)
+        page.wait_for_function("document.querySelector('[data-angle-dimension] text')?.textContent==='90.00° ±0.25°'")
         with page.expect_download() as ev:
             editor.get_by_role('button',name='Save drawing setup',exact=True).click()
         saved=json.loads(Path(ev.value.path()).read_text(encoding='utf-8'))
-        assert len(saved['point_dimensions'])==len(saved['hole_dimensions'])==1
+        assert len(saved['point_dimensions'])==2 and len(saved['hole_dimensions'])==1
+        assert saved['point_dimensions'][1]['direction']=='angular'
+        assert 'vertex' in saved['point_dimensions'][1]
         assert 'nominal_in' not in saved['point_dimensions'][0]
         with page.expect_download() as ev:
             editor.get_by_role('button',name='Export SVG',exact=True).click()
         root=ET.parse(ev.value.path()).getroot()
         assert root.find('.//*[@data-point-dimension]') is not None
         assert root.find('.//*[@data-hole-dimension]') is not None
+        assert root.find('.//*[@data-angle-dimension]') is not None
         assert root.find('.//*[@data-snap-overlay]') is None
         assert page.evaluate('JSON.stringify(model)')==original
         assert not answers,answers
         assert not errors,errors
         browser.close()
-        print('PASS: real browser rim and point snapping, Escape, physical labels, explicit setup and SVG export')
+        print('PASS: real browser rim, point and angular snapping, edit, Escape, physical labels, explicit setup and SVG export')
 finally:
     server.terminate()
     server.wait(timeout=10)
