@@ -310,6 +310,28 @@ try:
         expect(editor.locator('[data-break-mark]')).to_have_count(2)
         undo.click()
         expect(state).to_have_text('No unsaved drawing changes')
+        # Two independently scaled auxiliary views can coexist.
+        editor.get_by_role('button',name='Add section (multi)',exact=True).click()
+        with page.expect_response(lambda r:'/api/drawing' in r.url and r.request.method=='POST') as first_aux:
+            click(sheet_point('TOP',[0,0]))
+        assert first_aux.value.ok
+        expect(editor.locator('[data-auxiliary-label=A]')).to_have_count(1)
+        editor.get_by_role('button',name='Add detail (multi)',exact=True).click()
+        click(sheet_point('TOP',[0,0]))
+        with page.expect_response(lambda r:'/api/drawing' in r.url and r.request.method=='POST') as second_aux:
+            click(sheet_point('TOP',[.18,0]))
+        assert second_aux.value.ok
+        specs=second_aux.value.request.post_data_json['drawing']['auxiliary_views']
+        assert [(v['kind'],v['label'],v['slot']) for v in specs]==[('section','A',0),('detail','B',1)]
+        expect(editor.locator('[data-detail-boundary=B]')).to_have_count(1)
+        expect(editor.locator('[data-cutting-plane="A-A"]')).to_have_count(1)
+        editor.locator('[data-auxiliary-label=A]').click(button='right')
+        with page.expect_response(lambda r:'/api/drawing' in r.url and r.request.method=='POST') as swapped:
+            editor.get_by_role('button',name='Move to other auxiliary slot',exact=True).click()
+        assert swapped.value.ok
+        assert {v['label']:v['slot'] for v in swapped.value.request.post_data_json['drawing']['auxiliary_views']}=={'A':1,'B':0}
+        editor.get_by_role('button',name='Clear auxiliary views',exact=True).click()
+        expect(state).to_have_text('No unsaved drawing changes')
         # A foreign fingerprint must never silently replace an open drawing.
         foreign=dict(saved,source_sha256='0'*64,point_dimensions=[])
         answers.append(False)
