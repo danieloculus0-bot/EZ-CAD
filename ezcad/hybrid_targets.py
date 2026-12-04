@@ -46,7 +46,7 @@ def match_targets(model, part=None):
         if f["type"] in ("extrude", "revolve") and f.get("sketch") not in sketches:
             continue
         try:
-            features = [sketches[f["sketch"]], f] if f["type"] == "extrude" else [f]
+            features = [sketches[f["sketch"]], f] if f["type"] in ("extrude", "revolve") else [f]
             single = rebuild({"version": 1, "units": doc.get("units", "in"),
                               "features": features})
             if single is None or len(single.Solids()) != 1:
