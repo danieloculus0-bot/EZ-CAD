@@ -246,6 +246,33 @@ try:
                 undo.click()
             assert restored.value.ok
         expect(state).to_have_text('No unsaved drawing changes')
+        # Move the TOP view graphically, retaining paper-relative dimension placement.
+        top_label=editor.locator('[data-view-handle=TOP]')
+        before_target=page.evaluate("() => document.querySelector('[data-angle-dimension] line').getAttribute('x1')")
+        box=top_label.bounding_box()
+        start=[box['x']+box['width']/2,box['y']+box['height']/2]
+        factor=svg.evaluate('(s)=>Math.hypot(s.getScreenCTM().a,s.getScreenCTM().b)')
+        with page.expect_response(lambda r:'/api/drawing' in r.url and r.request.method=='POST') as view_moved:
+            page.mouse.move(*start)
+            page.mouse.down()
+            page.mouse.move(start[0]+.12*factor,start[1]+.08*factor,steps=8)
+            page.mouse.up()
+        assert view_moved.value.ok
+        moved_options=view_moved.value.request.post_data_json['drawing']
+        dx,dy=moved_options['view_offsets']['TOP']
+        assert abs(dx-.12)<.02 and abs(dy-.08)<.02
+        for old,new in zip(saved['point_dimensions'],moved_options['point_dimensions']):
+            assert {k:v for k,v in old.items() if k!='at'}=={k:v for k,v in new.items() if k!='at'}
+            assert abs(new['at'][0]-old['at'][0]-dx)<1e-7
+            assert abs(new['at'][1]-old['at'][1]-dy)<1e-7
+        expect(state).to_have_text('Unsaved drawing changes')
+        assert abs(float(page.evaluate("() => document.querySelector('[data-angle-dimension] line').getAttribute('x1')"))-float(before_target)-dx)<1e-6
+        expect(editor.locator('[data-angle-dimension] text')).to_have_text('90.00° ±0.25°')
+        with page.expect_response(lambda r:'/api/drawing' in r.url and r.request.method=='POST') as view_undo:
+            undo.click()
+        assert view_undo.value.ok
+        expect(state).to_have_text('No unsaved drawing changes')
+        assert view_undo.value.request.post_data_json['drawing']['view_offsets']=={}
         # A foreign fingerprint must never silently replace an open drawing.
         foreign=dict(saved,source_sha256='0'*64,point_dimensions=[])
         answers.append(False)
