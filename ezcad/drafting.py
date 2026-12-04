@@ -5,8 +5,9 @@ import numpy as np
 from scipy.optimize import least_squares
 from cadquery import exporters
 
-def constrained_polygon(points, constraints):
-    if not constraints: return points
+def constrained_polygon(points, constraints, report=False):
+    if not constraints:
+        return (points,{'degrees_of_freedom':2*len(points),'rank':0,'residual_count':0,'max_residual':0.0}) if report else points
     p=np.asarray(points,dtype=float); n=len(p)
     if n<3 or n>100 or len(constraints)>200 or p.shape!=(n,2) or not np.isfinite(p).all(): raise ValueError('Invalid constrained polygon')
     def index(i):
@@ -23,6 +24,17 @@ def constrained_polygon(points, constraints):
                 d=float(c['value'])
                 if not math.isfinite(d) or d<=0: raise ValueError('Length must be positive')
                 out.append(np.linalg.norm(e)-d)
+            elif t in ('distance_x','distance_y'):
+                j=index(c['j'])
+                if j==i: raise ValueError('Select distinct vertices')
+                distance=float(c['value'])
+                if not math.isfinite(distance) or abs(distance)>1e6: raise ValueError('Invalid vertex distance')
+                axis=0 if t=='distance_x' else 1
+                out.append(q[j,axis]-a[axis]-distance)
+            elif t=='midpoint':
+                j=index(c['j'])
+                if i in (j,(j+1)%n): raise ValueError('Midpoint must be a distinct vertex')
+                out.extend(a-(q[j]+q[(j+1)%n])/2)
             elif t in ('parallel','perpendicular','equal'):
                 j=index(c['j']); g=q[(j+1)%n]-q[j]
                 if t=='equal': out.append(np.linalg.norm(e)-np.linalg.norm(g))
@@ -35,6 +47,12 @@ def constrained_polygon(points, constraints):
     if not fit.success or np.max(np.abs(residual(fit.x)),initial=0)>1e-6: raise ValueError('Conflicting or unsolved sketch constraints')
     q=fit.x.reshape(n,2)
     if min(np.linalg.norm(q[(i+1)%n]-q[i]) for i in range(n))<1e-6: raise ValueError('Constraint collapsed a segment')
+    if report:
+        singular=np.linalg.svd(fit.jac,compute_uv=False)
+        rank=int(np.sum(singular>max(1e-9,float(singular[0])*1e-7))) if len(singular) else 0
+        return q.tolist(),{'degrees_of_freedom':2*n-rank,'rank':rank,
+                          'residual_count':int(fit.jac.shape[0]),
+                          'max_residual':float(np.max(np.abs(residual(fit.x)),initial=0))}
     return q.tolist()
 
 def drawing_sheet(shape):

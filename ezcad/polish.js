@@ -77,12 +77,9 @@ function dependents(id) {
 function typing(target) {
     return !!target?.closest?.('input,textarea,select,[contenteditable=""],[contenteditable=true]');
 }
-window.addEventListener('keydown', e => {
-    if (e.key !== 'Delete' || e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey || e.repeat) return;
-    if (typing(e.target) || draft || !selected || document.getElementById('ez-drawing-editor')) return;
+function deleteSelected() {
     const f = model.features.find(x => x.id === selected), button = document.getElementById('delete');
-    if (!f || !button) return;
-    e.preventDefault();
+    if (draft || !f || !button) return false;
     const deps = dependents(f.id).map(x => x.name || x.type);
     const params = Object.entries(model.parameters || {}).filter(([, row]) => row?.feature === f.id).map(([name]) => name);
     let msg = 'Delete "' + (f.name || f.type) + '"?';
@@ -90,6 +87,22 @@ window.addEventListener('keydown', e => {
     if (params.length) msg += '\n\nNamed dimensions removed with it: ' + params.join(', ') + '. Equations that use them will fail.';
     if (deps.length || params.length) msg += '\n\nThe delete is rejected if the model cannot regenerate.';
     if (confirm(msg)) button.click();
+    return true;
+}
+window.ezDeleteSelected = deleteSelected;
+window.addEventListener('keydown', e => {
+    if (e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey || e.repeat) return;
+    if (document.getElementById('ez-drawing-editor')) return;
+    // Escape cancels the active command even while a Properties field has focus.
+    if (e.key === 'Escape' && draft && typing(e.target) && e.target.closest('#form')) {
+        e.preventDefault();
+        e.target.blur();
+        const cancelButton = document.getElementById('ez_props_cancel') || document.getElementById('cancel');
+        if (cancelButton && !cancelButton.disabled) cancelButton.click(); else cancel();
+        return;
+    }
+    if (e.key !== 'Delete' || typing(e.target) || draft || !selected) return;
+    if (deleteSelected()) e.preventDefault();
 });
 
 /* ---------- Named downloads ---------- */
@@ -253,10 +266,27 @@ function syncHoleFields() {
             const t = matchingThread();
             if (!t && kindSelect.dataset.initialKind !== 'tapped' && !pick.dataset.defaulted) {
                 const fallback = threadCatalog.find(x => x.id === (lengthUnit() === 'mm' ? 'M6x1' : '1/4-20 UNC'));
-                if (fallback) { applyThread(fallback); pick.value = fallback.id; }
+                if (fallback) {
+                    kindSelect.dataset.drillBeforeTap = byId('f_diameter')?.value ?? '';
+                    applyThread(fallback); pick.value = fallback.id;
+                    kindSelect.dataset.autoTapDrill = byId('f_diameter')?.value ?? '';
+                }
             } else pick.value = t?.id || '';
             pick.dataset.defaulted = '1';
         }
+    }
+    // Leaving Tapped restores the drill size the user had, unless they have
+    // since typed a different one: the tap drill belonged to the thread.
+    if (kind !== 'tapped' && kindSelect?.dataset.autoTapDrill !== undefined) {
+        const drillInput = byId('f_diameter');
+        if (drillInput && drillInput.value === kindSelect.dataset.autoTapDrill && kindSelect.dataset.drillBeforeTap) {
+            drillInput.value = kindSelect.dataset.drillBeforeTap;
+            formValues();
+        }
+        delete kindSelect.dataset.autoTapDrill;
+        delete kindSelect.dataset.drillBeforeTap;
+        const pick = byId('f_thread');
+        if (pick) delete pick.dataset.defaulted;
     }
     if (kind === 'counterbore' || kind === 'countersink') {
         ensureHeadPicker(kind);

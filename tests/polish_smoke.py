@@ -121,12 +121,15 @@ try:
             page.evaluate("output('STEP')")
         assert download.value.suggested_filename == 'Mount_Bracket.step', download.value.suggested_filename
 
-        # Holes default to Part surface + Through All and follow thickness edits.
+        # Holes default to Part surface + blind depth (Inventor/SolidWorks
+        # convention); Through All is one choice away and follows thickness edits.
         page.locator('[data-cad-tab=all]').click()
         page.locator('[data-work=hole]').click()
         assert page.locator('#f_start').input_value() == 'surface'
-        assert page.locator('#f_extent').input_value() == 'through_all'
-        assert not page.locator('#f_offset').is_visible() and not page.locator('#f_depth').is_visible()
+        assert page.locator('#f_extent').input_value() == 'distance'
+        assert not page.locator('#f_offset').is_visible() and page.locator('#f_depth').is_visible()
+        page.locator('#f_extent').select_option('through_all')
+        assert not page.locator('#f_depth').is_visible()
         page.locator('#f_x').fill('-1.5')
         page.locator('#f_diameter').fill('1/4')
         page.locator('#apply').click()

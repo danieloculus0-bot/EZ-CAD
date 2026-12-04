@@ -14,6 +14,10 @@ from PIL import Image
 def configured_model():
     path=os.environ.get('EZCAD_FACE_LANDMARK_MODEL','')
     digest=os.environ.get('EZCAD_FACE_LANDMARK_SHA256','').lower()
+    if not path and not digest:
+        from .human_runtime import verified,MODELS,available
+        model=verified('face_landmarker.task')
+        return (model,MODELS['face_landmarker.task'][2]) if model is not None and available('mediapipe') else None
     if not path or not re.fullmatch('[0-9a-f]{64}',digest):return None
     p=Path(path)
     try:

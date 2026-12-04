@@ -552,9 +552,9 @@ def execute(req):
             raise ValueError('Relations require a closed polygon of 3–100 vertices')
         if any(not isinstance(p,list) or len(p)!=2 or any(not math.isfinite(float(x)) or abs(float(x))>1e6 for x in p) for p in points):
             raise ValueError('Invalid relation coordinates')
-        solved=constrained_polygon(points,constraints)
+        solved,report=constrained_polygon(points,constraints,report=True)
         validate_polygon(solved,holes)
-        return {'points':solved,'constraints':constraints}
+        return {'points':solved,'constraints':constraints,'constraint_report':report}
     raw=decode_source(req['source'])
     if op=='mechanical_scale_inference':
         info=image_info(raw)

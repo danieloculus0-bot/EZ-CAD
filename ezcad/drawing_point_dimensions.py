@@ -22,7 +22,16 @@ def _edges(projected,view):
     return sorted(edges)
 
 
-def point_targets(projected,transforms,display_mode):
+def _arcs(projected,view):
+    # Only true visible circular semicircles recognized by the projection kernel.
+    result={}
+    for path in projected[view][0]:
+        if hasattr(path,'signature'):
+            result[path.signature]=path.snap_points if hasattr(path,'snap_points') else {'arc_center':path.center,'arc_apex':path.apex}
+    return result
+
+
+def point_targets(projected,transforms,display_mode,sketch=None):
     if display_mode=='wireframe':
         return []
     targets=[]
@@ -34,14 +43,38 @@ def point_targets(projected,transforms,display_mode):
                 point=tuple(a+(b-a)*t for a,b in zip(*edge))
                 targets.append({'view':view,'edge':[list(p) for p in edge],'t':t,'kind':kind,
                                 'point':list(transforms[view](point))})
+        for signature,points in sorted(_arcs(projected,view).items()):
+            for kind,point in points.items():
+                targets.append({'view':view,'arc':[list(p) for p in signature],'t':kind,'kind':kind,
+                                'point':list(transforms[view](point))})
+        for ident,entity in (sketch or {}).items():
+            if entity['view']!=view:
+                continue
+            for i,point in enumerate(entity['points']):
+                targets.append({'view':view,'sketch':ident,'t':i,'kind':'sketch_point',
+                                'manual':entity['manual'][i],'point':list(transforms[view](point))})
     return targets
 
 
-def _resolve(ref,edges):
+def _resolve(ref,edges,arcs=None,sketch=None,view=None):
+    if isinstance(ref,dict) and set(ref)=={'sketch','t'}:
+        ident=ref['sketch'];i=ref['t']
+        entity=(sketch or {}).get(ident) if isinstance(ident,str) else None
+        if not entity or entity['view']!=view or type(i) is not int or not 0<=i<len(entity['points']):
+            raise ValueError('Stale drawing sketch point reference')
+        return entity['points'][i]
+    if isinstance(ref,dict) and set(ref)=={'arc','t'}:
+        raw=ref['arc'];kind=ref['t']
+        if kind not in ('arc_center','arc_apex','circle_center','tangent_left','tangent_top','tangent_right','tangent_bottom') or not isinstance(raw,list) or len(raw)!=(3 if kind in ('arc_center','arc_apex') else 4) or any(not isinstance(p,list) or len(p)!=2 or any(type(v) not in (int,float) or not math.isfinite(v) for v in p) for p in raw):
+            raise ValueError('Invalid projected semicircle reference')
+        signature=tuple(tuple(round(v,7) for v in p) for p in raw)
+        if signature not in (arcs or {}) or kind not in arcs[signature]:
+            raise ValueError('Stale projected semicircle reference; reselect geometry')
+        return arcs[signature][kind]
     if not isinstance(ref,dict) or set(ref)!={'edge','t'}:
         raise ValueError('Invalid projected point reference')
     t=ref['t'];raw=ref['edge']
-    if type(t) not in (int,float) or t not in (0,.5,1) or not isinstance(raw,list) or len(raw)!=2:
+    if type(t) not in (int,float) or not math.isfinite(t) or not 0<=t<=1 or not isinstance(raw,list) or len(raw)!=2:
         raise ValueError('Invalid projected point reference')
     if any(not isinstance(p,list) or len(p)!=2 or any(type(v) not in (int,float) or not math.isfinite(v) for v in p) for p in raw):
         raise ValueError('Invalid projected edge coordinates')
@@ -51,7 +84,146 @@ def _resolve(ref,edges):
     return tuple(a+(b-a)*t for a,b in zip(*edge))
 
 
-def render_points(root,specs,projected,transforms,slots,mode,occupied):
+def virtual_intersection(first,second):
+    """Intersection of two infinite supporting lines, in model millimetres."""
+    a,b=first
+    c,d=second
+    u=(b[0]-a[0],b[1]-a[1])
+    v=(d[0]-c[0],d[1]-c[1])
+    cross=lambda p,q:p[0]*q[1]-p[1]*q[0]
+    determinant=cross(u,v)
+    if abs(determinant)<=1e-6*math.hypot(*u)*math.hypot(*v):
+        raise ValueError('Virtual sharp requires two nonparallel edges')
+    t=cross((c[0]-a[0],c[1]-a[1]),v)/determinant
+    point=(a[0]+t*u[0],a[1]+t*u[1])
+    if not all(math.isfinite(n) for n in point):
+        raise ValueError('Invalid virtual sharp intersection')
+    return point
+
+
+def parallel_centerline(first,second):
+    a,b=first;c,d=second
+    u=tuple(b[i]-a[i] for i in (0,1));v=tuple(d[i]-c[i] for i in (0,1))
+    lu,lv=math.hypot(*u),math.hypot(*v)
+    if min(lu,lv)<=1e-6 or abs(u[0]*v[1]-u[1]*v[0])>1e-6*lu*lv:
+        raise ValueError('Centerline requires parallel straight edges')
+    u=tuple(n/lu for n in u);n=(-u[1],u[0])
+    dot=lambda p,q:sum(a*b for a,b in zip(p,q))
+    a0,a1=sorted(dot(p,u) for p in first);b0,b1=sorted(dot(p,u) for p in second)
+    lo,hi=max(a0,b0),min(a1,b1);na,nb=dot(a,n),dot(c,n)
+    if hi-lo<=1e-6 or abs(na-nb)<=1e-6:
+        raise ValueError('Centerline requires separated edges with overlapping spans')
+    return [tuple(t*u[i]+(na+nb)/2*n[i] for i in (0,1)) for t in (lo,hi)]
+
+
+def circumcircle(points):
+    a,b,c=points
+    u=tuple(b[i]-a[i] for i in (0,1));v=tuple(c[i]-a[i] for i in (0,1))
+    det=2*(u[0]*v[1]-u[1]*v[0])
+    if min(math.hypot(*u),math.hypot(*v),math.dist(b,c))<=1e-6 or abs(det)<=2e-6*math.hypot(*u)*math.hypot(*v):
+        raise ValueError('Bolt circle requires three distinct noncollinear centers')
+    uu=sum(n*n for n in u);vv=sum(n*n for n in v)
+    center=(a[0]+(uu*v[1]-vv*u[1])/det,a[1]+(u[0]*vv-v[0]*uu)/det)
+    radius=math.dist(a,center)
+    if not all(math.isfinite(n) for n in (*center,radius)) or radius<=1e-6:
+        raise ValueError('Invalid bolt circle')
+    return center,radius
+
+
+def render_sketch(root,specs,projected,transforms,slots,mode):
+    """Drawing-only, view-local construction geometry. Free points are manual."""
+    if not isinstance(specs,list) or len(specs)>150:
+        raise ValueError('Expected up to 150 drawing sketch entities')
+    if specs and mode=='wireframe':
+        raise ValueError('Drawing sketches require visible-edge projection')
+    entities={}
+    for item in specs:
+        if not isinstance(item,dict) or set(item)!={'id','view','kind','refs'}:
+            raise ValueError('Invalid drawing sketch entity')
+        ident,view,kind,refs=(item[k] for k in ('id','view','kind','refs'))
+        if not isinstance(ident,str) or not ident or len(ident)>100 or ident in entities or view not in AXES or kind not in ('point','line','virtual_sharp','centerline','bolt_circle','construction_circle') or not isinstance(refs,list) or len(refs)!=(1 if kind=='point' else 3 if kind=='bolt_circle' else 2):
+            raise ValueError('Invalid or duplicate drawing sketch entity')
+        points=[];manual=[];extensions=[];circle=None
+        if kind in ('virtual_sharp','centerline'):
+            edges=_edges(projected,view)
+            selected=[]
+            for ref in refs:
+                if not isinstance(ref,dict) or set(ref)!={'edge','t'}:
+                    raise ValueError('Construction requires native straight edges')
+                _resolve(ref,edges)
+                selected.append(tuple(tuple(round(v,7) for v in p) for p in ref['edge']))
+            if kind=='centerline':
+                points=parallel_centerline(*selected);manual=[False,False]
+            else:
+                point=virtual_intersection(*selected)
+                points=[point];manual=[False]
+            for edge in selected if kind=='virtual_sharp' else []:
+                a,b=edge
+                u=tuple(b[i]-a[i] for i in (0,1))
+                t=sum((point[i]-a[i])*u[i] for i in (0,1))/sum(v*v for v in u)
+                if t<0 or t>1:
+                    extensions.append((a if t<0 else b,point))
+        elif kind=='bolt_circle':
+            arcs=_arcs(projected,view)
+            centers=[]
+            for ref in refs:
+                if not isinstance(ref,dict) or set(ref)!={'arc','t'} or ref['t']!='circle_center':
+                    raise ValueError('Bolt circle requires native complete circle centers')
+                centers.append(_resolve(ref,_edges(projected,view),arcs))
+            center,radius=circumcircle(centers)
+            x,y=center
+            points=[center,(x-radius,y),(x+radius,y),(x,y-radius),(x,y+radius)]
+            manual=[False]*5;circle=(center,radius)
+        for ref in ([] if kind in ('virtual_sharp','centerline','bolt_circle') else refs):
+            if isinstance(ref,dict) and set(ref)=={'point_in'}:
+                raw=ref['point_in']
+                if not isinstance(raw,list) or len(raw)!=2 or any(type(v) not in (int,float) or not math.isfinite(v) or abs(v)>1e6 for v in raw):
+                    raise ValueError('Invalid free drawing sketch point')
+                point=tuple(v*25.4 for v in raw);is_manual=True
+            elif isinstance(ref,dict) and 'sketch' not in ref:
+                point=_resolve(ref,_edges(projected,view),_arcs(projected,view));is_manual=False
+            else:
+                raise ValueError('Drawing sketch endpoints must reference native geometry or explicit free points')
+            x,y=transforms[view](point);sx,sy,w,h=slots[view]
+            if not sx+.04<=x<=sx+w-.04 or not sy+.04<=y<=sy+h-.04:
+                raise ValueError('Drawing sketch point outside its parent view')
+            points.append(point);manual.append(is_manual)
+        if kind=='construction_circle':
+            center,rim=points
+            radius=math.dist(center,rim)
+            if radius<=1e-6:
+                raise ValueError('Construction circle requires nonzero radius')
+            x,y=center
+            points=[center,(x-radius,y),(x+radius,y),(x,y-radius),(x,y+radius)]
+            manual=[any(manual)]*5;circle=(center,radius)
+        if kind in ('virtual_sharp','centerline','bolt_circle','construction_circle'):
+            sx,sy,w,h=slots[view]
+            if any(not sx+.04<=x<=sx+w-.04 or not sy+.04<=y<=sy+h-.04 for x,y in map(transforms[view],points)):
+                raise ValueError('Construction outside its parent view')
+        if kind=='line' and math.dist(*points)<=1e-6:
+            raise ValueError('Drawing sketch line has zero length')
+        entities[ident]={'view':view,'points':points,'manual':manual,'kind':kind}
+        g=ET.SubElement(root,NS+'g',{'data-drawing-sketch':ident,'data-view':view,'data-sketch-kind':kind})
+        def line(a,b,dashed=False):
+            attrs={'x1':str(a[0]),'y1':str(a[1]),'x2':str(b[0]),'y2':str(b[1]),'stroke':'black','stroke-width':'.006'}
+            if dashed:attrs['stroke-dasharray']='.08 .04'
+            ET.SubElement(g,NS+'line',attrs)
+        paper=[transforms[view](p) for p in points]
+        if kind=='line':line(*paper,dashed=True)
+        if kind=='centerline':
+            line(*paper,dashed=True)
+            g[-1].set('stroke-dasharray','.16 .035 .035 .035')
+        if circle:
+            cx,cy=paper[0];radius=math.dist(paper[0],paper[1])
+            ET.SubElement(g,NS+'circle',{'cx':str(cx),'cy':str(cy),'r':str(radius),'fill':'none','stroke':'black','stroke-width':'.006','stroke-dasharray':'.16 .035 .035 .035',**({'data-bolt-circle':'true'} if kind=='bolt_circle' else {'data-construction-circle':'true'})})
+        for a,b in extensions:
+            line(transforms[view](a),transforms[view](b),dashed=True)
+        for x,y in paper:
+            line((x-.035,y),(x+.035,y));line((x,y-.035),(x,y+.035))
+    return entities
+
+
+def render_points(root,specs,projected,transforms,slots,mode,occupied,sketch=None):
     if not isinstance(specs,list) or len(specs)>80:
         raise ValueError('Expected up to 80 projected point dimensions')
     if specs and mode=='wireframe':
@@ -61,23 +233,42 @@ def render_points(root,specs,projected,transforms,slots,mode,occupied):
         if not isinstance(s,dict) or set(s)-{'id','view','first','second','vertex','direction','at','precision','plus','minus'}:
             raise ValueError('Invalid projected point dimension')
         ident=s.get('id');view=s.get('view');direction=s.get('direction')
-        if not isinstance(ident,str) or not ident or ident in occupied or view not in AXES or direction not in ('horizontal','vertical','aligned','angular'):
+        if not isinstance(ident,str) or not ident or ident in occupied or view not in AXES or direction not in ('horizontal','vertical','aligned','angular','circle_diameter'):
             raise ValueError('Invalid or duplicate projected point dimension')
         edges=_edges(projected,view)
-        a,b=(_resolve(s.get(k),edges) for k in ('first','second'))
+        arcs=_arcs(projected,view)
+        a,b=(_resolve(s.get(k),edges,arcs,sketch,view) for k in ('first','second'))
+        def manual_ref(ref):
+            if not isinstance(ref,dict) or set(ref)!={'sketch','t'}:
+                return False
+            _resolve(ref,edges,arcs,sketch,view)
+            return sketch[ref['sketch']]['manual'][ref['t']]
+        manual=any(manual_ref(s[k]) for k in ('first','second','vertex') if k in s)
+        virtual=any(isinstance(s[k],dict) and isinstance(s[k].get('sketch'),str) and (sketch or {}).get(s[k]['sketch'],{}).get('kind')=='virtual_sharp' for k in ('first','second','vertex') if k in s)
+        derived={ (sketch or {}).get(s[k].get('sketch'),{}).get('kind') for k in ('first','second','vertex') if isinstance(s.get(k),dict) and isinstance(s[k].get('sketch'),str)}
+        provenance=(' - VIRTUAL SHARP' if virtual else '')+(' - CENTERLINE' if 'centerline' in derived else '')+(' - BOLT CIRCLE' if 'bolt_circle' in derived else '')+(' - MANUAL DRAWING POINT' if manual else '')
         if direction == 'angular':
-            vertex = _resolve(s.get('vertex'),edges)
+            vertex = _resolve(s.get('vertex'),edges,arcs,sketch,view)
             d = resolve_angle(vertex,a,b,s)
             render_angle(root,ident,view,d,list(map(transforms[view],(vertex,a,b))),s.get('at'),slots[view])
             occupied.add(ident)
             rows.append({**d,'id':ident,'view':view,'direction':direction,
-                         'reference':f'{view} INCLUDED ANGLE','component_id':None})
+                         'reference':f'{view} INCLUDED ANGLE'+provenance,'component_id':None,**({'manual_reference':True} if manual else {})})
             continue
         if 'vertex' in s:
             raise ValueError('Vertex is only valid for angular dimensions')
+        if direction=='circle_diameter':
+            first,second=s['first'],s['second']
+            if set(first)!={'sketch','t'} or set(second)!={'sketch','t'} or first['sketch']!=second['sketch'] or {first['t'],second['t']} not in ({1,2},{3,4}):
+                raise ValueError('Diameter requires opposite points on the same drawing circle')
+            circle_kind=sketch[first['sketch']]['kind']
+            if circle_kind not in ('bolt_circle','construction_circle'):
+                raise ValueError('Diameter requires a construction or bolt circle')
         delta=(b[0]-a[0],b[1]-a[1])
         nominal=(abs(delta[0]) if direction=='horizontal' else abs(delta[1]) if direction=='vertical' else math.hypot(*delta))/25.4
         d=format_size(nominal,s)
+        if direction=='circle_diameter':
+            d['label']=('PCD ' if circle_kind=='bolt_circle' else '')+'Ø'+d['label']
         at=s.get('at')
         if not isinstance(at,list) or len(at)!=2 or any(type(v) not in (float,int) or not math.isfinite(v) for v in at):
             raise ValueError('Invalid point dimension placement')
@@ -113,6 +304,11 @@ def render_points(root,specs,projected,transforms,slots,mode,occupied):
         ET.SubElement(g,NS+'text',{'x':str(tx),'y':str(ty),'font-size':'.105','font-family':'monospace',
             'text-anchor':'middle','transform':f'rotate({angle} {tx} {ty})','data-location-label':'true'}).text=d['label']
         occupied.add(ident)
-        rows.append({**d,'id':ident,'kind':'PROJECTED_LINEAR','view':view,'direction':direction,
-                     'reference':f'{view} {direction.upper()} POINT TO POINT','component_id':None})
+        kinds=[s[k].get('t') for k in ('first','second')]
+        # Distinguish inspection intent without asserting that arbitrary arcs form a slot.
+        description='ARC APEX TO APEX' if kinds==['arc_apex']*2 else 'ARC CENTER TO CENTER' if kinds==['arc_center']*2 else 'POINT TO POINT'
+        if direction=='circle_diameter':
+            description='BOLT PITCH DIAMETER' if circle_kind=='bolt_circle' else 'CONSTRUCTION CIRCLE DIAMETER'
+        rows.append({**d,'id':ident,'kind':'PROJECTED_DIAMETER' if direction=='circle_diameter' else 'PROJECTED_LINEAR','view':view,'direction':direction,
+                     'reference':f'{view} {direction.upper()} {description}'+provenance,'component_id':None,**({'manual_reference':True} if manual else {})})
     return rows

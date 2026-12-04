@@ -21,9 +21,25 @@ def prepare_photo_input(raw, foreground_ratio=.85, remove_background=True):
                    'source_dimensions':list(source.size), 'oriented_dimensions':list(oriented.size),
                    'exif_orientation_applied':orientation in (2,3,4,5,6,7,8)}
         if masked:
-            bounds = alpha.getbbox()
-            if bounds is None: raise ValueError('Transparent image has no visible foreground')
+            # A single barely visible pixel can inflate getbbox() to the
+            # whole source canvas and starve the actual object of model pixels.
+            # Use a high-confidence core, preserving all substantially visible
+            # components and a small low-opacity antialiasing margin.
+            original_bounds = alpha.getbbox()
+            if original_bounds is None: raise ValueError('Transparent image has no visible foreground')
+            peak = alpha.getextrema()[1]
+            threshold = max(1, math.ceil(peak * .08))
+            core = alpha.point(lambda v: 255 if v >= threshold else 0).getbbox()
+            if core is None: raise ValueError('Transparent image has no visible foreground')
+            margin = max(2, math.ceil(max(core[2]-core[0],core[3]-core[1])*.02))
+            bounds = (max(original_bounds[0],core[0]-margin),
+                      max(original_bounds[1],core[1]-margin),
+                      min(original_bounds[2],core[2]+margin),
+                      min(original_bounds[3],core[3]+margin))
             foreground = rgba.crop(bounds)
+            receipt.update(alpha_core_threshold=threshold,alpha_original_bounds_px=list(original_bounds),
+                           alpha_core_bounds_px=list(core),alpha_crop_margin_px=margin,
+                           alpha_faint_extent_trimmed=bounds!=original_bounds)
             foreground.thumbnail((870,870),Image.Resampling.LANCZOS)
             side = math.ceil(max(foreground.size)/foreground_ratio)
             canvas = Image.new('RGB',(side,side),(128,128,128))

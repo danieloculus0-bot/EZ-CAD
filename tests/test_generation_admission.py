@@ -1,11 +1,4 @@
-"""Finding G-1: a held neural generation slot blocks cheap generation ops.
-
-``POST /api/generation`` acquires ``GENERATION_SLOT`` for every operation, so
-while a long TripoSR/TripoSG job holds it, cheap synchronous operations such as
-``sketch_relations`` (sketch constraint solving) are rejected with 429.
-The fix belongs to lane P5 in ``ezcad/__main__.py`` (admit only neural/heavy
-generation operations through the slot); this lane must not edit that file.
-"""
+"""Regression for native sketch admission during held neural inference."""
 import http.client
 import json
 import threading
@@ -61,13 +54,11 @@ class GenerationSlotAdmission(unittest.TestCase):
         status, _ = self.post({'operation': 'photo_mesh'})
         self.assertEqual(status, 429)
 
-    # G-1: expected to fail until P5 narrows GENERATION_SLOT in __main__.py.
-    # Remove this decorator with that fix; an unexpected success fails the run.
-    @unittest.expectedFailure
+    # G-1 is a mandatory regression after P5 admission fix.
     def test_g1_relations_not_blocked_by_neural_job(self):
         self.hold_slot()
         status, raw = self.post(RELATIONS)
-        self.assertEqual(status, 200, raw)  # currently 429 Local workspace is busy
+        self.assertEqual(status, 200, raw)
 
 
 if __name__ == '__main__':

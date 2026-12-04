@@ -79,3 +79,126 @@ class Geometry(unittest.TestCase):
 
     def test_suppression(self):self.assertIsNone(rebuild(model(rect(),ext(suppressed=True))))
 if __name__=='__main__':unittest.main()
+
+class NativeRigidPlacement(unittest.TestCase):
+    def move(self,**kw):
+        return dict(type='move_copy',id='m',action='move',pivot='origin',tx=0,ty=0,tz=0,rx=0,ry=0,rz=0)|kw
+
+    def test_move_rotate_equation_edit_and_step(self):
+        import json
+        doc=model(rect(),ext(),self.move(rz=90,ty=50))
+        doc['units']='in'
+        doc['parameters']={'width':{'feature':'s','field':'w','expression':'1 1/2 in'},
+                           'shift':{'feature':'m','field':'tx','expression':'=width*2'}}
+        solid=rebuild(json.loads(json.dumps(doc)))
+        self.assertTrue(solid.isValid())
+        self.assertAlmostEqual(solid.Volume(),38.1*20*10,places=5)
+        self.assertAlmostEqual(solid.Center().x,76.2,places=5)
+        self.assertAlmostEqual(solid.Center().y,50,places=5)
+        self.assertAlmostEqual(solid.BoundingBox().xlen,20,places=5)
+        self.assertAlmostEqual(solid.BoundingBox().ylen,38.1,places=5)
+        with tempfile.TemporaryDirectory() as tmp:
+            path=Path(tmp)/'moved.step'
+            export_model(doc,path,'STEP')
+            imported=cq.importers.importStep(str(path)).val()
+            self.assertAlmostEqual(imported.Volume(),solid.Volume(),places=5)
+            self.assertAlmostEqual(imported.Center().x,76.2,places=5)
+        doc['parameters']['width']['expression']='2 in'
+        self.assertAlmostEqual(rebuild(doc).Center().x,101.6,places=5)
+
+    def test_copy_is_independent_and_rejects_overlap_touching(self):
+        doc=model(rect(),ext(),self.move(action='copy',tx=60))
+        solid=rebuild(doc)
+        self.assertEqual(len(solid.Solids()),2)
+        self.assertAlmostEqual(solid.Volume(),16000,places=5)
+        self.assertEqual(sorted(round(b.Center().x,6) for b in solid.Solids()),[0,60])
+        for shift in (0,20,40):
+            with self.subTest(shift=shift),self.assertRaisesRegex(ValueError,'separated|overlaps'):
+                rebuild(model(rect(),ext(),self.move(action='copy',tx=shift)))
+        doc['features'].append(self.move(id='m2',action='copy',tx=200))
+        with self.assertRaisesRegex(ValueError,'exactly one'):
+            rebuild(doc)
+
+    def test_center_rotation_and_suppress(self):
+        doc=model(rect(x=10,y=20),ext(),self.move(pivot='center',rz=90))
+        shape=rebuild(doc)
+        self.assertAlmostEqual(shape.Center().x,10)
+        self.assertAlmostEqual(shape.Center().y,20)
+        self.assertAlmostEqual(shape.BoundingBox().xlen,20)
+        doc['features'][-1]['suppressed']=True
+        self.assertAlmostEqual(rebuild(doc).BoundingBox().xlen,40)
+
+class ExtrusionExtents(unittest.TestCase):
+    def test_two_sided_all_planes_and_symmetric(self):
+        for plane in ('XY','XZ','YZ'):
+            for mode,front,back,expected_center,total in (
+                    ('two_sided',12,3,9.5,15),
+                    ('symmetric',16,0,5,16)):
+                with self.subTest(plane=plane,mode=mode):
+                    doc=model(rect(plane=plane,offset=5),ext(extent=mode,distance=front,back_distance=back))
+                    solid=rebuild(doc)
+                    self.assertTrue(solid.isValid())
+                    self.assertAlmostEqual(solid.Volume(),40*20*total,places=5)
+                    normal=cq.Plane.named(plane).zDir
+                    self.assertAlmostEqual(solid.Center().dot(normal),expected_center,places=5)
+
+    def test_equations_persistent_edge_and_step(self):
+        import json
+        doc=model(rect(),ext(extent='two_sided',distance=10,back_distance=5))
+        ref=next(r for r in preview(doc)['edge_refs'] if r['topology']['role']==['min','max','mid'])
+        doc['features'].append(dict(id='c',type='chamfer',size=1,edge_refs=[ref]))
+        doc['units']='in'
+        doc['parameters']={'front':dict(feature='e',field='distance',expression='1/2 in'),
+                           'back':dict(feature='e',field='back_distance',expression='=front/2')}
+        expected=40*20*19.05-.5*19.05
+        shape=rebuild(json.loads(json.dumps(doc)))
+        self.assertAlmostEqual(shape.Volume(),expected,places=5)
+        with tempfile.TemporaryDirectory() as tmp:
+            p=Path(tmp)/'two-sided.step'
+            export_model(doc,p,'STEP')
+            self.assertAlmostEqual(cq.importers.importStep(str(p)).val().Volume(),expected,places=5)
+
+    def test_bidirectional_cut_and_invalid_inputs(self):
+        doc=model(rect(),ext(),dict(id='h',type='sketch',kind='circle',x=0,y=0,r=3,offset=5),
+                  ext('cut','h',operation='cut',extent='two_sided',distance=6,back_distance=6))
+        self.assertAlmostEqual(rebuild(doc).Volume(),8000-90*math.pi,places=5)
+        for kwargs in (dict(extent='symmetric',distance=-1),dict(extent='two_sided',back_distance=0),dict(extent='unknown')):
+            with self.subTest(kwargs=kwargs),self.assertRaises(ValueError):
+                rebuild(model(rect(),ext(**kwargs)))
+
+class AdvancedNativeFeatures(unittest.TestCase):
+    def test_taper_and_angled_plane(self):
+        import math
+        a=math.tan(math.radians(5))
+        expected=8000-6000*a+4000/3*a*a
+        for plane in ('XY','XZ','YZ'):
+            shape=rebuild(model(rect(plane=plane),ext(taper=5)))
+            self.assertTrue(shape.isValid())
+            self.assertAlmostEqual(shape.Volume(),expected,places=4)
+        shape=rebuild(model(rect(tilt_x=30),ext()))
+        self.assertAlmostEqual(shape.Volume(),8000,places=5)
+        self.assertAlmostEqual(shape.Center().y,-2.5,places=5)
+        self.assertAlmostEqual(shape.Center().z,5*math.cos(math.radians(30)),places=5)
+
+    def test_through_all_and_parallel_face(self):
+        base=model(rect(),ext())
+        bore=dict(id='h',type='sketch',kind='circle',x=0,y=0,r=3,offset=5)
+        cut=ext('cut','h',operation='cut',extent='through_all',direction='both')
+        base['features'] += [bore,cut]
+        self.assertAlmostEqual(rebuild(base).Volume(),8000-90*math.pi,places=5)
+        base=model(rect(),ext())
+        top=next(f['ref'] for f in preview(base)['face_meshes'] if f['ref']['topology']['role']==['mid','mid','max'])
+        bore['offset']=0
+        base['features'] += [bore,ext('cut','h',operation='cut',extent='to_face',termination_face=top)]
+        self.assertAlmostEqual(rebuild(base).Volume(),8000-90*math.pi,places=5)
+
+    def test_unequal_chamfer(self):
+        base=model(rect(),ext())
+        data=preview(base)
+        edge=next(r for r in data['edge_refs'] if r['topology']['role']==['min','max','mid'])
+        face=next(f['ref'] for f in data['face_meshes'] if f['ref']['topology']['role']==['min','mid','mid'])
+        base['features'].append(dict(id='c',type='chamfer',chamfer_mode='two_distance',size=2,second_size=3,edge_refs=[edge],chamfer_face=face))
+        shape=rebuild(base)
+        self.assertAlmostEqual(shape.Volume(),7970,places=5)
+        base['features'][0]['w']=50
+        self.assertAlmostEqual(rebuild(base).Volume(),9970,places=5)

@@ -130,7 +130,7 @@ def quantities(features):
 
 
 def model_callouts(model, shape, holes):
-    """Callouts for every active hole, given ``rebuild(model, holes)`` output."""
+    """Callouts for every active hole, given ``rebuild(model, holes=holes)`` output."""
     units = model.get('units', 'in')
     counts = quantities(model.get('features', []))
     rows = []

@@ -77,7 +77,7 @@ class Geometry(unittest.TestCase):
                 m['features'][0]['w'] = width * IN
                 m['features'][0]['h'] = max(2, 2 * r['head_diameter_mm'] / IN) * IN
                 holes = {}
-                shape = rebuild(m, holes)
+                shape = rebuild(m, holes=holes)
                 self.assertTrue(shape.isValid())
                 [row] = model_callouts(m, shape, holes)
                 self.assertNotIn('error', row)
