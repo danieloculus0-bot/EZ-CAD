@@ -148,7 +148,7 @@ def export_native_fai(result):
         book = load_workbook(books[0])
         try:
             for i, row in enumerate(rows):
-                if row['type'] not in ('LINEAR','DIAMETER'):
+                if row['type'] not in ('LINEAR','DIAMETER','RADIUS'):
                     continue
                 tab, offset = divmod(i,25)
                 sheet = book['FAI FORM' if tab == 0 else f'FAI FORM {tab+1}']

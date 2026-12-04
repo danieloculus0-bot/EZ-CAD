@@ -93,6 +93,32 @@ class NativeFairMappingTests(unittest.TestCase):
 @unittest.skipUnless(importlib.util.find_spec('fai_template_writer') is not None,
                      'Pinned FAIR writer not installed; dedicated native FAI CI required')
 class NativeFairWorkbookTests(unittest.TestCase):
+    def test_radius_workbook_preserves_six_decimal_requirements(self):
+        from openpyxl import load_workbook
+        from test_drawing_native_export import model
+        request=dict(model=model(),drawing=dict(scale=1,hole_dimensions=[
+            dict(id='r',feature_id='h',role='bore',measure='radius',at=[4,1.1],
+                 precision=6,plus=.000005,minus=.000002)]))
+        package,_,_=execute(dict(request,format='FAIR_NATIVE_ZIP'))
+        with zipfile.ZipFile(io.BytesIO(package)) as archive:
+            row=json.loads(archive.read('review.json'))['rows'][0]
+            self.assertEqual(row['type'],'RADIUS')
+            self.assertEqual(row['metadata']['nominal_text'],'0.078740')
+            self.assertEqual(row['metadata']['lower_text'],'0.078738')
+            self.assertEqual(row['metadata']['upper_text'],'0.078745')
+            book=load_workbook(io.BytesIO(archive.read('drawing_FAI.xlsx')),data_only=False)
+            try:
+                ws=book['FAI FORM']
+                self.assertEqual(ws['D24'].value,.078740)
+                self.assertEqual(ws['F24'].value,'RADIUS')
+                self.assertEqual(ws['C24'].value,'=D24-0.000002')
+                self.assertEqual(ws['E24'].value,'=D24+0.000005')
+                for col in 'CDE':
+                    self.assertEqual(ws[f'{col}24'].number_format,'0.000000')
+                self.assertIsNone(ws['J24'].value)
+            finally:
+                book.close()
+
     def test_real_workbook_and_ballooned_drawing(self):
         import pymupdf
         from openpyxl import load_workbook
