@@ -105,14 +105,16 @@ download = function (blob, name) {
 };
 
 /* ---------- Hole form: thread picker, and only the inputs that apply ---------- */
-let threadCatalog = null;
-const threadsLoaded = fetch('/api/threads').then(r => r.ok ? r.json() : []).catch(() => [])
-    .then(rows => { threadCatalog = rows; if (draft?.type === 'hole') syncHoleFields(); });
+let threadCatalog = null, clearanceCatalog = null;
+const standardsLoaded = fetch('/api/hole-standards').then(r => r.ok ? r.json() : {}).catch(() => ({}))
+    .then(d => { threadCatalog = d.threads || []; clearanceCatalog = d.clearance || [];
+                 if (draft?.type === 'hole') syncHoleFields(); });
 const HOLE_FIELDS = {
-    plain: [], tapped: ['f_thread', 'f_major_diameter', 'f_pitch'],
-    counterbore: ['f_head_diameter', 'f_head_depth'], countersink: ['f_head_diameter', 'f_included_angle'],
+    plain: ['f_clearance'], tapped: ['f_thread', 'f_major_diameter', 'f_pitch'],
+    counterbore: ['f_clearance', 'f_head_diameter', 'f_head_depth'],
+    countersink: ['f_clearance', 'f_head_diameter', 'f_included_angle'],
 };
-const KIND_ONLY = ['f_thread', 'f_major_diameter', 'f_pitch', 'f_head_diameter', 'f_head_depth', 'f_included_angle'];
+const KIND_ONLY = ['f_clearance', 'f_thread', 'f_major_diameter', 'f_pitch', 'f_head_diameter', 'f_head_depth', 'f_included_angle'];
 const byId = id => document.getElementById(id);
 const fieldOf = id => byId(id)?.closest('.field');
 const near = (a, b) => Math.abs(a - b) <= 1e-6 * Math.max(1, Math.abs(b));
@@ -157,6 +159,40 @@ function ensureThreadPicker() {
     for (const id of ['f_major_diameter', 'f_pitch']) byId(id).addEventListener('input', () => { pick.value = matchingThread()?.id || ''; });
     (fieldOf('f_hole_kind') || fieldOf('f_major_diameter')).after(wrap);
 }
+function matchingClearance() {
+    if (!clearanceCatalog) return null;
+    const d = parseLength(byId('f_diameter')?.value);
+    // Prefer the document's own system when a size appears in both tables.
+    const system = lengthUnit() === 'mm' ? 'metric' : 'inch';
+    const hits = clearanceCatalog.filter(c => near(c.diameter_mm, d));
+    return hits.find(c => c.system === system) || hits[0] || null;
+}
+function ensureClearancePicker() {
+    if (byId('f_clearance') || !clearanceCatalog?.length || !fieldOf('f_diameter')) return;
+    const wrap = document.createElement('div');
+    wrap.className = 'field';
+    const label = document.createElement('label');
+    label.htmlFor = 'f_clearance';
+    label.textContent = 'Fastener clearance';
+    const pick = document.createElement('select');
+    pick.id = 'f_clearance';
+    pick.append(new Option('Custom diameter', ''));
+    const metricFirst = lengthUnit() === 'mm';
+    const groups = [['inch', 'Inch screws (ASME B18.2.8)'], ['metric', 'Metric screws (ISO 273)']];
+    for (const [system, title] of metricFirst ? groups.reverse() : groups) {
+        const group = document.createElement('optgroup');
+        group.label = title;
+        for (const c of clearanceCatalog.filter(x => x.system === system)) group.append(new Option(c.label, c.id));
+        pick.append(group);
+    }
+    pick.addEventListener('change', () => {
+        const c = clearanceCatalog.find(x => x.id === pick.value);
+        if (c) { setLength('f_diameter', c.diameter_mm); formValues(); }
+    });
+    wrap.append(label, pick);
+    byId('f_diameter').addEventListener('input', () => { pick.value = matchingClearance()?.id || ''; });
+    (fieldOf('f_hole_kind') || fieldOf('f_diameter')).after(wrap);
+}
 function syncHoleFields() {
     if (draft?.type !== 'hole' || !byId('f_start')) return;
     const show = (id, visible) => { const el = fieldOf(id); if (el) el.hidden = !visible; };
@@ -178,6 +214,11 @@ function syncHoleFields() {
             pick.dataset.defaulted = '1';
         }
     }
+    if (kind !== 'tapped') {
+        ensureClearancePicker();
+        const pick = byId('f_clearance');
+        if (pick) pick.value = matchingClearance()?.id || '';
+    }
     for (const id of KIND_ONLY) show(id, (HOLE_FIELDS[kind] || []).includes(id));
     const drill = fieldOf('f_diameter')?.querySelector('label');
     if (drill) drill.textContent = drill.textContent.replace(/^(Tap drill|Drill) diameter/, kind === 'tapped' ? 'Tap drill diameter' : 'Drill diameter');
@@ -185,7 +226,7 @@ function syncHoleFields() {
         if (el && !el.dataset.holeSync) { el.dataset.holeSync = '1'; el.addEventListener('change', syncHoleFields); }
     }
 }
-window.ezThreadsLoaded = threadsLoaded;
+window.ezHoleStandardsLoaded = standardsLoaded;
 
 /* ---------- Hole callout readout for the selected hole ---------- */
 function holeCallout() {
