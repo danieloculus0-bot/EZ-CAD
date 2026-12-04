@@ -423,6 +423,38 @@ try:
         expect(state).to_have_text('No unsaved drawing changes')
         assert abs(float(circle.get_attribute('cx'))-center[0])<1e-6
         assert not errors,errors
+        # Grouped callout: real native holes and separate member references.
+        editor.get_by_role('button',name='Close',exact=True).click()
+        expect(editor).to_have_count(0)
+        grouped={'version':1,'units':'in','features':[
+            dict(id='s',type='sketch',kind='rectangle',plane='XY',offset=0,x=0,y=0,w=50.8,h=25.4),
+            dict(id='e',type='extrude',sketch='s',distance=6.35,operation='join'),
+            *[dict(id=f'g{i}',type='hole',x=x,y=0,offset=6.35,diameter=4,depth=3,hole_kind='plain',head_diameter=4,head_depth=1,included_angle=90)
+              for i,x in enumerate((-12.7,0,12.7))]]}
+        assert page.evaluate('(m)=>commit(m,null)',grouped)
+        with page.expect_response(lambda r:'/api/drawing' in r.url and r.request.method=='POST') as opened:
+            page.get_by_role('button',name='Drawing sheet editor').click()
+        assert opened.value.ok
+        with page.expect_response(lambda r:'/api/drawing' in r.url and r.request.method=='POST') as scaled:
+            editor.get_by_role('combobox',name='Drawing scale').select_option('1')
+        assert scaled.value.ok
+        refs=scaled.value.json()['snap_targets']
+        editor.get_by_role('button',name='Grouped hole callout',exact=True).click()
+        for ref in refs:
+            click(ref['center'])
+        editor.get_by_role('button',name='Place group callout',exact=True).click()
+        answers.extend(['3','.005,.002'])
+        with page.expect_response(lambda r:'/api/drawing' in r.url and r.request.method=='POST') as group:
+            click([3.1,1.1])
+        assert group.value.ok
+        expect(editor.locator('[data-diameter-label]')).to_have_text('3X Ø0.157 +0.005/-0.002')
+        assert len(group.value.json()['dimensions'][0]['members'])==3
+        expect(editor.locator('[data-center-mark]')).to_have_count(6)
+        with page.expect_download() as ev:
+            editor.get_by_role('button',name='Export inspection CSV',exact=True).click()
+        import csv,io
+        records=list(csv.DictReader(io.StringIO(Path(ev.value.path()).read_text(encoding='utf-8'))))
+        assert len(records)==3 and all(r['ACTUAL']=='' for r in records)
         browser.close()
         print('PASS: real browser rim, point and angular snapping, edit, Escape, physical labels, explicit setup and SVG export')
 finally:

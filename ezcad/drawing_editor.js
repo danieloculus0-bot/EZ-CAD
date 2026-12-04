@@ -304,7 +304,7 @@ function openEditor(){
     cancelSnap();closeMenu();
     const diameter=kind==='diameter'||kind==='radius',old=(diameter?holeDimensions:holeLocations).find(d=>d.id===id);
     const svg=paper.querySelector('svg');
-    const refs=(last.snap_targets||[]).filter(r=>diameter?!holeDimensions.some(d=>d.id!==id&&d.feature_id===r.feature_id&&d.role===r.role):r.role==='bore');
+    const refs=(last.snap_targets||[]).filter(r=>diameter?!holeDimensions.some(d=>d.id!==id&&(d.role||'bore')===r.role&&(d.members||[d.feature_id]).includes(r.feature_id)):r.role==='bore');
     if(!refs.length){note.textContent='No eligible visible hole references. Choose a hidden-line or visible-edge drawing.';return;}
     const layer=document.createElementNS(NS,'g');layer.dataset.snapOverlay='true';svg.append(layer);
     const cursor=svg.style.cursor;svg.style.cursor='crosshair';
@@ -568,7 +568,50 @@ function openEditor(){
     snapSession={cleanup(){svg.removeEventListener('pointermove',move);svg.removeEventListener('click',click,true);document.removeEventListener('keydown',key,true);layer.remove();svg.style.cursor=cursor;}};
     note.textContent=diameter?'Select opposite points on the same construction or bolt circle. Esc cancels.':angular?'Snap to the angle vertex. Esc cancels.':'Snap: endpoint □, midpoint △, arc center ○, arc apex ◇. Esc cancels.';redraw();
   }
-  function holeDialog(id=null){beginSnap(holeDimensions.find(d=>d.id===id)?.measure||'diameter',id);}
+  function beginHoleGroup(id=null){
+    if(!last||busy||closed||dragging)return;
+    cancelSnap();closeMenu();
+    const old=holeDimensions.find(d=>d.id===id),svg=paper.querySelector('svg');
+    const refs=(last.snap_targets||[]).filter(r=>r.role==='bore'&&!holeDimensions.some(d=>d.id!==id&&(d.role||'bore')==='bore'&&(d.members||[d.feature_id]).includes(r.feature_id)));
+    if(refs.length<2){note.textContent='At least two eligible native bore rims are required';return;}
+    const selected=[];
+    const controls=document.createElement('div');controls.dataset.holeGroupControls='true';controls.style.cssText='display:flex;gap:8px;align-items:center;flex-wrap:wrap';
+    const count=document.createElement('span'),done=btn('Place group callout',()=>{if(selected.length>=2){placing=true;done.disabled=true;note.textContent='Click to place the grouped diameter label';}});
+    controls.append(count,done,btn('Cancel group',()=>{cancelSnap();note.textContent='Hole group cancelled';}));bar.append(controls);
+    const layer=document.createElementNS(NS,'g');layer.dataset.holeGroupOverlay='true';layer.setAttribute('pointer-events','none');svg.append(layer);
+    let placing=false;const cursor=svg.style.cursor;svg.style.cursor='crosshair';
+    const point=e=>{const p=new DOMPoint(e.clientX,e.clientY).matrixTransform(svg.getScreenCTM().inverse());return [p.x,p.y];};
+    const eligible=r=>!selected.length||r.view===selected[0].view&&Math.abs(r.diameter_in-selected[0].diameter_in)<=2e-5/25.4;
+    const distance=(a,b)=>Math.hypot(a[0]-b[0],a[1]-b[1]);
+    function candidate(p){
+      const hits=refs.filter(eligible).map(r=>({r,d:Math.min(distance(p,r.center),Math.abs(distance(p,r.center)-r.radius))})).sort((a,b)=>a.d-b.d);
+      return hits[0]?.d<=12/Math.max(.001,Math.hypot(svg.getScreenCTM().a,svg.getScreenCTM().b))?hits[0].r:null;
+    }
+    function make(tag,attrs){const n=document.createElementNS(NS,tag);for(const [k,v] of Object.entries(attrs))n.setAttribute(k,String(v));layer.append(n);}
+    function redraw(p=null){
+      layer.replaceChildren();const hover=p&&!placing?candidate(p):null;
+      for(const r of refs.filter(eligible)){const active=selected.includes(r)||r===hover;make('circle',{cx:r.center[0],cy:r.center[1],r:r.radius,stroke:active?'#e09b12':'#2185c5','stroke-width':active?.025:.012,fill:'none'});}
+      if(placing&&p){const a=selected[0].center;make('line',{x1:a[0],y1:a[1],x2:p[0],y2:p[1],stroke:'#2185c5','stroke-width':.012,'stroke-dasharray':'.04 .02'});}
+      count.textContent=selected.length+' holes selected';done.disabled=placing||selected.length<2;
+    }
+    const click=e=>{
+      if(e.button!==0)return;e.preventDefault();e.stopImmediatePropagation();
+      const p=point(e);
+      if(!placing){const r=candidate(p);if(!r)return;const i=selected.indexOf(r);if(i>=0)selected.splice(i,1);else if(selected.length<40)selected.push(r);redraw(p);return;}
+      const first=selected[0],members=selected.map(r=>r.feature_id);
+      cancelSnap();
+      try{const tol=toleranceInput(old);if(!tol)return;
+        const d={id:id||(globalThis.crypto?.randomUUID?.()||'group-'+Date.now()),feature_id:first.feature_id,role:'bore',members,at:p,...tol};
+        refresh(block,sheet,dimensions,ledger,annotations,scale,displayMode,section,detail,breakView,[...holeDimensions.filter(d=>d.id!==id),d]);
+      }catch(err){note.textContent=err.message;}
+    };
+    const move=e=>redraw(point(e)),down=e=>e.stopImmediatePropagation(),key=e=>{if(e.key==='Escape'){e.preventDefault();e.stopImmediatePropagation();cancelSnap();note.textContent='Hole group cancelled';}};
+    svg.addEventListener('pointermove',move);svg.addEventListener('pointerdown',down,true);svg.addEventListener('click',click,true);document.addEventListener('keydown',key,true);
+    snapSession={cleanup(){svg.removeEventListener('pointermove',move);svg.removeEventListener('pointerdown',down,true);svg.removeEventListener('click',click,true);document.removeEventListener('keydown',key,true);controls.remove();layer.remove();svg.style.cursor=cursor;}};
+    if(old?.members)for(const fid of old.members){const r=refs.find(r=>r.feature_id===fid);if(r&&eligible(r))selected.push(r);}
+    redraw();note.textContent='Select equal-diameter holes in one view, then Place group callout. First selected hole anchors the leader.';
+  }
+  function holeDialog(id=null){const old=holeDimensions.find(d=>d.id===id);if(old?.members)beginHoleGroup(id);else beginSnap(old?.measure||'diameter',id);}
   function locationDialog(id=null){
     const old=holeLocations.find(d=>d.id===id);
     const choice=prompt('Dimension type: baseline, ordinate, or spacing',old?.kind||'baseline');
@@ -950,7 +993,7 @@ function openEditor(){
     finally{busy=false;syncHistory();}
   }
   const close=()=>{if(busy){note.textContent='Drawing operation in progress';return;}if(!canDiscard())return;cancelSnap();closed=true;request++;window.removeEventListener('beforeunload',guardUnload);overlay.remove();};
-  bar.append(undoBtn,redoBtn,select,scaleSelect,modeSelect,btn('Reset view positions',()=>moveViews({})),btn('Reset BOM balloons',()=>moveBalloon(null,null)),sectionBtn,removeSection,detailBtn,removeDetail,breakBtn,removeBreak,btn('Add section (multi)',()=>beginAuxiliary('section',true)),btn('Add detail (multi)',()=>beginAuxiliary('detail',true)),btn('Clear auxiliary views',()=>changeAuxiliary([])),toggle,btn('Add dimension',()=>dimensionDialog()),btn('Point dimension',()=>pointDialog()),btn('Angular dimension',()=>pointDialog(null,'angular')),btn('Hole diameter',()=>holeDialog()),btn('Hole radius',()=>beginSnap('radius')),btn('Hole location / spacing',()=>locationDialog()),btn('GD&T frame',()=>gdtDialog('frame')),btn('Datum',()=>gdtDialog('datum')),btn('Manufacturing note',()=>gdtDialog('note')),btn('General tolerances',()=>gdtDialog('general_tolerance')),btn('Surface finish',()=>gdtDialog('surface_finish')),btn('Save template',saveTemplate),btn('Save drawing setup',saveSetup),btn('Load template / setup',()=>loadInput.click()),btn('Export SVG',()=>exportFile('ANSI_'+sheet+'_SVG')),btn('Export PDF',()=>exportFile('ANSI_'+sheet+'_PDF')),btn('Export DXF',()=>exportFile('ANSI_'+sheet+'_DXF')),btn('Export BOM CSV',()=>exportFile('BOM_CSV')),btn('Export inspection CSV',()=>exportFile('INSPECTION_CSV')),btn('Export native FAI',()=>exportFile('FAIR_NATIVE_ZIP')),btn('Close',close));
+  bar.append(undoBtn,redoBtn,select,scaleSelect,modeSelect,btn('Reset view positions',()=>moveViews({})),btn('Reset BOM balloons',()=>moveBalloon(null,null)),sectionBtn,removeSection,detailBtn,removeDetail,breakBtn,removeBreak,btn('Add section (multi)',()=>beginAuxiliary('section',true)),btn('Add detail (multi)',()=>beginAuxiliary('detail',true)),btn('Clear auxiliary views',()=>changeAuxiliary([])),toggle,btn('Add dimension',()=>dimensionDialog()),btn('Point dimension',()=>pointDialog()),btn('Angular dimension',()=>pointDialog(null,'angular')),btn('Hole diameter',()=>holeDialog()),btn('Grouped hole callout',()=>beginHoleGroup()),btn('Hole radius',()=>beginSnap('radius')),btn('Hole location / spacing',()=>locationDialog()),btn('GD&T frame',()=>gdtDialog('frame')),btn('Datum',()=>gdtDialog('datum')),btn('Manufacturing note',()=>gdtDialog('note')),btn('General tolerances',()=>gdtDialog('general_tolerance')),btn('Surface finish',()=>gdtDialog('surface_finish')),btn('Save template',saveTemplate),btn('Save drawing setup',saveSetup),btn('Load template / setup',()=>loadInput.click()),btn('Export SVG',()=>exportFile('ANSI_'+sheet+'_SVG')),btn('Export PDF',()=>exportFile('ANSI_'+sheet+'_PDF')),btn('Export DXF',()=>exportFile('ANSI_'+sheet+'_DXF')),btn('Export BOM CSV',()=>exportFile('BOM_CSV')),btn('Export inspection CSV',()=>exportFile('INSPECTION_CSV')),btn('Export native FAI',()=>exportFile('FAIR_NATIVE_ZIP')),btn('Close',close));
   const sketchToolbar=document.createElement('div');sketchToolbar.dataset.drawingSketchToolbar='true';sketchToolbar.setAttribute('role','toolbar');sketchToolbar.setAttribute('aria-label','Drawing sketch');sketchToolbar.style.cssText='display:flex;align-items:center;gap:6px';
   sketchToolbar.append('Drawing sketch',btn('Sketch point',()=>beginDrawingSketch('point')),btn('Construction line',()=>beginDrawingSketch('line')),btn('Virtual sharp',()=>beginDrawingSketch('virtual_sharp')),btn('Centerline',()=>beginDrawingSketch('centerline')),btn('Bolt circle',()=>beginDrawingSketch('bolt_circle')),btn('Construction circle',()=>beginDrawingSketch('construction_circle')),btn('Circle diameter',()=>pointDialog(null,'circle_diameter')),constructionButton);bar.append(sketchToolbar);
   bar.append(savedState);overlay.append(bar,paper,note,logoInput,loadInput,menu);overlay.addEventListener('click',e=>{if(!menu.contains(e.target))closeMenu();});
