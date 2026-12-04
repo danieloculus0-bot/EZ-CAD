@@ -33,12 +33,12 @@ function fair(){
             await requireModule('fair');message.textContent='Extracting local drawing…';
             const r=await request('/api/fair',{operation:'inspect',pdf:await encode(pdf.files[0]),ocr:ocr.checked});
             const d=await r.json();session=d.session;
-            const table=el('table'),head=el('tr');for(const h of ['Include','Source','Nominal','LSL','USL','Tooling','Comments'])head.append(el('th',h));table.append(head);
+            const table=el('table'),head=el('tr');for(const h of ['Include','Source','Nominal','LSL','USL','Tooling','Operator comment (optional)'])head.append(el('th',h));table.append(head);
             const fields=[];
             for(const c of d.rows){
                 const tr=el('tr'),include=input('','checkbox');include.checked=true;
                 tr.append(add(el('td'),include),el('td',c.raw_text+' · '+c.reference_location));
-                const edits={};for(const key of ['nominal','lsl','usl','tooling','comments']){const i=input(c[key]);edits[key]=i;tr.append(add(el('td'),i))}
+                const edits={};for(const key of ['nominal','lsl','usl','tooling','operator_comment']){const i=input(key==='operator_comment'?'':c[key]);edits[key]=i;tr.append(add(el('td'),i))}
                 fields.push({id:c.id,include,edits});table.append(tr)
             }
             area.append(table);area.fields=fields;

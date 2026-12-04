@@ -47,6 +47,49 @@ def status():
     return result
 
 
+def _write_operator_comments(path, comments, selected):
+    """Apply only explicitly entered notes to the output, never OCR diagnostics.
+
+    Reuse the pinned writer's sheet and column contract. No changes to the
+    approved source, template, formulas or untouched exports.
+    """
+    if not any(comments):
+        return
+    from openpyxl import load_workbook
+    from fai_template_writer import (_pick_sheet, _is_r3_form,
+        _find_generic_header_row, R3_START_ROW, R3_COLUMNS, R3_TEMPLATE_CAPACITY)
+    book = load_workbook(path, data_only=False)
+    try:
+        master = _pick_sheet(book)
+        controlled = _is_r3_form(master)
+        if not controlled:
+            header, columns = _find_generic_header_row(master)
+        for index, comment in enumerate(comments):
+            if not comment:
+                continue
+            if controlled:
+                page, offset = divmod(index, R3_TEMPLATE_CAPACITY)
+                sheet = master if page == 0 else book[f"{master.title} {page+1}"]
+                row, col = R3_START_ROW + offset, R3_COLUMNS["Comments"]
+                number_col = R3_COLUMNS["Char Number"]
+                # The non-formula R3 writer numbers each continuation locally.
+                allowed = {index+1, offset+1}
+            else:
+                sheet, row, col = master, header+1+index, columns["Comments"]
+                number_col = columns["Char Number"]
+                allowed = {selected[index].char_number}
+            if sheet.cell(row,number_col).value not in allowed:
+                raise ValueError("FAI output characteristic mapping changed")
+            cell = sheet.cell(row,col)
+            if cell.value not in (None,""):
+                raise ValueError("FAI output comments cell is not blank")
+            cell.value = comment
+            cell.data_type = "s"
+        book.save(path)
+    finally:
+        book.close()
+
+
 def fair(data):
     from .fair_engine import verify_fair_engine
     verify_fair_engine()
@@ -94,6 +137,7 @@ def fair(data):
     if not isinstance(edits, list) or not edits or len(edits) > len(original):
         raise ValueError("Select at least one reviewed characteristic")
     selected, seen = [], set()
+    operator_comments = []
     for row in edits:
         index = row["id"]
         if type(index) is not int or not 0 <= index < len(original) or index in seen:
@@ -119,12 +163,19 @@ def fair(data):
             setattr(c, field, value)
         if isinstance(c.lsl, (int, float)) and isinstance(c.usl, (int, float)) and c.lsl > c.usl:
             raise ValueError("Lower limit exceeds upper limit")
-        for field in ("tooling", "comments"):
-            if field in row:
-                value = str(row[field])[:500]
-                if value.lstrip().startswith("="):
-                    raise ValueError("Spreadsheet formula text is not allowed")
-                setattr(c, field, value)
+        if "tooling" in row:
+            value = str(row["tooling"])[:500]
+            if value.lstrip().startswith("="):
+                raise ValueError("Spreadsheet formula text is not allowed")
+            c.tooling = value
+        # Old API clients may send comments; new UI sends an explicit blank-by-
+        # default operator field. Do not copy extracted c.comments to Excel.
+        comment = row.get("operator_comment", row.get("comments", ""))
+        if not isinstance(comment, str) or len(comment) > 500:
+            raise ValueError("Invalid operator comment")
+        if comment.lstrip().startswith("="):
+            raise ValueError("Spreadsheet formula text is not allowed")
+        operator_comments.append(comment)
         c.char_number = len(selected) + 1
         selected.append(c)
     with tempfile.TemporaryDirectory() as directory:
@@ -138,6 +189,9 @@ def fair(data):
             create_neutral_fai_template(template)
         pdf = add_pdf_balloons(source, selected, root / "drawing_BALLOONED.pdf")
         books = fill_fai_template_pages(template, selected, root / "drawing_FAI.xlsx")
+        if len(books) != 1:
+            raise ValueError("Unexpected FAIR output workbook count")
+        _write_operator_comments(books[0], operator_comments, selected)
         output = io.BytesIO()
         with zipfile.ZipFile(output, "w", zipfile.ZIP_DEFLATED) as archive:
             archive.write(pdf, "drawing_BALLOONED.pdf")
@@ -146,7 +200,8 @@ def fair(data):
             archive.writestr("review.json", json.dumps({
                 "source_sha256": hashlib.sha256(raw).hexdigest(),
                 "fair_engine": verify_fair_engine(),
-                "rows": [asdict(c) for c in selected],
+                "rows": [{**asdict(c), "operator_comment": note}
+                         for c, note in zip(selected, operator_comments)],
                 "status": "operator-selected; inspection actuals not generated"
             }, default=str, indent=2))
     return output.getvalue()
