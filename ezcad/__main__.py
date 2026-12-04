@@ -100,7 +100,7 @@ class Handler(BaseHTTPRequestHandler):
                     or self.headers.get_all('Transfer-Encoding', [])):
                 raise ValueError('Invalid request framing')
             n = int(lengths[0])
-            if not 0 < n < (35_000_000 if self.path=='/api/fair' else 90_000_000 if self.path=='/api/multiview' else 14_000_000 if self.path=='/api/generation' else 16_000_000 if self.path in ('/api/rebuild','/api/export') else 4_000_000):
+            if not 0 < n < (35_000_000 if self.path=='/api/fair' else 90_000_000 if self.path=='/api/multiview' else 14_000_000 if self.path=='/api/generation' else 16_000_000 if self.path in ('/api/rebuild','/api/export','/api/fea') else 4_000_000):
                 raise ValueError('Invalid request size')
             previous_timeout = self.connection.gettimeout()
             try:
@@ -155,6 +155,13 @@ class Handler(BaseHTTPRequestHandler):
                     if data.get('operation') not in ('hardware_stack_plan','hardware_stack_place','bolt_pattern_place','gear_pair_place','hardware_mate_detach','radial_support_plan','radial_support_place','mate_faces','mate_suggest','mate_solve','mate_save','mate_remove','mate_refresh','mate_pick_geometry'):
                         raise ValueError('Unsupported hardware operation')
                     self.send(200,json.dumps(execute(data),allow_nan=False).encode(),'application/json')
+                elif self.path == '/api/fea':
+                    from .fea_handoff import handle
+                    result = handle(data)
+                    if isinstance(result, bytes):
+                        self.send(200, result, 'application/octet-stream', 'EZ-FEA-part.step')
+                    else:
+                        self.send(200, json.dumps(result, allow_nan=False).encode(), 'application/json')
                 elif self.path in ('/api/fair','/api/cam'):
                     from .workbenches import fair, cam
                     result = fair(data) if self.path == '/api/fair' else cam(data)

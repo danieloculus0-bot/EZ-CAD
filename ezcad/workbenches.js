@@ -60,7 +60,7 @@ function fair(){
     add(dialog,row,area);
 }
 function cam(){
-    const message=panel('EZ CAM','Generate a local facing preview from the active CAD solid. Values shown in inches; the engine uses millimetres internally.');
+    const message=panel('EZ CAM (Experimental)','Generate a local facing preview from the active CAD solid. Values shown in inches; the engine uses millimetres internally.');
     const bounds=mesh?.properties?.bounds||[0,0,0],grid=el('div',undefined,{class:'wb-grid'}),fields={};
     for(const [k,label,v] of [['w','Stock X (in)',(bounds[0]+6)/25.4],['h','Stock Y (in)',(bounds[1]+6)/25.4],['a','Facing allowance (in)',0.04],['d','Cutter diameter (in)',0.5],['s','Stepover (%)',60],['z','Stepdown (in)',0.02],['f','Feed (in/min)',18],['p','Plunge (in/min)',4],['c','Clearance (in)',0.2]]){
         const i=input(Number(v.toFixed(5)),'number');i.step='any';i.min='0';fields[k]=i;grid.append(add(el('label',label),i));
@@ -170,5 +170,34 @@ function parameters(){
     add(dialog,el('p','Blank equation keeps the current numeric dimension. Uncheck Bind to remove a named reference. Bound equations are edited here.'),applyButton,table);
 }
 
-window.EZWorkbenches={fair,cam,parameters};
+function fea(){
+    const message=panel('EZ FEA (Experimental)','Analyze a snapshot of one native CAD solid in the existing local EZ-FEA desktop application. Select supports, loads and material there. This does not change or save the CAD document.');
+    const instructions=el('p','The external solver uses Gmsh and CalculiX. Export a STEP manually, or configure the separately installed solver for one-click launch.');
+    const link=el('a','EZ-FEA installation instructions',{href:'https://github.com/danieloculus0-bot/EZ-FEA',target:'_blank',rel:'noopener noreferrer'});
+    let launchReady=false;
+    const snapshot=()=>{if(draft)throw Error('Finish or cancel the current CAD command first.');return JSON.parse(JSON.stringify(model))};
+    const send=button('Export STEP for EZ FEA',async()=>{
+        send.disabled=launch.disabled=true;
+        try{
+            const r=await request('/api/fea',{operation:'export',model:snapshot()});
+            download(await r.blob(),'EZ-FEA-part.step');
+            message.textContent='Native STEP snapshot exported. Open it in EZ-FEA.';
+        }catch(e){message.textContent=e.message}finally{send.disabled=false;launch.disabled=!launchReady}
+    });
+    const launch=button('Open in local EZ FEA',async()=>{
+        send.disabled=launch.disabled=true;
+        try{
+            const r=await request('/api/fea',{operation:'launch',model:snapshot()});
+            const result=await r.json();
+            message.textContent=result.message;
+        }catch(e){message.textContent=e.message}finally{send.disabled=false;launch.disabled=!launchReady}
+    });
+    launch.disabled=true;
+    add(dialog,instructions,link,add(el('div',undefined,{class:'wb-row'}),send,launch));
+    request('/api/fea',{operation:'status'}).then(r=>r.json()).then(d=>{
+        launchReady=d.launch_available===true;launch.disabled=!launchReady;
+        message.textContent=launchReady?'Local solver launcher configured.':'STEP handoff available. '+d.reason;
+    }).catch(e=>{message.textContent=e.message});
+}
+window.EZWorkbenches={fair,cam,fea,parameters};
 })();
