@@ -1,0 +1,74 @@
+name: Installed Windows local neural inference
+on:
+  push:
+    branches: [verify/beta-windows-local-neural]
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  local-inference:
+    runs-on: windows-latest
+    timeout-minutes: 100
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      CANDIDATE_SHA: 918aa26bf4f728e7a84cdfd01e8cd13666bada9d
+      WINDOWS_RUN: '47344044767'
+      CAD_RUN: '47344044796'
+      HF_HUB_DISABLE_TELEMETRY: '1'
+      CMAKE_BUILD_PARALLEL_LEVEL: '2'
+      OMP_NUM_THREADS: '2'
+      MKL_NUM_THREADS: '2'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Require exact verified security candidate and download installer
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          foreach($id in @($env:WINDOWS_RUN,$env:CAD_RUN)){
+            $raw=gh api "repos/$env:GH_REPO/actions/runs/$id"
+            if($LASTEXITCODE){throw 'Cannot read workflow'}
+            $r=$raw|ConvertFrom-Json
+            if($r.head_sha -ne $env:CANDIDATE_SHA -or $r.head_branch -ne 'fix/beta-request-admission' -or $r.status -ne 'completed' -or $r.conclusion -ne 'success'){throw "Wrong or failed candidate workflow $id"}
+          }
+          gh run download $env:WINDOWS_RUN -R $env:GH_REPO -n EZ-CAD-Windows-x64 -D installer-input
+          if($LASTEXITCODE){throw 'Installer unavailable'}
+          $expected=(Get-Content 'installer-input/EZ-CAD-Setup-x64.exe.sha256' -Raw).Trim().Split(' ',[StringSplitOptions]::RemoveEmptyEntries)[0]
+          $actual=(Get-FileHash 'installer-input/EZ-CAD-Setup-x64.exe' -Algorithm SHA256).Hash.ToLowerInvariant()
+          if($expected -ne $actual){throw 'Installer digest mismatch'}
+      - name: Provision real local inference engine on Windows using MSVC
+        shell: cmd
+        run: |
+          for /f "usebackq tokens=*" %%i in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath`) do set "VSROOT=%%i"
+          if not defined VSROOT exit /b 1
+          call "%VSROOT%\VC\Auxiliary\Build\vcvars64.bat"
+          if errorlevel 1 exit /b 1
+          python tools/setup_triposr.py --directory "%USERPROFILE%\.ezcad\triposr"
+          if errorlevel 1 exit /b 1
+      - name: Run actual local inference and automatic background removal through installed CAD
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          $dest=Join-Path $env:RUNNER_TEMP 'EZ-CAD-local-neural'
+          $setup=Resolve-Path 'installer-input/EZ-CAD-Setup-x64.exe'
+          $p=Start-Process -FilePath $setup -ArgumentList @('/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART',"/DIR=""$dest""") -Wait -PassThru
+          if($p.ExitCode -ne 0){throw 'Install failed'}
+          try {
+            $env:HF_HUB_OFFLINE='1'
+            $env:TRANSFORMERS_OFFLINE='1'
+            & (Join-Path $dest 'runtime/python.exe') -I tools/accept_windows_local_neural.py --install $dest --engine (Join-Path $env:USERPROFILE '.ezcad/triposr') --output local-neural-result
+            if($LASTEXITCODE){throw 'Actual Windows local inference failed'}
+          } finally {
+            $u=Start-Process -FilePath (Join-Path $dest 'unins000.exe') -ArgumentList @('/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART') -Wait -PassThru
+            if($u.ExitCode -ne 0){throw 'Uninstall failed'}
+          }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: windows-local-neural-acceptance
+          path: local-neural-result/
+          if-no-files-found: warn
