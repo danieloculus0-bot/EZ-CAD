@@ -1,6 +1,6 @@
 """Stable feature-ID targets for independent native solids.
 
-Only unmodified, uniquely matched single-solid extrusions, revolutions or converted solids are eligible.
+Only unmodified, uniquely matched single-solid extrusions, revolutions, sweeps, lofts or converted solids are eligible.
 Unsupported or ambiguous feature graphs fail closed; no positional solid
 index is persisted. All geometry is rebuilt from the native document.
 """
@@ -31,22 +31,30 @@ def match_targets(model, part=None):
     if not 1 < len(solids) <= 32:
         return {}
     fs = [f for f in doc["features"] if not f.get("suppressed")]
-    extrudes = [f for f in fs if f.get("type") in ("extrude", "revolve")
+    extrudes = [f for f in fs if f.get("type") in ("extrude", "revolve", "sweep", "loft")
                 and f.get("operation", "join") == "join"]
     # Modifiers on unrelated solids are allowed. Each candidate must still
     # match the final rebuilt solid exactly; a modifier that changes the
     # selected extrusion makes it ineligible. Avoid unknown feature graphs.
     converted = [f for f in fs if f.get("type") == "faceted_brep"]
-    allowed = {"sketch", "extrude", "revolve", "hole", "fillet", "chamfer", "shell", "faceted_brep"}
+    allowed = {"sketch", "extrude", "revolve", "sweep", "loft", "path", "hole", "fillet", "chamfer", "shell", "faceted_brep"}
     if len(extrudes) + len(converted) > 32 or any(f.get("type") not in allowed for f in fs):
         return {}
     sketches = {f["id"]: f for f in fs if f["type"] == "sketch"}
+    paths = {f["id"]: f for f in fs if f["type"] == "path"}
     hits = {}
     for f in extrudes + converted:
-        if f["type"] in ("extrude", "revolve") and f.get("sketch") not in sketches:
-            continue
         try:
-            features = [sketches[f["sketch"]], f] if f["type"] in ("extrude", "revolve") else [f]
+            kind = f["type"]
+            if kind == "faceted_brep":
+                features = [f]
+            elif kind == "loft":
+                features = [sketches[k] for k in dict.fromkeys(f["sections"])] + [f]
+            else:
+                features = [sketches[f["sketch"]]]
+                if kind == "sweep" and f.get("path_id"):
+                    features.append(paths[f["path_id"]])
+                features.append(f)
             single = rebuild({"version": 1, "units": doc.get("units", "in"),
                               "features": features})
             if single is None or len(single.Solids()) != 1:
@@ -64,7 +72,7 @@ def match_targets(model, part=None):
                     matched.append(i)
             if len(matched) == 1:
                 hits[f["id"]] = matched[0]
-        except (ValueError, RuntimeError):
+        except (ValueError, RuntimeError, KeyError, TypeError):
             # A target which cannot be proven identical is never exposed.
             continue
     return {fid: (i, solids[i]) for fid, i in hits.items()
