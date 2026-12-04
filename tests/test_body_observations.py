@@ -41,3 +41,8 @@ class BodyObservations(unittest.TestCase):
             with_prior=execute({**req,'anatomical_prior':{}})
         self.assertEqual(with_prior['artifact_sha256'],result['artifact_sha256'])
         self.assertFalse(with_prior['reference_candidate']['available'])
+        with patch('ezcad.auto_camera.auto_bootstrap',return_value=report):
+            with_detail=execute({**req,'detail_observations':[{} for _ in photos]})
+        self.assertEqual(with_detail['artifact_sha256'],result['artifact_sha256'])
+        self.assertFalse(with_detail['reconstruction']['fine_anatomical_features']['landmarks'])
+        self.assertNotIn('fine_feature_candidate',with_detail)
