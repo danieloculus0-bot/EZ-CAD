@@ -62,7 +62,8 @@ def _measure(feature, role, solids):
     normal = plane.zDir
     return {'feature_id':feature['id'],'role':role,'diameter_in':2*measured/25.4,
             'center_mm':list(center.toTuple()),'axis':list(normal.toTuple()),
-            'cylindrical_span_in':(hi-lo)/25.4, 'start_mm':lo,'end_mm':hi}
+            'cylindrical_span_in':(hi-lo)/25.4, 'start_mm':lo,'end_mm':hi,
+            'through':role=='bore' and bool(feature.get('through'))}
 
 
 def manufacturing_geometry(feature,bore,solids,head=None):
@@ -151,8 +152,13 @@ def references(model, shape=None):
     resolved,_ = resolve(model)
     if any(f.get('type')=='component' and not f.get('suppressed') for f in resolved['features']):
         raise ValueError('Hole references currently require a native part document')
-    if shape is None:
-        shape = rebuild(resolved)
+    # Holes that start at the part surface or run Through All are measured
+    # at the entry and depth actually cut, not their stored nominal values.
+    from .hole_extent import dynamic
+    holes = {}
+    if shape is None or any(f.get('type')=='hole' and dynamic(f) for f in resolved['features']):
+        rebuilt = rebuild(resolved, holes=holes)
+        shape = rebuilt if shape is None else shape
     if shape is None:
         raise ValueError('Hole references require a rebuilt solid')
     solids = shape.Solids()
@@ -162,6 +168,7 @@ def references(model, shape=None):
     for f in resolved['features']:
         if f.get('type')!='hole' or f.get('suppressed'):
             continue
+        f = holes.get(f['id'], f)
         roles = ('bore','head') if f.get('hole_kind')=='counterbore' else ('bore',)
         for role in roles:
             try:
@@ -173,7 +180,7 @@ def references(model, shape=None):
         bore=by_key.get((f.get('id'),'bore'))
         if bore is None:continue
         try:
-            bore['manufacturing']=manufacturing_geometry(f,bore,solids,by_key.get((f['id'],'head')))
+            bore['manufacturing']=manufacturing_geometry(holes.get(f['id'],f),bore,solids,by_key.get((f['id'],'head')))
         except (ValueError,RuntimeError):
             pass
     return {'references':eligible,'excluded':excluded}

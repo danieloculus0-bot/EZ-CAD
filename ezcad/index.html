@@ -1258,4 +1258,4 @@ function moveMixedHandle(loop,handle,p){
   window.addEventListener("pointerup",e=>{if(moving&&moving.id===e.pointerId){consume(e);moving=null;updatePanel()}},true);
   window.addEventListener("pointercancel",()=>{if(moving&&active()&&moving.state===state){setChosen(moving.original);state.undo.pop();draw()}moving=null},true);
 })();
-</script><script src="/desktop-shell.js"></script></body></html>
+</script><script src="/desktop-shell.js"></script><script src="/polish.js"></script></body></html>

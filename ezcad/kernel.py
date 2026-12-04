@@ -102,7 +102,9 @@ def materialize_constrained_regions(sketch):
     rows=retain_line_region_ids(sketch.get('region_materialized_entities',sketch['region_entities']),sketch['regions'],expanded,rows)
     return {**sketch,'region_entities':entities,'region_materialized_entities':expanded,'regions':rows,'region_partition':True}
 
-def rebuild(model, projection_receipts=None):
+def rebuild(model, projection_receipts=None, holes=None):
+    """Regenerate the model. ``holes``, if a dict, receives each hole
+    feature resolved to the concrete entry offset and depth actually cut."""
     from .parameters import resolve as resolve_parameters
     if model.get('assembly_mates'):
         from .persistent_mates import refresh_mates
@@ -319,7 +321,10 @@ def rebuild(model, projection_receipts=None):
                 shape = combine(shape, solid, 'join')
                 tools[fid] = (solid, 'join')
             elif t == 'hole':
-                solid = hole_tool(f)
+                from .hole_extent import hole_solid
+                resolved_hole, solid = hole_solid(f, shape)
+                if holes is not None:
+                    holes[fid] = resolved_hole
                 shape = apply_tool(shape, solid, 'cut', f.get('body_target'))
                 tools[fid] = (solid, 'cut')
                 targets[fid] = f.get('body_target')
@@ -369,7 +374,13 @@ def rebuild(model, projection_receipts=None):
                     kind=f.get('shell_join','arc')
                     if direction not in ('inward','outward') or kind not in ('arc','intersection'):
                         raise ValueError('Invalid shell direction or corner style')
+                    before = shape.Volume()
                     shape = faces.shell(positive(f['size'])*(1 if direction=='outward' else -1),kind=kind).val()
+                    # OCCT can return the unshelled solid when the wall is too
+                    # thick. An inward shell must always remove material.
+                    if direction=='inward' and not shape.Volume() < before * (1 - 1e-9):
+                        from .feature_errors import shell_too_thick
+                        raise ValueError(shell_too_thick(f, model.get('units', 'in')))
                 else:
                     sel = SELECTORS[f.get('edges', 'all')]
                     edges = wp.newObject([resolve_persistent(shape.Edges(), r, context) for r in f['edge_refs']]) if f.get('edge_refs') else (wp.edges(sel) if sel else wp.edges())
@@ -394,7 +405,8 @@ def rebuild(model, projection_receipts=None):
             if fid in requested:
                 projection_sources[fid]=(shape,prism_context(features[:i+1],shape))
         except Exception as exc:
-            raise ValueError(f"Feature {i+1} ({f.get('name', f.get('type', '?'))}): {exc}") from exc
+            from .feature_errors import explain
+            raise ValueError(f"Feature {i+1} ({f.get('name', f.get('type', '?'))}): {explain(f, exc, model.get('units', 'in'))}") from exc
     return shape
 
 def history_prefix(model, feature_id):
@@ -431,7 +443,8 @@ def preview(model, before_feature=None, history_before=None):
     from .sheetmetal import active as sheet_active, build as sheet_build, info as sheet_info
     sheet=sheet_active(model)
     projections={}
-    shape = rebuild(model, projection_receipts=projections)
+    holes = {}
+    shape = rebuild(model, projection_receipts=projections, holes=holes)
     if model.get('sheet_flat_view'):
         if sheet:shape=sheet_build(model,True)
         elif len([f for f in model['features'] if not f.get('suppressed')])==1 and any(f['type']=='sheet_metal' and not f.get('suppressed') for f in model['features']):
@@ -481,7 +494,14 @@ def preview(model, before_feature=None, history_before=None):
         edge_refs.append(persistent_reference(e, context))
         pts, _ = e.sample(2 if e.geomType() == 'LINE' else 36)
         edges.append([list(p.toTuple()) for p in pts])
-    return {'surface_document':surface,'projected_geometry':projected,'projection_source':source_id,'construction':construction,'datums':datums,'sketch_frames':frames,'conversions':conversions,'sheet':sheet_info(model) if sheet else None,'sheet_flat_view':bool(model.get('sheet_flat_view')), 'vertices': [list(v.toTuple()) for v in verts], 'triangles': [list(t) for t in faces], 'edges': edges, 'edge_refs': edge_refs, 'face_meshes': face_meshes,
+    callouts = []
+    if holes and not model.get('sheet_flat_view') and not surface:
+        try:
+            from .native_hole_callouts import model_callouts
+            callouts = model_callouts(model, shape, holes)
+        except Exception:
+            callouts = []
+    return {'hole_callouts':callouts,'surface_document':surface,'projected_geometry':projected,'projection_source':source_id,'construction':construction,'datums':datums,'sketch_frames':frames,'conversions':conversions,'sheet':sheet_info(model) if sheet else None,'sheet_flat_view':bool(model.get('sheet_flat_view')), 'vertices': [list(v.toTuple()) for v in verts], 'triangles': [list(t) for t in faces], 'edges': edges, 'edge_refs': edge_refs, 'face_meshes': face_meshes,
             'properties': {'volume': sum(s.Volume() for s in shape.Solids()) if surface else shape.Volume(), 'area': shape.Area(), 'solids': len(shape.Solids()),
                            'bounds': [bb.xlen, bb.ylen, bb.zlen], 'center': list(bb.center.toTuple())}}
 

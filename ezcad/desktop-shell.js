@@ -212,7 +212,7 @@ menu('File',()=>[
 menu('Edit',()=>[
     ['Undo','Ctrl+Z',undo,!history.length||!!draft,'ez_edit_undo'],['Redo','Ctrl+Y',redo,!future.length||!!draft,'ez_edit_redo'],null,
     ['Edit Selected Feature','',command('edit'),!$('edit')],
-    ['Delete Selected Feature','',()=>{if(!blocked()&&$('delete')&&confirm('Delete the selected feature?'))$('delete').click()},!$('delete')]
+    ['Delete Selected Feature','Del',()=>{if(blocked()||!$('delete'))return;if(window.ezDeleteSelected)window.ezDeleteSelected();else if(confirm('Delete the selected feature?'))$('delete').click()},!$('delete')]
 ]);
 menu('View',()=>[
     ['Fit','',()=>fit()],['Isometric','',viewCommand('iso')],['Front','',viewCommand('front')],['Top','',viewCommand('top')],['Right','',viewCommand('right')],['Back','',viewCommand('back')]
