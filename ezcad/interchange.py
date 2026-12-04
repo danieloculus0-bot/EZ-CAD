@@ -110,4 +110,8 @@ def execute(req):
     if fmt is None:
         raise ValueError('Choose STEP, IGES or BREP')
     raw=decode(req.get('source'))
+    if fmt=='step':
+        from .step_assembly import read_assembly
+        assembly=read_assembly(raw)
+        if assembly is not None:return assembly
     return solid_feature(read_brep(raw,fmt),raw,fmt,False)

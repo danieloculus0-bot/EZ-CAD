@@ -3,7 +3,7 @@ const workshopTypes=['hole','linear_pattern','circular_pattern','mirror','sheet_
 const labels={hole:'Hole',linear_pattern:'Linear pattern',circular_pattern:'Circular pattern',mirror:'Mirror',sheet_metal:'Sheet metal',component:'Component'};
 const axisOptions=[['X','X'],['Y','Y'],['Z','Z']];
 const oldStartFeature=startFeature,oldRenderForm=renderForm,oldFormValues=formValues,oldDrawSketch=drawSketch,oldDraw=draw;
-const bar=document.createElement('div');bar.className='ribbon';bar.style.minHeight='76px';bar.innerHTML='<div class="group"><button class="tool" data-work="hole"><span class="glyph">◎</span>Hole</button><button class="tool" data-work="linear_pattern"><span class="glyph">▦</span>Linear pattern</button><button class="tool" data-work="circular_pattern"><span class="glyph">◉</span>Circular pattern</button><button class="tool" data-work="mirror"><span class="glyph">◧</span>Mirror</button><small>Feature tools</small></div><div class="group"><button class="tool" data-work="sheet_metal"><span class="glyph">∟</span>Sheet metal</button><button class="tool" id="add_component"><span class="glyph">⬡</span>Insert part</button><button class="tool" id="assembly_mates">Constraints</button><small>Fabrication / assembly</small></div><div class="group"><button class="tool" id="sheet_export"><span class="glyph">▤</span>A3 drawing</button><button class="tool" id="flat_export"><span class="glyph">▱</span>Flat DXF</button><small>Documentation</small></div><input id="component_file" type="file" accept=".ezcad,.json" hidden>';
+const bar=document.createElement('div');bar.className='ribbon';bar.style.minHeight='76px';bar.innerHTML='<div class="group"><button class="tool" data-work="hole"><span class="glyph">◎</span>Hole</button><button class="tool" data-work="linear_pattern"><span class="glyph">▦</span>Linear pattern</button><button class="tool" data-work="circular_pattern"><span class="glyph">◉</span>Circular pattern</button><button class="tool" data-work="mirror"><span class="glyph">◧</span>Mirror</button><small>Feature tools</small></div><div class="group"><button class="tool" data-work="sheet_metal"><span class="glyph">∟</span>Sheet metal</button><button class="tool" id="add_component"><span class="glyph">⬡</span>Insert part</button><button class="tool" id="assembly_mates">Constraints</button><small>Fabrication / assembly</small></div><div class="group"><button class="tool" id="sheet_export"><span class="glyph">▤</span>A3 drawing</button><button class="tool" id="flat_export"><span class="glyph">▱</span>Flat DXF</button><small>Documentation</small></div><input id="component_file" type="file" accept=".ezcad,.ezpt,.json" hidden>';
 document.querySelector('.main').before(bar);bar.querySelectorAll('[data-work]').forEach(b=>b.onclick=()=>startFeature(b.dataset.work));$('sheet_export').onclick=()=>output('SHEET_SVG');$('flat_export').onclick=()=>output('FLAT_DXF');$('add_component').onclick=()=>{if(model.features.some(f=>f.type!=='component'&&!f.suppressed)){status('Start a new document for assembly components',true);return}$('component_file').click()};$('component_file').onchange=async()=>{try{const file=$('component_file').files[0];if(!file)return;const doc=JSON.parse(await file.text());draft={id:uid(),name:file.name,type:'component',document:doc,tx:0,ty:0,tz:0,rx:0,ry:0,rz:0};mode='model';renderForm();draw()}catch(e){status(e.message,true)}finally{$('component_file').value=''}};
 startFeature=function(type){if(!workshopTypes.includes(type))return oldStartFeature(type);const source=model.features.filter(f=>['extrude','revolve','sweep','loft','hole','sheet_metal'].includes(f.type)&&!f.suppressed);if(['linear_pattern','circular_pattern','mirror'].includes(type)&&!source.length){status('Create a feature to pattern or mirror first',true);return}if(type==='hole'&&!mesh.properties){status('Create a solid before drilling',true);return}draft={id:uid(),type,name:labels[type]+' '+(model.features.filter(f=>f.type===type).length+1),source:source.find(f=>f.id===selected)?.id||source.at(-1)?.id,axis:type==='circular_pattern'?'Z':'X',count:3,spacing:15,angle:360,offset:0,x:0,y:0,plane:'XY',diameter:6,depth:10,hole_kind:'plain',head_diameter:10,head_depth:3,included_angle:90,pitch:1,major_diameter:8,thickness:2,radius:3,width:40,base:50,flange:20,k_factor:.4};if(type==='hole'){draft.offset=mesh.hybrid?.cad_bounds?.[1][2]??mesh.vertices.reduce((z,p)=>Math.max(z,p[2]),-Infinity);draft.start='surface';draft.extent='distance'}mode='model';renderForm();draw()};
 formValues=function(){oldFormValues();if(!draft)return;for(const k of ['diameter','depth','head_diameter','head_depth','included_angle','pitch','major_diameter','count','spacing','thickness','radius','width','base','flange','k_factor','tx','ty','tz','rx','ry','rz'])if($('f_'+k))draft[k]=readNumeric('f_'+k);for(const k of ['source','axis','hole_kind','start','extent'])if($('f_'+k))draft[k]=$('f_'+k).value;if($('f_constraints'))try{draft.constraints=JSON.parse($('f_constraints').value)}catch{draft.constraints=null}};
@@ -2304,3 +2304,34 @@ style.textContent=`
  `;
  document.head.append(style);
 })();
+
+function componentPatternPanel(){
+    if(draft){status('Finish the active command first',true);return}
+    const seed=model.features.filter(f=>f.type==='component'&&!f.suppressed);
+    if(!seed.length){status('Insert a component first',true);return}
+    const base=model,p=$('form'),rows=copy(model.component_patterns||[]);
+    p.replaceChildren();
+    const title=document.createElement('h3');title.textContent='Component patterns';p.append(title);
+    const note=document.createElement('p');note.textContent='Associative copies follow the source pose. Offsets use source-local axes.';p.append(note);
+    const selectPattern=document.createElement('select');p.append(selectPattern);
+    const option=(el,value,label)=>{const o=document.createElement('option');o.value=value;o.textContent=label;el.append(o)};
+    option(selectPattern,'','New pattern');for(const r of rows)option(selectPattern,r.id,r.id);
+    const field=(label,options)=>{const line=document.createElement('label');line.textContent=label;const el=document.createElement(options?'select':'input');if(options)for(const [v,t] of options)option(el,v,t);else el.type='number';line.append(el);p.append(line);return el};
+    const source=field('Source',seed.map(f=>[f.id,f.name||f.id]));
+    const kind=field('Type',[['rectangular','Rectangular'],['circular','Circular']]);
+    const axes=['X','Y','Z'].map(a=>[a,a]),a=field('Axis',axes),b=field('Second axis',axes);
+    const n=field('Count'),m=field('Second count'),dx=field('Spacing ('+lengthUnit()+')'),dy=field('Second spacing ('+lengthUnit()+')'),ang=field('Sweep degrees');
+    const scale=lengthScale(), cx=field('Center X ('+lengthUnit()+')'),cy=field('Center Y ('+lengthUnit()+')'),cz=field('Center Z ('+lengthUnit()+')');
+    const load=()=>{const r=rows.find(x=>x.id===selectPattern.value)||{};source.value=r.source||seed[0].id;kind.value=r.kind||'rectangular';a.value=r.axis||'X';b.value=r.axis2||'Y';n.value=r.count??3;m.value=r.count2??1;dx.value=(r.spacing??25.4)/scale;dy.value=(r.spacing2??25.4)/scale;ang.value=r.angle??360;[cx.value,cy.value,cz.value]=(r.center||[0,0,0]).map(x=>x/scale)};
+    selectPattern.onchange=load;load();
+    const button=(label,fn)=>{const el=document.createElement('button');el.textContent=label;el.onclick=fn;p.append(el);return el};
+    const apply=async remove=>{if(model!==base||draft){status('Document changed; reopen patterns',true);return}try{
+        const id=selectPattern.value||uid(), next=copy(model);
+        const r={id,source:source.value,kind:kind.value,axis:a.value,axis2:b.value,count:Number(n.value),count2:Number(m.value),spacing:Number(dx.value)*scale,spacing2:Number(dy.value)*scale,angle:Number(ang.value),center:[cx,cy,cz].map(e=>Number(e.value)*scale)};
+        next.component_patterns=rows.filter(x=>x.id!==id);if(!remove)next.component_patterns.push(r);
+        if(await commit(next)){status(remove?'Pattern removed':'Component pattern applied');componentPatternPanel()}
+    }catch(e){status(e.message,true)}};
+    button('Apply pattern',()=>apply(false));button('Remove selected',()=>{if(selectPattern.value)apply(true)});button('Close',()=>renderForm());
+}
+const componentPatternButton=document.createElement('button');componentPatternButton.className='tool';componentPatternButton.id='component_pattern';componentPatternButton.textContent='Component Pattern';componentPatternButton.onclick=componentPatternPanel;
+$('add_component').parentElement.append(componentPatternButton);
