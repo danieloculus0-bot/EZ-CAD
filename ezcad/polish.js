@@ -114,8 +114,60 @@ function syncHoleFields() {
     for (const id of ['f_start', 'f_extent']) document.getElementById(id).addEventListener('change', syncHoleFields);
 }
 
+/* ---------- Hole callout readout for the selected hole ---------- */
+function holeCallout() {
+    if (draft || !selected || mode !== 'model') return;
+    const f = model.features.find(x => x.id === selected);
+    if (f?.type !== 'hole') return;
+    const row = (mesh.hole_callouts || []).find(r => r.feature_id === f.id);
+    const form = document.getElementById('form');
+    if (!row || !form || document.getElementById('hole_callout')) return;
+    const box = document.createElement('div');
+    box.id = 'hole_callout';
+    box.className = 'hole-callout';
+    const label = document.createElement('div');
+    label.className = 'tag';
+    label.textContent = 'HOLE CALLOUT';
+    box.append(label);
+    if (row.error) {
+        const p = document.createElement('p');
+        p.className = 'err';
+        p.textContent = row.error;
+        box.append(p);
+    } else {
+        for (const line of row.lines) {
+            const code = document.createElement('code');
+            code.textContent = line;
+            box.append(code);
+        }
+        for (const note of row.notes) {
+            const p = document.createElement('p');
+            p.className = 'hole-callout-note';
+            p.textContent = note;
+            box.append(p);
+        }
+        const copyButton = document.createElement('button');
+        copyButton.id = 'copy_callout';
+        copyButton.type = 'button';
+        copyButton.textContent = 'Copy callout';
+        copyButton.onclick = async () => {
+            try { await navigator.clipboard.writeText(row.lines.join('\n')); status('Hole callout copied'); }
+            catch { status('Clipboard unavailable; select the callout text to copy it', true); }
+        };
+        box.append(copyButton);
+    }
+    form.append(box);
+}
+{
+    const style = document.createElement('style');
+    style.textContent = '.hole-callout{margin-top:14px;padding:10px 12px;border:1px solid #394f32;border-radius:6px;background:#1b231c}'
+        + '.hole-callout code{display:block;font:13px/1.5 ui-monospace,monospace;color:#e8f2df;user-select:all;margin:4px 0}'
+        + '.hole-callout-note{font-size:12px;color:#f4c77a;margin:6px 0}.hole-callout button{margin-top:6px}';
+    document.head.append(style);
+}
+
 /* ---------- Keep indicators current ---------- */
 const baseRender = renderForm;
-renderForm = function (...args) { const r = baseRender.apply(this, args); syncUnits(); syncHoleFields(); return r; };
+renderForm = function (...args) { const r = baseRender.apply(this, args); syncUnits(); syncHoleFields(); holeCallout(); return r; };
 syncUnits();
 })();

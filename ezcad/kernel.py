@@ -225,7 +225,8 @@ def preview(model, before_feature=None):
     if active(model):return hybrid_preview(model)
     from .sheetmetal import active as sheet_active, build as sheet_build, info as sheet_info
     sheet=sheet_active(model)
-    shape = rebuild(model)
+    holes = {}
+    shape = rebuild(model, holes)
     if model.get('sheet_flat_view'):
         if sheet:shape=sheet_build(model,True)
         elif len([f for f in model['features'] if not f.get('suppressed')])==1 and any(f['type']=='sheet_metal' and not f.get('suppressed') for f in model['features']):
@@ -252,7 +253,11 @@ def preview(model, before_feature=None):
         edge_refs.append(persistent_reference(e, context))
         pts, _ = e.sample(2 if e.geomType() == 'LINE' else 36)
         edges.append([list(p.toTuple()) for p in pts])
-    return {'conversions':conversions,'sheet':sheet_info(model) if sheet else None,'sheet_flat_view':bool(model.get('sheet_flat_view')), 'vertices': [list(v.toTuple()) for v in verts], 'triangles': [list(t) for t in faces], 'edges': edges, 'edge_refs': edge_refs, 'face_meshes': face_meshes,
+    callouts = []
+    if holes and not model.get('sheet_flat_view'):
+        from .native_hole_callouts import model_callouts
+        callouts = model_callouts(model, shape, holes)
+    return {'hole_callouts':callouts,'conversions':conversions,'sheet':sheet_info(model) if sheet else None,'sheet_flat_view':bool(model.get('sheet_flat_view')), 'vertices': [list(v.toTuple()) for v in verts], 'triangles': [list(t) for t in faces], 'edges': edges, 'edge_refs': edge_refs, 'face_meshes': face_meshes,
             'properties': {'volume': shape.Volume(), 'area': shape.Area(), 'solids': len(shape.Solids()),
                            'bounds': [bb.xlen, bb.ylen, bb.zlen], 'center': list(bb.center.toTuple())}}
 

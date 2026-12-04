@@ -30,7 +30,9 @@ try:
         raise RuntimeError('Server not ready')
     with sync_playwright() as p:
         browser = p.chromium.launch()
-        page = browser.new_page(viewport={'width': 1440, 'height': 900}, accept_downloads=True)
+        context = browser.new_context(viewport={'width': 1440, 'height': 900}, accept_downloads=True)
+        context.grant_permissions(['clipboard-read', 'clipboard-write'])
+        page = context.new_page()
         errors, dialogs = [], []
         page.on('pageerror', lambda e: errors.append(str(e)))
         page.on('console', lambda m: errors.append(m.text) if m.type == 'error' and 'status of 400' not in m.text else None)
@@ -140,6 +142,27 @@ try:
         page.locator('#f_extent').select_option('distance')
         assert page.locator('#f_depth').is_visible()
         page.keyboard.press('Escape')
+
+        # Selecting a hole shows its callout from native geometry; Copy works.
+        page.locator('#tree .node').nth(2).click()
+        assert page.locator('#hole_callout code').all_inner_texts() == ['Ø.250 THRU']
+        page.evaluate("edit(model.features.find(f=>f.type==='hole'))")
+        page.locator('#f_hole_kind').select_option('tapped')
+        page.locator('#f_diameter').fill('.201')
+        page.locator('#f_major_diameter').fill('1/4')
+        page.locator('#f_pitch').fill('1/20')
+        page.locator('#apply').click()
+        settle(page)
+        page.locator('[data-work=linear_pattern]').click()
+        page.locator('#f_count').fill('2')
+        page.locator('#f_spacing').fill('3')
+        page.locator('#apply').click()
+        settle(page)
+        page.locator('#tree .node').nth(2).click()
+        assert page.locator('#hole_callout code').all_inner_texts() == ['2X 1/4-20 UNC-2B THRU']
+        page.locator('#copy_callout').click()
+        page.wait_for_function("document.querySelector('#status').textContent==='Hole callout copied'")
+        assert page.evaluate('navigator.clipboard.readText()') == '2X 1/4-20 UNC-2B THRU'
 
         assert not errors, errors
         browser.close()
