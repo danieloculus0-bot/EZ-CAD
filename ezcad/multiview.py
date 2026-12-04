@@ -369,7 +369,21 @@ def execute(req):
         if not RUN_LOCK.acquire(blocking=False):raise ValueError('A multi-view job is already running')
         try:return hull(req)
         finally:RUN_LOCK.release()
-    if op=='status':return {'configured':engine() is not None,'engine':'COLMAP','dense_requires_cuda':True,'inference_verified':False}
+    if op=='status':
+        result={'configured':engine() is not None,'engine':'COLMAP','dense_requires_cuda':True,'inference_verified':False}
+        if req.get('human') is True:
+            import importlib.util
+            from .face_observations import configured_model
+            from .generation import engine_config
+            cfg=engine_config()
+            weights=cfg[2]/'u2net.onnx' if cfg else None
+            foreground=False
+            if weights is not None and weights.is_file() and importlib.util.find_spec('rembg') is not None:
+                with weights.open('rb') as f:
+                    foreground=hashlib.file_digest(f,lambda:hashlib.md5(usedforsecurity=False)).hexdigest()=='60024c5c889badc19c04ad937298a77b'
+            result['human']={'landmarks_ready':configured_model() is not None,'foreground_ready':foreground,
+                             'supplied_masks_supported':True,'supplied_observations_supported':True}
+        return result
     if op=='inspect':
         with tempfile.TemporaryDirectory(prefix='ezcad-frames-') as tmp:
             folder,rows,hashes=prepare(req,Path(tmp))

@@ -51,9 +51,13 @@ AI reconstruction is a core development direction, not an abandoned feature. The
 
 - Single-image TripoSR: optional local Python 3.11 inference environment, pinned source and official checksum-verified weights. Provision once with `tools/setup_triposr.py`; inference uses local files, without a paid inference API.
 - Auto background removal is the default for neural reconstruction. Original source bytes are not overwritten. Explicitly saved CAD documents can embed source geometry; generation does not automatically save projects.
-- Multi-view: photo sets and video frames, camera registration, calibrated silhouettes, local dense reconstruction and experimental human geometry workflows. COLMAP requires a compatible separately installed engine; full CUDA photogrammetry remains separately unverified.
+- Multi-view: photo sets and video frames, camera registration, calibrated silhouettes and local dense reconstruction.
+- **Human Reconstruction (core BETA feature):** direct Model Generation ribbon command, 3–48 photographs, explicit compatible surface views, local pose estimates, silhouette fusion and supported dense stereo. Geometry-only output, preview, native insertion and explicit GLB export. Real-world likeness accuracy is not yet established. COLMAP requires a compatible separately installed engine; full CUDA photogrammetry remains separately unverified.
 - Mechanical reconstruction: reviewed dimensions, calibration and engineering nominal proposals support native editable part and assembly plans. Fully automatic reverse engineering of arbitrary product photos remains a development goal.
 - Advanced mesh editing and alternative TripoSG inference remain experimental. Native mesh insertion currently limits individual source meshes to 8 MB and 250,000 triangles. High-detail export has a separate budget.
+
+### Human Reconstruction setup
+The human photo workflow requires a local MediaPipe Face Landmarker runtime and a checksum-verified `.task` model. Set `EZCAD_FACE_LANDMARK_MODEL` to the absolute model path and `EZCAD_FACE_LANDMARK_SHA256` to its verified SHA-256; install MediaPipe in the Python interpreter actually running EZ-CAD. Automatic foreground segmentation also requires local `rembg` and the verified U2Net weights from the TripoSR setup. Transparent PNGs or matching binary PNG masks work without the foreground runtime. The ribbon panel reports runtime readiness; no photo is uploaded or saved automatically. A convenient packaged first-run provisioning workflow is still required before this can be considered turnkey on a fresh Windows install.
 
 ## Verification
 

@@ -108,7 +108,7 @@ renderForm();draw();
 
 // Task-oriented ribbon. Move existing buttons, preserving their original handlers and IDs.
 (()=>{
-const genGroup=document.createElement('div');genGroup.className='group';genGroup.innerHTML='<button class="tool" id="mesh_import">Import Mesh</button><button class="tool" id="mesh_base">Add Base</button><button class="tool" id="mesh_combine">Combine Mesh</button><button class="tool" id="insert_image">Insert Image</button><button class="tool" id="auto_sketch">Auto Sketch</button><button class="tool" id="pdf_to_cad">PDF to CAD</button><button class="tool" id="image_to_mesh">Image to Mesh</button><button class="tool" id="multi_view">Multi-View Reconstruction</button><button class="tool" id="text_to_cad">Text to CAD</button>';document.querySelector('.ribbon').append(genGroup);$('mesh_import').onclick=importMeshPanel;$('mesh_base').onclick=addMeshBase;$('mesh_combine').onclick=combineMeshPanel;$('insert_image').onclick=insertSketchImage;$('auto_sketch').onclick=()=>generationPanel('trace');$('pdf_to_cad').onclick=()=>generationPanel('pdf');$('image_to_mesh').onclick=()=>generationPanel('photo');$('multi_view').onclick=multiViewPanel;$('text_to_cad').onclick=textGenerationPanel;
+const genGroup=document.createElement('div');genGroup.className='group';genGroup.innerHTML='<button class="tool" id="mesh_import">Import Mesh</button><button class="tool" id="mesh_base">Add Base</button><button class="tool" id="mesh_combine">Combine Mesh</button><button class="tool" id="insert_image">Insert Image</button><button class="tool" id="auto_sketch">Auto Sketch</button><button class="tool" id="pdf_to_cad">PDF to CAD</button><button class="tool" id="image_to_mesh">Image to Mesh</button><button class="tool" id="human_reconstruction">Human Reconstruction</button><button class="tool" id="multi_view">Multi-View Reconstruction</button><button class="tool" id="text_to_cad">Text to CAD</button>';document.querySelector('.ribbon').append(genGroup);$('mesh_import').onclick=importMeshPanel;$('mesh_base').onclick=addMeshBase;$('mesh_combine').onclick=combineMeshPanel;$('insert_image').onclick=insertSketchImage;$('auto_sketch').onclick=()=>generationPanel('trace');$('pdf_to_cad').onclick=()=>generationPanel('pdf');$('image_to_mesh').onclick=()=>generationPanel('photo');$('human_reconstruction').onclick=humanGeneratePanel;$('multi_view').onclick=multiViewPanel;$('text_to_cad').onclick=textGenerationPanel;
 const smGroup=document.createElement('div');smGroup.className='group';smGroup.innerHTML='<button class="tool" id="sm_face">Face</button><button class="tool" id="sm_flange">Flange</button><button class="tool" id="sm_tab">Tab</button><button class="tool" id="sm_slot">Slot</button><button class="tool" id="sm_hole">Hole</button><button class="tool" id="sm_cut">Cut</button><button class="tool" id="sm_unfold">Unfold</button><button class="tool" id="sm_refold">Refold</button><button class="tool" id="sm_flat">Flat Pattern</button>';document.querySelector('.ribbon').append(smGroup);for(const key of ['face','flange','tab','slot','hole','cut'])$('sm_'+key).onclick=()=>startSheetFeature(key);$('sm_unfold').onclick=()=>sheetView(true);$('sm_refold').onclick=()=>sheetView(false);$('sm_flat').onclick=sheetPatternPanel;
 const wbGroup=document.createElement('div');wbGroup.className='group';wbGroup.innerHTML='<button class="tool" id="wb_fair">FAI Report</button><button class="tool" id="wb_cam">Facing Preview</button><button class="tool" id="wb_parameters">Parameters</button>';document.querySelector('.ribbon').append(wbGroup);$('wb_fair').onclick=()=>window.EZWorkbenches?.fair();$('wb_cam').onclick=()=>window.EZWorkbenches?.cam();$('wb_parameters').onclick=()=>window.EZWorkbenches?.parameters();
 const specs=[
@@ -131,6 +131,7 @@ const specs=[
 ['#auto_sketch','Auto Sketch','Contour trace','generation','Generation','Place an image on a sketch plane and trace closed contours.','sketch'],
 ['#pdf_to_cad','PDF to CAD','Vector drawing','generation','Generation','Generate editable sketches and extrusion from selected PDF vector profiles.','sheet'],
 ['#text_to_cad','Text to CAD','Offline dimensional prompt','generation','Generation','Review a native sketch and extrusion from explicit dimensions.','sketch'],
+['#human_reconstruction','Human Reconstruction','3–48 photos','generation','Generation','Create a geometry-only head or subject model using local landmarks, neutral silhouettes and supported stereo detail.','multiview'],
 ['#multi_view','Multi-View Reconstruction','Photo set or video','generation','Generation','Reconstruct a shared 3D surface from overlapping photos or frames of a static subject.','multiview'],
 ['#image_to_mesh','Image to Mesh','Local reconstruction','generation','Generation','Export an exact photo reference or reconstruct an estimated mesh locally.','loft'],
 ['#new_sketch','Start 2D Sketch','Choose a plane','sketch','Draw','Start a 2D sketch on the top, front or right plane.','sketch'],
@@ -762,11 +763,11 @@ function metricCapturePanel(){
 function humanGeneratePanel(){
     if(draft){status('Finish or cancel the active command first',true);return}
     const base=model,p=$('form');
-    p.innerHTML='<h3>Local Photo Model Generator (Experimental)</h3><p>Upload photos of the same head or subject. Mark photos showing the same neutral shape for surface construction. Other expressions may contribute stable camera evidence. Full unclipped subject silhouettes and varying camera elevations are needed. Local landmark and foreground models must be provisioned unless observations and masks are supplied through the API.</p>'+
+    p.innerHTML='<h3>Human Reconstruction · BETA</h3><p>Upload photos of the same head or subject. Mark photos showing the same neutral shape for surface construction. Other expressions may contribute stable camera evidence. Full unclipped subject silhouettes and varying camera elevations are needed. Local landmark and foreground models must be provisioned unless observations and masks are supplied through the API.</p>'+
         '<div class="field"><label for="hg_photos">3–48 photographs</label><input id="hg_photos" type="file" accept="image/png,image/jpeg" multiple></div>'+
         '<div class="field"><label for="hg_masks">Optional matching binary PNG masks (same basenames)</label><input id="hg_masks" type="file" accept="image/png" multiple></div>'+
-        '<div id="hg_neutral"></div>'+
-        select('Geometry resolution','hg_resolution',[['64','64 · Draft'],['128','128 · Detail']],'128')+
+        '<div id="hg_neutral"></div><p id="hg_runtime" role="status">Checking local human reconstruction runtime…</p>'+
+        select('Geometry resolution','hg_resolution',[['64','64 · Draft'],['128','128 · Standard'],['192','192 · Detail'],['256','256 · High detail']],'128')+
         '<label><input type="checkbox" id="hg_dense" checked> Recover supported stereo detail</label>'+
         '<details><summary>Advanced landmark selection</summary><p>Candidate nose and mid-face landmarks are an experimental geometric heuristic, not verified visibility or neutral-expression labels.</p><input id="hg_labels" type="text" value="1,4,5,6,19,94,168,197,195,98,327,2,97,326,64,294,129,358,49,279,122,351,196,419"></details>'+
         '<label><input type="checkbox" id="hg_accept"> Selected surface photographs show the same static expression and subject shape. Allow estimated geometry.</label>'+
@@ -784,9 +785,19 @@ function humanGeneratePanel(){
         }
     };
     for(const id of controls.slice(1,6))$(id).onchange=reset;
-    $('hg_back').onclick=()=>{serial++;multiViewPanel()};
+    $('hg_back').onclick=()=>{serial++;renderForm();draw()};
+    let runtimeReady=false;
+    $('hg_run').disabled=true;
+    multiCall({operation:'status',human:true}).then(d=>{
+        if(!active())return;
+        const h=d.human||{};
+        runtimeReady=h.landmarks_ready===true;
+        $('hg_run').disabled=!runtimeReady;
+        $('hg_runtime').textContent=(runtimeReady?'Local landmark model verified.':'Local landmark model not configured. See Human Reconstruction setup in README.')
+            +' '+(h.foreground_ready?'Automatic foreground removal available.':'Use transparent photos or supply matching masks until foreground runtime is configured.');
+    }).catch(e=>{if(active())$('hg_runtime').textContent='Human runtime check failed: '+e.message});
     $('hg_run').onclick=async()=>{
-        if(!active()||busy)return;reset();const id=serial;busy=true;
+        if(!active()||busy||!runtimeReady)return;reset();const id=serial;busy=true;
         for(const c of controls)$(c).disabled=true;
         for(const c of $('hg_neutral').querySelectorAll('input'))c.disabled=true;
         try{
@@ -814,7 +825,7 @@ function humanGeneratePanel(){
             $('hg_preview').append(canvas,rotate);result=d;$('hg_actions').hidden=false;
             message.textContent=d.quality.triangles.toLocaleString()+' triangles; '+d.reconstruction.accepted_pose_views.length+' accepted camera poses; '+(d.reconstruction.dense_status==='accepted'?'supported stereo detail accepted':'silhouette-only geometry (dense detail: '+d.reconstruction.dense_status+')')+'. Scale estimated; preview uses 100 mm longest extent. Set desired size when inserting.';
         }catch(e){if(active()&&serial===id)message.textContent=e.message}
-        finally{busy=false;if(active()){for(const c of controls)$(c).disabled=false;for(const c of $('hg_neutral').querySelectorAll('input'))c.disabled=false}}
+        finally{busy=false;if(active()){for(const c of controls)$(c).disabled=false;$('hg_run').disabled=!runtimeReady;for(const c of $('hg_neutral').querySelectorAll('input'))c.disabled=false}}
     };
     $('hg_export').onclick=()=>{if(result&&active())download(new Blob([Uint8Array.from(atob(result.glb),c=>c.charCodeAt(0))],{type:'model/gltf-binary'}),'generated-model.glb')};
     $('hg_insert').onclick=async()=>{if(!result||!active())return;const d=result;await insertMeshData(d.glb,'glb','Generated Photo Model',d.artifact_sha256,d.source_sha256);if(draft?.type==='mesh_body'&&draft.source_sha256===d.artifact_sha256){const {glb,...receipt}=d;draft.reconstruction=receipt}};
@@ -828,7 +839,7 @@ function multiViewPanel(){
         '<div class="field" id="mv_video_field" hidden><label for="mv_video">Video · 64 MB, up to 3 minutes</label><input id="mv_video" type="file" accept=".mp4,.mov,.avi,.mkv,.webm"></div>'+
         field('Sample frame count','mv_frames',32)+field('Start time (seconds)','mv_start',0)+field('End time (seconds, blank = end)','mv_end','')+
         '<p id="mv_engine">Checking local engine…</p><label><input type="checkbox" id="mv_accept"> Allow estimated 3D surface. Exact likeness, scale and unseen details are not guaranteed.</label>'+
-        '<div class="actions"><button id="mv_human">Local Photo Generator</button><button id="mv_metric">Calibrated Capture (CPU)</button><button id="mv_inspect">Inspect Views</button><button id="mv_register" disabled>Check Camera Registration</button><button id="mv_run" class="primary" disabled>Reconstruct</button><button id="mv_close">Close</button></div><div id="mv_receipt" role="status"></div><div id="mv_review"></div><div id="mv_actions" class="actions" hidden><button id="mv_insert">Insert Mesh Body</button><button id="mv_export">Export GLB</button><button id="mv_report">Export Receipt</button></div>';
+        '<div class="actions"><button id="mv_human">Human Reconstruction</button><button id="mv_metric">Calibrated Capture (CPU)</button><button id="mv_inspect">Inspect Views</button><button id="mv_register" disabled>Check Camera Registration</button><button id="mv_run" class="primary" disabled>Reconstruct</button><button id="mv_close">Close</button></div><div id="mv_receipt" role="status"></div><div id="mv_review"></div><div id="mv_actions" class="actions" hidden><button id="mv_insert">Insert Mesh Body</button><button id="mv_export">Export GLB</button><button id="mv_report">Export Receipt</button></div>';
     const marker=$('mv_receipt');let serial=0,configured=false,busy=false,result=null,assessed=null;
     const active=()=>model===base&&$('mv_receipt')===marker&&!draft;
     const report=m=>{if(active())marker.textContent=m};

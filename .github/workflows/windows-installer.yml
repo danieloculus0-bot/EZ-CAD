@@ -197,7 +197,7 @@ jobs:
             if gh release view "$tag" >/dev/null 2>&1; then echo "Beta already published; immutable assets retained."; exit 0; fi
             gh release create "$tag" EZ-CAD-Setup-x64.exe EZ-CAD-Setup-x64.exe.sha256 \
               --target "$GITHUB_SHA" --title "EZ-CAD 0.4.0 BETA (Windows x64)" --prerelease --latest=false \
-              --notes "BETA from qualified candidate $candidate, exact main commit $GITHUB_SHA. CAD/browser, drawings/FAIR, drawing snapping, real-weight CPU inference and Windows package gates passed. Full offline installer; optional local AI engines and weights separately provisioned. Unsigned installer. Hosted incremental updates, general-purpose topology naming, and real-world reconstruction fidelity remain under development."
+              --notes "BETA from qualified candidate $candidate, exact main commit $GITHUB_SHA. CAD/browser, drawings/FAIR, drawing snapping, real-weight CPU inference and Windows package gates passed. Full offline installer; optional local AI engines and weights separately provisioned. Unsigned installer. Human Reconstruction is a core BETA workflow; local landmark and foreground models require provisioning, and exact real-person likeness is not established. Hosted incremental updates, general-purpose topology naming, and real-world reconstruction fidelity remain under development."
           else
             if gh release view "$tag" >/dev/null 2>&1; then echo "Preview already published; immutable assets retained."; exit 0; fi
             gh release create "$tag" EZ-CAD-Setup-x64.exe EZ-CAD-Setup-x64.exe.sha256 \

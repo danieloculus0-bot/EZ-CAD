@@ -232,7 +232,7 @@ try:
             page.locator('#file').set_input_files(str(saved))
             assert page.locator('#status').inner_text()=='Opening document…'
             ready()
-            page.evaluate("File.prototype.text=window.originalFileText")
+            page.evaluate("()=>{File.prototype.text=window.originalFileText;delete window.originalFileText}")
             assert page.locator('#docname').inner_text()=='mixed.ezcad'
             assert page.evaluate('model')==expected
             assert page.evaluate('history.length===0 && future.length===0')
