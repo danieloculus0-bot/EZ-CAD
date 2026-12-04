@@ -16,3 +16,21 @@ function historyTests(edit) {
   return count;
 }
 console.log(historyTests(edit)+' history assertions passed');
+
+function extraTests(edit) {
+  let count=0;const check=v=>{if(!v)throw Error("extra assertion "+count);count++};
+  function fails(fn,msg){let e="";try{fn()}catch(x){e=x.message}check(e.includes(msg))}
+  const doc={features:[{id:"s",type:"sketch"},{id:"e",type:"extrude",sketch:"s",sections:["unused"]},{id:"s2",type:"sketch"},{id:"c",type:"chamfer",sketch:"s2",sections:["ignored"]}]};
+  const before=JSON.stringify(doc);
+  check(edit(doc,"move","c",-1).features[2].id==="c");
+  const inserted=edit(doc,"insert","c",{id:"new",type:"extrude",sketch:"s2",distance:2,sections:["not-a-real-dependency"]});
+  check(inserted.features.map(f=>f.id).join(",")==="s,e,s2,new,c");
+  check(inserted.features[3].distance===2);
+  fails(()=>edit(doc,"insert","e",{id:"new",type:"extrude",sketch:"s2"}),"earlier active");
+  fails(()=>edit(doc,"insert","c",{id:"s",type:"sketch"}),"new feature ID");
+  fails(()=>edit(doc,"insert","c",{id:"new",type:"fillet"}),"profile-based");
+  check(edit(doc,"insert","s",{id:"a",type:"sketch"}).features[0].id==="a");
+  check(JSON.stringify(doc)===before);
+  return count;
+}
+console.log(extraTests(edit)+' insertion and typed dependency assertions passed');

@@ -86,7 +86,9 @@ $('file').onchange=async()=>{const input=$('file'),f=input.files[0];input.value=
 };$('export').onclick=()=>exportPanel();$('drawing').onclick=()=>exportPanel(true);renderTree();renderForm();resize();
 </script><script src="/workshop.js"></script><script src="/workbenches.js"></script><script src="/drawing_editor.js"></script><script src="/hybrid-region.js"></script><script id="history-edit-script">
 function historyRefs(f) {
-  const types={sketch:["sketch"],path_id:["path"],sections:["sketch"],source:["extrude","revolve","sweep","loft","hole","sheet_metal","gear","faceted_brep"],datum_ref:["datum_plane"],profile_ref:["sketch"],body_target:["extrude","revolve","sweep","loft","gear","faceted_brep"]};
+  const map={sketch:{datum_ref:["datum_plane"],profile_ref:["sketch"]},datum_plane:{datum_ref:["datum_plane"]},extrude:{sketch:["sketch"]},revolve:{sketch:["sketch"]},sweep:{sketch:["sketch"],path_id:["path"]},loft:{sections:["sketch"]},linear_pattern:{source:["extrude","revolve","sweep","loft","hole","gear","faceted_brep"]},circular_pattern:{source:["extrude","revolve","sweep","loft","hole","gear","faceted_brep"]},mirror:{source:["extrude","revolve","sweep","loft","hole","gear","faceted_brep"]}};
+  const types={...map[f.type]};
+  if(["extrude","revolve","sweep","loft","hole","linear_pattern","circular_pattern","mirror"].includes(f.type))types.body_target=["extrude","revolve","sweep","loft","gear","faceted_brep"];
   const rows=[];
   for(const [field,allowed] of Object.entries(types)){
     const value=f[field];
@@ -106,6 +108,10 @@ function historyEdit(doc, action, id, arg) {
     const j=i+arg;
     if(j<0||j>=fs.length)throw Error("Already at the end of history");
     [fs[i],fs[j]]=[fs[j],fs[i]];
+  }else if(action==="insert"){
+    if(!arg||!["sketch","path","datum_plane","extrude","revolve","sweep","loft"].includes(arg.type))throw Error("Historical insertion supports sketches, paths, datums and profile-based features; move other features after creation");
+    if(!arg.id||fs.some(f=>f.id===arg.id))throw Error("Insertion requires a new feature ID");
+    fs.splice(i,0,JSON.parse(JSON.stringify(arg)));
   }else if(action==="repair"){
     const row=historyRefs(fs[i]).find(x=>x.field===arg.field&&x.index===arg.index);
     if(!row)throw Error("Select an existing reference");
@@ -127,9 +133,9 @@ function historyEdit(doc, action, id, arg) {
 }
 
 (function(){
-  const root=document.createElement("details");root.style.padding="8px";root.innerHTML='<summary>Feature history</summary><p style="font-size:11px">Select a feature. Rollback suppresses the selected feature and all later features as one undoable operation.</p><div style="display:flex;flex-wrap:wrap;gap:4px"><button id="hist_up">Move up</button><button id="hist_down">Move down</button><button id="hist_roll">Roll back before</button></div><div style="margin-top:8px"><label>Repair dependency</label><select id="hist_field" style="width:100%"></select><select id="hist_target" style="width:100%"></select><button id="hist_repair">Replace reference</button></div><p id="hist_note" style="font-size:11px"></p>';
+  const root=document.createElement("details");root.style.padding="8px";root.innerHTML='<summary>Feature history</summary><p style="font-size:11px">Select a feature. Rollback suppresses the selected feature and all later features as one undoable operation.</p><div style="display:flex;flex-wrap:wrap;gap:4px"><button id="hist_up">Move up</button><button id="hist_down">Move down</button><button id="hist_roll">Roll back before</button><button id="hist_insert">Insert before</button><button id="hist_clear_insert">Cancel insertion</button></div><div style="margin-top:8px"><label>Repair dependency</label><select id="hist_field" style="width:100%"></select><select id="hist_target" style="width:100%"></select><button id="hist_repair">Replace reference</button></div><p id="hist_note" style="font-size:11px"></p>';
   $("tree").before(root);
-  let busy=false;
+  let busy=false, insertion=null;
   function option(el,value,label){const o=document.createElement("option");o.value=value;o.textContent=label;el.append(o)}
   function targets(){
     const i=model.features.findIndex(f=>f.id===selected), f=model.features[i], refs=f?historyRefs(f):[], row=refs[Number($("hist_field").value)];
@@ -140,7 +146,10 @@ function historyEdit(doc, action, id, arg) {
   function refresh(){
     const f=model.features.find(f=>f.id===selected), rows=f?historyRefs(f):[], fields=$("hist_field");fields.replaceChildren();
     option(fields,"-1","Select reference");rows.forEach((row,i)=>option(fields,String(i),row.field+(row.index===null?"":" "+(row.index+1))+" · "+row.target));
-    $("hist_note").textContent=f?"Selected: "+(f.name||f.id):"Select a feature in the model browser.";
+    if(insertion&&insertion.document!==model)insertion=null;
+    $("hist_note").textContent=insertion?"Next new profile feature inserts before "+insertion.name+"; final geometry will regenerate.":f?"Selected: "+(f.name||f.id):"Select a feature in the model browser.";
+    $("hist_insert").disabled=!f||busy;
+    $("hist_clear_insert").disabled=!insertion||busy;
     for(const id of ["hist_up","hist_down","hist_roll"])$(id).disabled=!f||busy;
     targets();
   }
@@ -154,6 +163,25 @@ function historyEdit(doc, action, id, arg) {
       if(await commit(next,id))status(action==="rollback"?"History rolled back · Undo restores prior states":"Feature history regenerated");
     }catch(e){status(e.message,true)}finally{busy=false;refresh()}
   }
+  $("hist_insert").onclick=()=>{
+    if(busy||draft){status("Finish or cancel the active command first",true);return}
+    const f=model.features.find(f=>f.id===selected);
+    if(!f)return;
+    insertion={document:model,id:f.id,name:f.name||f.id};refresh();
+    status("Insertion armed · create a new sketch, path, datum or profile-based feature");
+  };
+  $("hist_clear_insert").onclick=()=>{insertion=null;refresh();status("Historical insertion cancelled")};
+  const priorApply=apply;
+  apply=async function(f){
+    if(!insertion||insertion.document!==model||model.features.some(x=>x.id===f.id))return priorApply(f);
+    if(busy)return;
+    try{
+      const next=historyEdit(model,"insert",insertion.id,f);
+      directEquations(next,next.features.find(x=>x.id===f.id));
+      busy=true;
+      if(await commit(next,f.id)){insertion=null;status("Feature inserted · downstream geometry regenerated")}
+    }catch(e){status(e.message,true)}finally{busy=false;refresh()}
+  };
   $("hist_field").onchange=targets;
   $("hist_up").onclick=()=>run("move",-1);
   $("hist_down").onclick=()=>run("move",1);
