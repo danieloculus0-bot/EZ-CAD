@@ -13,9 +13,9 @@ jobs:
     env:
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
-      CANDIDATE_SHA: a06abae424dd92f60ced3abcd7ce58192439a47f
-      NEURAL_RUN: '47339031196'
-      WINDOWS_RUN: '47339031091'
+      CANDIDATE_SHA: d967114f9ad65ec0942b8060e20f6904dfc70f21
+      NEURAL_RUN: '47340059638'
+      WINDOWS_RUN: '47340059646'
     steps:
       - uses: actions/checkout@v4
       - name: Require completed exact-head Windows and real neural acceptance
