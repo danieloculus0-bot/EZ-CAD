@@ -539,6 +539,9 @@ def text_edit_plan(prompt, model, feature_id):
 
 def execute(req):
     op=req['operation']
+    if op=='mechanical_assembly_mate_preview':
+        from .mechanical_assembly_preview import inspect
+        return inspect(req.get('model'))
     if op=='mechanical_face_datums':
         from .mechanical_face_datums import catalog
         from .kernel import rebuild

@@ -253,6 +253,44 @@ try:
         for mode in ('faceted','planar','cylinder'):
             assert page.locator('#region_convert_'+mode).is_disabled()
         assert page.locator('#region_open').is_enabled()
+        # Pick actual visible component faces, preview, cancel, apply and undo.
+        page.evaluate("""async () => {
+            function part(id,x,z){return {id,type:'component',name:id,tx:x,ty:0,tz:z,rx:0,ry:0,rz:0,joint:{kind:'fixed'},
+                document:{version:1,units:'mm',features:[{id:'s',type:'sketch',kind:'circle',plane:'XY',x:0,y:0,r:8},
+                {id:'e',type:'extrude',sketch:'s',distance:12,operation:'join'}]}}}
+            await commit({version:1,units:'mm',features:[part('A',-25,0),part('B',25,20)]},null);fit()
+        }""");ready()
+        page.locator('[data-cad-tab=assembly]').click()
+        original=page.evaluate('JSON.stringify(model)')
+        def pick_mate_faces():
+            page.locator('#assembly_mates').click()
+            page.wait_for_function("assemblyMateSession && !assemblyMateSession.busy")
+            for component in ('A','B'):
+                xy=page.evaluate("""id=>{
+                    const data={face_meshes:assemblyMateSession.faces};
+                    for(const f of data.face_meshes.filter(f=>f.component===id&&f.kind==='CYLINDER'))
+                        for(const t of f.triangles){
+                            const vs=t.map(i=>project(f.vertices[i]));
+                            const x=vs.reduce((a,p)=>a+p[0],0)/3,y=vs.reduce((a,p)=>a+p[1],0)/3;
+                            if(x>1&&y>1&&x<c.clientWidth-1&&y<c.clientHeight-1&&frontFace(x,y,data).hit===f)return [x,y]
+                        }
+                    return null
+                }""",component)
+                assert xy is not None
+                page.locator('#canvas').click(position={'x':xy[0],'y':xy[1]})
+            page.locator('#mate_kind').select_option('coaxial')
+            page.locator('#mate_add').click()
+            page.locator('#mate_preview').click()
+            page.wait_for_function("document.querySelector('#mate_result')?.textContent.includes('Remaining DOF: 2')")
+        pick_mate_faces()
+        assert page.evaluate('JSON.stringify(model)')==original
+        page.locator('#mate_cancel').click()
+        assert page.evaluate('JSON.stringify(model)')==original
+        pick_mate_faces()
+        page.locator('#mate_apply').click();ready()
+        assert page.evaluate('model.mechanical_relationships.simultaneous.constraints.length')==1
+        page.locator('#undo').click();ready()
+        assert page.evaluate('JSON.stringify(model)')==original
         assert not errors,errors
         browser.close()
         print('PASS: sketch edits, sample, sweep creation/edit/undo, native save, STEP export, no JS errors')
