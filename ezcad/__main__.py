@@ -21,7 +21,29 @@ class Handler(BaseHTTPRequestHandler):
             self.send_header('Content-Disposition', f'attachment; filename="{filename}"')
         self.end_headers()
         self.wfile.write(body)
+    def local_origin_ok(self):
+        # Exact loopback authority prevents DNS rebinding, including requests
+        # without an Origin header. Duplicate authorities are ambiguous.
+        hosts = self.headers.get_all('Host', [])
+        origins = self.headers.get_all('Origin', [])
+        allowed = (f'127.0.0.1:{self.server.server_port}',
+                   f'localhost:{self.server.server_port}')
+        return (len(hosts) == 1 and hosts[0] in allowed
+                and (not origins or (len(origins) == 1
+                                     and origins[0] == 'http://' + hosts[0])))
+
+    def require_local_origin(self):
+        if self.local_origin_ok():
+            return True
+        # Reject before reading any body or dispatching expensive operations.
+        self.close_connection = True
+        self.send(403, b'{"error":"Local application origin required"}',
+                  'application/json')
+        return False
+
     def do_GET(self):
+        if not self.require_local_origin():
+            return
         if self.path == '/api/workbenches':
             from .workbenches import status
             self.send(200, json.dumps(status()).encode(), 'application/json')
@@ -38,6 +60,8 @@ class Handler(BaseHTTPRequestHandler):
         else:
             self.send(404, b'Not found', 'text/plain')
     def do_POST(self):
+        if not self.require_local_origin():
+            return
         try:
             if self.headers.get('Content-Type','').split(';')[0] != 'application/json':
                 raise ValueError('Expected JSON')
@@ -53,10 +77,6 @@ class Handler(BaseHTTPRequestHandler):
                 self.send(200,json.dumps(execute(data)).encode(),'application/json');return
             with LOCK:
                 if self.path in ('/api/fair','/api/cam'):
-                    origin = self.headers.get('Origin')
-                    host = self.headers.get('Host','')
-                    if host != f'127.0.0.1:{self.server.server_port}' or (origin and origin != 'http://' + host):
-                        raise ValueError('Local application origin required')
                     from .workbenches import fair, cam
                     result = fair(data) if self.path == '/api/fair' else cam(data)
                     if isinstance(result, bytes):
