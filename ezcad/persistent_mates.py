@@ -81,6 +81,7 @@ def refresh_mates(model, *, diagnostics=None):
 
 def set_mates(model,moving_id,mates,tolerance_mm=1e-5,accept_underconstrained=False):
     """Replace one component's full constraint set; keep all other records."""
+    if model.get('closed_loop') is not None:raise ValueError('Remove the simultaneous mate graph first')
     if type(accept_underconstrained) is not bool:raise ValueError('Invalid acceptance selection')
     next_model=deepcopy(model)
     records=next_model.get('assembly_mates',[])
