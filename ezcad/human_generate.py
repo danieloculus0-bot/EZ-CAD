@@ -112,6 +112,32 @@ def _spread(ids,cameras,center,limit=12):
     return chosen
 
 
+def _select(rows,projections,ids,cameras,center,radius):
+    """Choose hull views by silhouette coherence and carving power.
+
+    Estimated poses can be off by a degree or two away from the landmarks;
+    one such view carves real material. Leave-one-out silhouette coherence
+    (ezcad.view_selection) rejects a minority of incoherent views, then greedy
+    carving picks up to 12. If coherence cannot be established, fall back to
+    direction spread and say so rather than failing the reconstruction.
+    """
+    from .view_selection import select_views
+    if len(ids)<4:return _spread(ids,cameras,center),{'method':'direction_spread','reason':'fewer than four candidate views'}
+    prepared=[_downsample(rows[i],projections[i]) for i in ids]
+    masks,matrices=zip(*prepared)
+    bounds=np.array([center-2.4*radius,center+2.4*radius])
+    try:
+        chosen,receipt=select_views(list(masks),list(matrices),bounds,min(12,len(ids)))
+    except ValueError as exc:
+        return _spread(ids,cameras,center),{'method':'direction_spread','reason':f'coherence selection unavailable: {exc}'}
+    receipt=dict(receipt)
+    receipt['rejected_incoherent']=[ids[j] for j in receipt['rejected_incoherent']]
+    receipt['selected']=[ids[j] for j in chosen]
+    for r in receipt['coherence']:r['view']=ids[r['view']]
+    receipt.pop('selection_order',None)
+    return [ids[j] for j in chosen],receipt
+
+
 def _downsample(row,P,limit=1024):
     h,w=row['gray'].shape;s=min(1.,limit/max(h,w))
     if s==1:return row['mask'],P
@@ -147,7 +173,7 @@ def build_surface(rows,report,neutral_indices,resolution=128,detail=True):
     ids=[i for i in ids if not any((rows[i]['mask'][0].any(),rows[i]['mask'][-1].any(),
                                   rows[i]['mask'][:,0].any(),rows[i]['mask'][:,-1].any()))]
     if len(ids)<3:raise ValueError('Need three accepted unclipped static-expression silhouettes')
-    selected=_spread(ids,cameras,center)
+    selected,selection=_select(rows,projections,ids,cameras,center,radius)
     prepared=[_downsample(rows[i],projections[i]) for i in selected]
     masks,matrices=zip(*prepared)
     result=None
@@ -161,7 +187,7 @@ def build_surface(rows,report,neutral_indices,resolution=128,detail=True):
         except ValueError as exc:
             if 'touches bounds' not in str(exc):raise
     if result is None:raise ValueError('Could not bound the full subject from silhouettes')
-    stage={'hull':hull,'hull_views':selected,'dense_pairs':[],'dense_status':'disabled' if not detail else 'insufficient_evidence'}
+    stage={'hull':hull,'hull_views':selected,'hull_view_selection':selection,'dense_pairs':[],'dense_status':'disabled' if not detail else 'insufficient_evidence'}
     # Preserve the original hull as a valid, explicitly labeled lower-detail
     # result if the supplied capture cannot support dense stereo.
     if detail:
