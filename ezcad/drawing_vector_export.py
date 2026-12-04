@@ -113,9 +113,10 @@ def drawing_dxf(result):
     doc.header['$MEASUREMENT']=0
     doc.header['$LTSCALE']=1
     doc.linetypes.new('EZ_HIDDEN',dxfattribs={'description':'Hidden edges','pattern':[.135,.09,-.045]})
+    doc.linetypes.new('EZ_CENTER',dxfattribs={'description':'Centerline','pattern':[.265,.16,-.035,.035,-.035]})
     doc.linetypes.new('EZ_CUT',dxfattribs={'description':'Cutting plane','pattern':[.265,.16,-.035,.035,-.035]})
     for layer in ('SHEET','VISIBLE','HIDDEN','WIREFRAME','DIMENSIONS','GDT','TITLE_BLOCK',
-                  'HATCH','CUTTING_PLANE','DETAIL','BREAK','BOM','NOTES'):
+                  'HATCH','CUTTING_PLANE','DETAIL','BREAK','BOM','NOTES','DRAWING_SKETCH'):
         doc.layers.new(layer,dxfattribs={'color':7,'linetype':'EZ_HIDDEN' if layer=='HIDDEN' else 'Continuous'})
     msp=doc.modelspace()
     def walk(e,fn,layer='NOTES'):
@@ -124,6 +125,7 @@ def drawing_dxf(result):
         if 'data-title-block' in a: layer='TITLE_BLOCK'
         if 'data-dimension' in a: layer='DIMENSIONS'
         if 'data-gdt' in a: layer='GDT'
+        if 'data-drawing-sketch' in a: layer='DRAWING_SKETCH'
         if any(k.startswith('data-cutting') for k in a): layer='CUTTING_PLANE'
         if 'data-section-hatch' in a: layer='HATCH'
         if any(k.startswith('data-detail') for k in a): layer='DETAIL'
@@ -135,7 +137,7 @@ def drawing_dxf(result):
         f=lambda k,default='0':float(a.get(k,default))
         attr={'layer':layer}
         if a.get('stroke-dasharray'):
-            attr['linetype']='EZ_CUT' if layer=='CUTTING_PLANE' else 'EZ_HIDDEN'
+            attr['linetype']='EZ_CUT' if layer=='CUTTING_PLANE' else 'EZ_CENTER' if layer=='DRAWING_SKETCH' and a['stroke-dasharray']=='.16 .035 .035 .035' else 'EZ_HIDDEN'
         def points(s):
             vals=_numbers(s)
             if len(vals)%2: raise ValueError('Invalid drawing polyline')

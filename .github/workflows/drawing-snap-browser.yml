@@ -1,7 +1,7 @@
 name: Drawing snap browser verification
 on:
   pull_request:
-    branches: [main]
+    branches: [main, release/beta-2026-12-04, co/chatgpt-drawings-beta-usability]
   push:
     branches: [develop/drawings-manufacturing]
     paths:
@@ -14,7 +14,7 @@ permissions:
   contents: read
 jobs:
   snap-browser:
-    if: github.event_name != 'pull_request' || startsWith(github.head_ref, 'release/beta-')
+    if: github.event_name != 'pull_request' || startsWith(github.head_ref, 'release/beta-') || startsWith(github.head_ref, 'co/chatgpt-drawings') || startsWith(github.head_ref, 'co/chatgpt-consolidation-')
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -22,6 +22,6 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - run: python -m pip install . playwright
+      - run: python -m pip install . playwright PyMuPDF==1.27.2.3
       - run: python -m playwright install chromium
       - run: python tests/drawing_snap_smoke.py

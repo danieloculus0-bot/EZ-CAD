@@ -26,7 +26,7 @@ def hole(**kw):
 
 def callouts(model):
     holes = {}
-    shape = rebuild(model, holes)
+    shape = rebuild(model, holes=holes)
     return model_callouts(model, shape, holes)
 
 

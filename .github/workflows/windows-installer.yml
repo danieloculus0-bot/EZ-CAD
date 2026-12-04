@@ -91,6 +91,13 @@ jobs:
             $doc='{"model":{"version":1,"features":[{"id":"s","type":"sketch","kind":"rectangle","x":0,"y":0,"w":20,"h":30},{"id":"e","type":"extrude","sketch":"s","distance":10}]}}'
             $result=Invoke-RestMethod -Uri "http://127.0.0.1:$port/api/rebuild" -Method Post -ContentType 'application/json' -Body $doc
             if([Math]::Abs($result.properties.volume-6000) -gt .0001 -or $result.properties.solids -ne 1){throw 'Installed geometry verification failed'}
+            # Exercise first-run setup through the installed local server, then
+            # use the installed interpreter for real detector/segmenter and
+            # native synthetic human geometry acceptance.
+            $human=Invoke-RestMethod -Uri "http://127.0.0.1:$port/api/multiview" -Method Post -ContentType 'application/json' -Body '{"operation":"human_provision","confirm_download":true}' -TimeoutSec 1300
+            if(!$human.human.landmarks_ready -or !$human.human.foreground_ready){throw 'Installed human model setup failed'}
+            & (Join-Path $dest 'runtime\python.exe') -c "import sys,runpy;from pathlib import Path;import ezcad;assert Path(ezcad.__file__).resolve().is_relative_to(Path(sys.executable).resolve().parent);sys.path.append(str(Path.cwd()));runpy.run_path('tests/installed_human_acceptance.py',run_name='__main__')"
+            if($LASTEXITCODE){throw 'Installed human reconstruction acceptance failed'}
           }finally{
             if(!$worker.HasExited){Stop-Process -Id $worker.Id -Force; $worker.WaitForExit()}
           }
@@ -143,28 +150,67 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: write
+      actions: read
+      pull-requests: read
+    timeout-minutes: 25
     steps:
-      - uses: actions/download-artifact@v4
-        with:
-          name: EZ-CAD-Windows-x64
-          path: dist
-      - name: Publish verified Windows preview installer
+      - name: Wait for exact-head main CAD verification
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: |
+          set -euo pipefail
+          for attempt in $(seq 1 40); do
+            runs=$(gh api "repos/$GH_REPO/actions/workflows/ci.yml/runs?head_sha=$GITHUB_SHA&branch=main&event=push&per_page=100")
+            status=$(jq -r --arg sha "$GITHUB_SHA" '[.workflow_runs[] | select(.head_sha==$sha and .head_branch=="main" and .event=="push")] | sort_by(.run_number,.run_attempt) | last | if .==null then "missing" elif .status!="completed" then "pending" else .conclusion end' <<< "$runs")
+            case "$status" in
+              success) exit 0 ;;
+              missing|pending) sleep 30 ;;
+              *) echo "Exact-head CAD verification did not pass: $status"; exit 1 ;;
+            esac
+          done
+          echo "Exact-head CAD verification did not finish; refusing publication"
+          exit 1
+      - uses: actions/download-artifact@v4
+        with:
+          name: EZ-CAD-Windows-x64
+          path: dist
+      - name: Publish qualified Windows installer
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
           cd dist
           sed -i 's/\r$//' EZ-CAD-Setup-x64.exe.sha256
           sha256sum --check EZ-CAD-Setup-x64.exe.sha256
           short_sha=$(printf '%.12s' "$GITHUB_SHA")
           tag="windows-preview-$short_sha"
-          if gh release view "$tag" >/dev/null 2>&1; then
-            echo "Release already exists; do not overwrite verified assets."
-            exit 0
+          # A beta tag requires an explicit release merge and the exact qualified
+          # PR tree. Ordinary main pushes retain the development-preview path.
+          message=$(gh api "repos/$GH_REPO/commits/$GITHUB_SHA" --jq '.commit.message')
+          if [[ "$message" == *"[beta-release]"* ]]; then
+            pr=$(gh api "repos/$GH_REPO/pulls/9")
+            jq -e --arg sha "$GITHUB_SHA" '.merged == true and .merge_commit_sha == $sha and .base.ref == "main" and .head.ref == "release/beta-2026-12-04"' <<< "$pr" >/dev/null
+            candidate=$(jq -r '.head.sha' <<< "$pr")
+            candidate_tree=$(gh api "repos/$GH_REPO/git/commits/$candidate" --jq '.tree.sha')
+            main_tree=$(gh api "repos/$GH_REPO/git/commits/$GITHUB_SHA" --jq '.tree.sha')
+            [[ "$candidate_tree" == "$main_tree" ]] || { echo "Qualified tree differs from main"; exit 1; }
+            for workflow in ci.yml windows-installer.yml drawing-native-fair.yml drawing-snap-browser.yml triposr-acceptance.yml; do
+              runs=$(gh api "repos/$GH_REPO/actions/workflows/$workflow/runs?head_sha=$candidate&event=pull_request&per_page=100")
+              jq -e --arg sha "$candidate" '[.workflow_runs[] | select(.head_sha==$sha and .head_branch=="release/beta-2026-12-04" and .event=="pull_request")] | sort_by(.run_number,.run_attempt) | last | .status=="completed" and .conclusion=="success"' <<< "$runs" >/dev/null || { echo "Candidate check not green: $workflow"; exit 1; }
+            done
+            tag="windows-beta-$short_sha"
+            if gh release view "$tag" >/dev/null 2>&1; then echo "Beta already published; immutable assets retained."; exit 0; fi
+            gh release create "$tag" EZ-CAD-Setup-x64.exe EZ-CAD-Setup-x64.exe.sha256 \
+              --target "$GITHUB_SHA" --title "EZ-CAD 0.4.0 BETA (Windows x64)" --prerelease --latest=false \
+              --notes "BETA from qualified candidate $candidate, exact main commit $GITHUB_SHA. CAD/browser, drawings/FAIR, drawing snapping, real-weight CPU inference and Windows package gates passed. Full offline installer; optional local AI engines and weights separately provisioned. Unsigned installer. Human Reconstruction is a core BETA workflow; local landmark and foreground models require provisioning, and exact real-person likeness is not established. Hosted incremental updates, general-purpose topology naming, and real-world reconstruction fidelity remain under development."
+          else
+            if gh release view "$tag" >/dev/null 2>&1; then echo "Preview already published; immutable assets retained."; exit 0; fi
+            gh release create "$tag" EZ-CAD-Setup-x64.exe EZ-CAD-Setup-x64.exe.sha256 \
+              --target "$GITHUB_SHA" --title "EZ-CAD Windows x64 preview ($short_sha)" --latest \
+              --notes "Development preview from exact commit $GITHUB_SHA. Exact-head main CAD/browser verification, bundled runtime geometry tests, silent install, installed local API geometry smoke, and silent uninstall passed. Unsigned installer. Optional AI model runtimes and weights are installed separately."
           fi
-          gh release create "$tag" EZ-CAD-Setup-x64.exe EZ-CAD-Setup-x64.exe.sha256 \
-            --target "$GITHUB_SHA" --title "EZ-CAD Windows x64 preview ($short_sha)" --latest \
-            --notes "Development preview from exact commit $GITHUB_SHA. Bundled runtime geometry tests, silent install, installed local API geometry smoke, and silent uninstall passed. Unsigned installer. Optional AI model runtimes and weights are installed separately."
   publish-bootstrap-preview:
     needs: build
     if: github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch' && inputs.publish_bootstrap_preview == true

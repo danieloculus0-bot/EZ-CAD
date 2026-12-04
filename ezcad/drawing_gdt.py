@@ -26,6 +26,7 @@ SYMBOLS = {
 FORM = {'straightness','flatness','circularity','cylindricity'}
 REQUIRES_DATUM = {'parallelism','perpendicularity','angularity','circular_runout','total_runout'}
 HEIGHT = .24
+MANUFACTURING = {'note','general_tolerance','surface_finish'}
 
 
 def _number(v, lo, hi):
@@ -61,7 +62,26 @@ def normalize_annotations(items):
         base={'id':aid,'kind':kind,'at':_point(item.get('at'))}
         if 'leader' in item:
             base['leader']=_point(item['leader'])
-        if kind=='datum':
+        if isinstance(kind,str) and kind in MANUFACTURING:
+            if kind=='surface_finish':
+                if set(item)-{'id','kind','at','leader','ra_uin','process'}:
+                    raise ValueError('Invalid surface finish annotation')
+                ra=_number(item.get('ra_uin'),.001,10000)
+                process=item.get('process','unspecified')
+                if process not in ('unspecified','removal_required','removal_prohibited'):
+                    raise ValueError('Invalid surface finish process')
+                base.update(ra_uin=ra,process=process)
+            else:
+                if set(item)-{'id','kind','at','leader','text'} or (kind=='general_tolerance' and 'leader' in item):
+                    raise ValueError('Invalid manufacturing note')
+                value=item.get('text')
+                if not isinstance(value,str) or not value.strip() or len(value)>600:
+                    raise ValueError('Enter note text, up to 600 characters')
+                lines=value.strip().split('\n')
+                if len(lines)>8 or any(not line.strip() or len(line)>80 or any(not c.isprintable() for c in line) for line in lines):
+                    raise ValueError('Use up to eight nonempty printable lines, 80 characters each')
+                base['text']='\n'.join(line.strip() for line in lines)
+        elif kind=='datum':
             if set(item)-{'id','kind','at','leader','letter'}:
                 raise ValueError('Invalid datum annotation')
             base['letter']=_datum(item.get('letter'))
@@ -119,6 +139,47 @@ def render_annotations(root, items, width, height):
         text(g,x,y+.041,m)
     for item in items:
         x,y=item['at']
+        if item['kind'] in MANUFACTURING:
+            kind=item['kind']
+            if kind=='surface_finish':
+                value=f"Ra {item['ra_uin']:g} µin"
+                w=.40+len(value)*.084
+                h=.32
+            else:
+                lines=item['text'].split('\n')
+                if kind=='general_tolerance':
+                    lines=['GENERAL TOLERANCES (units as stated)']+lines
+                w=max(len(v) for v in lines)*.084
+                h=.10+.18*len(lines)
+            if x<.25 or y<.25 or x+w>width-.25 or y+h>height-1.50:
+                raise ValueError('Manufacturing annotation outside drawing area')
+            if 'leader' in item:
+                lx,ly=item['leader']
+                if not .25<=lx<=width-.25 or not .25<=ly<=height-1.50:
+                    raise ValueError('Manufacturing leader outside drawing area')
+                dx,dy=x-lx,y+.12-ly
+                length=math.hypot(dx,dy)
+                if length<.10:
+                    raise ValueError('Manufacturing leader too short')
+            g=el(root,'g',data_gdt=item['id'],data_kind=kind)
+            if 'leader' in item:
+                line(g,x,y+.12,lx,ly)
+                ux,uy=dx/length,dy/length
+                points=[(lx,ly),(lx+ux*.085-uy*.025,ly+uy*.085+ux*.025),
+                        (lx+ux*.085+uy*.025,ly+uy*.085-ux*.025)]
+                el(g,'polygon',points=' '.join(f'{a},{b}' for a,b in points),fill='black')
+            if kind=='surface_finish':
+                line(g,x,y+.12,x+.09,y+.28)
+                line(g,x+.09,y+.28,x+.26,y)
+                if item['process']=='removal_required':
+                    line(g,x,y+.12,x+.19,y+.12)
+                elif item['process']=='removal_prohibited':
+                    el(g,'circle',cx=x+.095,cy=y+.15,r=.055,stroke='black',stroke_width=.009,fill='none')
+                el(g,'text',x=x+.32,y=y+.13,font_family='monospace',font_size=.12,fill='black').text=value
+            else:
+                for i,value in enumerate(lines):
+                    el(g,'text',x=x,y=y+.12+i*.18,font_family='monospace',font_size=.12,fill='black').text=value
+            continue
         if item['kind']=='datum':
             widths=[.28 if len(item['letter'])==1 else .40]
         else:

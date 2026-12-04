@@ -53,7 +53,11 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         if not self.require_local_origin():
             return
-        if self.path == '/api/workbenches':
+        if self.path == '/api/component-library':
+            from .component_library import status
+            from .hardware import available_catalog
+            self.send(200,json.dumps({**status(),'catalog':available_catalog()},allow_nan=False).encode(),'application/json')
+        elif self.path == '/api/workbenches':
             from .workbenches import status
             self.send(200, json.dumps(status()).encode(), 'application/json')
         elif self.path == '/workbenches.js':
@@ -67,6 +71,8 @@ class Handler(BaseHTTPRequestHandler):
             self.send(200, json.dumps(thread_catalog()).encode(), 'application/json')
         elif self.path == '/polish.js':
             self.send(200, HTML.with_name('polish.js').read_bytes(), 'application/javascript; charset=utf-8')
+        elif self.path == '/desktop-shell.js':
+            self.send(200, HTML.with_name('desktop-shell.js').read_bytes(), 'application/javascript; charset=utf-8')
         elif self.path == '/workshop.js':
             self.send(200, HTML.with_name('workshop.js').read_bytes(), 'application/javascript; charset=utf-8')
         elif self.path == '/':
@@ -84,18 +90,9 @@ class Handler(BaseHTTPRequestHandler):
         if not POST_SLOTS.acquire(blocking=False):
             self.busy()
             return
-        generation = self.path in GENERATION_ROUTES
-        admitted = False
         try:
-            if generation:
-                admitted = GENERATION_SLOT.acquire(blocking=False)
-                if not admitted:
-                    self.busy()
-                    return
             self.handle_local_post()
         finally:
-            if admitted:
-                GENERATION_SLOT.release()
             POST_SLOTS.release()
 
     def handle_local_post(self):
@@ -108,7 +105,7 @@ class Handler(BaseHTTPRequestHandler):
                     or self.headers.get_all('Transfer-Encoding', [])):
                 raise ValueError('Invalid request framing')
             n = int(lengths[0])
-            if not 0 < n < (35_000_000 if self.path=='/api/fair' else 90_000_000 if self.path=='/api/multiview' else 14_000_000 if self.path=='/api/generation' else 16_000_000 if self.path in ('/api/rebuild','/api/export') else 4_000_000):
+            if not 0 < n < (35_000_000 if self.path=='/api/fair' else 90_000_000 if self.path=='/api/multiview' else 14_000_000 if self.path=='/api/generation' else 16_000_000 if self.path in ('/api/rebuild','/api/export','/api/fea') else 4_000_000):
                 raise ValueError('Invalid request size')
             previous_timeout = self.connection.gettimeout()
             try:
@@ -120,19 +117,57 @@ class Handler(BaseHTTPRequestHandler):
                 raise ValueError('Incomplete request body')
             data = json.loads(raw)
             del raw
-            if self.path=='/api/multiview':
-                from .multiview import execute
-                self.send(200,json.dumps(execute(data),allow_nan=False).encode(),'application/json');return
-            if self.path=='/api/generation':
-                from .generation import execute
-                if data.get('operation') in NON_CAD_GENERATION:
-                    result = execute(data)
-                else:
-                    with LOCK:
+            if self.path in GENERATION_ROUTES:
+                op = data.get('operation')
+                # Classify after bounded JSON admission: a long inference must
+                # not prevent ordinary sketch editing or native reconstruction.
+                # All non-status multiview work remains mutually exclusive.
+                heavy = (self.path == '/api/multiview' and op != 'status'
+                         or self.path == '/api/generation' and op == 'photo_mesh')
+                if heavy and not GENERATION_SLOT.acquire(blocking=False):
+                    self.busy()
+                    return
+                try:
+                    if self.path == '/api/multiview':
+                        from .multiview import execute
                         result = execute(data)
-                self.send(200,json.dumps(result).encode(),'application/json');return
+                    else:
+                        from .generation import execute
+                        if op in NON_CAD_GENERATION:
+                            result = execute(data)
+                        else:
+                            with LOCK:
+                                result = execute(data)
+                    body = json.dumps(result,allow_nan=False).encode()
+                finally:
+                    if heavy:
+                        GENERATION_SLOT.release()
+                # The computation slot must be available before the client
+                # observes completion, including when sending a large mesh.
+                self.send(200,body,'application/json')
+                return
+            if self.path=='/api/component-library':
+                from .component_library import install,remove
+                from .hardware import available_catalog
+                if set(data)!={'operation','pack_id'} or data['operation'] not in ('install','remove'):
+                    raise ValueError('Unsupported library operation')
+                fn=install if data['operation']=='install' else remove
+                result=fn(data['pack_id'])
+                self.send(200,json.dumps({**result,'catalog':available_catalog()},allow_nan=False).encode(),'application/json');return
             with LOCK:
-                if self.path in ('/api/fair','/api/cam'):
+                if self.path=='/api/hardware':
+                    from .agent import execute
+                    if data.get('operation') not in ('hardware_stack_plan','hardware_stack_place','bolt_pattern_place','gear_pair_place','hardware_mate_detach','radial_support_plan','radial_support_place','mate_faces','mate_suggest','mate_solve','mate_save','mate_remove','mate_refresh','mate_pick_geometry'):
+                        raise ValueError('Unsupported hardware operation')
+                    self.send(200,json.dumps(execute(data),allow_nan=False).encode(),'application/json')
+                elif self.path == '/api/fea':
+                    from .fea_handoff import handle
+                    result = handle(data)
+                    if isinstance(result, bytes):
+                        self.send(200, result, 'application/octet-stream', 'EZ-FEA-part.step')
+                    else:
+                        self.send(200, json.dumps(result, allow_nan=False).encode(), 'application/json')
+                elif self.path in ('/api/fair','/api/cam'):
                     from .workbenches import fair, cam
                     result = fair(data) if self.path == '/api/fair' else cam(data)
                     if isinstance(result, bytes):
@@ -150,8 +185,67 @@ class Handler(BaseHTTPRequestHandler):
                     from .parameters import resolve
                     _, values = resolve(data['model'])
                     self.send(200, json.dumps(values,allow_nan=False).encode(), 'application/json')
+                elif self.path == '/api/inspect-native':
+                    from .inspection import inspect
+                    from .kernel import rebuild
+                    from .hybrid import active
+                    if active(data['model']):raise ValueError('Native inspection excludes mesh documents')
+                    result=inspect(data['model'],rebuild)
+                    self.send(200,json.dumps(result,allow_nan=False).encode(),'application/json')
+                elif self.path == '/api/sketch-chain-offset':
+                    from .sketch_chain import offset_closed_chain
+                    result=offset_closed_chain(data['segments'],data['distance'],data.get('side',1))
+                    self.send(200,json.dumps({'entities':result},allow_nan=False).encode(),'application/json')
+                elif self.path == '/api/sketch-projection':
+                    from .sketch_projection import projection_preview
+                    result=projection_preview(data['model'],data['target'],data['source'])
+                    self.send(200,json.dumps({'regions':result['regions'],'region_partition':result['region_partition']},allow_nan=False).encode(),'application/json')
+                elif self.path == '/api/sketch-edge-projection':
+                    from .solid_edge_projection import projection_source,edge_candidates,materialize_edge_projection
+                    target=data['target']
+                    shape,prefix=projection_source(data['model'],target,data['source'])
+                    if 'refs' in data:
+                        target={**target,'region_edge_refs':data['refs'],'region_edge_mode':data.get('mode','reference')}
+                        result=materialize_edge_projection(shape,prefix,target)
+                        payload={'entities':result['region_projected_entities'],'regions':result.get('regions',[])}
+                    else:
+                        payload={'candidates':edge_candidates(shape,prefix,target)}
+                    self.send(200,json.dumps(payload,allow_nan=False).encode(),'application/json')
+                elif self.path == '/api/sketch-constraints':
+                    from .entity_constraints import solve_entities
+                    entities,report=solve_entities(data['segments'],data['constraints'],drag=data.get('drag'),projected=data.get('projected'))
+                    self.send(200,json.dumps({'entities':entities,'report':report},allow_nan=False).encode(),'application/json')
+                elif self.path == '/api/sketch-regions':
+                    from .region_arrangement import detect_regions
+                    entities=data['segments']
+                    report=None
+                    if data.get('constraints'):
+                        from .entity_constraints import solve_entities
+                        entities,report=solve_entities(entities,data['constraints'],projected=data.get('projected'))
+                    from .sketch_patterns import expand_patterns
+                    expanded=expand_patterns(entities,data.get('patterns',[])) if data.get('patterns') else entities
+                    if isinstance(expanded,list) and any(isinstance(e,dict) for e in expanded):
+                        from .curved_arrangement import detect_curved_regions
+                        rows=detect_curved_regions(expanded)
+                    else:
+                        rows=detect_regions(expanded)
+                    previous=data.get('previous')
+                    if isinstance(previous,dict):
+                        from .region_identity import retain_line_region_ids
+                        rows=retain_line_region_ids(previous.get('entities'),previous.get('regions'),expanded,rows)
+                    self.send(200,json.dumps({'regions':rows,'entities':entities,'expanded':expanded,'report':report},allow_nan=False).encode(),'application/json')
                 elif self.path == '/api/rebuild':
-                    result = preview(data['model'], before_feature=data.get('before_feature'))
+                    model=data['model']
+                    if model.get('assembly_mates'):
+                        from .persistent_mates import refresh_mates
+                        model=refresh_mates(model)
+                    if model.get('hardware_mates'):
+                        from .hardware import refresh_hardware
+                        model=refresh_hardware(model)
+                    geometry_model={k:v for k,v in model.items() if k not in ('hardware_mates','assembly_mates')}
+                    result = preview(geometry_model, before_feature=data.get('before_feature'), history_before=data.get('history_before'))
+                    if model.get('hardware_mates') or model.get('assembly_mates'):
+                        result['resolved_model']=model
                     self.send(200, json.dumps(result).encode(), 'application/json')
                 elif self.path == '/api/gear':
                     from .gears import dimensions, pair
@@ -163,7 +257,7 @@ class Handler(BaseHTTPRequestHandler):
                     self.send(200, json.dumps(execute(data)).encode(), 'application/json')
                 elif self.path == '/api/export':
                     fmt = data['format']
-                    if fmt not in ('STEP','STL','SVG','DXF','FLAT_DXF','FLAT_DXF_BENDS','SHEET_SVG','OBJ','GLB'):
+                    if fmt not in ('STEP','STL','SVG','DXF','FLAT_DXF','FLAT_DXF_BENDS','SHEET_SVG','OBJ','GLB','3MF'):
                         raise ValueError('Unsupported format')
                     name = {'FLAT_DXF':'flat-pattern.dxf','FLAT_DXF_BENDS':'flat-pattern-bends.dxf','SHEET_SVG':'drawing-a3.svg'}.get(fmt,'part.'+fmt.lower())
                     with tempfile.TemporaryDirectory() as tmp:

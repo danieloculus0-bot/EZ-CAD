@@ -62,7 +62,88 @@ def _measure(feature, role, solids):
     normal = plane.zDir
     return {'feature_id':feature['id'],'role':role,'diameter_in':2*measured/25.4,
             'center_mm':list(center.toTuple()),'axis':list(normal.toTuple()),
-            'cylindrical_span_in':(hi-lo)/25.4,'through':role=='bore' and bool(feature.get('through'))}
+            'cylindrical_span_in':(hi-lo)/25.4, 'start_mm':lo,'end_mm':hi,
+            'through':role=='bore' and bool(feature.get('through'))}
+
+
+def manufacturing_geometry(feature,bore,solids,head=None):
+    """Conservative final-shape validation of entry, bottom and exit.
+    No thread callout: native tapped geometry is a drill cylinder only.
+    """
+    if feature.get('hole_kind','plain')=='tapped' or len(solids)!=1:
+        raise ValueError('Manufacturing callout requires a single solid and modeled hole geometry')
+    solid=solids[0]
+    plane=cq.Plane.named(feature.get('plane','XY'))
+    origin=plane.toWorldCoords(tuple(float(feature[k]) for k in ('x','y','offset')))
+    direction=plane.zDir.multiply(-1)
+    radius=bore['diameter_in']*25.4/2
+    lo,hi=bore['start_mm'],bore['end_mm']
+    kind=feature.get('hole_kind','plain')
+    def axial(p):
+        return (p-origin).dot(direction)
+    def rim(edge,depth,r):
+        if edge.geomType()!='CIRCLE' or abs(edge.Length()-2*math.pi*r)>max(TOL,r*TOL):
+            return False
+        return all(abs(axial(p)-depth)<=TOL and abs((p-origin-direction*depth).Length-r)<=TOL
+                   for p in (edge.positionAt(i/8) for i in range(8)))
+    def planar_rim(depth,r,filled):
+        for face in solid.Faces():
+            if face.geomType()!='PLANE' or not any(rim(edge,depth,r) for edge in face.Edges()):
+                continue
+            # Confirm disk vs annular boundary through actual face topology.
+            from OCP.BRepClass import BRepClass_FaceClassifier
+            from OCP.TopAbs import TopAbs_IN, TopAbs_OUT
+            p=origin+direction*depth
+            cls=BRepClass_FaceClassifier(face.wrapped,p.toPnt(),TOL)
+            if cls.State()==(TopAbs_IN if filled else TopAbs_OUT):
+                return True
+        return False
+    extra={}
+    entry_radius=radius
+    if kind=='counterbore':
+        if head is None or abs(head['start_mm'])>TOL or abs(head['end_mm']-lo)>TOL:
+            raise ValueError('Counterbore shoulder is not verified')
+        entry_radius=head['diameter_in']*25.4/2
+        extra={'head_diameter_in':head['diameter_in'],'head_depth_in':head['end_mm']/25.4}
+    elif kind=='countersink':
+        entry_radius=float(feature['head_diameter'])/2
+        matches=[]
+        for face in solid.Faces():
+            if face.geomType()!='CONE':
+                continue
+            surf=BRepAdaptor_Surface(face.wrapped);cone=surf.Cone()
+            angle=2*abs(math.degrees(cone.SemiAngle()))
+            axis=cq.Vector(*[getattr(cone.Axis().Direction(),k)() for k in ('X','Y','Z')])
+            if abs(abs(axis.dot(direction))-1)>TOL or abs(surf.LastUParameter()-surf.FirstUParameter()-2*math.pi)>TOL:
+                continue
+            if not any(rim(e,0,entry_radius) for e in face.Edges()) or not any(rim(e,lo,radius) for e in face.Edges()):
+                continue
+            if abs(angle-float(feature['included_angle']))>TOL or abs(lo-(entry_radius-radius)/math.tan(math.radians(angle/2)))>TOL:
+                continue
+            matches.append(angle)
+        if len(matches)!=1:
+            raise ValueError('Countersink cone is not uniquely verified')
+        extra={'head_diameter_in':2*entry_radius/25.4,'included_angle_deg':matches[0]}
+    elif abs(lo)>TOL:
+        raise ValueError('Plain bore entry does not match feature origin')
+    if not planar_rim(0,entry_radius,False):
+        raise ValueError('Hole entry rim does not meet a planar material face')
+    if planar_rim(hi,radius,True):
+        termination='blind'
+    elif planar_rim(hi,radius,False):
+        # Exact solid/cylinder intersection downstream rules out an internal
+        # cavity or another wall in the projected bore, not just sample rays.
+        bb=solid.BoundingBox()
+        end=max(axial(cq.Vector(x,y,z)) for x in (bb.xmin,bb.xmax) for y in (bb.ymin,bb.ymax) for z in (bb.zmin,bb.zmax))
+        if end>hi+TOL:
+            if radius<=1e-6:raise ValueError('Bore too small to verify exit')
+            tool=cq.Solid.makeCylinder(radius-1e-6,end-hi+1,origin+direction*(hi+TOL),direction)
+            if solid.intersect(tool).Volume()>1e-9:
+                raise ValueError('Bore exit has downstream material')
+        termination='through'
+    else:
+        raise ValueError('Hole termination is not verified')
+    return dict(kind=kind,termination=termination,**({'depth_in':hi/25.4} if termination=='blind' else {}),**extra)
 
 
 def references(model, shape=None):
@@ -76,7 +157,7 @@ def references(model, shape=None):
     from .hole_extent import dynamic
     holes = {}
     if shape is None or any(f.get('type')=='hole' and dynamic(f) for f in resolved['features']):
-        rebuilt = rebuild(resolved, holes)
+        rebuilt = rebuild(resolved, holes=holes)
         shape = rebuilt if shape is None else shape
     if shape is None:
         raise ValueError('Hole references require a rebuilt solid')
@@ -94,6 +175,14 @@ def references(model, shape=None):
                 eligible.append(_measure(f,role,solids))
             except ValueError as exc:
                 excluded.append({'feature_id':f['id'],'role':role,'reason':str(exc)})
+    by_key={(r['feature_id'],r['role']):r for r in eligible}
+    for f in resolved['features']:
+        bore=by_key.get((f.get('id'),'bore'))
+        if bore is None:continue
+        try:
+            bore['manufacturing']=manufacturing_geometry(holes.get(f['id'],f),bore,solids,by_key.get((f['id'],'head')))
+        except (ValueError,RuntimeError):
+            pass
     return {'references':eligible,'excluded':excluded}
 
 

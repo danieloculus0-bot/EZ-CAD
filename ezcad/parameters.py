@@ -9,13 +9,17 @@ import re
 # Start with scalar length fields that have unambiguous millimetre semantics.
 FIELDS = {
     "sketch": {"x", "y", "w", "h", "r", "offset"},
-    "extrude": {"distance"},
-    "fillet": {"size"}, "chamfer": {"size"}, "shell": {"size"},
+    "datum_plane": {"offset"},
+    "rib": {"thickness","distance","offset"}, "web": {"thickness","distance","offset"}, "emboss": {"distance"},
+    "split_body": {"offset"}, "press_pull": {"distance"}, "offset_face": {"distance"},
+    "extrude": {"distance","back_distance"},
+    "fillet": {"size","end_radius"}, "chamfer": {"size","second_size"}, "shell": {"size"},
     "hole": {"x", "y", "diameter", "depth", "head_diameter", "head_depth", "offset", "pitch", "major_diameter"},
     "sheet_metal": {"thickness", "radius", "width", "base", "flange"},
     "sheet_face": {"thickness", "width", "length"},
     "sheet_flange": {"length", "radius"},
     "component": {"tx", "ty", "tz"},
+    "move_copy": {"tx", "ty", "tz"},
     "linear_pattern": {"spacing"},
     "mirror": {"offset"},
 }
@@ -25,6 +29,36 @@ NAME = re.compile(r"[A-Za-z][A-Za-z0-9_]{0,31}\Z")
 FRACTION_LITERAL = re.compile(r"(?<![\w.])(?:(\d+)\s+)?(\d+)\s*/\s*(\d+)\s*(mm|in)\b")
 LITERAL = re.compile(r"(?<![\w.])((?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?)\s*(mm|in)\b")
 
+
+def dimension_target(feature, field):
+    """Return an explicitly whitelisted numeric length location (container, key)."""
+    if not isinstance(feature,dict) or not isinstance(field,str):
+        raise ValueError("Invalid parameter target")
+    if field in FIELDS.get(feature.get("type"),set()) and field in feature:
+        return feature,field
+    if feature.get("type")!="sketch" or feature.get("kind")!="regions":
+        raise ValueError("Invalid parameter target")
+    parts=field.split("/")
+    if len(parts)!=3 or not re.fullmatch(r"[A-Za-z0-9_-]{1,64}",parts[1]):
+        raise ValueError("Invalid parameter target")
+    category,identity,key=parts
+    if category=="constraint":
+        rows=feature.get("region_constraints",[])
+    elif category=="pattern":
+        rows=feature.get("region_patterns",[])
+    else:raise ValueError("Invalid parameter target")
+    matches=[r for r in rows if isinstance(r,dict) and r.get("parameter_id")==identity]
+    if len(matches)!=1:raise ValueError("Named sketch dimension is missing or ambiguous; repair parameter binding")
+    row=matches[0]
+    if category=="constraint" and row.get("type") in ("length","radius") and key=="value":
+        return row,key
+    if category=="pattern":
+        options=row.get("options",{})
+        if options.get("type")=="rectangular" and key in ("dx","dy"):
+            return options,key
+        if options.get("type")=="circular" and key in ("cx","cy") and isinstance(options.get("center"),list) and len(options["center"])==2:
+            return options["center"],0 if key=="cx" else 1
+    raise ValueError("Unsupported named sketch dimension")
 
 def resolve(model):
     """Return a resolved copy and a receipt. Do not mutate the source document.
@@ -53,15 +87,19 @@ def resolve(model):
             raise ValueError("Invalid parameter: " + name)
         f = features.get(row.get("feature"))
         field = row.get("field")
-        if f is None or field not in FIELDS.get(f.get("type"), set()) or field not in f:
-            raise ValueError("Invalid parameter target: " + name)
-        if type(f[field]) not in (float, int):
+        try:
+            container,key=dimension_target(f,field)
+        except ValueError as exc:
+            raise ValueError("Invalid parameter target: "+name+"; "+str(exc)) from exc
+        if f.get('type')=='sketch' and (f.get('profile_ref') or f.get('projection_profile')) and field in ('x','y','w','h','r'):
+            raise ValueError("Projected profile dimensions must be driven on the source sketch: " + name)
+        if type(container[key]) not in (float, int):
             raise ValueError("Parameter target must be numeric: " + name)
         target = (f["id"], field)
         if target in used:
             raise ValueError("Duplicate parameter target: " + name)
         used.add(target)
-        targets[name] = (f, field)
+        targets[name] = (container, key)
         raw = row.get("expression", "")
         if not isinstance(raw, str) or len(raw) > 180:
             raise ValueError("Invalid expression: " + name)

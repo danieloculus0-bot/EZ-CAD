@@ -33,4 +33,8 @@ jobs:
 
       - run: python tests/imperial_smoke.py
 
+      - run: node tests/history_edit_test.cjs
+
+      - run: python tests/multi_entity_smoke.py
+
       - run: python tests/polish_smoke.py
