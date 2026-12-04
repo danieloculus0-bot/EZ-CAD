@@ -168,6 +168,34 @@ function hardwarePanel(libraryOnly=false){
 }
 
 
+// Assembly picks use the same depth convention as rasterSolid/frontFace.
+function matePickPoint(x,y,data){
+    const hit=frontFace(x,y,data);
+    if(!hit.hit)return null;
+    const b=basis(),u=(x-W()/2-view.px)/view.zoom,v=(H()/2+view.py-y)/view.zoom;
+    return {face:hit.hit,point:view.center.map((c,i)=>c+u*b[0][i]+v*b[1][i]+hit.z*b[2][i])};
+}
+let mateViewportSession=null;
+c.addEventListener('click',e=>{
+    const s=mateViewportSession;
+    if(!s||!s.active()||!s.role||e.button!==0||keyMode||draft||mode!=='model')return;
+    e.stopImmediatePropagation();
+    s.pick(...loc(e))
+},true);
+const matePreviousDraw=draw;
+draw=function(){
+    matePreviousDraw();
+    const s=mateViewportSession;
+    if(!s||!s.active()||mode!=='model'||draft)return;
+    for(const [role,mark] of Object.entries(s.marks)){
+        const p=project(mark.point),front=frontFace(p[0],p[1],s.data);
+        if(front.z>p[2]+Math.max(.15,1/view.zoom))continue;
+        ctx.save();ctx.strokeStyle=role==='moving'?'#bcf36b':'#7fc8e6';
+        ctx.fillStyle=ctx.strokeStyle;ctx.lineWidth=2;
+        ctx.beginPath();ctx.arc(p[0],p[1],7,0,2*Math.PI);ctx.stroke();
+        ctx.font='bold 12px sans-serif';ctx.fillText(role==='moving'?'M':'R',p[0]+10,p[1]-8);ctx.restore()
+    }
+};
 function assemblyMatePanel(){
     if(draft){status('Finish or cancel the active command first',true);return}
     closeMotion();
@@ -184,22 +212,49 @@ function assemblyMatePanel(){
     const invalidate=()=>{serial++;candidate=null;$('am_apply').disabled=true};
     const choices=parts.map(f=>[f.id,f.name||f.id]);
     $('am_select').innerHTML=select('Moving component','am_moving',choices,parts.find(f=>f.id===selected)?.id||parts[1].id)+select('Reference component','am_fixed',choices,parts[0].id)+
-        '<div class="field"><label for="am_mface">Moving face (local coordinates)</label><select id="am_mface"></select></div><div class="field"><label for="am_fface">Reference face (local coordinates)</label><select id="am_fface"></select></div><div class="field"><label for="am_kind">Suggested constraint</label><select id="am_kind"></select></div>'+
+        '<div class="field"><label for="am_mface">Moving face (local coordinates)</label><select id="am_mface"></select><button id="am_pick_moving" type="button">Pick moving face on model</button></div><div class="field"><label for="am_fface">Reference face (local coordinates)</label><select id="am_fface"></select><button id="am_pick_fixed" type="button">Pick reference face on model</button></div><div class="field"><label for="am_kind">Suggested constraint</label><select id="am_kind"></select></div>'+
         '<label><input type="checkbox" id="am_opposed"> Opposite axis direction</label><div class="field" id="am_offset_row"><label for="am_offset">Offset ('+lengthUnit()+')</label><input type="number" id="am_offset" value="0" step="any"></div><div class="field" id="am_angle_row"><label for="am_angle">Angle (degrees)</label><input type="number" id="am_angle" value="90" min="0" max="180" step="any"></div><button id="am_add" disabled>Add constraint</button>';
+    const session={active,data:null,role:null,marks:{},pick:null};
+    mateViewportSession=session;
+    const clearPicks=()=>{session.role=null;session.marks={};draw()};
+    async function arm(role){
+        if(!active())return;
+        session.role=role;
+        say('Loading selectable faces…');
+        try{
+            if(!session.data)session.data=await request('mate_pick_geometry',{});
+            if(!active()||session.role!==role)return;
+            say('Click the visible '+role+' face on the selected component.');
+        }catch(e){if(active()){session.role=null;say(e.message)}}
+    }
+    session.pick=(x,y)=>{
+        if(!session.data){say('Face geometry is still loading.');return}
+        const role=session.role,hit=matePickPoint(x,y,session.data);
+        if(!hit){say('No visible face at that point.');return}
+        const id=$(role==='moving'?'am_moving':'am_fixed').value;
+        if(hit.face.component_id!==id){say('Clicked another component. Select it in the component list first.');return}
+        if(!hit.face.ref){say('This surface does not support assembly mates.');return}
+        const ix=(faceCache[id]||[]).findIndex(r=>same(r.reference,hit.face.ref));
+        if(ix<0){say('Face reference changed or is unavailable. Reload constraints.');return}
+        $(role==='moving'?'am_mface':'am_fface').value=String(ix);
+        session.marks[role]={point:hit.point};session.role=null;
+        draw();suggestions()
+    };
+    $('am_pick_moving').onclick=()=>arm('moving');$('am_pick_fixed').onclick=()=>arm('fixed');
     const label=r=>r.geometry.kind+' · center '+r.geometry.point.map(x=>fmt(displayLength(x))).join(', ')+' · axis '+r.geometry.axis.map(x=>fmt(x)).join(', ')+(r.geometry.radius?' · R '+fmt(displayLength(r.geometry.radius)):'');
     async function getFaces(id){if(!faceCache[id])faceCache[id]=(await request('mate_faces',{component_id:id})).faces;return faceCache[id]}
     function drawQueue(){const list=$('am_queue');list.replaceChildren();for(let i=0;i<queue.length;i++){const row=document.createElement('div'),text=document.createElement('span'),b=document.createElement('button');text.textContent=queue[i].kind+' · '+(parts.find(f=>f.id===queue[i].fixed_id)?.name||queue[i].fixed_id)+' ';b.textContent='Remove';b.onclick=()=>{queue.splice(i,1);invalidate();drawQueue()};row.append(text,b);list.append(row)}$('am_review').disabled=!queue.length;$('am_remove').disabled=!(base.assembly_mates||[]).some(r=>r.moving_id===$('am_moving').value)}
     function picked(){const m=$('am_moving').value,f=$('am_fixed').value;return {moving_id:m,moving_ref:faceCache[m]?.[Number($('am_mface').value)]?.reference,fixed_id:f,fixed_ref:faceCache[f]?.[Number($('am_fface').value)]?.reference}}
     function kindFields(){const k=$('am_kind').value;$('am_offset_row').hidden=k!=='offset';$('am_angle_row').hidden=k!=='angle';$('am_opposed').checked=k==='coincident';$('am_opposed').disabled=['perpendicular','angle','tangent'].includes(k)}
     async function suggestions(){invalidate();const token=serial;$('am_add').disabled=true;options($('am_kind'),[]);try{const p=picked();if(!p.moving_ref||!p.fixed_ref||p.moving_id===p.fixed_id)return;const d=await request('mate_suggest',p);if(!active()||token!==serial)return;options($('am_kind'),d.suggestions.map(k=>[k,k]));kindFields();$('am_add').disabled=!d.suggestions.length;say('Select a compatible constraint.')}catch(e){if(active()&&token===serial)say(e.message)}}
-    async function loadFaces(){invalidate();const token=serial;$('am_add').disabled=true;const m=$('am_moving').value,f=$('am_fixed').value;options($('am_mface'),[]);options($('am_fface'),[]);try{const a=await getFaces(m),b=await getFaces(f);if(!active()||token!==serial)return;options($('am_mface'),a.map((r,i)=>[String(i),label(r)]));options($('am_fface'),b.map((r,i)=>[String(i),label(r)]));await suggestions()}catch(e){if(active()&&token===serial)say(e.message)}}
+    async function loadFaces(){clearPicks();invalidate();const token=serial;$('am_add').disabled=true;const m=$('am_moving').value,f=$('am_fixed').value;options($('am_mface'),[]);options($('am_fface'),[]);try{const a=await getFaces(m),b=await getFaces(f);if(!active()||token!==serial)return;options($('am_mface'),a.map((r,i)=>[String(i),label(r)]));options($('am_fface'),b.map((r,i)=>[String(i),label(r)]));await suggestions()}catch(e){if(active()&&token===serial)say(e.message)}}
     function loadSaved(){const id=$('am_moving').value,r=(base.assembly_mates||[]).find(x=>x.moving_id===id);queue=copy(r?.mates||[]);$('am_free').checked=!!r?.accept_underconstrained;const fixed=choices.filter(x=>x[0]!==id);options($('am_fixed'),fixed);drawQueue();loadFaces()}
-    $('am_moving').onchange=loadSaved;$('am_fixed').onchange=loadFaces;$('am_mface').onchange=suggestions;$('am_fface').onchange=suggestions;$('am_kind').onchange=kindFields;$('am_free').onchange=invalidate;
+    $('am_moving').onchange=loadSaved;$('am_fixed').onchange=loadFaces;$('am_mface').onchange=()=>{delete session.marks.moving;draw();suggestions()};$('am_fface').onchange=()=>{delete session.marks.fixed;draw();suggestions()};$('am_kind').onchange=kindFields;$('am_free').onchange=invalidate;
     $('am_add').onclick=()=>{const p=picked(),k=$('am_kind').value;if(!p.moving_ref||!p.fixed_ref||!k)return;delete p.moving_id;const spec={...p,kind:k};if(!['perpendicular','angle','tangent'].includes(k))spec.opposed=$('am_opposed').checked;if(k==='offset')spec.offset_mm=Number($('am_offset').value)*lengthScale();if(k==='angle')spec.angle_deg=Number($('am_angle').value);if(queue.length>=12){say('Maximum 12 constraints per component');return}queue.push(spec);invalidate();drawQueue();say('Constraint added. Review before applying.')};
     $('am_review').onclick=async()=>{invalidate();const token=serial;try{say('Solving saved constraint graph…');const d=await request('mate_save',{moving_id:$('am_moving').value,mates:copy(queue),accept_underconstrained:$('am_free').checked});if(!active()||token!==serial)return;candidate=d.model;$('am_apply').disabled=false;const r=d.diagnostics.find(x=>x.moving_id===$('am_moving').value);say('Reviewed: '+r.remaining_dof+' remaining DOF · '+d.record_count+' constrained component(s) · no interference')}catch(e){if(active()&&token===serial)say(e.message)}};
     $('am_apply').onclick=async()=>{if(!active()||!candidate)return;const next=candidate;invalidate();await commit(next,$('am_moving').value)};
     $('am_remove').onclick=async()=>{invalidate();const token=serial;try{const d=await request('mate_remove',{moving_id:$('am_moving').value});if(active()&&token===serial)await commit(d.model,$('am_moving').value)}catch(e){if(active()&&token===serial)say(e.message)}};
-    $('am_close').onclick=()=>{invalidate();renderForm()};loadSaved();
+    $('am_close').onclick=()=>{invalidate();mateViewportSession=null;renderForm();draw()};loadSaved();
 }
 
 // Task-oriented ribbon. Move existing buttons, preserving their original handlers and IDs.

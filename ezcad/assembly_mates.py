@@ -153,3 +153,30 @@ def solve(model,moving_id,mates,tolerance_mm=1e-5,accept_underconstrained=False,
     receipt.update(interferences=overlap,collision_verified=not overlap,
                    model=candidate if not overlap else None)
     return receipt
+
+
+def pick_geometry(model):
+    """Occurrence-aware world tessellation, with part-local face references.
+
+    Unsupported surfaces participate in depth picking as occluders but cannot
+    be selected as mate references. Never use compound face enumeration IDs.
+    """
+    from .persistent_mates import refresh_mates
+    if model.get('assembly_mates'):
+        model=refresh_mates(model)
+    _,resolved,a=_context(model)
+    rows=[];total=0
+    for ident in a.parts:
+        shape,ctx=_part(a,resolved,ident)
+        R,t=_world(a,ident)
+        for face in shape.Faces():
+            vertices,triangles=face.tessellate(.12,.15)
+            total+=len(triangles)
+            if total>200000 or len(rows)>=5000:
+                raise ValueError('Assembly face-picking geometry exceeds budget; use face lists')
+            eligible=face.geomType() in ('PLANE','CYLINDER')
+            rows.append({'component_id':ident,
+                         'ref':persistent_reference(face,ctx) if eligible else None,
+                         'vertices':(R.apply([v.toTuple() for v in vertices])+t).tolist() if vertices else [],
+                         'triangles':[list(x) for x in triangles]})
+    return {'face_meshes':rows,'triangle_count':total}

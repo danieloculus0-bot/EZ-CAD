@@ -43,6 +43,9 @@ def execute(req, output_dir=None):
         if op=='mate_refresh':return {'version':VERSION,'operation':op,'model':refresh_mates(req['model'])}
         fn=set_mates if op=='mate_save' else remove_mates
         return {'version':VERSION,'operation':op,**fn(req['model'],**req['parameters'])}
+    if op=='mate_pick_geometry':
+        from .assembly_mates import pick_geometry
+        return {'version':VERSION,'operation':op,**pick_geometry(req['model'])}
     if op in ('mate_faces','mate_suggest','mate_solve'):
         from .assembly_mates import faces,suggest,solve
         fn={'mate_faces':faces,'mate_suggest':suggest,'mate_solve':solve}[op]

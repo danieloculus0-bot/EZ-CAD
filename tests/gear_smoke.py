@@ -70,6 +70,32 @@ try:
             assert page.evaluate('model.features.length')==6
             page.locator('#undo').click();ready()
             assert page.evaluate('model.features.length')==2
+            # Select two actually visible faces in a separated assembly.
+            m=model
+            m['features'][1].update(tx=40,tz=0)
+            assert page.evaluate("(m)=>commit(m,null,true)",m)
+            page.evaluate("setView('top');fit()")
+            page.locator('#assembly_constraints').click()
+            page.locator('#am_moving').select_option('top')
+            page.locator('#am_fixed').select_option('bottom')
+            page.wait_for_function("document.querySelector('#am_kind').options.length>0")
+            def pick(which,xyz):
+                page.locator('#am_pick_'+which).click()
+                page.wait_for_function("document.querySelector('#am_status').textContent.startsWith('Click the visible')")
+                x,y=page.evaluate("(p)=>project(p).slice(0,2)",xyz)
+                page.locator('#canvas').click(position={'x':x,'y':y})
+                page.wait_for_function("document.querySelector('#am_status').textContent==='Select a compatible constraint.'")
+                assert page.evaluate("(role)=>!!mateViewportSession.marks[role]",which)
+            pick('moving',[48,0,5])
+            pick('fixed',[8,0,5])
+            page.locator('#am_kind').select_option('parallel')
+            page.locator('#am_add').click()
+            page.locator('#am_free').check()
+            page.locator('#am_review').click()
+            page.wait_for_function("!document.querySelector('#am_apply').disabled")
+            assert '4 remaining DOF' in page.locator('#am_status').inner_text()
+            page.locator('#am_apply').click();ready()
+            assert page.evaluate("model.assembly_mates.length") == 1
         assert not errors,errors
         print('PASS: gear generator, pair calculator, solid creation, four-bar analysis and hardware placement')
 finally:
