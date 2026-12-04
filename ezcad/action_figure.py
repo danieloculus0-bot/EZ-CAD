@@ -123,7 +123,8 @@ def candidate(result,rows,projections,selected,height_inches):
     failures=[]
     try:anchors,R,span,points,gap=evidence(result,projections,selected)
     except (ValueError,TypeError,KeyError,np.linalg.LinAlgError) as exc:return {'available':False,'reason':str(exc)}
-    qualified=[]
+    qualified=[];head_seeds=[];head_receipt={'accepted':False,'reason':'no_usable_head_seed'}
+    from .human_fidelity import SurfaceIndex
     for name in ('glb','combined_repair_candidate','fine_feature_candidate','joint_surface_candidate'):
         item=result if name=='glb' else result.get(name)
         if not item or not item.get('glb'):continue
@@ -132,10 +133,33 @@ def candidate(result,rows,projections,selected,height_inches):
             if hashlib.sha256(raw).hexdigest()!=item['artifact_sha256']:raise ValueError('Source digest mismatch')
             mesh=trimesh.load(io.BytesIO(raw),file_type='glb',force='mesh',process=True)
             mesh.apply_transform(trimesh.transformations.rotation_matrix(np.pi/2,[1,0,0]))
+            if mesh.is_volume and mesh.body_count==1 and len(mesh.faces)<=250000:
+                distances,_,_,_=SurfaceIndex(mesh).query(np.asarray(list(points.values()),float))
+                if np.isfinite(distances).all() and max(distances)<=.15*span:
+                    head_seeds.append((float(np.mean(distances)),name,mesh))
             receipt=assess(mesh,rows,projections,selected,anchors,span,points)
             qualified.append((name,mesh,receipt))
         except (ValueError,TypeError,KeyError,RuntimeError,np.linalg.LinAlgError,cv2.error) as exc:failures.append({'candidate':name,'reason':str(exc)})
-    if not qualified:return {'available':False,'reason':'No candidate meets figure integrity gates','candidate_failures':failures}
+    # Bound the extra workload to one seed, preferring an already qualified
+    # source. If none passes, try repairing the closest valid facial surface.
+    if qualified:
+        name,mesh,_=min(qualified,key=lambda x:(x[2]['face_mean_error_relative_to_ear_span'],-x[2]['mean_silhouette_iou']))
+        seed=(name,mesh)
+    elif head_seeds:
+        _,name,mesh=min(head_seeds,key=lambda x:x[0]);seed=(name,mesh)
+    else:seed=None
+    if seed is not None:
+        name,mesh=seed
+        from .figure_head_refine import refine
+        try:
+            trial,head_receipt=refine(mesh,rows,projections,selected,anchors,R,span,points)
+            head_receipt['source_candidate']=name
+            if head_receipt['accepted']:
+                score=assess(trial,rows,projections,selected,anchors,span,points)
+                qualified.append(('head_refined_'+name,trial,score))
+        except (ValueError,TypeError,KeyError,RuntimeError,ImportError,np.linalg.LinAlgError,cv2.error) as exc:
+            head_receipt.update(accepted=False,reason=str(exc),source_candidate=name)
+    if not qualified:return {'available':False,'reason':'No candidate meets figure integrity gates','candidate_failures':failures,'head_refinement':head_receipt}
     # Prefer measured face consistency, then silhouette fit; no generic reference
     # replacement. Keep the original when candidates tie.
     name,mesh,receipt=min(qualified,key=lambda x:(x[2]['face_mean_error_relative_to_ear_span'],-x[2]['mean_silhouette_iou']))
@@ -146,7 +170,7 @@ def candidate(result,rows,projections,selected,height_inches):
         if len(data)>MAX_MESH_BYTES or len(stl)>16_000_000 or len(mf)>16_000_000:raise ValueError('Figure exceeds output byte budget')
         quality=reconstruction_quality(data)
         if not quality['watertight'] or quality['volume_mm3'] is None or quality['components']!=1:raise ValueError('Figure failed native reload')
-        receipt.update(source_candidate=name,candidate_failures=failures,height_inches=float(height_inches),
+        receipt.update(source_candidate=name,candidate_failures=failures,head_refinement=head_receipt,height_inches=float(height_inches),
             height_mm=float(out.extents[2]),longest_extent_mm=float(max(out.extents)),largest_camera_gap_deg=gap,
             source_mesh_modified=False,minimum_feature_thickness_verified=False,print_supports_verified=False,
             scale_user_selected=True,estimated=True)
