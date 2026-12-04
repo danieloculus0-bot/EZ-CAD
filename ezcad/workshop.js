@@ -13,7 +13,16 @@ renderForm=function(){if(!draft||!workshopTypes.includes(draft.type)){oldRenderF
 function updateSelectionHint(){if($('selection_hint')&&draft){if(draft.edge_refs?.length)$('selection_hint').textContent=draft.edge_refs.length+' edge(s) selected';else if(draft.face_ref)$('selection_hint').textContent='One face selected'}}
 function bary(a,b,c,x,y){const den=(b[1]-c[1])*(a[0]-c[0])+(c[0]-b[0])*(a[1]-c[1]);if(Math.abs(den)<1e-9)return -Infinity;const u=((b[1]-c[1])*(x-c[0])+(c[0]-b[0])*(y-c[1]))/den,v=((c[1]-a[1])*(x-c[0])+(a[0]-c[0])*(y-c[1]))/den,w=1-u-v;return Math.min(u,v,w)>=-1e-6?u*a[2]+v*b[2]+w*c[2]:-Infinity}
 function frontFace(x,y,data=selectionGeometry()){let z=-Infinity,hit=null;for(const f of data.face_meshes||[]){const vs=f.vertices.map(v=>project(v));for(const t of f.triangles){const d=bary(...t.map(i=>vs[i]),x,y);if(d>z){z=d;hit=f}}}return {z,hit}}
-function same(a,b){return JSON.stringify(a)===JSON.stringify(b)}
+function same(a,b){
+    if(!a||!b)return false;
+    const x=a.topology,y=b.topology;
+    if(!x&&!y)return JSON.stringify(a)===JSON.stringify(b);
+    if(!x||!y||a.kind!==b.kind||x.scheme!==y.scheme||!['rect-extrusion-v1','circle-extrusion-v1'].includes(x.scheme))return false;
+    if(!x.source||!y.source||!Array.isArray(x.role)||!Array.isArray(y.role)||x.role.length!==y.role.length)return false;
+    const fields=['sketch','extrusion','plane','direction'];
+    return fields.every(k=>Object.hasOwn(x.source,k)&&Object.hasOwn(y.source,k)&&x.source[k]===y.source[k])
+        && x.role.every((v,i)=>v===y.role[i]);
+}
 let selectionInput=null;
 function selectionGeometry(){
     return selectionInput?.draft===draft&&selectionInput?.model===model?selectionInput.data:mesh;

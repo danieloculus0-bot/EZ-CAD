@@ -26,6 +26,27 @@ try:
             page.set_content(html)
         else:page.goto(url)
         page.evaluate("model.units='mm'")  # Existing regression fixtures explicitly use metric.
+        # Real native preview references before and after an upstream edit.
+        # The browser must highlight/deselect the same boundary despite moved
+        # geometry, while refusing a different corner or replaced source ID.
+        refs=page.evaluate("""async()=>{
+            const part={version:1,features:[
+                {id:'s',type:'sketch',kind:'rectangle',x:0,y:0,w:40,h:20},
+                {id:'e',type:'extrude',sketch:'s',distance:10}]};
+            const build=async()=>{const response=await fetch('/api/rebuild',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({model:part})});if(!response.ok)throw Error('preview failed');return response.json()};
+            const before=await build();
+            part.features[0].w=65;part.features[1].distance=15;
+            const after=await build();
+            const old=before.edge_refs.find(r=>r.topology?.role.join(',')==='min,max,mid');
+            const moved=after.edge_refs.find(r=>r.topology?.role.join(',')==='min,max,mid');
+            const other=after.edge_refs.find(r=>r.topology?.role.join(',')==='max,max,mid');
+            part.features[1].id='replacement';
+            const replaced=(await build()).edge_refs.find(r=>r.topology?.role.join(',')==='min,max,mid');
+            return {moved:same(old,moved),other:same(old,other),replaced:same(old,replaced),
+                geometryChanged:JSON.stringify(old.center)!==JSON.stringify(moved.center)};
+        }""")
+        assert refs=={'moved':True,'other':False,'replaced':False,'geometryChanged':True},refs
+
         page.locator('[data-cad-tab=all]').click()
         def ready():page.wait_for_function("document.querySelector('#status').textContent==='Geometry regenerated'",timeout=15000)
         def apply():page.locator('#apply').click();ready()
