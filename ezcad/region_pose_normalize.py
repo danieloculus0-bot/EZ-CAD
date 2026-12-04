@@ -46,7 +46,7 @@ def fuse_regions(initial,observations,coarse,projections,masks,canonical,extras,
     # previously inferred points to bootstrap further pose estimates.
     anchors={**base_anchors,**initial['landmarks']}
     points=dict(initial['landmarks']);evidence=dict(initial['evidence'])
-    receipts={};added=[]
+    receipts={};added=[];rejected={}
     for group,labels in GROUPS.items():
         keys=set(labels)
         canonical_rows=[{k:v for k,v in row.items() if k in keys} for row in observations]
@@ -75,14 +75,22 @@ def fuse_regions(initial,observations,coarse,projections,masks,canonical,extras,
         region_anchor=np.asarray([anchors[k] for k in keys if k in anchors],float)
         if len(region_anchor)<2:continue
         lo=region_anchor.min(0);hi=region_anchor.max(0)
-        margin=max(.01*extent,.35*float(np.linalg.norm(hi-lo)))
+        span=float(np.linalg.norm(hi-lo))
+        margin=max(.01*extent,.35*span)
+        from .region_pose_observability import qualify
         for k,p in result['landmarks'].items():
             if k in anchors or k in points or k not in keys:continue
             info=result['evidence'][k]
             # Require actual new photographic contribution, and reject
             # implausibly distant triangulated points.
             if not set(info['views'])&set(accepted) or np.any(np.asarray(p)<lo-margin) or np.any(np.asarray(p)>hi+margin):continue
+            observed=[(i,cameras[i],np.asarray(canonical_rows[i][k],float))
+                      for i in info['views'] if i in cameras and k in canonical_rows[i]]
+            qualification=qualify(p,observed,span,tolerance)
+            if not qualification['accepted']:
+                rejected[k]={'region':group,**qualification};continue
             points[k]=p;evidence[k]={**info,'pose_normalized_region':group,
+                                    'local_observability':qualification,
                                     'alternate_pose_views':sorted(set(info['views'])&set(accepted))}
             added.append(k)
     chains={}
@@ -96,6 +104,6 @@ def fuse_regions(initial,observations,coarse,projections,masks,canonical,extras,
                       'observed_labels':present,'segments':edges}
     return {**initial,'landmarks':points,'evidence':evidence,'chains':chains,
             'pose_normalization':{'method':'independent_rigid_region_cameras',
-                'views':receipts,'added_labels':sorted(added),'canonical_landmarks_modified':False,
+                'views':receipts,'added_labels':sorted(added),'rejected_labels':rejected,'canonical_landmarks_modified':False,
                 'alternate_pose_used_for_global_hull':False,'full_articulation_supported':False,
                 'limitations':'Assumes unchanged local shape. No expression, digit bending, limb skin deformation or physical pose recovery.'}}
