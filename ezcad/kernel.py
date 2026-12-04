@@ -183,7 +183,13 @@ def rebuild(model):
                     if side not in ('top', 'bottom'):
                         raise ValueError('Shell opening must be top or bottom')
                     faces = wp.newObject([resolve_persistent(shape.Faces(), f['face_ref'], context)]) if f.get('face_ref') else wp.faces(SELECTORS[side])
+                    before = shape.Volume()
                     shape = faces.shell(-positive(f['size'])).val()
+                    # OCCT can return the unshelled solid when the wall is too
+                    # thick. A shell must always remove material.
+                    if not shape.Volume() < before * (1 - 1e-9):
+                        from .feature_errors import shell_too_thick
+                        raise ValueError(shell_too_thick(f, model.get('units', 'in')))
                 else:
                     sel = SELECTORS[f.get('edges', 'all')]
                     edges = wp.newObject([resolve_persistent(shape.Edges(), r, context) for r in f['edge_refs']]) if f.get('edge_refs') else (wp.edges(sel) if sel else wp.edges())
@@ -195,7 +201,8 @@ def rebuild(model):
             if not shape.isValid() or not shape.Solids() or shape.Volume() <= 1e-9:
                 raise ValueError('Operation did not produce a valid positive-volume solid')
         except Exception as exc:
-            raise ValueError(f"Feature {i+1} ({f.get('name', f.get('type', '?'))}): {exc}") from exc
+            from .feature_errors import explain
+            raise ValueError(f"Feature {i+1} ({f.get('name', f.get('type', '?'))}): {explain(f, exc, model.get('units', 'in'))}") from exc
     return shape
 
 def preview(model, before_feature=None):

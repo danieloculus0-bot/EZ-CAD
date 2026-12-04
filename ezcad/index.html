@@ -84,4 +84,4 @@ $('file').onchange=async()=>{const input=$('file'),f=input.files[0];input.value=
     const serial=requestId;
     try{const next=JSON.parse(await f.text());if(serial!==requestId)return;await replaceDocument(next,f.name)}catch(e){status(e.message,true)}
 };$('export').onclick=()=>exportPanel();$('drawing').onclick=()=>exportPanel(true);renderTree();renderForm();resize();
-</script><script src="/workshop.js"></script><script src="/workbenches.js"></script><script src="/drawing_editor.js"></script><script src="/hybrid-region.js"></script></body></html>
+</script><script src="/workshop.js"></script><script src="/workbenches.js"></script><script src="/drawing_editor.js"></script><script src="/hybrid-region.js"></script><script src="/polish.js"></script></body></html>
