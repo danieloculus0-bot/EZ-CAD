@@ -7,20 +7,34 @@ import numpy as np
 def candidate(options,report,masks,projections,confirmed_absent):
     if not isinstance(options,dict) or options.get('reference_authorized') is not True:
         raise ValueError('Confirm authorization for the supplied reference mesh')
-    if set(options)-{'reference_authorized','prior','source_landmarks','holdout_labels','reference_absent_regions'}:
+    if set(options)-{'reference_authorized','prior','source_landmarks','holdout_labels','reference_absent_regions','provider'}:
         raise ValueError('Unknown anatomical reference option')
-    prior=options.get('prior')
-    if not isinstance(prior,dict) or not {'source','format','size_mm','tx','ty','tz','rx','ry','rz'}<=set(prior):
-        raise ValueError('Supply local reference mesh and explicit placement')
-    if any(type(prior[k]) not in (int,float) or not np.isfinite(prior[k]) for k in ('size_mm','tx','ty','tz','rx','ry','rz')):
-        raise ValueError('Invalid reference placement')
     from .hybrid import load_body,MAX_MESH_BYTES
     from .body_prior_fit import fit
-    # Only measured/estimated triangulated anchors enter fitting. Symmetric
-    # hypotheses and user-invented target landmarks are deliberately excluded.
-    mesh,digest=load_body(prior)
-    result,receipt=fit(mesh,options.get('source_landmarks'),report['fixed_anchors'],
-        options.get('holdout_labels'),masks,projections,confirmed_absent,options.get('reference_absent_regions'))
+    target=report['fixed_anchors']
+    provenance=None
+    if options.get('provider')=='makehuman_hm08':
+        if set(options)-{'provider','reference_authorized'}:raise ValueError('Unexpected pinned reference options')
+        if confirmed_absent:raise ValueError('Generic reference does not represent confirmed anatomical variation')
+        from .makehuman_reference import load
+        mesh,source,provenance=load();digest=provenance['asset_sha256']
+        matched=sorted(set(source)&set(target))
+        if len(matched)<9:raise ValueError('Reference fitting needs at least nine supported joint correspondences')
+        # Fixed ordered split, not chosen according to fitting outcome.
+        holdout=matched[::4][:3]
+        if len(holdout)<3:holdout=matched[:3]
+        result,receipt=fit(mesh,source,target,holdout,masks,projections,confirmed_absent,[])
+    else:
+        if 'provider' in options:raise ValueError('Unknown reference provider')
+        prior=options.get('prior')
+        if not isinstance(prior,dict) or not {'source','format','size_mm','tx','ty','tz','rx','ry','rz'}<=set(prior):
+            raise ValueError('Supply local reference mesh and explicit placement')
+        if any(type(prior[k]) not in (int,float) or not np.isfinite(prior[k]) for k in ('size_mm','tx','ty','tz','rx','ry','rz')):
+            raise ValueError('Invalid reference placement')
+        mesh,digest=load_body(prior)
+        result,receipt=fit(mesh,options.get('source_landmarks'),target,
+            options.get('holdout_labels'),masks,projections,confirmed_absent,options.get('reference_absent_regions'))
+    if provenance is not None:receipt['asset_provenance']=provenance
     receipt.update(reference_sha256=digest,source='current_session_triangulated_anchors',
                    observed_reconstruction_replaced=False)
     if result is None:return {'available':False,'reconstruction':receipt}

@@ -7,7 +7,10 @@ import tempfile
 import time
 import urllib.request
 
+from .makehuman_reference import ASSET,URL,SIZE,SHA256
+
 MODELS={
+    ASSET:(URL,SIZE,SHA256),
     'pose_landmarker_full.task':('https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_full/float16/1/pose_landmarker_full.task',9398198,'5134a3aad27a58b93da0088d431f366da362b44e3ccfbe3462b3827a839011b1'),
     'face_landmarker.task':('https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task',3758596,'64184e229b263107bc2b804c6625db1341ff2bb731874b0bcc2fe6544e0bc9ff'),
     'u2net.onnx':('https://github.com/danielgatis/rembg/releases/download/v0.0.0/u2net.onnx',175997641,'8d10d2f3bb75ae3b6d527c77944fc5e7dcd94b29809d47a739a7a728a912b491'),
@@ -37,6 +40,7 @@ def available(module):
 def runtime_status():
     from .face_observations import configured_model
     return {'landmarks_ready':configured_model() is not None,
+            'anatomical_reference_ready':verified(ASSET) is not None,
             'body_landmarks_ready':available('mediapipe') and verified('pose_landmarker_full.task') is not None,
             'foreground_ready':available('onnxruntime') and verified('u2net.onnx') is not None,
             'can_provision':available('mediapipe') and available('onnxruntime'),
