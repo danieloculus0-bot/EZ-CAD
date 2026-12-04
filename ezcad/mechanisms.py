@@ -31,9 +31,11 @@ def point_world(point,steps):
             p=origin+r*math.cos(q)+np.cross(n,r)*math.sin(q)+n*np.dot(n,r)*(1-math.cos(q))
     return p
 
-def inverse_kinematics(a,tip,point,target,joints,tolerance=.01):
+def inverse_kinematics(a,tip,point,target,joints,tolerance=.01,orientation_deg=None,
+                       orientation_tolerance_deg=.1,orientation_weight_mm=10.):
     from .joint_ik import solve
-    return solve(a,tip,point,target,joints,tolerance,point_world)
+    return solve(a,tip,point,target,joints,tolerance,point_world,orientation_deg,
+                 orientation_tolerance_deg,orientation_weight_mm)
 
 def sequence(a,keyframes,samples_per_segment=10,tolerance=1e-6):
     from .motion import collisions
