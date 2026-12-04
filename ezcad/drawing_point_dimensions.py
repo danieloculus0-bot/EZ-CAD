@@ -84,6 +84,23 @@ def _resolve(ref,edges,arcs=None,sketch=None,view=None):
     return tuple(a+(b-a)*t for a,b in zip(*edge))
 
 
+def virtual_intersection(first,second):
+    """Intersection of two infinite supporting lines, in model millimetres."""
+    a,b=first
+    c,d=second
+    u=(b[0]-a[0],b[1]-a[1])
+    v=(d[0]-c[0],d[1]-c[1])
+    cross=lambda p,q:p[0]*q[1]-p[1]*q[0]
+    determinant=cross(u,v)
+    if abs(determinant)<=1e-6*math.hypot(*u)*math.hypot(*v):
+        raise ValueError('Virtual sharp requires two nonparallel edges')
+    t=cross((c[0]-a[0],c[1]-a[1]),v)/determinant
+    point=(a[0]+t*u[0],a[1]+t*u[1])
+    if not all(math.isfinite(n) for n in point):
+        raise ValueError('Invalid virtual sharp intersection')
+    return point
+
+
 def render_sketch(root,specs,projected,transforms,slots,mode):
     """Drawing-only, view-local construction geometry. Free points are manual."""
     if not isinstance(specs,list) or len(specs)>150:
@@ -95,10 +112,26 @@ def render_sketch(root,specs,projected,transforms,slots,mode):
         if not isinstance(item,dict) or set(item)!={'id','view','kind','refs'}:
             raise ValueError('Invalid drawing sketch entity')
         ident,view,kind,refs=(item[k] for k in ('id','view','kind','refs'))
-        if not isinstance(ident,str) or not ident or len(ident)>100 or ident in entities or view not in AXES or kind not in ('point','line') or not isinstance(refs,list) or len(refs)!=(1 if kind=='point' else 2):
+        if not isinstance(ident,str) or not ident or len(ident)>100 or ident in entities or view not in AXES or kind not in ('point','line','virtual_sharp') or not isinstance(refs,list) or len(refs)!=(1 if kind=='point' else 2):
             raise ValueError('Invalid or duplicate drawing sketch entity')
-        points=[];manual=[]
-        for ref in refs:
+        points=[];manual=[];extensions=[]
+        if kind=='virtual_sharp':
+            edges=_edges(projected,view)
+            selected=[]
+            for ref in refs:
+                if not isinstance(ref,dict) or set(ref)!={'edge','t'}:
+                    raise ValueError('Virtual sharp requires native straight edges')
+                _resolve(ref,edges)
+                selected.append(tuple(tuple(round(v,7) for v in p) for p in ref['edge']))
+            point=virtual_intersection(*selected)
+            for edge in selected:
+                a,b=edge
+                u=tuple(b[i]-a[i] for i in (0,1))
+                t=sum((point[i]-a[i])*u[i] for i in (0,1))/sum(v*v for v in u)
+                if t<0 or t>1:
+                    extensions.append((a if t<0 else b,point))
+            points=[point];manual=[False]
+        for ref in ([] if kind=='virtual_sharp' else refs):
             if isinstance(ref,dict) and set(ref)=={'point_in'}:
                 raw=ref['point_in']
                 if not isinstance(raw,list) or len(raw)!=2 or any(type(v) not in (int,float) or not math.isfinite(v) or abs(v)>1e6 for v in raw):
@@ -112,9 +145,13 @@ def render_sketch(root,specs,projected,transforms,slots,mode):
             if not sx+.04<=x<=sx+w-.04 or not sy+.04<=y<=sy+h-.04:
                 raise ValueError('Drawing sketch point outside its parent view')
             points.append(point);manual.append(is_manual)
+        if kind=='virtual_sharp':
+            x,y=transforms[view](points[0]);sx,sy,w,h=slots[view]
+            if not sx+.04<=x<=sx+w-.04 or not sy+.04<=y<=sy+h-.04:
+                raise ValueError('Virtual sharp outside its parent view')
         if kind=='line' and math.dist(*points)<=1e-6:
             raise ValueError('Drawing sketch line has zero length')
-        entities[ident]={'view':view,'points':points,'manual':manual}
+        entities[ident]={'view':view,'points':points,'manual':manual,'kind':kind}
         g=ET.SubElement(root,NS+'g',{'data-drawing-sketch':ident,'data-view':view,'data-sketch-kind':kind})
         def line(a,b,dashed=False):
             attrs={'x1':str(a[0]),'y1':str(a[1]),'x2':str(b[0]),'y2':str(b[1]),'stroke':'black','stroke-width':'.006'}
@@ -122,6 +159,8 @@ def render_sketch(root,specs,projected,transforms,slots,mode):
             ET.SubElement(g,NS+'line',attrs)
         paper=[transforms[view](p) for p in points]
         if kind=='line':line(*paper,dashed=True)
+        for a,b in extensions:
+            line(transforms[view](a),transforms[view](b),dashed=True)
         for x,y in paper:
             line((x-.035,y),(x+.035,y));line((x,y-.035),(x,y+.035))
     return entities
@@ -148,13 +187,15 @@ def render_points(root,specs,projected,transforms,slots,mode,occupied,sketch=Non
             _resolve(ref,edges,arcs,sketch,view)
             return sketch[ref['sketch']]['manual'][ref['t']]
         manual=any(manual_ref(s[k]) for k in ('first','second','vertex') if k in s)
+        virtual=any(isinstance(s[k],dict) and isinstance(s[k].get('sketch'),str) and (sketch or {}).get(s[k]['sketch'],{}).get('kind')=='virtual_sharp' for k in ('first','second','vertex') if k in s)
+        provenance=(' - VIRTUAL SHARP' if virtual else '')+(' - MANUAL DRAWING POINT' if manual else '')
         if direction == 'angular':
             vertex = _resolve(s.get('vertex'),edges,arcs,sketch,view)
             d = resolve_angle(vertex,a,b,s)
             render_angle(root,ident,view,d,list(map(transforms[view],(vertex,a,b))),s.get('at'),slots[view])
             occupied.add(ident)
             rows.append({**d,'id':ident,'view':view,'direction':direction,
-                         'reference':f'{view} INCLUDED ANGLE'+(' - MANUAL DRAWING POINT' if manual else ''),'component_id':None,**({'manual_reference':True} if manual else {})})
+                         'reference':f'{view} INCLUDED ANGLE'+provenance,'component_id':None,**({'manual_reference':True} if manual else {})})
             continue
         if 'vertex' in s:
             raise ValueError('Vertex is only valid for angular dimensions')
@@ -200,5 +241,5 @@ def render_points(root,specs,projected,transforms,slots,mode,occupied,sketch=Non
         # Distinguish inspection intent without asserting that arbitrary arcs form a slot.
         description='ARC APEX TO APEX' if kinds==['arc_apex']*2 else 'ARC CENTER TO CENTER' if kinds==['arc_center']*2 else 'POINT TO POINT'
         rows.append({**d,'id':ident,'kind':'PROJECTED_LINEAR','view':view,'direction':direction,
-                     'reference':f'{view} {direction.upper()} {description}'+(' - MANUAL DRAWING POINT' if manual else ''),'component_id':None,**({'manual_reference':True} if manual else {})})
+                     'reference':f'{view} {direction.upper()} {description}'+provenance,'component_id':None,**({'manual_reference':True} if manual else {})})
     return rows

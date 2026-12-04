@@ -400,6 +400,7 @@ function openEditor(){
     for(const [value,label] of [['edge','Snap to native edge or arc'],['free','Free point (manual reference)']]){
       const o=document.createElement('option');o.value=value;o.textContent=label;mode.append(o);
     }
+    if(kind==='virtual_sharp'){mode.value='edge';mode.disabled=true;}
     controls.append('Drawing sketch',mode,btn('Cancel sketch',()=>{cancelSnap();note.textContent='Drawing sketch cancelled';}));bar.append(controls);
     const layer=document.createElementNS(NS,'g');layer.dataset.drawingSketchOverlay='true';layer.setAttribute('pointer-events','none');svg.append(layer);
     const cursor=svg.style.cursor;svg.style.cursor='crosshair';
@@ -417,9 +418,10 @@ function openEditor(){
       for(const target of last.point_targets||[]){
         if(target.view!==view||target.sketch)continue;
         if(target.arc){
+          if(kind==='virtual_sharp')continue;
           hits.push({view,point:target.point,ref:{arc:target.arc,t:target.t}});
         }else if(target.edge){
-          const key=JSON.stringify(target.edge);if(seen.has(key))continue;seen.add(key);
+          const key=JSON.stringify(target.edge);if(seen.has(key)||kind==='virtual_sharp'&&first&&key===JSON.stringify(first.ref.edge))continue;seen.add(key);
           const [a,b]=target.edge.map(paper),dx=b[0]-a[0],dy=b[1]-a[1],l=dx*dx+dy*dy;
           if(l<=1e-12)continue;
           const t=Math.max(0,Math.min(1,((p[0]-a[0])*dx+(p[1]-a[1])*dy)/l));
@@ -430,19 +432,37 @@ function openEditor(){
       const best=hits[0],limit=12/Math.max(.001,Math.hypot(svg.getScreenCTM().a,svg.getScreenCTM().b));
       return best&&Math.hypot(best.point[0]-p[0],best.point[1]-p[1])<=limit?best:null;
     }
+    function virtualPoint(a,b){
+      if(!a?.ref.edge||!b?.ref.edge)return null;
+      const f=frames[a.view],paper=p=>[f.origin[0]+p[0]*f.scale/25.4,f.origin[1]-p[1]*f.scale/25.4];
+      const [p,q]=a.ref.edge.map(paper),[r,s]=b.ref.edge.map(paper);
+      const u=[q[0]-p[0],q[1]-p[1]],v=[s[0]-r[0],s[1]-r[1]],cross=(a,b)=>a[0]*b[1]-a[1]*b[0];
+      const det=cross(u,v);
+      if(Math.abs(det)<=1e-6*Math.hypot(...u)*Math.hypot(...v))return null;
+      const t=cross([r[0]-p[0],r[1]-p[1]],v)/det,hit=[p[0]+t*u[0],p[1]+t*u[1]];
+      const [x,y,w,h]=f.region;
+      return hit[0]>=x+.04&&hit[0]<=x+w-.04&&hit[1]>=y+.04&&hit[1]<=y+h-.04?hit:null;
+    }
     function draw(hit){
       layer.replaceChildren();if(!hit)return;
       const make=(tag,attrs)=>{const n=document.createElementNS(NS,tag);for(const [k,v] of Object.entries(attrs))n.setAttribute(k,String(v));layer.append(n);};
       const [x,y]=hit.point;
       const stroke={stroke:mode.value==='free'?'#e09b12':'#2185c5','stroke-width':.018,fill:'none'};
       make('circle',{cx:x,cy:y,r:.045,...stroke});
-      if(first)make('line',{x1:first.point[0],y1:first.point[1],x2:x,y2:y,...stroke});
+      if(first&&kind==='virtual_sharp'){
+        const p=virtualPoint(first,hit);
+        if(p){
+          for(const e of [first,hit])make('line',{x1:e.point[0],y1:e.point[1],x2:p[0],y2:p[1],...stroke,'stroke-dasharray':'.08 .04'});
+          make('path',{d:'M'+(p[0]-.05)+' '+p[1]+' h.10 M'+p[0]+' '+(p[1]-.05)+' v.10',...stroke});
+        }
+      }else if(first)make('line',{x1:first.point[0],y1:first.point[1],x2:x,y2:y,...stroke});
     }
     const move=e=>draw(candidate(pos(e))),down=e=>e.stopImmediatePropagation();
     const click=e=>{
       if(e.button!==0)return;e.preventDefault();e.stopImmediatePropagation();
       const hit=candidate(pos(e));if(!hit){note.textContent='Choose a native edge or switch to free point mode';return;}
-      if(kind==='line'&&!first){first=hit;note.textContent='Select construction line endpoint';draw(hit);return;}
+      if((kind==='line'||kind==='virtual_sharp')&&!first){first=hit;note.textContent=kind==='virtual_sharp'?'Select second straight edge for virtual sharp':'Select construction line endpoint';draw(hit);return;}
+      if(kind==='virtual_sharp'&&!virtualPoint(first,hit)){note.textContent='Choose nonparallel edges whose intersection fits the view';return;}
       if(first&&Math.hypot(first.point[0]-hit.point[0],first.point[1]-hit.point[1])<1e-7)return;
       const entity={id:globalThis.crypto?.randomUUID?.()||'sketch-'+Date.now(),view:hit.view,kind,refs:first?[first.ref,hit.ref]:[hit.ref]};
       cancelSnap();changeDrawingSketch([...drawingSketch,entity]);
@@ -450,7 +470,7 @@ function openEditor(){
     const key=e=>{if(e.key==='Escape'){e.preventDefault();e.stopImmediatePropagation();cancelSnap();note.textContent='Drawing sketch cancelled';}};
     svg.addEventListener('pointermove',move);svg.addEventListener('pointerdown',down,true);svg.addEventListener('click',click,true);document.addEventListener('keydown',key,true);
     snapSession={cleanup(){svg.removeEventListener('pointermove',move);svg.removeEventListener('pointerdown',down,true);svg.removeEventListener('click',click,true);document.removeEventListener('keydown',key,true);layer.remove();controls.remove();svg.style.cursor=cursor;}};
-    note.textContent='Select '+(kind==='line'?'first construction endpoint':'drawing sketch point')+'. Esc cancels.';
+    note.textContent='Select '+(kind==='virtual_sharp'?'first straight edge for virtual sharp':kind==='line'?'first construction endpoint':'drawing sketch point')+'. Esc cancels.';
   }
   function attachDrawingSketch(svg){
     for(const g of svg.querySelectorAll('[data-drawing-sketch]')){
@@ -923,7 +943,7 @@ function openEditor(){
   const close=()=>{if(busy){note.textContent='Drawing operation in progress';return;}if(!canDiscard())return;cancelSnap();closed=true;request++;window.removeEventListener('beforeunload',guardUnload);overlay.remove();};
   bar.append(undoBtn,redoBtn,select,scaleSelect,modeSelect,btn('Reset view positions',()=>moveViews({})),btn('Reset BOM balloons',()=>moveBalloon(null,null)),sectionBtn,removeSection,detailBtn,removeDetail,breakBtn,removeBreak,btn('Add section (multi)',()=>beginAuxiliary('section',true)),btn('Add detail (multi)',()=>beginAuxiliary('detail',true)),btn('Clear auxiliary views',()=>changeAuxiliary([])),toggle,btn('Add dimension',()=>dimensionDialog()),btn('Point dimension',()=>pointDialog()),btn('Angular dimension',()=>pointDialog(null,'angular')),btn('Hole diameter',()=>holeDialog()),btn('Hole radius',()=>beginSnap('radius')),btn('Hole location / spacing',()=>locationDialog()),btn('GD&T frame',()=>gdtDialog('frame')),btn('Datum',()=>gdtDialog('datum')),btn('Manufacturing note',()=>gdtDialog('note')),btn('General tolerances',()=>gdtDialog('general_tolerance')),btn('Surface finish',()=>gdtDialog('surface_finish')),btn('Save template',saveTemplate),btn('Save drawing setup',saveSetup),btn('Load template / setup',()=>loadInput.click()),btn('Export SVG',()=>exportFile('ANSI_'+sheet+'_SVG')),btn('Export PDF',()=>exportFile('ANSI_'+sheet+'_PDF')),btn('Export DXF',()=>exportFile('ANSI_'+sheet+'_DXF')),btn('Export BOM CSV',()=>exportFile('BOM_CSV')),btn('Export inspection CSV',()=>exportFile('INSPECTION_CSV')),btn('Export native FAI',()=>exportFile('FAIR_NATIVE_ZIP')),btn('Close',close));
   const sketchToolbar=document.createElement('div');sketchToolbar.dataset.drawingSketchToolbar='true';sketchToolbar.setAttribute('role','toolbar');sketchToolbar.setAttribute('aria-label','Drawing sketch');sketchToolbar.style.cssText='display:flex;align-items:center;gap:6px';
-  sketchToolbar.append('Drawing sketch',btn('Sketch point',()=>beginDrawingSketch('point')),btn('Construction line',()=>beginDrawingSketch('line')));bar.append(sketchToolbar);
+  sketchToolbar.append('Drawing sketch',btn('Sketch point',()=>beginDrawingSketch('point')),btn('Construction line',()=>beginDrawingSketch('line')),btn('Virtual sharp',()=>beginDrawingSketch('virtual_sharp')));bar.append(sketchToolbar);
   bar.append(savedState);overlay.append(bar,paper,note,logoInput,loadInput,menu);overlay.addEventListener('click',e=>{if(!menu.contains(e.target))closeMenu();});
   overlay.addEventListener('keydown',e=>{e.stopPropagation();if(e.key==='Escape'){if(menu.style.display!=='none')closeMenu();else close();return;}if((e.ctrlKey||e.metaKey)&&!e.altKey&&!e.target.closest('input,textarea,select,[contenteditable=true],form')&&!snapSession){const key=e.key.toLowerCase();if(key==='z'||key==='y'){e.preventDefault();if(key==='y'||e.shiftKey)restoreHistory(redoHistory,undoHistory);else restoreHistory(undoHistory,redoHistory);}}});
   document.body.append(overlay);window.addEventListener('beforeunload',guardUnload);syncHistory();refresh();

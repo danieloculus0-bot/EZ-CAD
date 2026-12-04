@@ -354,6 +354,20 @@ try:
                 undo.click()
             assert restored.value.ok
         expect(state).to_have_text('No unsaved drawing changes')
+        # Native straight-edge intersection is a dimensionable virtual sharp.
+        editor.get_by_role('button',name='Virtual sharp',exact=True).click()
+        click(sheet_point('TOP',[.2,.25]))
+        with page.expect_response(lambda r:'/api/drawing' in r.url and r.request.method=='POST') as sharp:
+            click(sheet_point('TOP',[.5,-.12]))
+        assert sharp.value.ok
+        spec=sharp.value.request.post_data_json['drawing']['drawing_sketch'][0]
+        assert spec['kind']=='virtual_sharp' and len(spec['refs'])==2
+        expect(editor.locator('[data-sketch-kind=virtual_sharp]')).to_have_count(1)
+        target=next(r for r in sharp.value.json()['point_targets'] if r.get('sketch')==spec['id'])
+        expected=sheet_point('TOP',[.5,.25])
+        assert all(abs(a-b)<1e-5 for a,b in zip(target['point'],expected))
+        undo.click()
+        expect(state).to_have_text('No unsaved drawing changes')
         # A foreign fingerprint must never silently replace an open drawing.
         foreign=dict(saved,source_sha256='0'*64,point_dimensions=[])
         answers.append(False)

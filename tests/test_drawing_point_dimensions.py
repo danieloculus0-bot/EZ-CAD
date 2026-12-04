@@ -105,3 +105,38 @@ class PointDimensionsTests(unittest.TestCase):
             render_sheet(m,pose,scale=1,drawing_sketch=entities[1:],point_dimensions=dims)
         with self.assertRaisesRegex(ValueError,'Stale projected edge'):
             render_sheet(m,{'part':cq.Workplane('XY').box(30,12.7,6.35).val()},scale=1,drawing_sketch=entities)
+
+
+    def test_virtual_sharp_chamfered_native_corner_and_fair(self):
+        import cadquery as cq
+        from ezcad.drawing_sheet import render_sheet
+        from ezcad.drawing_point_dimensions import virtual_intersection
+        from xml.etree import ElementTree as ET
+        part=cq.Workplane('XY').polyline([(-12.7,-6.35),(12.7,-6.35),(12.7,3.81),
+                                        (10.16,6.35),(-12.7,6.35)]).close().extrude(6.35).val()
+        m={'version':1,'features':[]};pose={'part':part}
+        for scale in (.5,1):
+            base=render_sheet(m,pose,scale=scale)
+            edges=[r for r in base['point_targets'] if r['view']=='TOP' and r.get('t')==0]
+            top=next(r['edge'] for r in edges if all(abs(p[1]-6.35)<1e-6 for p in r['edge']))
+            right=next(r['edge'] for r in edges if all(abs(p[0]-12.7)<1e-6 for p in r['edge']))
+            entity=dict(id='sharp',view='TOP',kind='virtual_sharp',refs=[dict(edge=top,t=.5),dict(edge=right,t=.5)])
+            f=base['view_frames']['TOP'];origin=f['origin']
+            dim=dict(id='width',view='TOP',direction='horizontal',first=dict(edge=top,t=0),
+                     second=dict(sketch='sharp',t=0),at=[origin[0],origin[1]-.65],plus=.005,minus=.005)
+            result=render_sheet(m,pose,scale=scale,drawing_sketch=[entity],point_dimensions=[dim])
+            target=next(r for r in result['point_targets'] if r.get('sketch')=='sharp')
+            self.assertAlmostEqual(target['point'][0],origin[0]+.5*scale)
+            self.assertAlmostEqual(target['point'][1],origin[1]-.25*scale)
+            self.assertEqual(result['dimensions'][0]['nominal_text'],'1.000')
+            rows,_=native_rows(result)
+            self.assertEqual((rows[0]['nominal'],rows[0]['lsl'],rows[0]['usl']),(1,.995,1.005))
+            self.assertIn('VIRTUAL SHARP',rows[0]['reference_location'])
+            group=ET.fromstring(result['svg']).find(".//*[@data-drawing-sketch='sharp']")
+            self.assertEqual(len([n for n in group if n.get('stroke-dasharray')]),2)
+            with self.assertRaisesRegex(ValueError,'nonparallel'):
+                render_sheet(m,pose,scale=scale,drawing_sketch=[dict(entity,refs=[dict(edge=top,t=0),dict(edge=top,t=1)])])
+            stale=copy.deepcopy(entity);stale['refs'][0]['edge'][0][0]+=1
+            with self.assertRaisesRegex(ValueError,'Stale projected edge'):
+                render_sheet(m,pose,scale=scale,drawing_sketch=[stale])
+        self.assertEqual(virtual_intersection(((0,0),(1,0)),((2,1),(2,2))),(2,0))
