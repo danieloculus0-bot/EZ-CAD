@@ -104,8 +104,18 @@ download = function (blob, name) {
     return baseDownload(blob, name);
 };
 
+/* ---------- Hole form: show only the inputs the chosen start/termination use ---------- */
+function syncHoleFields() {
+    if (draft?.type !== 'hole' || !document.getElementById('f_start')) return;
+    const show = (id, visible) => { const el = document.getElementById(id)?.closest('.field'); if (el) el.hidden = !visible; };
+    const start = document.getElementById('f_start').value, extent = document.getElementById('f_extent').value;
+    show('f_offset', start === 'plane');
+    show('f_depth', extent === 'distance');
+    for (const id of ['f_start', 'f_extent']) document.getElementById(id).addEventListener('change', syncHoleFields);
+}
+
 /* ---------- Keep indicators current ---------- */
 const baseRender = renderForm;
-renderForm = function (...args) { const r = baseRender.apply(this, args); syncUnits(); return r; };
+renderForm = function (...args) { const r = baseRender.apply(this, args); syncUnits(); syncHoleFields(); return r; };
 syncUnits();
 })();

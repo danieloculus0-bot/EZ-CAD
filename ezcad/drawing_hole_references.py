@@ -62,7 +62,7 @@ def _measure(feature, role, solids):
     normal = plane.zDir
     return {'feature_id':feature['id'],'role':role,'diameter_in':2*measured/25.4,
             'center_mm':list(center.toTuple()),'axis':list(normal.toTuple()),
-            'cylindrical_span_in':(hi-lo)/25.4}
+            'cylindrical_span_in':(hi-lo)/25.4,'through':role=='bore' and bool(feature.get('through'))}
 
 
 def references(model, shape=None):
@@ -71,8 +71,13 @@ def references(model, shape=None):
     resolved,_ = resolve(model)
     if any(f.get('type')=='component' and not f.get('suppressed') for f in resolved['features']):
         raise ValueError('Hole references currently require a native part document')
-    if shape is None:
-        shape = rebuild(resolved)
+    # Holes that start at the part surface or run Through All are measured
+    # at the entry and depth actually cut, not their stored nominal values.
+    from .hole_extent import dynamic
+    holes = {}
+    if shape is None or any(f.get('type')=='hole' and dynamic(f) for f in resolved['features']):
+        rebuilt = rebuild(resolved, holes)
+        shape = rebuilt if shape is None else shape
     if shape is None:
         raise ValueError('Hole references require a rebuilt solid')
     solids = shape.Solids()
@@ -82,6 +87,7 @@ def references(model, shape=None):
     for f in resolved['features']:
         if f.get('type')!='hole' or f.get('suppressed'):
             continue
+        f = holes.get(f['id'], f)
         roles = ('bore','head') if f.get('hole_kind')=='counterbore' else ('bore',)
         for role in roles:
             try:

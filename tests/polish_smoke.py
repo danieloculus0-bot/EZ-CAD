@@ -74,11 +74,11 @@ try:
         page.evaluate("""model.parameters={W:{feature:model.features[0].id,field:'w',expression:''},
             D:{feature:model.features[1].id,field:'distance',expression:'W/8 + 0.25'}}""")
         page.locator('#units_toggle').click()
-        settle(page)
-        assert page.evaluate('model.units') == 'in' and 'unitless' in status(page), status(page)
+        page.wait_for_function("document.querySelector('#status').textContent.includes('unitless')")
+        assert page.evaluate('model.units') == 'in', status(page)
         page.evaluate("model.parameters.D.expression='W/8 + 0.25 in'")
         page.locator('#units_toggle').click()
-        settle(page)
+        page.wait_for_function("document.querySelector('#status').textContent.startsWith('Document units')")
         assert page.evaluate('model.units') == 'mm', status(page)
         page.keyboard.press('Control+z')
         settle(page)
@@ -118,6 +118,28 @@ try:
         with page.expect_download() as download:
             page.evaluate("output('STEP')")
         assert download.value.suggested_filename == 'Mount_Bracket.step', download.value.suggested_filename
+
+        # Holes default to Part surface + Through All and follow thickness edits.
+        page.locator('[data-cad-tab=all]').click()
+        page.locator('[data-work=hole]').click()
+        assert page.locator('#f_start').input_value() == 'surface'
+        assert page.locator('#f_extent').input_value() == 'through_all'
+        assert not page.locator('#f_offset').is_visible() and not page.locator('#f_depth').is_visible()
+        page.locator('#f_x').fill('-1.5')
+        page.locator('#f_diameter').fill('1/4')
+        page.locator('#apply').click()
+        settle(page)
+        drill = 3.141592653589793 * 0.125 ** 2
+        assert abs(page.evaluate('mesh.properties.volume') / 25.4 ** 3 - (4 - drill * 0.5)) < 1e-9
+        page.evaluate("edit(model.features.find(f=>f.type==='extrude'))")
+        page.locator('#f_distance').fill('1')
+        page.locator('#apply').click()
+        settle(page)
+        assert abs(page.evaluate('mesh.properties.volume') / 25.4 ** 3 - (8 - drill)) < 1e-9, status(page)
+        page.evaluate("edit(model.features.find(f=>f.type==='hole'))")
+        page.locator('#f_extent').select_option('distance')
+        assert page.locator('#f_depth').is_visible()
+        page.keyboard.press('Escape')
 
         assert not errors, errors
         browser.close()

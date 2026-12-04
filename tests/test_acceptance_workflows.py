@@ -57,16 +57,15 @@ def bracket():
     return doc(
         dict(type='sketch', id='s1', name='Plate', kind='rectangle', plane='XY', x=0, y=0, w=4 * IN, h=2 * IN),
         dict(type='extrude', id='e1', name='Extrude', sketch='s1', distance=0.5 * IN),
-        dict(type='hole', id='h1', name='Hole', x=-1.5 * IN, y=0, offset=0.5 * IN, diameter=0.25 * IN, depth=0.5 * IN),
+        dict(type='hole', id='h1', name='Hole', x=-1.5 * IN, y=0, offset=0.5 * IN, diameter=0.25 * IN, depth=0.5 * IN,
+             start='surface', extent='through_all'),
         dict(type='linear_pattern', id='p1', name='Hole pattern', source='h1', axis='X', spacing=3 * IN, count=2),
         dict(type='fillet', id='f1', name='Corner fillet', size=0.125 * IN, edges='vertical'),
         dict(type='chamfer', id='c1', name='Top chamfer', size=0.03 * IN, edges='top'),
-        # Hole placement is absolute in this beta, so the hole start plane and
-        # depth are linked to the plate thickness explicitly.
+        # The hole starts at the part surface and runs Through All, so it
+        # follows the equation-driven thickness without linked dimensions.
         parameters={'W': {'feature': 's1', 'field': 'w', 'expression': ''},
-                    'T': {'feature': 'e1', 'field': 'distance', 'expression': 'W/8'},
-                    'HO': {'feature': 'h1', 'field': 'offset', 'expression': 'T'},
-                    'HD': {'feature': 'h1', 'field': 'depth', 'expression': 'T'}})
+                    'T': {'feature': 'e1', 'field': 'distance', 'expression': 'W/8'}})
 
 
 class TestA_MachinedBracket(AcceptanceBase):

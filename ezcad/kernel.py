@@ -70,7 +70,9 @@ def sweep_profile(wp, f):
     wire = path_wire(wp.plane, f)
     return wp.sweep(wire, makeSolid=True, combine=False, transition=transition).val()
 
-def rebuild(model):
+def rebuild(model, holes=None):
+    """Regenerate the model. ``holes``, if a dict, receives each hole
+    feature resolved to the concrete entry offset and depth actually cut."""
     from .parameters import resolve as resolve_parameters
     model, _ = resolve_parameters(model)
     from .sheetmetal import active as sheet_active, build as sheet_build
@@ -148,7 +150,10 @@ def rebuild(model):
                 shape = combine(shape, solid, 'join')
                 tools[fid] = (solid, 'join')
             elif t == 'hole':
-                solid = hole_tool(f)
+                from .hole_extent import hole_solid
+                resolved_hole, solid = hole_solid(f, shape)
+                if holes is not None:
+                    holes[fid] = resolved_hole
                 shape = combine(shape, solid, 'cut')
                 tools[fid] = (solid, 'cut')
             elif t in ('linear_pattern','circular_pattern','mirror'):
