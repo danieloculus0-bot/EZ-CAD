@@ -128,6 +128,7 @@ def collisions(shapes,tolerance=1e-6):
         x,y=s.BoundingBox(),t.BoundingBox()
         if any(getattr(x,k+'max')<=getattr(y,k+'min') or getattr(y,k+'max')<=getattr(x,k+'min') for k in ('x','y','z')): continue
         volume=s.intersect(t).Volume()
+        if not math.isfinite(volume) or volume<0:raise ValueError('Invalid interference volume; scan cannot certify clearance')
         if volume>tol: hits.append({'a':a,'b':b,'volume_mm3':volume})
     return hits
 
@@ -143,7 +144,11 @@ def scan(assembly,driver,start,end,samples,tolerance=1e-6):
     # Validate the requested endpoints before any geometry/intersection work.
     assembly.frames({driver:start}); assembly.frames({driver:end})
     for i in range(samples):
-        q=start+(end-start)*i/(samples-1)
+        q=start if i==0 else end if i==samples-1 else start+(end-start)*i/(samples-1)
         shapes=assembly.pose({driver:q}); hits=collisions(shapes,tolerance)
         frames.append({'value':q,'interferences':hits,'centers_mm':{k:list(s.Center().toTuple()) for k,s in shapes.items()}})
-    return {'driver':driver,'frames':frames,'passed':not any(f['interferences'] for f in frames),'sampled_only':True}
+    overlaps=[(f['value'],h) for f in frames for h in f['interferences']]
+    worst=max(overlaps,key=lambda x:x[1]['volume_mm3']) if overlaps else None
+    return {'driver':driver,'frames':frames,'passed':not overlaps,'sampled_only':True,
+            'interfering_frames':sum(bool(f['interferences']) for f in frames),
+            'worst_interference':({'value':worst[0],**worst[1]} if worst else None)}
