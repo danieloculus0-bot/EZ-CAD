@@ -256,6 +256,7 @@ def execute(req):
     if 'skeletal_pose_groups' in req and scope!='body':raise ValueError('Skeletal pose groups require body mode')
     reference_candidate=None
     fine_candidate=None
+    joint_candidate=None
     photos=req.get('images');rows=_load(photos,req.get('masks'))
     neutral=req.get('neutral_indices')
     if not isinstance(neutral,list) or len(neutral)<3 or any(type(i) is not int or not 0<=i<len(rows) for i in neutral) or len(set(neutral))!=len(neutral):
@@ -450,6 +451,36 @@ def execute(req):
         anchors={**report['fixed_anchors'],**stage.get('fine_anatomical_features',{}).get('landmarks',{})}
         stage['joint_pose_evidence']=evaluate(joint_groups,anchors,canonical,projections,
                                              [r['mask'] for r in rows],req.get('max_error_px',2.))
+        if any(r.get('surface_blend_reviewed') for r in stage['joint_pose_evidence']['segments']):
+            from .joint_surface_blend import blend
+            from .body_prior_fit import silhouette_scores,regional_gate
+            joint_report={'accepted':False}
+            try:
+                trial,joint_report=blend(mesh,stage['joint_pose_evidence']['segments'],anchors,float(max(mesh.extents)))
+                if joint_report['accepted']:
+                    prepared=[_downsample(rows[i],projections[i]) for i in canonical]
+                    masks,matrices=zip(*prepared)
+                    old=silhouette_scores(mesh,masks,matrices,anchors)
+                    new=silhouette_scores(trial,masks,matrices,anchors)
+                    if (any(y['iou']<x['iou']-.002 or y['missing_fraction']>x['missing_fraction']+.002 or
+                            y['excess_fraction']>x['excess_fraction']+.002 for x,y in zip(old,new)) or
+                        any(r['status']=='conflict' for r in regional_gate(old,new).values())):
+                        joint_report.update(accepted=False,reason='canonical_silhouette_regression')
+                    else:
+                        from .hybrid import MAX_MESH_BYTES
+                        from .generation import reconstruction_quality
+                        trial=trial.copy();trial.visual=trimesh.visual.ColorVisuals(mesh=trial)
+                        trial.apply_transform(trimesh.transformations.rotation_matrix(-np.pi/2,[1,0,0]))
+                        joint_data=trial.export(file_type='glb')
+                        if len(joint_data)>MAX_MESH_BYTES:raise ValueError('Joint surface candidate exceeds native byte budget')
+                        joint_quality=reconstruction_quality(joint_data)
+                        if not joint_quality['watertight'] or joint_quality['volume_mm3'] is None:
+                            raise ValueError('Joint surface candidate failed native reload')
+                        joint_candidate={'glb':base64.b64encode(joint_data).decode(),'artifact_sha256':_digest(joint_data),
+                            'estimated':True,'native_import':True,'geometry_only':True,'quality':joint_quality}
+            except (ValueError,TypeError,KeyError,np.linalg.LinAlgError,cv2.error) as exc:
+                joint_report.update(accepted=False,reason=str(exc))
+            stage['joint_pose_evidence']['surface_blending']=joint_report
     if not mesh.is_volume:raise ValueError('No closed positive-volume model generated')
     from .generation import reconstruction_quality
     from .hybrid import MAX_MESH_BYTES
@@ -460,7 +491,7 @@ def execute(req):
     if len(data)>MAX_MESH_BYTES:raise ValueError('Generated mesh exceeds native CAD byte budget')
     quality=reconstruction_quality(data)
     if not quality['watertight'] or quality['volume_mm3'] is None:raise ValueError('Generated model failed native CAD reload')
-    return {'kind':'human_generate','scope':scope,**({'fine_feature_candidate':fine_candidate} if fine_candidate is not None else {}),**({'reference_candidate':reference_candidate} if reference_candidate is not None else {}),'glb':base64.b64encode(data).decode(),'artifact_sha256':_digest(data),
+    return {'kind':'human_generate','scope':scope,**({'joint_surface_candidate':joint_candidate} if joint_candidate is not None else {}),**({'fine_feature_candidate':fine_candidate} if fine_candidate is not None else {}),**({'reference_candidate':reference_candidate} if reference_candidate is not None else {}),'glb':base64.b64encode(data).decode(),'artifact_sha256':_digest(data),
         'source_hashes':[row['sha256'] for row in rows],'source_sha256':_digest(''.join(row['sha256'] for row in rows).encode()),'estimated':True,'native_import':True,'geometry_only':True,
         'scale_calibrated':False,'relative_longest_extent':extent,'relative_bounds':bounds,'quality':quality,
         'reconstruction':{'method':'local_photo_camera_hull_dense_pipeline','observation_origin':origin,
