@@ -75,7 +75,10 @@ def evaluate(groups,anchors,canonical,projections,masks,tolerance=2.):
             for k in keys:
                 p[k],evidence['posed:'+k]=_triangulate(k,pv,masks,span,tolerance)
             fit=fit_segment(c,p,endpoints,marker,holdout)
-            normalized={}
+            normalized={};canonical_samples={}
+            blend=group.get('surface_blend_reviewed',False)
+            if type(blend) is not bool:raise ValueError('Invalid surface blend option')
+            if blend and len(samples)<3:raise ValueError('Surface blend requires at least three reviewed samples per segment')
             axis=(b-a)/span
             for k in samples:
                 q=apply_segment(fit,[p[k]])[0]
@@ -83,7 +86,13 @@ def evaluate(groups,anchors,canonical,projections,masks,tolerance=2.):
                 if not -.1*span<=axial<=1.1*span or radial>.5*span:
                     raise ValueError('Sample outside reviewed segment neighborhood')
                 normalized[k]=q.tolist()
-            record.update(accepted=True,transform=fit,normalized_samples=normalized,observability=evidence)
+                if blend:
+                    original,evidence['canonical:'+k]=_triangulate(k,cv,masks,span,tolerance)
+                    if np.linalg.norm(original-q)>.03*span:
+                        raise ValueError('Canonical and normalized surface samples disagree')
+                    canonical_samples[k]=original.tolist()
+            record.update(accepted=True,transform=fit,normalized_samples=normalized,observability=evidence,
+                          canonical_surface_samples=canonical_samples,surface_blend_reviewed=blend)
         except (ValueError,TypeError,KeyError,np.linalg.LinAlgError) as exc:record['reason']=str(exc)
     return {'segments':receipts,'canonical_landmarks_modified':False,'mesh_modified':False,
             'articulation_output':False,'physical_accuracy_verified':False}
