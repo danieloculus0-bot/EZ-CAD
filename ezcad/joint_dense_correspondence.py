@@ -1,0 +1,148 @@
+"""Dense stereo samples for reviewed, registered articulated segments.
+
+Relative camera coordinates are scaled internally to the stereo solver's
+numerical units, then transformed back. No physical scale is asserted.
+"""
+import itertools
+import cv2
+import numpy as np
+from scipy.spatial import cKDTree
+from .joint_pose_groups import SEGMENTS
+from .joint_pose_normalize import apply_segment
+
+
+def _camera(P):
+    P=np.asarray(P,float)
+    if P.shape!=(3,4) or not np.isfinite(P).all():raise ValueError('Invalid stereo projection')
+    K,R,C,*_=cv2.decomposeProjectionMatrix(P)
+    K=K/K[2,2];C=C[:3,0]/C[3,0]
+    if not np.isfinite(C).all() or not np.allclose(R.T@R,np.eye(3),atol=1e-6) or not np.isclose(np.linalg.det(R),1):
+        raise ValueError('Invalid stereo camera')
+    return K,R,C
+
+
+def _pairs(views,center):
+    choices=[]
+    for (i,P),(j,Q) in itertools.combinations(views,2):
+        a=_camera(P)[2]-center;b=_camera(Q)[2]-center
+        if min(np.linalg.norm(a),np.linalg.norm(b))<=1e-8:continue
+        angle=np.degrees(np.arccos(np.clip(a@b/(np.linalg.norm(a)*np.linalg.norm(b)),-1,1)))
+        if 4<=angle<=25:choices.append((abs(angle-12),i,j,P,Q))
+    # Prefer an independent pair set over the individually best pair.
+    choices.sort(key=lambda r:r[:3])
+    for a in choices:
+        for b in choices:
+            if not set(a[1:3])&set(b[1:3]):return [a,b]
+    return []
+
+
+def _cloud(pair,rows,center,span):
+    from .stereo_rectify import rectify
+    from .dense_surface import reconstruct
+    _,i,j,P,Q=pair
+    scale=100./span
+    for left,right,A,B in ((i,j,P,Q),(j,i,Q,P)):
+        try:
+            K,R,C=_camera(A);L,S,D=_camera(B)
+            world=np.eye(4);world[:3,:3]=R.T;world[:3,3]=C*scale
+            rel=S@R.T;t=S@(C-D)*scale
+            images,geo,_=rectify(rows[left]['gray'],rows[right]['gray'],
+                rows[left]['mask'],rows[right]['mask'],{'left_intrinsic':K.tolist(),'right_intrinsic':L.tolist(),
+                'left_distortion':[0.]*5,'right_distortion':[0.]*5,
+                'right_from_left_rotation':rel.tolist(),'right_from_left_translation_mm':t.tolist(),
+                'left_camera_to_world':world.tolist()})
+            W=np.asarray(geo['camera_to_world'])
+            depth=float(((center*scale-W[:3,3])@W[:3,:3])[2])-75.
+            if depth<=1:continue
+            need=geo['focal_px']*geo['baseline_mm']/depth
+            disparity=next((n for n in (16,32,64,96,128,192,256) if n>need*1.1 and images[0].shape[1]>2*n+16),None)
+            if disparity is None:continue
+            patch,receipt=reconstruct(*images,geo['focal_px'],geo['baseline_mm'],geo['cx'],geo['cy'],disparity,4)
+            cloud=(patch.vertices@W[:3,:3].T+W[:3,3])/scale
+            return cloud[::max(1,int(np.ceil(len(cloud)/20000)))],{'views':[left,right],'depth_samples':receipt['valid_depth_pixels']}
+        except (ValueError,cv2.error,np.linalg.LinAlgError):continue
+    raise ValueError('No usable stereo patch for independent pair')
+
+
+def _region(cloud,a,b):
+    span=np.linalg.norm(b-a);axis=(b-a)/span
+    delta=cloud-a;axial=delta@axis;radial=np.linalg.norm(delta-axial[:,None]*axis,axis=1)
+    return cloud[(axial>=-.1*span)&(axial<=1.1*span)&(radial<=.5*span)]
+
+
+def consensus(first,second,tolerance):
+    """Mutual nearest agreement between disjoint stereo pairs."""
+    a,b=np.asarray(first,float),np.asarray(second,float)
+    if not len(a) or not len(b):return np.empty((0,3))
+    d,j=cKDTree(b).query(a);_,i=cKDTree(a).query(b)
+    good=(d<=tolerance)&(i[j]==np.arange(len(a)))
+    return (a[good]+b[j[good]])*.5
+
+
+def correspond(mesh,canonical,posed,a,b,extent,used=None):
+    """Spatially match independently supported clouds; never match across sides."""
+    a,b=np.asarray(a,float),np.asarray(b,float);span=float(np.linalg.norm(b-a))
+    c=_region(np.asarray(canonical,float),a,b);p=_region(np.asarray(posed,float),a,b)
+    if not len(c) or not len(p):return {},{},0
+    tree=cKDTree(mesh.vertices);d,idx=tree.query(c)
+    dist,j=cKDTree(p).query(c);_,back=cKDTree(c).query(p)
+    cap=min(.02*span,.005*extent)
+    valid=(dist<=.015*span)&(back[j]==np.arange(len(c)))&(d<=.04*span)
+    valid&=np.linalg.norm(p[j]-mesh.vertices[idx],axis=1)<=cap
+    # Preserve geometric normal direction: reject strongly tangential matches.
+    shift=p[j]-mesh.vertices[idx];length=np.linalg.norm(shift,axis=1)
+    normal=np.asarray(mesh.vertex_normals)[idx]
+    valid&=np.abs(np.einsum('ij,ij->i',normal,shift))>=.5*length
+    candidates=np.flatnonzero(valid)
+    used=set() if used is None else used
+    chosen={}
+    for k in candidates[np.lexsort((candidates,dist[candidates]+d[candidates]))]:
+        v=int(idx[k])
+        if v not in chosen and v not in used:chosen[v]=k
+    count=len(chosen)
+    # Evenly cover vertex indices rather than select solely by residual.
+    ordered=sorted(chosen)
+    if len(ordered)>128:ordered=[ordered[i] for i in np.linspace(0,len(ordered)-1,128,dtype=int)]
+    out={};target={}
+    for v in ordered:
+        k=chosen[v];key=f'dense_{v:08d}'
+        out[key]=c[k].tolist();target[key]=p[j[k]].tolist()
+    if len(out)>=6:used.update(ordered)
+    return out,target,count
+
+
+def extract(mesh,groups,records,anchors,projections,rows,extent):
+    receipts=[];used=set()
+    for group,record in zip(groups,records):
+        if group.get('dense_surface_auto') is not True or not record.get('accepted'):continue
+        name=record['segment'];info={'segment':name,'accepted':False};receipts.append(info)
+        try:
+            a,b=[np.asarray(anchors[k],float) for k in SEGMENTS[name]]
+            span=float(np.linalg.norm(b-a));center=(a+b)/2
+            fit=record['transform'];R=np.asarray(fit['rotation']);t=np.asarray(fit['translation'])
+            posed_center=R.T@(center-t)
+            clouds=[]
+            for key,center_i,posed in (('canonical_views',center,False),('posed_views',posed_center,True)):
+                views=[(v['view'],np.asarray(v['projection'] if posed else projections[v['view']],float)) for v in group[key]]
+                pairs=_pairs(views,center_i)
+                if len(pairs)!=2:raise ValueError('Need two disjoint stereo pairs per pose')
+                patches=[];pair_receipts=[]
+                for pair in pairs:
+                    cloud,receipt=_cloud(pair,rows,center_i,span)
+                    if posed:cloud=apply_segment(fit,cloud)
+                    patches.append(_region(cloud,a,b));pair_receipts.append(receipt)
+                agreed=consensus(*patches,.01*span)
+                info[key]={'pairs':pair_receipts,'consensus_samples':len(agreed)}
+                if len(agreed)<6:raise ValueError('Insufficient independent stereo agreement')
+                clouds.append(agreed)
+            c,p,count=correspond(mesh,*clouds,a,b,extent,used)
+            info.update(unique_correspondences=count,retained_samples=len(c))
+            if len(c)<6:raise ValueError('Insufficient compatible surface correspondences')
+            # Never replace explicitly reviewed manual samples.
+            if record.get('surface_blend_reviewed'):
+                raise ValueError('Manual surface evidence takes precedence')
+            record.update(canonical_surface_samples=c,normalized_samples=p,surface_blend_reviewed=True,
+                          surface_sample_origin='disjoint_stereo_pair_consensus')
+            info.update(accepted=True,physical_accuracy_verified=False)
+        except (ValueError,TypeError,KeyError,cv2.error,np.linalg.LinAlgError) as exc:info['reason']=str(exc)
+    return receipts
