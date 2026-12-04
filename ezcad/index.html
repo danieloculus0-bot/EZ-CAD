@@ -84,4 +84,82 @@ $('file').onchange=async()=>{const input=$('file'),f=input.files[0];input.value=
     const serial=requestId;
     try{const next=JSON.parse(await f.text());if(serial!==requestId)return;await replaceDocument(next,f.name)}catch(e){status(e.message,true)}
 };$('export').onclick=()=>exportPanel();$('drawing').onclick=()=>exportPanel(true);renderTree();renderForm();resize();
-</script><script src="/workshop.js"></script><script src="/workbenches.js"></script><script src="/drawing_editor.js"></script><script src="/hybrid-region.js"></script></body></html>
+</script><script src="/workshop.js"></script><script src="/workbenches.js"></script><script src="/drawing_editor.js"></script><script src="/hybrid-region.js"></script><script id="history-edit-script">
+function historyRefs(f) {
+  const types={sketch:["sketch"],path_id:["path"],sections:["sketch"],source:["extrude","revolve","sweep","loft","hole","sheet_metal","gear","faceted_brep"],datum_ref:["datum_plane"],profile_ref:["sketch"],body_target:["extrude","revolve","sweep","loft","gear","faceted_brep"]};
+  const rows=[];
+  for(const [field,allowed] of Object.entries(types)){
+    const value=f[field];
+    if(field==="sections"&&Array.isArray(value))value.forEach((target,index)=>rows.push({field,index,target,allowed}));
+    else if(typeof value==="string"&&value)rows.push({field,index:null,target:value,allowed});
+  }
+  return rows;
+}
+function historyEdit(doc, action, id, arg) {
+  if(doc.features.some(f=>["component","mesh_body","sheet_face","sheet_flange","sheet_tab","sheet_slot","sheet_cut","sheet_hole","sheet_metal"].includes(f.type)))throw Error("History operations currently support native solid parts only");
+  const next=JSON.parse(JSON.stringify(doc)), fs=next.features, i=fs.findIndex(f=>f.id===id);
+  if(i<0)throw Error("Select a feature first");
+  if(action==="rollback"){
+    for(const f of fs.slice(i))f.suppressed=true;
+  }else if(action==="move"){
+    if(arg!==-1&&arg!==1)throw Error("Invalid move");
+    const j=i+arg;
+    if(j<0||j>=fs.length)throw Error("Already at the end of history");
+    [fs[i],fs[j]]=[fs[j],fs[i]];
+  }else if(action==="repair"){
+    const row=historyRefs(fs[i]).find(x=>x.field===arg.field&&x.index===arg.index);
+    if(!row)throw Error("Select an existing reference");
+    const replacement=fs.slice(0,i).find(f=>f.id===arg.target&&!f.suppressed&&row.allowed.includes(f.type));
+    if(!replacement)throw Error("Choose an earlier active feature of the correct type");
+    if(row.index===null)fs[i][row.field]=replacement.id;
+    else fs[i][row.field][row.index]=replacement.id;
+  }else throw Error("Unknown history operation");
+  const earlier=new Map();
+  for(const f of fs){
+    if(earlier.has(f.id))throw Error("Duplicate feature ID");
+    if(!f.suppressed)for(const ref of historyRefs(f)){
+      const source=earlier.get(ref.target);
+      if(!source||source.suppressed||!ref.allowed.includes(source.type))throw Error(`${f.name||f.id}: ${ref.field} must reference an earlier active ${ref.allowed.join("/")}; repair the reference or change the order`);
+    }
+    earlier.set(f.id,f);
+  }
+  return next;
+}
+
+(function(){
+  const root=document.createElement("details");root.style.padding="8px";root.innerHTML='<summary>Feature history</summary><p style="font-size:11px">Select a feature. Rollback suppresses the selected feature and all later features as one undoable operation.</p><div style="display:flex;flex-wrap:wrap;gap:4px"><button id="hist_up">Move up</button><button id="hist_down">Move down</button><button id="hist_roll">Roll back before</button></div><div style="margin-top:8px"><label>Repair dependency</label><select id="hist_field" style="width:100%"></select><select id="hist_target" style="width:100%"></select><button id="hist_repair">Replace reference</button></div><p id="hist_note" style="font-size:11px"></p>';
+  $("tree").before(root);
+  let busy=false;
+  function option(el,value,label){const o=document.createElement("option");o.value=value;o.textContent=label;el.append(o)}
+  function targets(){
+    const i=model.features.findIndex(f=>f.id===selected), f=model.features[i], refs=f?historyRefs(f):[], row=refs[Number($("hist_field").value)];
+    const t=$("hist_target");t.replaceChildren();option(t,"","Select replacement");
+    if(row)for(const source of model.features.slice(0,i))if(!source.suppressed&&row.allowed.includes(source.type)&&source.id!==row.target)option(t,source.id,source.name||source.id);
+    $("hist_repair").disabled=!row||busy;
+  }
+  function refresh(){
+    const f=model.features.find(f=>f.id===selected), rows=f?historyRefs(f):[], fields=$("hist_field");fields.replaceChildren();
+    option(fields,"-1","Select reference");rows.forEach((row,i)=>option(fields,String(i),row.field+(row.index===null?"":" "+(row.index+1))+" · "+row.target));
+    $("hist_note").textContent=f?"Selected: "+(f.name||f.id):"Select a feature in the model browser.";
+    for(const id of ["hist_up","hist_down","hist_roll"])$(id).disabled=!f||busy;
+    targets();
+  }
+  async function run(action,arg){
+    if(busy||draft){status("Finish or cancel the active feature first",true);return}
+    const id=selected;
+    try{
+      const next=historyEdit(model,action,id,arg);
+      if(action==="rollback"&&!confirm("Suppress this feature and all later features? Undo restores their previous states."))return;
+      busy=true;refresh();
+      if(await commit(next,id))status(action==="rollback"?"History rolled back · Undo restores prior states":"Feature history regenerated");
+    }catch(e){status(e.message,true)}finally{busy=false;refresh()}
+  }
+  $("hist_field").onchange=targets;
+  $("hist_up").onclick=()=>run("move",-1);
+  $("hist_down").onclick=()=>run("move",1);
+  $("hist_roll").onclick=()=>run("rollback");
+  $("hist_repair").onclick=()=>{const f=model.features.find(f=>f.id===selected),row=f&&historyRefs(f)[Number($("hist_field").value)];if(row&&$("hist_target").value)run("repair",{field:row.field,index:row.index,target:$("hist_target").value})};
+  const prior=renderTree;renderTree=function(){prior();refresh()};refresh();
+})();
+
+</script></body></html>

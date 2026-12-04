@@ -32,3 +32,5 @@ jobs:
       - run: python tests/insert_image_smoke.py
 
       - run: python tests/imperial_smoke.py
+
+      - run: node tests/history_edit_test.cjs
