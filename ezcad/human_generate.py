@@ -451,6 +451,10 @@ def execute(req):
         anchors={**report['fixed_anchors'],**stage.get('fine_anatomical_features',{}).get('landmarks',{})}
         stage['joint_pose_evidence']=evaluate(joint_groups,anchors,canonical,projections,
                                              [r['mask'] for r in rows],req.get('max_error_px',2.))
+        if any(g.get('dense_surface_auto') is True for g in joint_groups):
+            from .joint_dense_correspondence import extract
+            stage['joint_pose_evidence']['dense_correspondences']=extract(mesh,joint_groups,
+                stage['joint_pose_evidence']['segments'],anchors,projections,rows,float(max(mesh.extents)))
         if any(r.get('surface_blend_reviewed') for r in stage['joint_pose_evidence']['segments']):
             from .joint_surface_blend import blend
             from .body_prior_fit import silhouette_scores,regional_gate
