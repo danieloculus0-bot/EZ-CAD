@@ -96,6 +96,33 @@ try:
         assert abs(volume()-12000)<.02
         assert abs(page.evaluate('mesh.properties.center[2]')-4.5)<1e-6
         page.locator('#undo').click();ready();assert abs(volume()-16000)<.02
+        # Context commands use the exact selected sketch; browsing cannot
+        # discard an unfinished feature. Renaming goes through native undo.
+        sketch=page.locator('#tree .node').first
+        sketch_id=page.evaluate("model.features[0].id")
+        sketch.click(button='right')
+        page.locator('#ez_model_context [data-command="extrude"]').click()
+        assert page.evaluate("draft.type === 'extrude' && draft.sketch === model.features[0].id")
+        draft_id=page.evaluate("draft.id")
+        page.locator('#tree .node').last.click()
+        assert page.evaluate("draft && draft.id")==draft_id
+        assert 'Finish or cancel' in page.locator('#status').inner_text()
+        page.locator('#cancel').click()
+        previous_name=page.evaluate("model.features[0].name")
+        sketch.click(button='right')
+        page.once('dialog',lambda d:d.accept('Context sketch'))
+        page.locator('#ez_model_context [data-command="rename"]').click()
+        ready()
+        assert page.evaluate("model.features[0].name")=='Context sketch'
+        assert page.evaluate("model.features[0].id")==sketch_id
+        assert abs(volume()-16000)<.02
+        page.locator('#undo').click();ready()
+        assert page.evaluate("model.features[0].name")==previous_name
+        sketch.focus()
+        page.keyboard.press('Shift+F10')
+        assert page.locator('#ez_model_context').is_visible()
+        page.keyboard.press('Escape')
+        assert not page.locator('#ez_model_context').is_visible()
         assert not errors, errors
         browser.close();print('PASS: hole, pattern, mirror, drawing, sheet-metal, flat DXF, assembly placement')
 finally:

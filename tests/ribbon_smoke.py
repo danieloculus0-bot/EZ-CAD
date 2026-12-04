@@ -25,6 +25,28 @@ try:
             html=(ROOT/'ezcad'/'index.html').read_text(encoding='utf-8').replace('<script>',bridge+'<script>',1).replace('<script src="/workshop.js"></script>','<script>'+(ROOT/'ezcad'/'workshop.js').read_text(encoding='utf-8')+'</script>')
             page.set_content(html)
         else:page.goto(url)
+        # Keep the entire command area compact, even with all commands visible.
+        for width, height in [(1600,950),(1440,900),(1024,768)]:
+            page.set_viewport_size({'width':width,'height':height})
+            page.locator('[data-cad-tab=all]').click()
+            metrics=page.evaluate("""()=>{
+                const ribbon=document.querySelector('.cad-ribbon');
+                const buttons=[...ribbon.querySelectorAll('.tool:not([hidden])')];
+                return {height:ribbon.getBoundingClientRect().height,
+                        viewport:document.querySelector('.viewport').getBoundingClientRect().height,
+                        tops:[...new Set(buttons.map(b=>Math.round(b.getBoundingClientRect().top)))],
+                        overflow:ribbon.scrollWidth>ribbon.clientWidth};
+            }""")
+            assert metrics['height']<=78,metrics
+            assert metrics['viewport']>=height*.62,metrics
+            assert len(metrics['tops'])==1,metrics
+            assert metrics['overflow'],metrics
+            last=page.locator('.cad-ribbon .tool:not([hidden])').last
+            last.scroll_into_view_if_needed()
+            assert page.evaluate("document.querySelector('.cad-ribbon').scrollLeft")>0
+            page.locator('[data-cad-tab=solid]').click()
+            assert page.evaluate("document.querySelector('.cad-ribbon').scrollLeft")==0
+        page.set_viewport_size({'width':1440,'height':900})
         page.evaluate("model.units='mm'")  # Explicit metric regression fixture.
         assert page.locator('[data-cad-tab=solid]').get_attribute('aria-selected')=='true'
         assert page.locator('#new_sketch').is_visible()
@@ -49,8 +71,50 @@ try:
         page.locator('#cad_search').fill('round');assert page.locator('[data-feature=fillet]').is_visible()
         page.locator('#cad_search').fill('nosuchtool');assert page.locator('.cad-noresults').is_visible()
         page.locator('[data-cad-tab=modify]').click();assert page.locator('[data-work=hole]').is_visible()
-        page.locator('[data-work=hole]').click();page.locator('#f_x').fill('15');page.locator('#apply').click()
+        page.set_viewport_size({'width':1024,'height':768})
+        page.locator('[data-work=hole]').click()
+        page.locator('#ez_props_apply').wait_for(state='visible')
+        assert not page.locator('#f_head_diameter').is_visible()
+        assert not page.locator('#f_head_depth').is_visible()
+        assert not page.locator('#f_included_angle').is_visible()
+        assert not page.locator('#f_major_diameter').is_visible()
+        assert not page.locator('#f_pitch').is_visible()
+        page.locator('#f_hole_kind').select_option('counterbore')
+        assert page.locator('#f_head_diameter').is_visible()
+        assert page.locator('#f_head_depth').is_visible()
+        assert not page.locator('#f_pitch').is_visible()
+        page.locator('#f_hole_kind').select_option('countersink')
+        assert page.locator('#f_included_angle').is_visible()
+        assert not page.locator('#f_head_depth').is_visible()
+        page.locator('#f_hole_kind').select_option('tapped')
+        assert page.locator('#f_pitch').is_visible()
+        assert page.locator('#f_major_diameter').is_visible()
+        assert not page.locator('#f_head_diameter').is_visible()
+        page.locator('#f_hole_kind').select_option('plain')
+        assert not page.locator('#f_pitch').is_visible()
+        assert page.locator('#ez_geometry_stats').is_hidden()
+        page.locator('#ez_props_stats_toggle').click()
+        assert page.locator('#ez_geometry_stats').is_visible()
+        page.locator('#ez_props_stats_toggle').click()
+        page.evaluate("document.querySelector('#form').scrollTop=0")
+        assert page.evaluate("""()=>{
+            const b=document.querySelector('#ez_props_apply').getBoundingClientRect();
+            const p=document.querySelector('.panel.right').getBoundingClientRect();
+            return b.height>0 && b.top>=p.top && b.bottom<=p.bottom;
+        }""")
+        page.locator('#f_x').fill('15')
+        page.locator('#ez_props_apply').click()
         page.wait_for_function("document.querySelector('#status').textContent==='Geometry regenerated'")
+        assert page.locator('#ez_props_actions').is_hidden()
+        assert page.locator('#ez_geometry_stats').is_visible()
+        assert math.isclose(page.evaluate('mesh.properties.volume'),32000-math.pi*3**2*10,rel_tol=1e-7)
+        before=page.evaluate('JSON.stringify(model)')
+        page.locator('[data-work=hole]').click()
+        page.locator('#f_x').fill('-15')
+        page.locator('#ez_props_cancel').click()
+        assert page.evaluate('JSON.stringify(model)')==before
+        assert page.locator('#ez_props_actions').is_hidden()
+        page.set_viewport_size({'width':1440,'height':900})
         page.locator('#canvas').click(position={'x':100,'y':100})
         if os.environ.get('EZCAD_RIBBON_SCREENSHOT'):page.screenshot(path=os.environ['EZCAD_RIBBON_SCREENSHOT'])
         assert not errors,errors
