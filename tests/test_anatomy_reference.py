@@ -10,9 +10,9 @@ class AnatomyReference(unittest.TestCase):
         # Two distinct camera directions, masks enclosing the left side but
         # excluding the hypothesized right elbow and wrist.
         P=np.array([[100.,0,64,640],[0,100.,64,640],[0,0,1,10.]])
-        Q=np.array([[100.,0,64,640],[0,100.,64,640],[0,0,1,13.]])
+        Q=np.array([[100.,0,64,832],[0,100.,64,832],[0,0,1,13.]])
         # Shift the second camera in Y to establish angular independence.
-        Q[1,3]=940
+        Q[1,3]=1082
         m=np.zeros((128,128),bool);m[15:115,12:75]=True
         return a,[m,m],[P,Q]
 
@@ -21,6 +21,7 @@ class AnatomyReference(unittest.TestCase):
         r=reference(a,m,P)
         self.assertEqual(r['landmarks']['b14']['xyz'],[3.,0.,0.])
         self.assertEqual(r['landmarks']['b14']['status'],'contradicted')
+        self.assertEqual(r['landmarks']['b14']['outside_views'],2)
         self.assertEqual(r['regions']['right_arm']['status'],'partial_or_uncertain')
         self.assertFalse(r['geometry_modified'])
         self.assertFalse(r['learned_shape_prior'])
@@ -42,3 +43,10 @@ class AnatomyReference(unittest.TestCase):
         self.assertEqual(r['landmarks']['b14']['status'],'silhouette_compatible_unverified')
         self.assertEqual(r['typical_reference']['fingers_per_hand'],5)
         self.assertFalse(r['physical_accuracy_verified'])
+
+    def test_single_negative_view_is_ambiguous(self):
+        a,m,P=self.fixture()
+        m[1]=np.ones_like(m[1])
+        r=reference(a,m,P)
+        self.assertEqual(r['landmarks']['b14']['status'],'ambiguous')
+        self.assertEqual(r['landmarks']['b14']['outside_views'],1)

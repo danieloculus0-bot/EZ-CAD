@@ -37,3 +37,7 @@ class BodyObservations(unittest.TestCase):
         self.assertTrue(result['quality']['watertight'])
         self.assertNotIn(2,result['reconstruction']['hull_views'])
         self.assertIn('left_elbow',result['reconstruction']['articulation_landmark_candidates'])
+        with patch('ezcad.auto_camera.auto_bootstrap',return_value=report):
+            with_prior=execute({**req,'anatomical_prior':{}})
+        self.assertEqual(with_prior['artifact_sha256'],result['artifact_sha256'])
+        self.assertFalse(with_prior['reference_candidate']['available'])

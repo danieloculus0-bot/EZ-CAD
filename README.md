@@ -91,3 +91,7 @@ Detailed development notes:
 - [Historical implementation notes](docs/HISTORICAL-WORKFLOW-NOTES.md) (older snapshots, not current release claims)
 
 MIT-licensed first-party source. Dependencies retain their own license terms. Do not commit confidential drawings, private photographs, generated private models or customer files.
+
+### Anatomical reference fitting (developer preview)
+
+The full-body API can accept an explicitly authorized local reference mesh via `anatomical_prior`, with matching source landmarks and independent holdouts. Its target landmarks come only from the current capture. An accepted fit is returned separately as an estimated candidate; the observed surface is unchanged even if the reference fails. Reference geometry does not establish hidden anatomical truth. No reference model is bundled yet. MakeHuman core assets are a candidate CC0 source (https://www.makehumancommunity.org/mpfb/faq/build_other_chargen.html); do not redistribute SMPL-X research-only weights without a separate license. Any eventual asset must be pinned, licensed, geometry-qualified and mapped to the supported landmark topology before use.
