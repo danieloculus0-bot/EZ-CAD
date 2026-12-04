@@ -976,7 +976,7 @@ draw=function(){
 renderForm();draw();
 
 /* Project actual native solid edges onto the active sketch plane. */
-let projectionPicker=null;
+let projectionPicker=null,projectionPicking=false;
 const projectionUi=renderForm;
 renderForm=function(){
     projectionUi();
@@ -985,10 +985,31 @@ renderForm=function(){
     host.insertAdjacentHTML('beforeend','<h3>Project Geometry</h3><p>Link real solid edges to this sketch. Projected lines and circles remain associative where their source identity survives.</p>'+
         '<button id="project_geometry">Select source edges</button><div id="projection_panel"></div>'+
         '<label><input type="checkbox" id="projection_profile" '+(f.projection_profile?'checked':'')+'> Use closed projected loop as profile</label>'+
-        '<p id="projection_count"></p><button id="projection_clear">Clear projected geometry</button>');
+        '<p id="projection_count"></p><button id="projection_break">Break Link (keep profile)</button><button id="projection_clear">Clear projected geometry</button>');
     $('projection_count').textContent=(f.projected_edges?.length||0)+' linked edges';
-    $('projection_profile').onchange=()=>{f.projection_profile=$('projection_profile').checked;draw()};
-    $('projection_clear').onclick=()=>{delete f.projected_edges;delete f.projection_source;delete f.projection_profile;projectionPicker=null;renderForm();draw()};
+    $('projection_profile').onchange=()=>{f.projection_profile=$('projection_profile').checked;$('projection_break').disabled=!f.projection_profile||!f.projected_edges?.length;draw()};
+    $('projection_break').disabled=!f.projection_profile||!f.projected_edges?.length;
+    $('projection_break').onclick=async()=>{
+        const base=model,revision=requestId,button=$('projection_break');
+        formValues();const next=copy(base),candidate=copy(f),i=next.features.findIndex(x=>x.id===f.id);
+        if(i<0)next.features.push(candidate);else next.features[i]=candidate;
+        button.disabled=true;
+        try{
+            // Validate the exact live draft against the kernel before unlinking.
+            const result=await build(next);
+            if(draft!==f||model!==base||requestId!==revision)return;
+            const frame=result.sketch_frames?.[f.id];
+            if(!frame||!result.projected_geometry?.[f.id]?.length)throw Error('No resolved projected profile');
+            if(f.kind==='polygon')f.points=copy(frame.points);
+            else if(f.kind==='circle'){f.x=frame.x;f.y=frame.y;f.r=frame.r}
+            else throw Error('Break Link supports a closed polygon or circle');
+            delete f.projected_edges;delete f.projection_source;delete f.projection_profile;
+            projectionPicker=null;projectionPicking=false;points=[];
+            renderForm();draw();status('Link broken in draft; Apply to keep the independent profile');
+        }catch(e){if(draft===f)status(e.message,true)}
+        finally{if(draft===f&&button.isConnected)button.disabled=false}
+    };
+    $('projection_clear').onclick=()=>{delete f.projected_edges;delete f.projection_source;delete f.projection_profile;projectionPicker=null;projectionPicking=false;renderForm();draw()};
     $('project_geometry').onclick=async()=>{
         const base=model,serial=requestId,button=$('project_geometry');
         button.disabled=true;
@@ -1001,7 +1022,7 @@ renderForm=function(){
             if(draft!==f||model!==base||requestId!==serial)return;
             if(!data.projection_source||data.hybrid||!data.edge_refs?.length)throw Error('No preceding native solid is available');
             if(f.projection_source&&f.projection_source!==data.projection_source&&f.projected_edges?.length)throw Error('Clear prior projected geometry before selecting a new source');
-            projectionPicker={draft:f,model:base,data};
+            projectionPicker={draft:f,model:base,data};projectionPicking=true;
             showProjectionChoices();
             draw();
         }catch(e){if(draft===f)status(e.message,true)}
@@ -1019,16 +1040,47 @@ function showProjectionChoices(){
     const choices=data.edge_refs.map((r,i)=>[String(i),r.kind+' · '+(i+1)+' · center '+r.center.map(v=>Number(displayLength(v).toFixed(3))).join(', ')])
         .filter(([i])=>['LINE','CIRCLE'].includes(data.edge_refs[Number(i)].kind));
     const host=$('projection_panel');
-    host.innerHTML=select('Source edge ('+lengthUnit()+')','projection_edge',choices,choices[0]?.[0]||'')+'<button id="projection_add">Add selected edge</button><p>Highlighted edge is shown on the sketch plane. Select distinct edges for a closed profile.</p>';
+    host.innerHTML=select('Source edge ('+lengthUnit()+')','projection_edge',choices,choices[0]?.[0]||'')+
+      '<button id="projection_add">Add selected edge</button><button id="projection_pick">'+(projectionPicking?'Finish picking':'Pick on sketch')+'</button>'+
+      '<button id="projection_remove">Remove selected link</button><p>Click the projected outline or choose an exact source edge from the list. Overlapping edges require explicit selection.</p>';
+    $('projection_pick').onclick=()=>{projectionPicking=!projectionPicking;$('projection_pick').textContent=projectionPicking?'Finish picking':'Pick on sketch';draw()};
+    $('projection_remove').onclick=()=>{const r=data.edge_refs[Number($('projection_edge').value)];f.projected_edges=(f.projected_edges||[]).filter(x=>!same(x,r));if(!f.projected_edges.length){delete f.projection_source;delete f.projection_profile;$('projection_profile').checked=false}$('projection_count').textContent=f.projected_edges.length+' linked edges';$('projection_break').disabled=!f.projection_profile;draw()};
     $('projection_edge').onchange=draw;
     $('projection_add').disabled=!choices.length;
     $('projection_add').onclick=()=>{
         const r=data.edge_refs[Number($('projection_edge').value)];if(!r)return;
         f.projection_source=data.projection_source;f.projected_edges=f.projected_edges||[];
         if(!f.projected_edges.some(x=>same(x,r)))f.projected_edges.push(copy(r));
-        $('projection_count').textContent=f.projected_edges.length+' linked edges';draw();
+        $('projection_count').textContent=f.projected_edges.length+' linked edges';$('projection_break').disabled=!f.projection_profile;draw();
     };
 }
+function projectedPickCandidates(data,f,x,y){
+    const candidates=[];
+    for(const [i,path] of data.edges.entries()){
+        if(!['LINE','CIRCLE'].includes(data.edge_refs[i]?.kind))continue;
+        const ps=path.map(v=>sketchProject(sketchLocal(v,f)));
+        let best=Infinity;
+        for(let j=1;j<ps.length;j++){
+            const a=ps[j-1],b=ps[j],dx=b[0]-a[0],dy=b[1]-a[1];
+            const u=Math.max(0,Math.min(1,((x-a[0])*dx+(y-a[1])*dy)/Math.max(dx*dx+dy*dy,1e-12)));
+            best=Math.min(best,Math.hypot(x-a[0]-u*dx,y-a[1]-u*dy));
+        }
+        if(best<=10)candidates.push({i,distance:best});
+    }
+    return candidates.sort((a,b)=>a.distance-b.distance);
+}
+window.addEventListener('pointerdown',e=>{
+    if(!projectionPicking||e.target!==c||e.button!==0||keyMode||mode!=='sketch'||projectionPicker?.draft!==draft||projectionPicker.model!==model)return;
+    e.preventDefault();e.stopImmediatePropagation();
+    const candidates=projectedPickCandidates(projectionPicker.data,draft,...loc(e));
+    if(!candidates.length){status('No projected edge at that location',true);return}
+    const first=candidates[0];
+    if(candidates.some(x=>x.i!==first.i&&x.distance-first.distance<2)){
+        status('Overlapping projected edges: choose the exact source from the edge list',true);return;
+    }
+    $('projection_edge').value=String(first.i);$('projection_add').click();
+    status('Projected edge linked');
+},true);
 const projectionDraw=drawSketch;
 drawSketch=function(){
     projectionDraw();
@@ -1043,9 +1095,11 @@ drawSketch=function(){
     if(projectionPicker?.draft===f&&projectionPicker.model===model){
         const data=projectionPicker.data,selected=Number($('projection_edge')?.value??-1);
         for(let i=0;i<data.edges.length;i++){
-            if(i!==selected&&!f.projected_edges?.some(r=>same(r,data.edge_refs[i])))continue;
+            if(!projectionPicking&&i!==selected&&!f.projected_edges?.some(r=>same(r,data.edge_refs[i])))continue;
+            if(!['LINE','CIRCLE'].includes(data.edge_refs[i]?.kind))continue;
             const ps=data.edges[i].map(v=>sketchProject(sketchLocal(v,f)));
-            for(let j=1;j<ps.length;j++)line(ps[j-1],ps[j],i===selected?'#f3bf73':'#c5a0ff',2);
+            const linked=f.projected_edges?.some(r=>same(r,data.edge_refs[i]));
+            for(let j=1;j<ps.length;j++)line(ps[j-1],ps[j],linked?'#c5a0ff':i===selected?'#f3bf73':'#71808a',linked?2:1);
         }
     }
     ctx.restore();

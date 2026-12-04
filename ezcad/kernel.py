@@ -254,7 +254,7 @@ def preview(model, before_feature=None):
             f=next(f for f in model['features'] if f['type']=='sheet_metal' and not f.get('suppressed'));shape=sheet_flat(f).extrude(float(f['thickness'])).val()
         else:raise ValueError('Flat pattern requires a native sheet metal document')
     from .datum import materialize
-    _, planes, sketch_frames = materialize(model.get('features',[])) if not sheet else ([],{}, {})
+    resolved_features, planes, sketch_frames = materialize(model.get('features',[])) if not sheet else ([],{}, {})
     datums=[{'id':key,'plane':base,'offset':distance,
              'origin':list(cq.Plane.named(base).toWorldCoords((0,0,distance)).toTuple()),
              'x_dir':list(cq.Plane.named(base).xDir.toTuple()),
@@ -275,7 +275,10 @@ def preview(model, before_feature=None):
             _, receipt = convert_mesh(f)
             conversions.append({'id': f['id'], **receipt})
     bb = shape.BoundingBox()
-    context = prism_context(model.get('features', []), shape) if not model.get('sheet_flat_view') else None
+    # Use exactly the solid-producing prefix that rebuild stores for projected
+    # geometry. Trailing datums and unused sketches must not erase provenance.
+    source_index=next((i for i,f in enumerate(resolved_features) if f['id']==source_id),-1)
+    context = prism_context(resolved_features[:source_index+1], shape) if source_index>=0 and not model.get('sheet_flat_view') else None
     verts, faces = shape.tessellate(0.12, 0.15)
     edges = []
     edge_refs = []
