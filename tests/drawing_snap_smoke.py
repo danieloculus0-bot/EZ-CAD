@@ -283,6 +283,51 @@ try:
         assert page.evaluate('JSON.stringify(model)')==original
         assert not answers,answers
         assert not errors,errors
+        # Assembly: identical part number, independently movable occurrence balloon.
+        editor.get_by_role('button',name='Close',exact=True).click()
+        expect(editor).to_have_count(0)
+        assembly={'version':1,'units':'in','features':[
+            dict(id='a',type='component',part_number='P1',document=model),
+            dict(id='b',type='component',part_number='P1',document=model,tx=40)]}
+        assert page.evaluate('(m)=>commit(m,null)',assembly)
+        page.get_by_role('button',name='Drawing sheet editor').click()
+        svg.wait_for()
+        circle=editor.locator('[data-bom-balloon=b]')
+        expect(circle).to_have_count(1)
+        state=editor.locator('[data-drawing-save-state]')
+        expect(state).to_have_text('No unsaved drawing changes')
+        leader=editor.locator('[data-bom-leader=b]')
+        anchor=[leader.get_attribute(k) for k in ('x1','y1')]
+        label=editor.locator('[data-bom-label=b]').text_content()
+        assert label==editor.locator('[data-bom-label=a]').text_content()
+        start=circle.evaluate('(c)=>{const p=new DOMPoint(+c.getAttribute("cx"),+c.getAttribute("cy")).matrixTransform(c.getScreenCTM());return [p.x,p.y]}')
+        dest=svg.evaluate('(s)=>{const p=new DOMPoint(5.5,5.5).matrixTransform(s.getScreenCTM());return [p.x,p.y]}')
+        with page.expect_response(lambda r:'/api/drawing' in r.url and r.request.method=='POST') as balloon:
+            page.mouse.move(*start)
+            page.mouse.down()
+            page.mouse.move(*dest,steps=10)
+            page.mouse.up()
+        assert balloon.value.ok
+        expect(state).to_have_text('Unsaved drawing changes')
+        center=balloon.value.request.post_data_json['drawing']['balloon_positions']['b']
+        assert abs(center[0]-5.5)<.02 and abs(center[1]-5.5)<.02
+        assert [leader.get_attribute(k) for k in ('x1','y1')]==anchor
+        assert editor.locator('[data-bom-label=b]').text_content()==label
+        with page.expect_download() as ev:
+            editor.get_by_role('button',name='Save drawing setup',exact=True).click()
+        assembly_setup=json.loads(Path(ev.value.path()).read_text(encoding='utf-8'))
+        assert assembly_setup['balloon_positions']['b']==center
+        with page.expect_download() as ev:
+            editor.get_by_role('button',name='Export SVG',exact=True).click()
+        output=ET.parse(ev.value.path()).getroot().find(".//*[@data-bom-balloon='b']")
+        assert abs(float(output.get('cx'))-center[0])<1e-6
+        assert abs(float(output.get('cy'))-center[1])<1e-6
+        editor.get_by_role('button',name='Reset BOM balloons',exact=True).click()
+        expect(state).to_have_text('Unsaved drawing changes')
+        undo.click()
+        expect(state).to_have_text('No unsaved drawing changes')
+        assert abs(float(circle.get_attribute('cx'))-center[0])<1e-6
+        assert not errors,errors
         browser.close()
         print('PASS: real browser rim, point and angular snapping, edit, Escape, physical labels, explicit setup and SVG export')
 finally:
