@@ -98,3 +98,35 @@ class VectorHolePatterns(unittest.TestCase):
             self.assertTrue(imported.isValid())
         with self.assertRaisesRegex(ValueError,'references disagree'):
             execute({**req,'reference_length_mm':75})
+
+
+    def test_reviewed_same_diameter_groups_preserve_counts_and_positions(self):
+        profiles=[{'id':0,'kind':'rectangle','bounds_pt':[0,0,100,80]}]
+        for i,(x,y) in enumerate([(20,20),(40,20),(60,60),(80,60)],1):
+            profiles.append({'id':i,'kind':'circle','bounds_pt':[x-3,y-3,x+3,y+3]})
+        text='2X DIA 6 THRU\n2X DIA 6 THRU'
+        ambiguous=proposals(profiles,text,0,100,'mm')
+        with self.assertRaises(ValueError):native_plate_plan(ambiguous,5,True)
+        selected=[{'callout_index':0,'profile_ids':[1,2]},
+                  {'callout_index':1,'profile_ids':[3,4]}]
+        p=proposals(profiles,text,0,100,'mm',reviewed_associations=selected)
+        self.assertEqual(p['unassigned_circle_candidates'],[])
+        self.assertEqual([r['association_basis'] for r in p['proposals']],['reviewed_selection']*2)
+        self.assertEqual([r['pattern']['seed_mm'] for r in p['proposals']],[[-30.,20.],[10.,-20.]])
+        out=compile_assembly(native_plate_plan(p,5,True),'fixture')
+        part=out['part_definitions']['plate']
+        self.assertEqual(sum(f['type']=='linear_pattern' for f in part['features']),2)
+        self.assertAlmostEqual(rebuild(part).Volume(),40000-4*math.pi*9*5,places=5)
+        # A single reviewed group can disambiguate the remaining one.
+        partial=proposals(profiles,text,0,100,'mm',reviewed_associations=selected[:1])
+        self.assertEqual([r['status'] for r in partial['proposals']],['candidate_count_match']*2)
+        for bad in ([{'callout_index':0,'profile_ids':[1,1]}],
+                    [{'callout_index':0,'profile_ids':[1]}],
+                    [{'callout_index':0,'profile_ids':[1,99]}],
+                    [{'callout_index':0,'profile_ids':[1,2]},{'callout_index':1,'profile_ids':[2,3]}],
+                    [{'callout_index':True,'profile_ids':[1,2]}]):
+            with self.assertRaises(ValueError):
+                proposals(profiles,text,0,100,'mm',reviewed_associations=bad)
+        profiles[1]['bounds_pt']=[16,16,24,24]
+        with self.assertRaisesRegex(ValueError,'quantity and diameter'):
+            proposals(profiles,text,0,100,'mm',reviewed_associations=selected)

@@ -34,7 +34,7 @@ def pattern_from_centers(centers,tolerance_mm=.1):
     return {'status':'no_supported_pattern','review_required':True}
 
 
-def proposals(profiles, text, outer_id, reference_width_mm, drawing_units, tolerance_mm=.1, reference_length_mm=None):
+def proposals(profiles, text, outer_id, reference_width_mm, drawing_units, tolerance_mm=.1, reference_length_mm=None, reviewed_associations=None):
     if drawing_units not in ('in','mm'):
         raise ValueError('Confirm drawing units')
     if type(reference_width_mm) not in (int,float) or not math.isfinite(reference_width_mm) or not 0<reference_width_mm<=1e6:
@@ -74,10 +74,43 @@ def proposals(profiles, text, outer_id, reference_width_mm, drawing_units, toler
         count=callout['quantity']
         report={'callout':callout,'circle_candidates':matches,'review_required':True,
                 'status':'candidate_count_match' if len(matches)==count else 'ambiguous_count_mismatch',
-                'pattern':None}
+                'pattern':None,'association_basis':'diameter_count'}
         if len(matches)==count and count>=2:
             report['pattern']=pattern_from_centers([c['center_mm'] for c in matches],tolerance_mm)
         results.append(report)
+    # A review is a selection of existing diameter-compatible circles, never
+    # a way to supply invented positions or override a callout's quantity.
+    if reviewed_associations is not None:
+        if not isinstance(reviewed_associations,list) or len(reviewed_associations)>len(results):
+            raise ValueError('Invalid reviewed circle associations')
+        used_callouts=set(); used_circles=set()
+        for entry in reviewed_associations:
+            if not isinstance(entry,dict) or set(entry)!={'callout_index','profile_ids'}:
+                raise ValueError('Association requires callout index and circle IDs')
+            i=entry['callout_index']; ids=entry['profile_ids']
+            if type(i) is not int or not 0<=i<len(results) or i in used_callouts:
+                raise ValueError('Invalid or repeated callout index')
+            report=results[i]
+            candidates={c['profile_id']:c for c in report['circle_candidates']}
+            if not isinstance(ids,list) or len(ids)!=report['callout']['quantity'] or any(type(k) is not int or k not in candidates for k in ids) or len(set(ids))!=len(ids):
+                raise ValueError('Reviewed circles must match stated quantity and diameter')
+            if used_circles.intersection(ids):
+                raise ValueError('A circle cannot belong to multiple reviewed callouts')
+            used_callouts.add(i); used_circles.update(ids)
+            matches=[candidates[k] for k in ids]
+            report.update(circle_candidates=matches,status='candidate_count_match',
+                          association_basis='reviewed_selection',
+                          pattern=pattern_from_centers([c['center_mm'] for c in matches],tolerance_mm) if len(matches)>=2 else None)
+        # Explicit associations reserve their own circles. Remaining automatic
+        # candidates may only use unreserved circles; shared ambiguity still fails closed.
+        for i,report in enumerate(results):
+            if i in used_callouts:
+                continue
+            matches=[c for c in report['circle_candidates'] if c['profile_id'] not in used_circles]
+            count=report['callout']['quantity']
+            report.update(circle_candidates=matches,
+                          status='candidate_count_match' if len(matches)==count else 'ambiguous_count_mismatch',
+                          pattern=pattern_from_centers([c['center_mm'] for c in matches],tolerance_mm) if len(matches)==count and count>=2 else None)
     for i,a in enumerate(results):
         ids={c['profile_id'] for c in a['circle_candidates']}
         if any(ids & {c['profile_id'] for c in b['circle_candidates']} for j,b in enumerate(results) if j!=i):
