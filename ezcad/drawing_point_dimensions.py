@@ -142,8 +142,12 @@ def render_points(root,specs,projected,transforms,slots,mode,occupied,sketch=Non
         edges=_edges(projected,view)
         arcs=_arcs(projected,view)
         a,b=(_resolve(s.get(k),edges,arcs,sketch,view) for k in ('first','second'))
-        refs=[s.get(k) for k in ('first','second','vertex') if k in s]
-        manual=any(isinstance(ref,dict) and 'sketch' in ref and (sketch or {}).get(ref['sketch'],{}).get('manual',[False,False])[ref['t']] for ref in refs if isinstance(ref,dict) and 'sketch' in ref and ref.get('t') in (0,1) and isinstance(ref.get('sketch'),str) and ref['sketch'] in (sketch or {}) and ref['t']<len(sketch[ref['sketch']]['manual']))
+        def manual_ref(ref):
+            if not isinstance(ref,dict) or set(ref)!={'sketch','t'}:
+                return False
+            _resolve(ref,edges,arcs,sketch,view)
+            return sketch[ref['sketch']]['manual'][ref['t']]
+        manual=any(manual_ref(s[k]) for k in ('first','second','vertex') if k in s)
         if direction == 'angular':
             vertex = _resolve(s.get('vertex'),edges,arcs,sketch,view)
             d = resolve_angle(vertex,a,b,s)

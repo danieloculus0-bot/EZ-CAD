@@ -332,6 +332,28 @@ try:
         assert {v['label']:v['slot'] for v in swapped.value.request.post_data_json['drawing']['auxiliary_views']}=={'A':1,'B':0}
         editor.get_by_role('button',name='Clear auxiliary views',exact=True).click()
         expect(state).to_have_text('No unsaved drawing changes')
+        # Drawing sketch: native edge fraction plus a separate manual reference.
+        editor.get_by_role('button',name='Sketch point',exact=True).click()
+        click(sheet_point('TOP',[.2,.25]))
+        expect(editor.locator('[data-drawing-sketch]')).to_have_count(1)
+        editor.get_by_role('button',name='Construction line',exact=True).click()
+        editor.get_by_role('combobox',name='Drawing sketch point mode').select_option('free')
+        click(sheet_point('TOP',[-.2,-.1]))
+        with page.expect_response(lambda r:'/api/drawing' in r.url and r.request.method=='POST') as sketch_line:
+            click(sheet_point('TOP',[.2,-.1]))
+        assert sketch_line.value.ok
+        expect(editor.locator('[data-drawing-sketch]')).to_have_count(2)
+        specs=sketch_line.value.request.post_data_json['drawing']['drawing_sketch']
+        assert specs[0]['kind']=='point' and 'edge' in specs[0]['refs'][0]
+        assert specs[1]['kind']=='line' and all('point_in' in r for r in specs[1]['refs'])
+        with page.expect_download() as ev:
+            editor.get_by_role('button',name='Export SVG',exact=True).click()
+        assert len(ET.parse(ev.value.path()).getroot().findall(".//*[@data-drawing-sketch]"))==2
+        for _ in range(2):
+            with page.expect_response(lambda r:'/api/drawing' in r.url and r.request.method=='POST') as restored:
+                undo.click()
+            assert restored.value.ok
+        expect(state).to_have_text('No unsaved drawing changes')
         # A foreign fingerprint must never silently replace an open drawing.
         foreign=dict(saved,source_sha256='0'*64,point_dimensions=[])
         answers.append(False)
