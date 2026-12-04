@@ -5,7 +5,6 @@ No changes to source images, the observed mesh or fitted joint coordinates.
 """
 import numpy as np
 import cv2
-from scipy.spatial.distance import cdist
 
 
 def _distance(mask):
@@ -63,14 +62,17 @@ def normal_steps(vertices,normals,rendered,observed,P):
     return numerator,denominator
 
 
-def propose(mesh,masks,projections,train,region_points,protected,extent):
+def propose(mesh,masks,projections,train,region_points,protected,extent,*,
+            resolution=512,support_relative=.12,step_relative=.005):
     from .body_region_coverage import raster
+    if not 32<=resolution<=512 or not .01<=support_relative<=.2 or not 0<step_relative<=.005:
+        raise ValueError('Invalid contour refinement level')
     v=np.asarray(mesh.vertices,float);n=np.asarray(mesh.vertex_normals,float)
     support=np.zeros(len(v));protection=np.ones(len(v))
     # Restrict modification to observed anatomical neighborhoods and freeze
     # joints, with smooth falloff. These are not segmented body-part masks.
     for p in region_points:
-        dist=np.linalg.norm(v-p,axis=1)/(.12*extent)
+        dist=np.linalg.norm(v-p,axis=1)/(support_relative*extent)
         t=np.clip(1-dist,0,1);support=np.maximum(support,t*t*(3-2*t))
     for p in protected:
         t=np.clip((np.linalg.norm(v-p,axis=1)/extent-.015)/.025,0,1)
@@ -78,7 +80,7 @@ def propose(mesh,masks,projections,train,region_points,protected,extent):
     num=np.zeros(len(v));den=np.zeros(len(v))
     for i in train:
         m=np.asarray(masks[i],bool);P=np.asarray(projections[i],float)
-        h,w=m.shape;s=min(1.,512/max(h,w));nw,nh=max(1,round(w*s)),max(1,round(h*s))
+        h,w=m.shape;s=min(1.,resolution/max(h,w));nw,nh=max(1,round(w*s)),max(1,round(h*s))
         if (nh,nw)!=(h,w):
             sx,sy=nw/w,nh/h
             m=cv2.resize(m.astype(np.uint8),(nw,nh),interpolation=cv2.INTER_NEAREST_EXACT)>0
@@ -86,8 +88,51 @@ def propose(mesh,masks,projections,train,region_points,protected,extent):
         a,b=normal_steps(v,n,raster(mesh,P,m.shape),m,P)
         num+=a;den+=b
     step=np.divide(num,den,out=np.zeros_like(num),where=den>1e-10)
-    step=np.clip(.5*step,-.005*extent,.005*extent)*support*protection
+    step=np.clip(.5*step,-step_relative*extent,step_relative*extent)*support*protection
     return v+n*step[:,None]
+
+
+# Deterministic schedule: wider support at lower resolution, followed by
+# tighter support and smaller steps. Total displacement budget is unchanged.
+LEVELS=((128,.14,.003),(256,.10,.0015),(512,.07,.0005))
+
+
+def geometry_ok(reference,trial):
+    return bool(trial.is_volume and trial.body_count==reference.body_count and
+                trial.euler_number==reference.euler_number and
+                .95<=trial.volume/reference.volume<=1.05 and
+                np.all(np.einsum('ij,ij->i',trial.face_normals,reference.face_normals)>=.5) and
+                np.all(trial.area_faces>=.1*reference.area_faces))
+
+
+def multires_proposal(mesh,masks,projections,train,points,protected,extent):
+    current=mesh
+    origin=np.asarray(mesh.vertices,float)
+    frozen=np.zeros(len(origin),bool)
+    for p in protected:
+        frozen|=np.linalg.norm(origin-p,axis=1)<=.015*extent
+    levels=[]
+    for resolution,support,cap in LEVELS:
+        vertices=propose(current,masks,projections,train,points,protected,extent,
+                         resolution=resolution,support_relative=support,step_relative=cap)
+        vertices=np.asarray(vertices,float).copy()
+        vertices[frozen]=origin[frozen]
+        delta=np.linalg.norm(vertices-current.vertices,axis=1)
+        total=np.linalg.norm(vertices-origin,axis=1)
+        row={'resolution_cap':resolution,'support_relative':support,'step_cap_relative':cap,
+             'changed_vertices':int(np.count_nonzero(delta>extent*1e-12)),
+             'max_step_relative':float(delta.max()/extent),'accepted':False}
+        levels.append(row)
+        if not np.isfinite(vertices).all() or delta.max()>cap*extent+extent*1e-9 or total.max()>.005*extent+extent*1e-9:
+            row['reason']='displacement_budget';continue
+        if not row['changed_vertices']:
+            row['reason']='no_update';continue
+        trial=current.copy();trial.vertices=vertices
+        if not geometry_ok(current,trial) or not geometry_ok(mesh,trial):
+            row['reason']='geometry_integrity';continue
+        current=trial
+        row.update(accepted=True,reason='training_proposal_geometry_valid')
+    return current,levels
 
 
 def refine(mesh,masks,projections,anchors,protected,baseline,extent):
@@ -107,16 +152,13 @@ def refine(mesh,masks,projections,anchors,protected,baseline,extent):
     if not regions:
         report['reason']='no_supported_regional_deficit';return mesh,baseline,report
     points=[anchors[k] for k in sorted({k for name in regions for k in REGIONAL_LABELS[name]}) if k in anchors]
-    vertices=propose(mesh,masks,projections,train,points,protected,extent)
-    delta=np.linalg.norm(vertices-mesh.vertices,axis=1)
-    report.update(changed_vertices=int(np.count_nonzero(delta>extent*1e-12)),max_shift_relative=float(delta.max()/extent))
+    trial,levels=multires_proposal(mesh,masks,projections,train,points,protected,extent)
+    delta=np.linalg.norm(trial.vertices-mesh.vertices,axis=1)
+    report.update(levels=levels,changed_vertices=int(np.count_nonzero(delta>extent*1e-12)),
+                  max_shift_relative=float(delta.max()/extent))
     if not report['changed_vertices']:
         report['reason']='no_contour_update';return mesh,baseline,report
-    trial=mesh.copy();trial.vertices=vertices
-    if (not trial.is_volume or trial.body_count!=mesh.body_count or trial.euler_number!=mesh.euler_number or
-        not .95<=trial.volume/mesh.volume<=1.05 or
-        np.any(np.einsum('ij,ij->i',trial.face_normals,mesh.face_normals)<.5) or
-        np.any(trial.area_faces<.1*mesh.area_faces)):
+    if not geometry_ok(mesh,trial):
         report['reason']='geometry_integrity';return mesh,baseline,report
     scores=silhouette_scores(trial,masks,projections,anchors)
     # Validate all windows and require a held-out regional gain; never use
