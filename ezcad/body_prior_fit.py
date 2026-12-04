@@ -107,6 +107,64 @@ def regional_gate(old,new):
     return result
 
 
+def local_residual_field(labels,positions,targets,regions,extent):
+    """Compact-support correction from training correspondences only.
+
+    No holdout coordinates enter the field. Points outside the support stay
+    byte-identical. Shared joint labels are deduplicated across regions.
+    """
+    selected=set()
+    for name in regions:
+        ids=set(REGIONAL_LABELS[name])&set(labels)
+        if len(ids)>=2:selected.update(ids)
+    idx=[i for i,k in enumerate(labels) if k in selected]
+    if not idx:return None
+    centers=np.asarray(positions,float)[idx]
+    residual=np.asarray(targets,float)[idx]-centers
+    limit=.02*extent
+    lengths=np.linalg.norm(residual,axis=1)
+    residual*=np.minimum(1.,limit/np.maximum(lengths,1e-15))[:,None]
+    if np.max(np.linalg.norm(residual,axis=1))<=extent*1e-6:return None
+    radii=[]
+    for i in idx:
+        neighbors=set()
+        for name in regions:
+            if labels[i] in REGIONAL_LABELS[name]:neighbors.update(REGIONAL_LABELS[name])
+        others=[j for j in idx if j!=i and labels[j] in neighbors]
+        nearest=min((np.linalg.norm(positions[i]-positions[j]) for j in others),default=.05*extent)
+        radii.append(np.clip(.8*nearest,.025*extent,.10*extent))
+    radii=np.asarray(radii)
+    def correct(points):
+        points=np.asarray(points,float);out=points.copy()
+        for i in range(0,len(points),8192):
+            p=points[i:i+8192]
+            d=cdist(p,centers)/radii
+            w=np.maximum(0.,1.-d)**4*(1.+4.*d)
+            shift=(w@residual)/np.maximum(1.,w.sum(1))[:,None]
+            out[i:i+8192]+=shift
+        return out
+    return correct
+
+
+def local_evidence_improves(before,after,regions):
+    if len(before)!=len(after):return False
+    # Strictly preserve every existing measurement window, including neighbors.
+    # Require a meaningful IoU gain in each selected region without trading
+    # missing material for excess or damaging another camera's observation.
+    gains={name:[] for name in regions}
+    for a,b in zip(before,after):
+        if b['iou']<a['iou']-.005 or any(b[k]>a[k]+.005 for k in ('missing_fraction','excess_fraction')):
+            return False
+        old=a.get('regions',{});new=b.get('regions',{})
+        if set(old)!=set(new):return False
+        for name,x in old.items():
+            y=new[name]
+            if y['iou']<x['iou']-.01 or any(y[k]>x[k]+.01 for k in ('missing_fraction','excess_fraction')):
+                return False
+            if name in gains:gains[name].append(y['iou']-x['iou'])
+    return all(values and np.mean(values)>=.02 for values in gains.values())
+
+
 def silhouette_scores(mesh,masks,projections,anchors=None):
     from .body_region_coverage import raster
     from .visual_hull import prepare_views
@@ -196,8 +254,52 @@ def fit(mesh,source,target,holdout,masks,projections,confirmed_absent_regions=No
         receipt['reason']='silhouette_evidence_conflict';return None,receipt
     regions=regional_gate(old,new)
     receipt['regional_silhouette_evidence']=regions
-    if any(row['status']=='conflict' for row in regions.values()):
-        receipt['reason']='regional_silhouette_evidence_conflict';return None,receipt
+    conflicts=[name for name,row in regions.items() if row['status']=='conflict']
+    if conflicts:
+        # One bounded deterministic trial; never optimize on held-out landmarks.
+        receipt['local_correction']={'attempted_regions':conflicts,'accepted':False,
+                                     'reason':'insufficient_training_residual'}
+        pos=a if exact_alignment else move(a)
+        held=q if exact_alignment else move(q)
+        correct=local_residual_field(train,pos,b,conflicts,extent)
+        if correct is not None:
+            local=receipt['local_correction']
+            trial=correct(vertices);trial_shifts=np.linalg.norm(trial-aligned.vertices,axis=1)
+            errors=np.linalg.norm(correct(held)-truth,axis=1)
+            rms=float(np.sqrt(np.mean(errors**2)))
+            local.update(max_local_shift_relative=float(np.linalg.norm(trial-vertices,axis=1).max()/extent),
+                         changed_vertices=int(np.count_nonzero(np.any(trial!=vertices,axis=1))),
+                         holdout_rms_relative=rms/extent,holdout_max_relative=float(errors.max()/extent))
+            trial_mesh=candidate.copy();trial_mesh.vertices=trial
+            trial_normals=normals(trial)
+            if (np.any(np.einsum('ij,ij->i',base,trial_normals)<.1*np.einsum('ij,ij->i',base,base)) or
+                np.any(np.einsum('ij,ij->i',nextn,trial_normals)<.1*np.einsum('ij,ij->i',nextn,nextn)) or
+                trial_shifts.max()>extent*.2 or not trial_mesh.is_volume or
+                trial_mesh.body_count!=aligned.body_count or trial_mesh.euler_number!=aligned.euler_number or
+                not .5<=trial_mesh.volume/aligned.volume<=1.75):
+                local['reason']='geometry_integrity'
+            elif (rms>min(.05*extent,receipt['holdout_rms_after']+.001*extent) or
+                  errors.max()>.08*extent or np.any(errors>after+.001*extent)):
+                local['reason']='holdout_regression'
+            else:
+                scores=silhouette_scores(trial_mesh,masks,projections,target)
+                verified=regional_gate(old,scores)
+                if (any(row['status']=='conflict' for row in verified.values()) or
+                    not local_evidence_improves(new,scores,conflicts) or
+                    min(v['iou'] for v in scores)<.70 or
+                    np.mean([v['iou'] for v in scores])<np.mean([v['iou'] for v in old])-.001 or
+                    any(y['iou']<x['iou']-.025 or y['excess_fraction']>x['excess_fraction']+.025 or
+                        y['missing_fraction']>x['missing_fraction']+.025 for x,y in zip(old,scores))):
+                    local['reason']='silhouette_conflict_or_no_regional_gain'
+                else:
+                    local.update(accepted=True,reason='bounded_regional_gain')
+                    candidate=trial_mesh
+                    receipt.update(silhouette_after=scores,regional_silhouette_evidence=verified,
+                                   max_displacement_relative=float(trial_shifts.max()/extent),
+                                   holdout_rms_after=rms,holdout_rms_relative=rms/extent,
+                                   holdout_max_relative=float(errors.max()/extent))
+        if not receipt['local_correction']['accepted']:
+            receipt['reason']='regional_silhouette_evidence_conflict';return None,receipt
     receipt.update(accepted=True,reason='estimated_reference_candidate_only',
                    limitations='Supplied reference and estimated landmarks; held-out landmark and silhouette agreement do not validate hidden surface anatomy, exact likeness or self-intersections. Candidate is not a replacement for observed geometry.')
     return candidate,receipt
