@@ -50,6 +50,10 @@ REGIONAL_LABELS={
     'left_foot':('b27','b29','b31'), 'right_foot':('b28','b30','b32')}
 
 
+from .anatomical_features import REGION_LABELS as FINE_REGION_LABELS
+REGIONAL_LABELS.update(FINE_REGION_LABELS)
+
+
 def regional_windows(mask,rendered,P,anchors):
     if not anchors:return {}
     y,x=np.nonzero(mask)
@@ -66,8 +70,9 @@ def regional_windows(mask,rendered,P,anchors):
         if (projected[:,2]<=1e-8).any():continue
         uv=projected[:,:2]/projected[:,2,None]
         if not np.isfinite(uv).all() or np.max(abs(uv))>1e6:continue
-        x0,y0=np.floor(uv.min(0)-radius).astype(int)
-        x1,y1=np.ceil(uv.max(0)+radius).astype(int)+1
+        window_radius=max(3.,radius*.35) if name in FINE_REGION_LABELS else radius
+        x0,y0=np.floor(uv.min(0)-window_radius).astype(int)
+        x1,y1=np.ceil(uv.max(0)+window_radius).astype(int)+1
         # Cropping is missing evidence, not a successful local fit.
         if x0<0 or y0<0 or x1>w or y1>h:continue
         m=mask[y0:y1,x0:x1];q=rendered[y0:y1,x0:x1]
