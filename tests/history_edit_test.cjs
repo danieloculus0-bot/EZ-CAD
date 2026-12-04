@@ -156,3 +156,15 @@ function persistentPatternTests(expand){
   return n;
 }
 console.log(persistentPatternTests(vm.runInNewContext(gestureCode+'\nexpandSketchPatterns'))+' persistent pattern assertions passed');
+
+function curveExtensionTests(map,sample){
+ let n=0;const check=v=>{if(!v)throw Error("curve extension assertion "+n);n++};
+ const e=map({ellipse:[1,2,3,4,90]},x=>x*25.4);
+ check(e.ellipse[4]===90);check(e.ellipse[2]===3*25.4);
+ const pts=sample({ellipse:[0,0,5,2,90]});
+ check(Math.abs(pts[0][0])<1e-10&&Math.abs(pts[0][1]-5)<1e-10);
+ const b=map({start:[0,0],segments:[{bezier:[[0,2],[4,2],[4,0]]},{line:[0,0]}]},x=>x);
+ const q=sample(b);check(q[24][1]===1.5);check(q[24][0]===2);check(q.at(-1).join(",")==="0,0");
+ return n;
+}
+console.log(curveExtensionTests(...vm.runInNewContext(regionCode+'\n[mapRegionLoop,sampledRegionLoop]'))+' mixed curve and ellipse assertions passed');

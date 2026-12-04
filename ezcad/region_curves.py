@@ -1,4 +1,4 @@
-"""Exact line, circle and three-point arc loops for planar regions."""
+"""Exact line, circle, ellipse, arc and cubic Bezier loops for planar regions."""
 import math
 import cadquery as cq
 
@@ -25,6 +25,16 @@ def wire(loop,plane):
         if type(r) not in (int,float) or not math.isfinite(r) or not 1e-6<r<=1e6:
             raise ValueError('Invalid circle radius')
         return cq.Wire.makeCircle(r,v([x,y]),plane.zDir)
+    if 'ellipse' in loop:
+        raw=loop['ellipse']
+        if not isinstance(raw,list) or len(raw)!=5:
+            raise ValueError('Ellipse requires [center X, center Y, X radius, Y radius, rotation degrees]')
+        x,y,rx,ry,rotation=raw
+        if any(type(a) not in (int,float) or not math.isfinite(a) or not 1e-6<a<=1e6 for a in (rx,ry)):
+            raise ValueError('Invalid ellipse radii')
+        if type(rotation) not in (int,float) or not math.isfinite(rotation) or abs(rotation)>360:
+            raise ValueError('Invalid ellipse rotation')
+        return cq.Wire.makeEllipse(rx,ry,v([x,y]),plane.zDir,plane.xDir,rotation_angle=rotation)
     start=xy(loop.get('start'))
     current=start
     segments=loop.get('segments')
@@ -33,7 +43,7 @@ def wire(loop,plane):
     edges=[]
     for seg in segments:
         if not isinstance(seg,dict) or len(seg)!=1:
-            raise ValueError('Expected line or three-point arc')
+            raise ValueError('Expected line, arc or cubic Bezier')
         if 'line' in seg:
             end=xy(seg['line'])
             edges.append(cq.Edge.makeLine(v(current),v(end)))
@@ -42,6 +52,13 @@ def wire(loop,plane):
                 raise ValueError('Arc requires midpoint and endpoint')
             mid,end=map(xy,seg['arc'])
             edges.append(cq.Edge.makeThreePointArc(v(current),v(mid),v(end)))
+        elif 'bezier' in seg:
+            if not isinstance(seg['bezier'],list) or len(seg['bezier'])!=3:
+                raise ValueError('Cubic spline requires two control points and endpoint')
+            first,second,end=map(xy,seg['bezier'])
+            if current==first or second==end or current==end:
+                raise ValueError('Cubic spline requires distinct endpoints and nonzero endpoint tangents')
+            edges.append(cq.Edge.makeBezier([v(current),v(first),v(second),v(end)]))
         else:
             raise ValueError('Unsupported curve segment')
         current=end
