@@ -5,6 +5,7 @@ normalized title block and actual paper-space annotation geometry. Never infer
 inspection results, tooling, general tolerances or administrative fields.
 """
 from decimal import Decimal
+import math
 import hashlib
 import io
 import json
@@ -44,12 +45,20 @@ def title_metadata(block):
 
 
 def _groups(root, attr):
-    return {g.get(attr): g for g in root.iter(NS+'g') if g.get(attr) is not None}
+    groups={}
+    for g in root.iter(NS+'g'):
+        ident=g.get(attr)
+        if ident is None:continue
+        if ident in groups:raise ValueError('Ambiguous drawing annotation identity: '+ident)
+        groups[ident]=g
+    return groups
 
 
 def _point_rect(x, y, page_size):
     """Small PDF-point rectangle at an actual drawn dimension baseline."""
     w, h = page_size
+    if not all(math.isfinite(v) for v in (x,y,w,h)) or w<=0 or h<=0 or not (0<=x*72<=w and 0<=y*72<=h):
+        raise ValueError('Inspection characteristic anchor is outside the drawing sheet; reposition it')
     return (max(0, x*72-4), max(0, y*72-4), min(w, x*72+4), min(h, y*72+4))
 
 
@@ -60,7 +69,9 @@ def _dimension_rect(group, page_size):
     if label is not None:
         return _point_rect(float(label.get('x')),float(label.get('y')),page_size)
     # The third direct line is the dimension baseline, after its two extensions.
-    baseline = group.findall(NS+'line')[2]
+    lines=group.findall(NS+'line')
+    if len(lines)<3:raise ValueError('Missing drawing dimension baseline; regenerate the sheet')
+    baseline=lines[2]
     x = (float(baseline.get('x1'))+float(baseline.get('x2')))/2
     y = (float(baseline.get('y1'))+float(baseline.get('y2')))/2
     return _point_rect(x, y, page_size)
@@ -84,6 +95,8 @@ def native_rows(result):
     title = title_metadata(result['title_block'])
     rows, excluded = [], []
     def add(kind, ident, reference, nominal, lower, upper, raw, rect, extra, units='in'):
+        if kind in ('LINEAR','DIAMETER','RADIUS','ANGULAR') and (not all(math.isfinite(v) for v in (nominal,lower,upper)) or lower>upper):
+            raise ValueError('Invalid numeric inspection requirement: '+ident)
         rows.append(dict(char_number=len(rows)+1, reference_location=reference,
                          nominal=nominal, lsl=lower, usl=upper, type=kind,
                          page_index=0, rect=rect, raw_text=raw, actual='',
