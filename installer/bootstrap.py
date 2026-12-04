@@ -127,6 +127,7 @@ def main():
     install.add_argument("--offline", action="store_true")
     commands.add_parser("rollback")
     commands.add_parser("launch")
+    commands.add_parser("shortcut")
     interface = commands.add_parser("gui")
     interface.add_argument("--smoke", action="store_true", help=argparse.SUPPRESS)
     args = parser.parse_args()
@@ -139,6 +140,9 @@ def main():
             print(update(args.root, manifest, offline=args.offline))
         elif args.command == "rollback":
             print(restore(args.root))
+        elif args.command == "shortcut":
+            from installer.start_menu import install_shortcut
+            print(install_shortcut(args.root))
         elif args.command == "gui":
             return gui(args.root, smoke=args.smoke)
         else:
