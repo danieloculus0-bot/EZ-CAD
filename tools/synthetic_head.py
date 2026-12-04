@@ -231,13 +231,13 @@ def scene(spacing=2., noise_px=.3, seed=0, **capture_args):
     return reference, truth, capture(reference, truth, noise_px=noise_px, seed=seed, **capture_args)
 
 
-def run_exact(resolution=64, spacing=2., noise_px=.3, seed=0, prepared=None):
+def run_exact(resolution=64, spacing=2., noise_px=.3, seed=0, prepared=None, coherence=False):
     """Surface stage only, with exact cameras: the silhouette-hull error floor."""
     from ezcad.human_generate import build_surface, _load
     reference, truth, views = prepared or scene(spacing, noise_px, seed)
     rows = _load([png(v['mask'], i) for i, v in enumerate(views)], None)
     report = exact_camera_report(views, truth)
-    mesh, stage = build_surface(rows, report, list(range(len(views))), resolution, False)
+    mesh, stage = build_surface(rows, report, list(range(len(views))), resolution, False, coherence)
     align, _ = split_alignment(report['fixed_anchors'])
     return stage, _evaluate(mesh, report['fixed_anchors'], reference, truth, views, align, False), reference, truth, views
 
