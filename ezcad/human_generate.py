@@ -485,6 +485,19 @@ def execute(req):
             except (ValueError,TypeError,KeyError,np.linalg.LinAlgError,cv2.error) as exc:
                 joint_report.update(accepted=False,reason=str(exc))
             stage['joint_pose_evidence']['surface_blending']=joint_report
+    # Coverage is diagnostic only: it cannot turn an inferred surface into
+    # measured depth or reintroduce rejected/alternate-pose views.
+    if req.get('surface_coverage',True) is not False:
+        from .surface_coverage import evaluate as coverage
+        projections={v['view']:np.asarray(v['projection'],float) for v in report['views'] if v['accepted']}
+        rejected=set(stage.get('silhouette_selection',{}).get('rejected_photo_indices',[]))
+        # Use only selected hull views until other candidate silhouettes have
+        # been independently qualified for full-subject coverage.
+        selected=[i for i in stage['hull_views'] if i not in rejected]
+        try:
+            stage['surface_coverage']=coverage(mesh,rows,projections,selected,report['fixed_anchors'])
+        except (ValueError,TypeError,KeyError,np.linalg.LinAlgError) as exc:
+            stage['surface_coverage']={'status':'unavailable','reason':str(exc),'depth_measured_by_this_check':False}
     if not mesh.is_volume:raise ValueError('No closed positive-volume model generated')
     from .generation import reconstruction_quality
     from .hybrid import MAX_MESH_BYTES
