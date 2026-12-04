@@ -83,6 +83,8 @@ def rebuild(model):
     if any(f.get("type")=="component" and not f.get("suppressed") for f in features):
         from .motion import Assembly
         return Assembly(model, rebuild).compound()
+    from .datum import materialize
+    features, _, _ = materialize(features)
     sketches = {}
     paths = {}
     def dependency(mapping, key, kind):
@@ -92,6 +94,17 @@ def rebuild(model):
     shape = None
     used = set()
     tools = {}
+    targets = {}
+    from .modeling import targeted_cut
+    def apply_tool(shape, tool, operation, target):
+        if target:
+            if operation!='cut':
+                raise ValueError('Body target is available only for cuts')
+            source, op = dependency(tools,target,'Body target')
+            if op!='join':
+                raise ValueError('Body target must identify an additive feature')
+            return targeted_cut(shape,tool,source)
+        return combine(shape,tool,operation)
     components = []
     for i, f in enumerate(features):
         try:
@@ -105,6 +118,8 @@ def rebuild(model):
             if components and t != 'component':
                 raise ValueError('Assembly supports component placement only')
             if t == 'mesh_body':raise ValueError('Use hybrid preview/export for mesh documents')
+            if t == 'datum_plane':
+                continue
             if t == 'sketch':
                 profile(f)
                 sketches[fid] = f
@@ -135,8 +150,9 @@ def rebuild(model):
                         wp = wp.center(-number(s['x']), -number(s['y']))
                     solid = wp.revolve(angle, (0, 0), (0, 1), combine=False).val()
                 op = f.get('operation', 'join')
-                shape = combine(shape, solid, op)
+                shape = apply_tool(shape, solid, op, f.get('body_target'))
                 tools[fid] = (solid, op)
+                targets[fid] = f.get('body_target')
             elif t == 'faceted_brep':
                 from .hybrid_conversion import build as convert_mesh
                 solid, _ = convert_mesh(f)
@@ -149,12 +165,13 @@ def rebuild(model):
                 tools[fid] = (solid, 'join')
             elif t == 'hole':
                 solid = hole_tool(f)
-                shape = combine(shape, solid, 'cut')
+                shape = apply_tool(shape, solid, 'cut', f.get('body_target'))
                 tools[fid] = (solid, 'cut')
+                targets[fid] = f.get('body_target')
             elif t in ('linear_pattern','circular_pattern','mirror'):
                 tool, op = dependency(tools, f.get('source'), 'Pattern or mirror source')
                 for solid in copies(f, tool):
-                    shape = combine(shape, solid, op)
+                    shape = apply_tool(shape,solid,op,f.get('body_target') or targets.get(f.get('source')))
             elif t == 'sheet_metal':
                 solid = sheet_solid(f)
                 shape = combine(shape, solid, 'join')
@@ -219,8 +236,16 @@ def preview(model, before_feature=None):
         elif len([f for f in model['features'] if not f.get('suppressed')])==1 and any(f['type']=='sheet_metal' and not f.get('suppressed') for f in model['features']):
             f=next(f for f in model['features'] if f['type']=='sheet_metal' and not f.get('suppressed'));shape=sheet_flat(f).extrude(float(f['thickness'])).val()
         else:raise ValueError('Flat pattern requires a native sheet metal document')
+    from .datum import materialize
+    _, planes, sketch_frames = materialize(model.get('features',[])) if not sheet else ([],{}, {})
+    datums=[{'id':key,'plane':base,'offset':distance,
+             'origin':list(cq.Plane.named(base).toWorldCoords((0,0,distance)).toTuple()),
+             'x_dir':list(cq.Plane.named(base).xDir.toTuple()),
+             'y_dir':list(cq.Plane.named(base).yDir.toTuple())} for key,(base,distance) in planes.items()]
+    frames={key:{k:f[k] for k in ('plane','offset','kind','x','y','w','h','r') if k in f}
+            for key,f in sketch_frames.items()}
     if shape is None:
-        return {'vertices': [], 'triangles': [], 'edges': [], 'properties': None}
+        return {'vertices': [], 'triangles': [], 'edges': [], 'properties': None,'datums':datums,'sketch_frames':frames}
     conversions = []
     for f in model.get('features', []):
         if f.get('type') == 'faceted_brep' and not f.get('suppressed'):
@@ -240,7 +265,7 @@ def preview(model, before_feature=None):
         edge_refs.append(persistent_reference(e, context))
         pts, _ = e.sample(2 if e.geomType() == 'LINE' else 36)
         edges.append([list(p.toTuple()) for p in pts])
-    return {'conversions':conversions,'sheet':sheet_info(model) if sheet else None,'sheet_flat_view':bool(model.get('sheet_flat_view')), 'vertices': [list(v.toTuple()) for v in verts], 'triangles': [list(t) for t in faces], 'edges': edges, 'edge_refs': edge_refs, 'face_meshes': face_meshes,
+    return {'datums':datums,'sketch_frames':frames,'conversions':conversions,'sheet':sheet_info(model) if sheet else None,'sheet_flat_view':bool(model.get('sheet_flat_view')), 'vertices': [list(v.toTuple()) for v in verts], 'triangles': [list(t) for t in faces], 'edges': edges, 'edge_refs': edge_refs, 'face_meshes': face_meshes,
             'properties': {'volume': shape.Volume(), 'area': shape.Area(), 'solids': len(shape.Solids()),
                            'bounds': [bb.xlen, bb.ylen, bb.zlen], 'center': list(bb.center.toTuple())}}
 
@@ -264,7 +289,9 @@ def export_model(model, path, fmt, sketch_id=None, view='iso', body_id=None):
         exporters.export(sheet_flat(f),str(path),exportType='DXF')
         return
     if fmt == 'DXF':
-        s = next((f for f in model['features'] if f['id'] == sketch_id and f['type'] == 'sketch' and not f.get('suppressed')), None)
+        from .datum import materialize
+        _, _, sketches = materialize(model['features'])
+        s = sketches.get(sketch_id)
         if s is None:
             raise ValueError('Select a sketch for DXF export')
         wp = profile({**s, 'plane': 'XY', 'offset': 0})

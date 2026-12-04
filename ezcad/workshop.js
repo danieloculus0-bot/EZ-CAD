@@ -102,7 +102,9 @@ renderForm();draw();
 const genGroup=document.createElement('div');genGroup.className='group';genGroup.innerHTML='<button class="tool" id="mesh_import">Import Mesh</button><button class="tool" id="mesh_base">Add Base</button><button class="tool" id="mesh_combine">Combine Mesh</button><button class="tool" id="insert_image">Insert Image</button><button class="tool" id="auto_sketch">Auto Sketch</button><button class="tool" id="pdf_to_cad">PDF to CAD</button><button class="tool" id="image_to_mesh">Image to Mesh</button><button class="tool" id="multi_view">Multi-View Reconstruction</button><button class="tool" id="text_to_cad">Text to CAD</button>';document.querySelector('.ribbon').append(genGroup);$('mesh_import').onclick=importMeshPanel;$('mesh_base').onclick=addMeshBase;$('mesh_combine').onclick=combineMeshPanel;$('insert_image').onclick=insertSketchImage;$('auto_sketch').onclick=()=>generationPanel('trace');$('pdf_to_cad').onclick=()=>generationPanel('pdf');$('image_to_mesh').onclick=()=>generationPanel('photo');$('multi_view').onclick=multiViewPanel;$('text_to_cad').onclick=textGenerationPanel;
 const smGroup=document.createElement('div');smGroup.className='group';smGroup.innerHTML='<button class="tool" id="sm_face">Face</button><button class="tool" id="sm_flange">Flange</button><button class="tool" id="sm_tab">Tab</button><button class="tool" id="sm_slot">Slot</button><button class="tool" id="sm_hole">Hole</button><button class="tool" id="sm_cut">Cut</button><button class="tool" id="sm_unfold">Unfold</button><button class="tool" id="sm_refold">Refold</button><button class="tool" id="sm_flat">Flat Pattern</button>';document.querySelector('.ribbon').append(smGroup);for(const key of ['face','flange','tab','slot','hole','cut'])$('sm_'+key).onclick=()=>startSheetFeature(key);$('sm_unfold').onclick=()=>sheetView(true);$('sm_refold').onclick=()=>sheetView(false);$('sm_flat').onclick=sheetPatternPanel;
 const wbGroup=document.createElement('div');wbGroup.className='group';wbGroup.innerHTML='<button class="tool" id="wb_fair">FAI Report</button><button class="tool" id="wb_cam">Facing Preview</button><button class="tool" id="wb_parameters">Parameters</button>';document.querySelector('.ribbon').append(wbGroup);$('wb_fair').onclick=()=>window.EZWorkbenches?.fair();$('wb_cam').onclick=()=>window.EZWorkbenches?.cam();$('wb_parameters').onclick=()=>window.EZWorkbenches?.parameters();
+const datumButton=document.createElement('button');datumButton.className='tool';datumButton.id='offset_datum';datumButton.textContent='Offset Plane';wbGroup.append(datumButton);datumButton.onclick=()=>startOffsetDatum();
 const specs=[
+['#offset_datum','Offset Plane','Associative construction plane','solid','Construct','Create a signed offset from an origin or previous construction plane.','rect'],
 ['#wb_parameters','Parameters','Named dimension equations','solid','Design','Edit dimensions and equations with automatic regeneration.','sheet'],
 ['#wb_fair','FAI Report','Inspection balloons and workbook','fair','Inspection','Extract, review and export first article characteristics.','sheet'],
 ['#wb_cam','Facing Preview','Local machining workbench','cam','Machining','Plan a facing operation from the active solid.','flat'],
@@ -569,7 +571,7 @@ async function solveDraftRelations(f,constraints){
         if(f.curve_loops?.[0])throw Error('Convert the fitted outer loop to line segments before adding line relations');
         const result=await generationCall({operation:'sketch_relations',points:f.points,holes:f.holes||[],constraints});
         if(draft!==f||JSON.stringify(f.points)!==snapshot||JSON.stringify(f.constraints||[])!==existing)return;
-        f.points=result.points;f.constraints=result.constraints;isEditingProfile=true;points=[];renderForm();draw();status('Sketch relations solved');
+        f.points=result.points;f.constraints=result.constraints;relationReports.set(f,result.constraint_report);isEditingProfile=true;points=[];renderForm();draw();status('Sketch relations solved');
     }catch(e){if(draft===f)status(e.message,true)}
 }
 const relationRender=renderForm;
@@ -866,4 +868,109 @@ function multiViewPanel(){
     $('mv_report').onclick=()=>{if(result&&active()){const {glb,...receipt}=result;download(new Blob([JSON.stringify(receipt,null,2)],{type:'application/json'}),'multi-view-receipt.json')}};
     $('mv_insert').onclick=async()=>{if(!result?.native_import||!active())return;const d=result;await insertMeshData(d.glb,'glb','Multi-View Mesh',d.artifact_sha256,d.source_sha256);if(draft?.type==='mesh_body'&&draft.source_sha256===d.artifact_sha256){const {glb,...receipt}=d;draft.reconstruction=receipt}};
 }
+renderForm();draw();
+
+/* Native parametric reliability controls. */
+const relationReports=new WeakMap();
+let relationPick=null;
+function earlierFeatures(f){const i=model.features.findIndex(x=>x.id===f.id);return model.features.slice(0,i<0?model.features.length:i).filter(x=>!x.suppressed)}
+function startOffsetDatum(){
+    if(draft){status('Finish or cancel the active command first',true);return}
+    if(model.features.some(f=>!f.suppressed&&['component','mesh_body','sheet_face','faceted_brep'].includes(f.type))){status('Offset planes currently support native solid part documents',true);return}
+    draft={id:uid(),type:'datum_plane',name:'Offset Plane '+(model.features.filter(f=>f.type==='datum_plane').length+1),plane:'XY',offset:25.4,datum_ref:''};
+    mode='model';renderForm();draw();
+}
+const reliabilityRender=renderForm;
+renderForm=function(){
+    if(draft?.type==='datum_plane'){
+        const f=draft,parents=earlierFeatures(f).filter(x=>x.type==='datum_plane');
+        $('form').innerHTML='<h3>'+escape(f.name)+'</h3>'+select('Origin plane','datum_origin',[['XY','XY'],['XZ','XZ'],['YZ','YZ']],f.plane)+
+          select('Reference plane','datum_parent',[['','Origin plane'],...parents.map(x=>[x.id,x.name])],f.datum_ref||'')+
+          field('Signed offset','f_offset',f.offset)+'<div class="actions"><button class="primary" id="apply">Apply</button><button id="cancel">Cancel</button></div>';
+        $('apply').onclick=()=>{f.plane=$('datum_origin').value;f.datum_ref=$('datum_parent').value;f.offset=readNumeric('f_offset');apply(copy(f))};
+        $('cancel').onclick=cancel;
+        return;
+    }
+    reliabilityRender();
+    const f=draft;if(!f)return;
+    const earlier=earlierFeatures(f),host=$('form');
+    if(f.type==='sketch'&&f.kind){
+        const planes=earlier.filter(x=>x.type==='datum_plane'),sources=earlier.filter(x=>x.type==='sketch'&&x.kind===f.kind&&['rectangle','circle'].includes(f.kind));
+        if(planes.length||sources.length){
+            host.insertAdjacentHTML('beforeend','<h3>Associative references</h3>'+
+                select('Construction plane','assoc_datum',[['','Origin plane'],...planes.map(x=>[x.id,x.name])],f.datum_ref||'')+
+                select('Project parallel profile','assoc_profile',[['','Independent profile'],...sources.map(x=>[x.id,x.name])],f.profile_ref||'')+
+                '<p>Projection links the full rectangle or circle. Edit its source to change the dimensions. Offset is relative to the selected construction plane.</p>');
+            $('assoc_datum').onchange=()=>{formValues();f.datum_ref=$('assoc_datum').value;const p=mesh.datums?.find(x=>x.id===f.datum_ref);if(p){f.plane=p.plane;if($('f_plane'))$('f_plane').value=p.plane}draw()};
+            $('assoc_profile').onchange=()=>{formValues();f.profile_ref=$('assoc_profile').value;const s=mesh.sketch_frames?.[f.profile_ref];if(s){for(const k of ['x','y','w','h','r'])if(s[k]!=null){f[k]=s[k];if($('f_'+k))$('f_'+k).value=displayLength(s[k])}}draw()};
+        }
+    }
+    if(['extrude','revolve','sweep','loft','hole','linear_pattern','circular_pattern','mirror'].includes(f.type)){
+        const sources=earlier.filter(x=>['extrude','revolve','sweep','loft','gear','sheet_metal'].includes(x.type)&&(x.operation||'join')==='join');
+        if(sources.length){
+            host.insertAdjacentHTML('beforeend',select('Cut body target','cut_target',[['','Default / inherited target'],...sources.map(x=>[x.id,x.name])],f.body_target||'')+'<p>Optional for cuts: resolve the target from its additive feature. Ambiguous targets are rejected.</p>');
+            $('cut_target').onchange=()=>{formValues();f.body_target=$('cut_target').value};
+        }
+    }
+    if(!$('rel_type'))return;
+    for(const [value,label] of [['distance_x','Vertex X Distance'],['distance_y','Vertex Y Distance'],['midpoint','Vertex at Edge Midpoint']]){
+        const option=document.createElement('option');option.value=value;option.textContent=label;$('rel_type').append(option);
+    }
+    const type=$('rel_type'),oldToggle=type.onchange,oldAdd=$('rel_add').onclick;
+    function updateRelationFields(){
+        oldToggle?.();const t=type.value;
+        if(['distance_x','distance_y','midpoint'].includes(t))$('rel_j').closest('.field').hidden=false;
+        if(['distance_x','distance_y'].includes(t))$('rel_length').closest('.field').hidden=false;
+    }
+    type.onchange=updateRelationFields;
+    $('rel_add').onclick=()=>{
+        const t=type.value;if(!['distance_x','distance_y','midpoint'].includes(t)){oldAdd();return}
+        const r={type:t,i:Number($('rel_i').value),j:Number($('rel_j').value)};
+        if(t!=='midpoint'){r.value=readNumeric('rel_length');if(!Number.isFinite(r.value)){status('Enter a signed vertex distance',true);return}}
+        solveDraftRelations(f,[...(f.constraints||[]),r]);
+    };
+    $('rel_add').insertAdjacentHTML('beforebegin','<div class="actions"><button id="pick_rel_i">Pick first</button><button id="pick_rel_j">Pick second</button><button id="check_dof">Analyze constraints</button></div><p id="dof_report"></p>');
+    const report=relationReports.get(f);
+    $('dof_report').textContent=report?report.degrees_of_freedom+' local degrees of freedom · rank '+report.rank+' · '+report.residual_count+' residuals (last solve)':'Degrees of freedom not yet analyzed';
+    $('check_dof').onclick=()=>solveDraftRelations(f,f.constraints||[]);
+    for(const key of ['i','j'])$('pick_rel_'+key).onclick=()=>{relationPick={f,key};status('Click a sketch edge or vertex for the relation');draw()};
+};
+window.addEventListener('pointerdown',e=>{
+    if(!relationPick||e.target!==c||e.button!==0||mode!=='sketch')return;
+    const {f,key}=relationPick;if(draft!==f){relationPick=null;return}
+    const t=$('rel_type')?.value;
+    const vertex=t==='fixed'||['distance_x','distance_y'].includes(t)||(t==='midpoint'&&key==='i');
+    const [x,y]=loc(e);let best=-1,dist=14;
+    for(let i=0;i<f.points.length;i++){
+        const a=sketchProject(f.points[i]),b=sketchProject(f.points[(i+1)%f.points.length]);
+        const dx=b[0]-a[0],dy=b[1]-a[1],u=vertex?0:Math.max(0,Math.min(1,((x-a[0])*dx+(y-a[1])*dy)/Math.max(1e-12,dx*dx+dy*dy)));
+        const v=Math.hypot(x-a[0]-u*dx,y-a[1]-u*dy);if(v<dist){best=i;dist=v}
+    }
+    e.preventDefault();e.stopImmediatePropagation();
+    if(best<0){status('Pick closer to a sketch edge or vertex',true);return}
+    $('rel_'+key).value=String(best);relationPick=null;draw();status('Relation geometry selected');
+},true);
+const reliabilityDrawSketch=drawSketch;
+drawSketch=function(){
+    reliabilityDrawSketch();
+    if(draft?.kind!=='polygon'||!$('rel_i'))return;
+    const pts=draft.points||[];
+    for(const key of ['i','j']){
+        if(key==='j'&&$('rel_j').closest('.field').hidden)continue;
+        const i=Number($('rel_'+key).value);if(!pts[i])continue;
+        const a=sketchProject(pts[i]),b=sketchProject(pts[(i+1)%pts.length]);
+        line(a,b,key==='i'?'#bcf36b':'#f3bf73',3);
+    }
+};
+const reliabilityDraw=draw;
+draw=function(){
+    reliabilityDraw();
+    if(mode!=='model')return;
+    const d=mesh.datums?.find(x=>x.id===selected);if(!d)return;
+    const radius=Math.max(25.4,...(mesh.properties?.bounds||[50.8]))*.6;
+    const world=(u,v)=>d.origin.map((o,i)=>o+radius*(u*d.x_dir[i]+v*d.y_dir[i]));
+    const ps=[[-1,-1],[1,-1],[1,1],[-1,1]].map(([u,v])=>project(world(u,v)));
+    ctx.save();ctx.beginPath();ps.forEach((p,i)=>i?ctx.lineTo(p[0],p[1]):ctx.moveTo(p[0],p[1]));ctx.closePath();
+    ctx.fillStyle='#f3bf7322';ctx.fill();ctx.strokeStyle='#f3bf73';ctx.setLineDash([5,4]);ctx.stroke();ctx.restore();
+};
 renderForm();draw();

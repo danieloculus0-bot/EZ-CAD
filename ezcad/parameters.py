@@ -9,6 +9,7 @@ import re
 # Start with scalar length fields that have unambiguous millimetre semantics.
 FIELDS = {
     "sketch": {"x", "y", "w", "h", "r", "offset"},
+    "datum_plane": {"offset"},
     "extrude": {"distance"},
     "fillet": {"size"}, "chamfer": {"size"}, "shell": {"size"},
     "hole": {"x", "y", "diameter", "depth", "head_diameter", "head_depth", "offset", "pitch", "major_diameter"},
@@ -55,6 +56,8 @@ def resolve(model):
         field = row.get("field")
         if f is None or field not in FIELDS.get(f.get("type"), set()) or field not in f:
             raise ValueError("Invalid parameter target: " + name)
+        if f.get('type')=='sketch' and f.get('profile_ref') and field in ('x','y','w','h','r'):
+            raise ValueError("Projected profile dimensions must be driven on the source sketch: " + name)
         if type(f[field]) not in (float, int):
             raise ValueError("Parameter target must be numeric: " + name)
         target = (f["id"], field)

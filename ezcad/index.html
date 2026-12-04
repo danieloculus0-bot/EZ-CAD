@@ -49,7 +49,7 @@ function parseSketchPoints(raw){
 function sameSketchPoints(a,b){
   return Array.isArray(a)&&Array.isArray(b)&&a.length===b.length&&a.every((p,i)=>p.length===2&&b[i].length===2&&p.every((v,j)=>Math.abs(v-b[i][j])<=1e-8));
 }
-const directEquationFields={sketch:['x','y','w','h','r','offset'],extrude:['distance'],fillet:['size'],chamfer:['size'],shell:['size'],hole:['x','y','diameter','depth','head_diameter','head_depth','offset','pitch','major_diameter'],sheet_metal:['thickness','radius','width','base','flange'],sheet_face:['thickness','width','length'],sheet_flange:['length','radius'],component:['tx','ty','tz'],linear_pattern:['spacing'],mirror:['offset']};
+const directEquationFields={datum_plane:['offset'],sketch:['x','y','w','h','r','offset'],extrude:['distance'],fillet:['size'],chamfer:['size'],shell:['size'],hole:['x','y','diameter','depth','head_diameter','head_depth','offset','pitch','major_diameter'],sheet_metal:['thickness','radius','width','base','flange'],sheet_face:['thickness','width','length'],sheet_flange:['length','radius'],component:['tx','ty','tz'],linear_pattern:['spacing'],mirror:['offset']};
 function equationTarget(id){const key=id.startsWith('f_')?id.slice(2):'';return draft&&(directEquationFields[draft.type]||[]).includes(key)?key:null}
 function dimensionRow(key){return Object.entries(model.parameters||{}).find(([,row])=>row.feature===draft?.id&&row.field===key)}
 function readNumeric(id){const n=$(id);const key=equationTarget(id);if(key&&n?.value.trim().startsWith('='))return Number.isFinite(draft[key])?draft[key]:0;return n?.dataset.length==='1'?parseLength(n.value):n?.value.trim()?Number(n.value):NaN}

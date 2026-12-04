@@ -64,6 +64,24 @@ def combine(shape,tool,operation):
     if operation!='join': raise ValueError('Invalid operation')
     return tool if shape is None else shape.fuse(tool).clean()
 
+def targeted_cut(shape, tool, source):
+    """Select a body by exact positive-volume overlap with its additive origin.
+    Never select by solid index, centroid proximity, or enumeration order.
+    """
+    if shape is None:
+        raise ValueError('Targeted cut requires an existing solid')
+    bodies=shape.Solids()
+    matches=[i for i,b in enumerate(bodies) if b.intersect(source).Volume()>1e-7]
+    if len(matches)!=1:
+        raise ValueError('Body target is missing or ambiguous; restore or reselect its additive feature')
+    i=matches[0]
+    cut=combine(bodies[i],tool,'cut')
+    remaining=[b for j,b in enumerate(bodies) if j!=i]+cut.Solids()
+    if not cut.Solids():
+        raise ValueError('Targeted cut would remove the complete target body')
+    return remaining[0] if len(remaining)==1 else cq.Compound.makeCompound(remaining)
+
+
 def reference(obj):
     measure=obj.Length() if isinstance(obj,cq.Edge) else obj.Area()
     return {'kind':obj.geomType(),'center':list(obj.Center().toTuple()),'measure':measure}
