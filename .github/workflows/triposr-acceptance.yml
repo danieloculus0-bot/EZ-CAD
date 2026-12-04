@@ -2,11 +2,16 @@ name: TripoSR real inference acceptance
 on:
   workflow_dispatch:
   push:
-    branches: [main]
+    branches: [main, develop/model-generator]
     paths:
       - '.github/workflows/triposr-acceptance.yml'
       - 'tools/setup_triposr.py'
       - 'tools/accept_triposr.py'
+      - 'tools/engineering_fixture.py'
+      - 'ezcad/generation.py'
+      - 'ezcad/photo_conditioning.py'
+      - 'ezcad/triposr_extract.py'
+      - 'ezcad/refine_surface.py'
 permissions:
   contents: read
 concurrency:
@@ -30,10 +35,17 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y build-essential libgl1 libglib2.0-0 libomp-dev
       - name: Install pinned local neural runtime and official checkpoint
         run: python tools/setup_triposr.py --directory "$HOME/.ezcad/triposr"
+      - name: Verify deterministic geometry fidelity measurements
+        run: |
+          mkdir -p inference-results
+          "$HOME/.ezcad/triposr/venv/bin/python" -m tools.accept_triposr --self-test > inference-results/fidelity-self-test.json
       - name: Reconstruct upstream chair image using real weights offline
         run: |
           mkdir -p inference-results
-          "$HOME/.ezcad/triposr/venv/bin/python" -m tools.accept_triposr --engine "$HOME/.ezcad/triposr/engine.json" --image "$HOME/.ezcad/triposr/source/examples/chair.png" --output inference-results --device cpu
+          "$HOME/.ezcad/triposr/venv/bin/python" -m tools.accept_triposr --engine "$HOME/.ezcad/triposr/engine.json" --image "$HOME/.ezcad/triposr/source/examples/chair.png" --output inference-results --device cpu --resolutions 128 192 256 384 --framing-trials --threshold-trials 15 35
+      - name: Reconstruct matched synthetic engineering flange
+        run: |
+          "$HOME/.ezcad/triposr/venv/bin/python" -m tools.engineering_fixture --output inference-results/engineering-fixture --engine "$HOME/.ezcad/triposr/engine.json" --device cpu
       - name: Publish generated mesh and acceptance receipt
         if: always()
         uses: actions/upload-artifact@v4

@@ -1,0 +1,59 @@
+name: Native drawing FAIR verification
+on:
+  push:
+    branches: [develop/drawings-manufacturing]
+    paths:
+      - 'ezcad/drawing_*.py'
+      - 'tests/test_drawing_native_fair.py'
+      - '.github/workflows/drawing-native-fair.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  native-fair:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      EZCAD_FAI_TEST_ARTIFACTS: native-fai-fixture
+      # Verifier-owned approved EZ-CAD baseline, not moving upstream FAIR main.
+      APPROVED_CAD_REV: c0fbd59fc6cb323d643e2aa3aff2bacee41fda63
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.APPROVED_CAD_REV }}
+          path: .fair-baseline
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Stage owner-approved source with installer hash verification
+        shell: bash
+        run: |
+          set -euo pipefail
+          revision="$(python -c 'import json; print(json.load(open(".fair-baseline/ezcad/fair-source-lock.json"))["revision"])')"
+          curl -fsSL --retry 3 "https://codeload.github.com/danieloculus0-bot/EZ-FAIR/zip/$revision" -o "$RUNNER_TEMP/fair.zip"
+          unzip -q "$RUNNER_TEMP/fair.zip" -d "$RUNNER_TEMP/fair"
+          src="$RUNNER_TEMP/fair/EZ-FAIR-$revision"
+          # Install the approved CAD dependency baseline; import drawing lane
+          # modules from the current checkout via PYTHONPATH below.
+          python -m pip install ./.fair-baseline -r "$src/requirements.txt"
+          python -c 'import json; print("\n".join(f"{k}=={v}" for k,v in json.load(open(".fair-baseline/ezcad/fair-source-lock.json"))["dependencies"].items()))' > "$RUNNER_TEMP/fair-constraints.txt"
+          python -m pip install -r "$RUNNER_TEMP/fair-constraints.txt"
+          mkdir "$RUNNER_TEMP/fair-engine"
+          python .fair-baseline/installer/stage-fair-engine.py "$src" "$RUNNER_TEMP/fair-engine"
+          # Temporary CI overlay only: the verifier will merge the actual
+          # baseline into this lane. Never overwrite a differing checked-in lock.
+          for f in fair_engine.py fair-source-lock.json; do
+            if test -e "ezcad/$f"; then cmp "ezcad/$f" ".fair-baseline/ezcad/$f"; else cp ".fair-baseline/ezcad/$f" "ezcad/$f"; fi
+          done
+          echo "PYTHONPATH=$RUNNER_TEMP/fair-engine:$GITHUB_WORKSPACE" >> "$GITHUB_ENV"
+      - name: Verify approved engine and native mock drawing output
+        run: |
+          python -c "from ezcad.fair_engine import verify_fair_engine; print(verify_fair_engine())"
+          python -m unittest discover -s tests -p test_drawing_native_fair.py -v
+      - uses: actions/upload-artifact@v4
+        with:
+          name: synthetic-native-drawing-and-verified-FAI
+          path: native-fai-fixture/
+          if-no-files-found: error

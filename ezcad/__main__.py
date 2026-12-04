@@ -27,6 +27,8 @@ class Handler(BaseHTTPRequestHandler):
             self.send(200, json.dumps(status()).encode(), 'application/json')
         elif self.path == '/workbenches.js':
             self.send(200, HTML.with_name('workbenches.js').read_bytes(), 'application/javascript; charset=utf-8')
+        elif self.path == '/drawing_editor.js':
+            self.send(200, HTML.with_name('drawing_editor.js').read_bytes(), 'application/javascript; charset=utf-8')
         elif self.path == '/workshop.js':
             self.send(200, HTML.with_name('workshop.js').read_bytes(), 'application/javascript; charset=utf-8')
         elif self.path == '/':
@@ -59,12 +61,19 @@ class Handler(BaseHTTPRequestHandler):
                         self.send(200,result,'application/zip','EZ-FAIR-report.zip')
                     else:
                         self.send(200,json.dumps(result,allow_nan=False,default=str).encode(),'application/json')
+                elif self.path == '/api/drawing':
+                    from .drawing_export import execute
+                    result = execute(data)
+                    if isinstance(result, tuple):
+                        self.send(200, *result)
+                    else:
+                        self.send(200, json.dumps(result,allow_nan=False).encode(), 'application/json')
                 elif self.path == '/api/parameters':
                     from .parameters import resolve
                     _, values = resolve(data['model'])
                     self.send(200, json.dumps(values,allow_nan=False).encode(), 'application/json')
                 elif self.path == '/api/rebuild':
-                    result = preview(data['model'])
+                    result = preview(data['model'], before_feature=data.get('before_feature'))
                     self.send(200, json.dumps(result).encode(), 'application/json')
                 elif self.path == '/api/gear':
                     from .gears import dimensions, pair

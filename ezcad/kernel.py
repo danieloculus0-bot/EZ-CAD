@@ -42,18 +42,17 @@ def profile(s):
         if not 3 <= len(points) <= 500:
             raise ValueError('Closed profile requires 3–500 points')
         points=constrained_polygon(points,s.get('constraints',[]))
-        wp=wp.polyline(points).close()
         holes=s.get('holes',[])
         if not isinstance(holes,list) or len(holes)>30:raise ValueError('Maximum 30 inner loops')
         inner=[]
         for loop in holes:
             if not 3<=len(loop)<=500:raise ValueError('Inner loop requires 3–500 points')
             inner.append([(number(x),number(y)) for x,y in loop])
-            wp=wp.polyline(inner[-1]).close()
-        if inner:
-            from shapely.geometry import Polygon
-            polygon=Polygon(points,inner)
-            if not polygon.is_valid or polygon.area<=0:raise ValueError('Invalid or intersecting sketch loops')
+        from .sketch_validation import validate_polygon
+        validate_polygon(points, inner)
+        wp=wp.polyline(points).close()
+        for loop in inner:
+            wp=wp.polyline(loop).close()
         if s.get('curve_loops') is not None:
             from .contour_fit import fitted_profile
             fitted=fitted_profile(cq.Workplane(PLANES[s.get('plane','XY')]).workplane(offset=number(s.get('offset',0))),s,points,inner)
@@ -153,6 +152,15 @@ def rebuild(model):
                     raise ValueError('Components belong in an assembly document')
                 components.append(component_solid(f, rebuild))
                 shape = cq.Compound.makeCompound(components)
+            elif t == 'scale':
+                if shape is None:
+                    raise ValueError('Scale requires a solid')
+                factor = positive(f['factor'])
+                pivot = f.get('pivot', 'origin')
+                if pivot not in ('origin', 'center'):
+                    raise ValueError('Unknown scale pivot')
+                center = shape.Center() if pivot == 'center' else cq.Vector(0, 0, 0)
+                shape = shape.translate(-center).scale(factor).translate(center)
             elif t in ('fillet', 'chamfer', 'shell'):
                 if shape is None:
                     raise ValueError('Feature requires a solid')
@@ -177,9 +185,17 @@ def rebuild(model):
             raise ValueError(f"Feature {i+1} ({f.get('name', f.get('type', '?'))}): {exc}") from exc
     return shape
 
-def preview(model):
+def preview(model, before_feature=None):
     from .parameters import resolve as resolve_parameters
     model, _ = resolve_parameters(model)
+    if before_feature is not None:
+        # Resolve the complete parameter graph before slicing feature history:
+        # an earlier dimension may depend on a later named dimension.
+        ids = [i for i, f in enumerate(model.get('features', []))
+               if f['id'] == before_feature and f['type'] in ('fillet', 'chamfer', 'shell')]
+        if len(ids) != 1:
+            raise ValueError('Unknown edge or face treatment feature')
+        model = {**model, 'features': model['features'][:ids[0]]}
     from .hybrid import active, preview as hybrid_preview
     if active(model):return hybrid_preview(model)
     from .sheetmetal import active as sheet_active, build as sheet_build, info as sheet_info

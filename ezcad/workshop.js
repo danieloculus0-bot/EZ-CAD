@@ -9,13 +9,33 @@ startFeature=function(type){if(!workshopTypes.includes(type))return oldStartFeat
 formValues=function(){oldFormValues();if(!draft)return;for(const k of ['diameter','depth','head_diameter','head_depth','included_angle','pitch','major_diameter','count','spacing','thickness','radius','width','base','flange','k_factor','tx','ty','tz','rx','ry','rz'])if($('f_'+k))draft[k]=readNumeric('f_'+k);for(const k of ['source','axis','hole_kind'])if($('f_'+k))draft[k]=$('f_'+k).value;if($('f_constraints'))try{draft.constraints=JSON.parse($('f_constraints').value)}catch{draft.constraints=null}};
 function numberFields(f,fields){return fields.map(([key,label])=>field(label,'f_'+key,f[key])).join('')}
 function appendField(html){const a=$('form').querySelector('.actions');a.insertAdjacentHTML('beforebegin',html)}
-renderForm=function(){if(!draft||!workshopTypes.includes(draft.type)){oldRenderForm();if(!draft)return;const f=draft;if(f.type==='sketch'&&f.kind==='polygon'){appendField(field('Constraints JSON · vertex index i','f_constraints',JSON.stringify(f.constraints||[]),'text')+'<p>Types: fixed (x,y), horizontal, vertical, length (value), parallel, perpendicular, equal (j). Edge i joins vertex i to i+1.</p>');$('f_constraints').oninput=formValues;const applyHandler=$('apply').onclick;$('apply').onclick=()=>{formValues();if(!Array.isArray(draft.constraints)){status('Constraints must be a valid JSON array',true);return}applyHandler()}}if(['fillet','chamfer','shell'].includes(f.type)){appendField('<p id="selection_hint">'+(f.type==='shell'?'Click a visible face to select opening.':'Click visible edges to select or deselect.')+'</p><button id="clear_refs">Clear picked geometry</button>');$('clear_refs').onclick=()=>{delete f.edge_refs;delete f.face_ref;renderForm();draw()};updateSelectionHint()}if(f.type==='path'){appendField('<button id="draw_path">Draw XZ path</button><p>First point at origin, second on local Z. Remaining clicks set XZ coordinates. Finish with Apply.</p>');$('draw_path').onclick=()=>{f.path=[[0,0,0]];mode='sketch';fit();renderForm();draw()}}return}const f=draft;let h='<h3>'+escape(f.name)+'</h3><p>Exact model parameters · '+lengthUnit()+'</p>';if(f.type==='hole'){h+=select('Hole type','f_hole_kind',[['plain','Drilled'],['counterbore','Counterbore'],['countersink','Countersink'],['tapped','Tapped (nominal drill)']],f.hole_kind)+select('Entry plane','f_plane',[['XY','XY'],['XZ','XZ'],['YZ','YZ']],f.plane)+numberFields(f,[['x','Center X'],['y','Center Y'],['offset','Entry plane offset'],['diameter','Drill diameter'],['depth','Depth'],['head_diameter','Head diameter'],['head_depth','Counterbore depth'],['included_angle','Countersink included angle'],['major_diameter','Thread major diameter'],['pitch','Thread pitch']])+'<p>Drill points along negative plane normal. Tapped mode stores thread dimensions; no physical helix.</p>'}else if(['linear_pattern','circular_pattern','mirror'].includes(f.type)){h+=select('Source feature','f_source',model.features.filter(x=>['extrude','revolve','sweep','loft','hole','sheet_metal'].includes(x.type)&&!x.suppressed&&x.id!==f.id).map(x=>[x.id,x.name]),f.source)+select('Global axis / mirror normal','f_axis',axisOptions,f.axis)+numberFields(f,f.type==='mirror'?[['offset','Mirror plane offset']]:[['count','Total instances'],[f.type==='linear_pattern'?'spacing':'angle',f.type==='linear_pattern'?'Spacing':'Total angle (degrees)']])+'<p>Repeats the source feature and its original join or cut operation.</p>'}else if(f.type==='sheet_metal'){h+=numberFields(f,[['thickness','Thickness'],['radius','Inside bend radius'],['width','Width'],['base','Base tangent length'],['flange','Flange tangent length'],['k_factor','K factor']])+'<p>Single 90° bend. Flat DXF uses bend allowance, not outer dimensions.</p>'}else{h+=numberFields(f,[['tx','Translate X'],['ty','Translate Y'],['tz','Translate Z'],['rx','Rotate X (°)'],['ry','Rotate Y (°)'],['rz','Rotate Z (°)']])+'<p>Fixed component placement. Imported part history is embedded in the document.</p>'}$('form').innerHTML=h+'<div class="actions"><button class="primary" id="apply">Apply feature</button><button id="cancel">Cancel</button></div>';$('form').querySelectorAll('input,select').forEach(el=>el.oninput=formValues);$('apply').onclick=()=>{formValues();apply(copy(draft))};$('cancel').onclick=cancel};
+renderForm=function(){if(!draft||!workshopTypes.includes(draft.type)){oldRenderForm();if(!draft)return;const f=draft;if(f.type==='sketch'&&f.kind==='polygon'){appendField(field('Constraints JSON · vertex index i','f_constraints',JSON.stringify(f.constraints||[]),'text')+'<p>Types: fixed (x,y), horizontal, vertical, length (value), parallel, perpendicular, equal (j). Edge i joins vertex i to i+1.</p>');$('f_constraints').oninput=formValues;const applyHandler=$('apply').onclick;$('apply').onclick=()=>{formValues();if(!Array.isArray(draft.constraints)){status('Constraints must be a valid JSON array',true);return}applyHandler()}}if(['fillet','chamfer','shell'].includes(f.type)){appendField('<p id="selection_hint">'+(f.type==='shell'?'Click a visible face to select opening.':'Click visible edges to select or deselect.')+'</p><button id="clear_refs">Clear picked geometry</button>');$('clear_refs').onclick=()=>{delete f.edge_refs;delete f.face_ref;renderForm();draw()};if(model.features.some(x=>x.id===f.id)){appendField('<button id="reselect_input">Reselect on input body</button><p id="reselect_note">View geometry immediately before this feature to replace its selection.</p>');$('reselect_input').onclick=()=>loadSelectionInput(f)}updateSelectionHint()}if(f.type==='path'){appendField('<button id="draw_path">Draw XZ path</button><p>First point at origin, second on local Z. Remaining clicks set XZ coordinates. Finish with Apply.</p>');$('draw_path').onclick=()=>{f.path=[[0,0,0]];mode='sketch';fit();renderForm();draw()}}return}const f=draft;let h='<h3>'+escape(f.name)+'</h3><p>Exact model parameters · '+lengthUnit()+'</p>';if(f.type==='hole'){h+=select('Hole type','f_hole_kind',[['plain','Drilled'],['counterbore','Counterbore'],['countersink','Countersink'],['tapped','Tapped (nominal drill)']],f.hole_kind)+select('Entry plane','f_plane',[['XY','XY'],['XZ','XZ'],['YZ','YZ']],f.plane)+numberFields(f,[['x','Center X'],['y','Center Y'],['offset','Entry plane offset'],['diameter','Drill diameter'],['depth','Depth'],['head_diameter','Head diameter'],['head_depth','Counterbore depth'],['included_angle','Countersink included angle'],['major_diameter','Thread major diameter'],['pitch','Thread pitch']])+'<p>Drill points along negative plane normal. Tapped mode stores thread dimensions; no physical helix.</p>'}else if(['linear_pattern','circular_pattern','mirror'].includes(f.type)){h+=select('Source feature','f_source',model.features.filter(x=>['extrude','revolve','sweep','loft','hole','sheet_metal'].includes(x.type)&&!x.suppressed&&x.id!==f.id).map(x=>[x.id,x.name]),f.source)+select('Global axis / mirror normal','f_axis',axisOptions,f.axis)+numberFields(f,f.type==='mirror'?[['offset','Mirror plane offset']]:[['count','Total instances'],[f.type==='linear_pattern'?'spacing':'angle',f.type==='linear_pattern'?'Spacing':'Total angle (degrees)']])+'<p>Repeats the source feature and its original join or cut operation.</p>'}else if(f.type==='sheet_metal'){h+=numberFields(f,[['thickness','Thickness'],['radius','Inside bend radius'],['width','Width'],['base','Base tangent length'],['flange','Flange tangent length'],['k_factor','K factor']])+'<p>Single 90° bend. Flat DXF uses bend allowance, not outer dimensions.</p>'}else{h+=numberFields(f,[['tx','Translate X'],['ty','Translate Y'],['tz','Translate Z'],['rx','Rotate X (°)'],['ry','Rotate Y (°)'],['rz','Rotate Z (°)']])+'<p>Fixed component placement. Imported part history is embedded in the document.</p>'}$('form').innerHTML=h+'<div class="actions"><button class="primary" id="apply">Apply feature</button><button id="cancel">Cancel</button></div>';$('form').querySelectorAll('input,select').forEach(el=>el.oninput=formValues);$('apply').onclick=()=>{formValues();apply(copy(draft))};$('cancel').onclick=cancel};
 function updateSelectionHint(){if($('selection_hint')&&draft){if(draft.edge_refs?.length)$('selection_hint').textContent=draft.edge_refs.length+' edge(s) selected';else if(draft.face_ref)$('selection_hint').textContent='One face selected'}}
 function bary(a,b,c,x,y){const den=(b[1]-c[1])*(a[0]-c[0])+(c[0]-b[0])*(a[1]-c[1]);if(Math.abs(den)<1e-9)return -Infinity;const u=((b[1]-c[1])*(x-c[0])+(c[0]-b[0])*(y-c[1]))/den,v=((c[1]-a[1])*(x-c[0])+(a[0]-c[0])*(y-c[1]))/den,w=1-u-v;return Math.min(u,v,w)>=-1e-6?u*a[2]+v*b[2]+w*c[2]:-Infinity}
-function frontFace(x,y){let z=-Infinity,hit=null;for(const f of mesh.face_meshes||[]){const vs=f.vertices.map(v=>project(v));for(const t of f.triangles){const d=bary(...t.map(i=>vs[i]),x,y);if(d>z){z=d;hit=f}}}return {z,hit}}
+function frontFace(x,y,data=selectionGeometry()){let z=-Infinity,hit=null;for(const f of data.face_meshes||[]){const vs=f.vertices.map(v=>project(v));for(const t of f.triangles){const d=bary(...t.map(i=>vs[i]),x,y);if(d>z){z=d;hit=f}}}return {z,hit}}
 function same(a,b){return JSON.stringify(a)===JSON.stringify(b)}
-c.addEventListener('click',e=>{if(e.button!==0||mode!=='model'||!draft||!['fillet','chamfer','shell'].includes(draft.type))return;if(model.features.some(f=>f.id===draft.id)){status('Existing selection can be cleared; new picks require a new feature',true);return}const [x,y]=loc(e);if(draft.type==='shell'){const f=frontFace(x,y).hit;if(f)draft.face_ref=f.ref}else{let best=12,idx=-1;for(const [i,path] of mesh.edges.entries()){const pts=path.map(v=>project(v));for(let j=1;j<pts.length;j++){const a=pts[j-1],b=pts[j],dx=b[0]-a[0],dy=b[1]-a[1],t=Math.max(0,Math.min(1,((x-a[0])*dx+(y-a[1])*dy)/(dx*dx+dy*dy||1))),px=a[0]+t*dx,py=a[1]+t*dy,d=Math.hypot(x-px,y-py);if(d<best&&a[2]+t*(b[2]-a[2])>=frontFace(px,py).z-Math.max(.2,1/view.zoom)){best=d;idx=i}}}if(idx>=0){const r=mesh.edge_refs[idx];draft.edge_refs=draft.edge_refs||[];const i=draft.edge_refs.findIndex(a=>same(a,r));if(i>=0)draft.edge_refs.splice(i,1);else draft.edge_refs.push(r)}}updateSelectionHint();draw()});
-draw=function(){oldDraw();if(!draft||mode!=='model')return;if(draft.edge_refs)for(const [i,r] of (mesh.edge_refs||[]).entries())if(draft.edge_refs.some(s=>same(s,r))){const p=mesh.edges[i].map(v=>project(v));for(let j=1;j<p.length;j++)line(p[j-1],p[j],'#bcf36b',3)}if(draft.face_ref){const f=(mesh.face_meshes||[]).find(a=>same(a.ref,draft.face_ref));if(f){ctx.fillStyle='#bcf36b55';for(const t of f.triangles){ctx.beginPath();t.forEach((i,j)=>{const p=project(f.vertices[i]);j?ctx.lineTo(p[0],p[1]):ctx.moveTo(p[0],p[1])});ctx.closePath();ctx.fill()}}}};
+let selectionInput=null;
+function selectionGeometry(){
+    return selectionInput?.draft===draft&&selectionInput?.model===model?selectionInput.data:mesh;
+}
+async function loadSelectionInput(f){
+    const base=model, revision=requestId;
+    const button=$('reselect_input');if(button)button.disabled=true;
+    try{
+        status('Loading feature input geometry…');
+        const response=await fetch('/api/rebuild',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({model:base,before_feature:f.id})});
+        const data=await response.json();
+        if(draft!==f||model!==base||requestId!==revision)return;
+        if(!response.ok)throw Error(data.error||'Cannot rebuild feature input');
+        if(!data.properties||!data.edge_refs?.length||data.hybrid)throw Error('No native solid input available');
+        selectionInput={draft:f,model:base,data};
+        draw();status('Feature input displayed; select edges or face');
+        if($('reselect_note'))$('reselect_note').textContent='Showing input body only. Apply or Cancel returns to the finished model.';
+    }catch(e){if(draft===f&&model===base&&requestId===revision)status(e.message,true)}
+    finally{if(draft===f&&button)button.disabled=false}
+}
+c.addEventListener('click',e=>{if(e.button!==0||mode!=='model'||!draft||!['fillet','chamfer','shell'].includes(draft.type))return;if(model.features.some(f=>f.id===draft.id)&&selectionGeometry()===mesh){status('Use Reselect on input body before picking geometry',true);return}const data=selectionGeometry();const [x,y]=loc(e);if(draft.type==='shell'){const f=frontFace(x,y).hit;if(f)draft.face_ref=f.ref}else{let best=12,idx=-1;for(const [i,path] of data.edges.entries()){const pts=path.map(v=>project(v));for(let j=1;j<pts.length;j++){const a=pts[j-1],b=pts[j],dx=b[0]-a[0],dy=b[1]-a[1],t=Math.max(0,Math.min(1,((x-a[0])*dx+(y-a[1])*dy)/(dx*dx+dy*dy||1))),px=a[0]+t*dx,py=a[1]+t*dy,d=Math.hypot(x-px,y-py);if(d<best&&a[2]+t*(b[2]-a[2])>=frontFace(px,py).z-Math.max(.2,1/view.zoom)){best=d;idx=i}}}if(idx>=0){const r=data.edge_refs[idx];draft.edge_refs=draft.edge_refs||[];const i=draft.edge_refs.findIndex(a=>same(a,r));if(i>=0)draft.edge_refs.splice(i,1);else draft.edge_refs.push(r)}}updateSelectionHint();draw()});
+draw=function(){const committedMesh=mesh;mesh=selectionGeometry();try{oldDraw();if(!draft||mode!=='model')return;if(draft.edge_refs)for(const [i,r] of (mesh.edge_refs||[]).entries())if(draft.edge_refs.some(s=>same(s,r))){const p=mesh.edges[i].map(v=>project(v));for(let j=1;j<p.length;j++)line(p[j-1],p[j],'#bcf36b',3)}if(draft.face_ref){const f=(mesh.face_meshes||[]).find(a=>same(a.ref,draft.face_ref));if(f){ctx.fillStyle='#bcf36b55';for(const t of f.triangles){ctx.beginPath();t.forEach((i,j)=>{const p=project(f.vertices[i]);j?ctx.lineTo(p[0],p[1]):ctx.moveTo(p[0],p[1])});ctx.closePath();ctx.fill()}}}}finally{mesh=committedMesh}};
 drawSketch=function(){if(draft?.type!=='path')return oldDrawSketch();const f=draft;draft=null;oldDrawSketch();draft=f;const ps=(f.path||[]).map(v=>sketchProject([v[0],v[2]]));for(let i=1;i<ps.length;i++)line(ps[i-1],ps[i],'#bcf36b',2);for(const p of ps){ctx.fillStyle='#bcf36b';ctx.beginPath();ctx.arc(p[0],p[1],3,0,2*Math.PI);ctx.fill()}};
 c.addEventListener('pointerdown',e=>{if(e.button!==0||keyMode||mode!=='sketch'||draft?.type!=='path')return;e.stopImmediatePropagation();c.focus();const p=sketchUnproject(...loc(e));draft.path.push([draft.path.length===1?0:p[0],0,p[1]]);renderForm();draw()},true);
 output=async function(fmt,v='iso'){try{status('Exporting '+fmt+'…');const r=await fetch('/api/export',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({model,format:fmt,sketch:selectedSketch()?.id,view:v})});if(!r.ok)throw Error((await r.json()).error);download(await r.blob(),fmt==='FLAT_DXF'?'flat-pattern.dxf':fmt==='SHEET_SVG'?'drawing-a3.svg':'part.'+fmt.toLowerCase());status(fmt+' exported')}catch(e){status(e.message,true)}};
@@ -79,7 +99,7 @@ renderForm();draw();
 
 // Task-oriented ribbon. Move existing buttons, preserving their original handlers and IDs.
 (()=>{
-const genGroup=document.createElement('div');genGroup.className='group';genGroup.innerHTML='<button class="tool" id="mesh_import">Import Mesh</button><button class="tool" id="mesh_base">Add Base</button><button class="tool" id="mesh_combine">Combine Mesh</button><button class="tool" id="insert_image">Insert Image</button><button class="tool" id="auto_sketch">Auto Sketch</button><button class="tool" id="pdf_to_cad">PDF to CAD</button><button class="tool" id="image_to_mesh">Image to Mesh</button><button class="tool" id="multi_view">Multi-View Reconstruction</button>';document.querySelector('.ribbon').append(genGroup);$('mesh_import').onclick=importMeshPanel;$('mesh_base').onclick=addMeshBase;$('mesh_combine').onclick=combineMeshPanel;$('insert_image').onclick=insertSketchImage;$('auto_sketch').onclick=()=>generationPanel('trace');$('pdf_to_cad').onclick=()=>generationPanel('pdf');$('image_to_mesh').onclick=()=>generationPanel('photo');$('multi_view').onclick=multiViewPanel;
+const genGroup=document.createElement('div');genGroup.className='group';genGroup.innerHTML='<button class="tool" id="mesh_import">Import Mesh</button><button class="tool" id="mesh_base">Add Base</button><button class="tool" id="mesh_combine">Combine Mesh</button><button class="tool" id="insert_image">Insert Image</button><button class="tool" id="auto_sketch">Auto Sketch</button><button class="tool" id="pdf_to_cad">PDF to CAD</button><button class="tool" id="image_to_mesh">Image to Mesh</button><button class="tool" id="multi_view">Multi-View Reconstruction</button><button class="tool" id="text_to_cad">Text to CAD</button>';document.querySelector('.ribbon').append(genGroup);$('mesh_import').onclick=importMeshPanel;$('mesh_base').onclick=addMeshBase;$('mesh_combine').onclick=combineMeshPanel;$('insert_image').onclick=insertSketchImage;$('auto_sketch').onclick=()=>generationPanel('trace');$('pdf_to_cad').onclick=()=>generationPanel('pdf');$('image_to_mesh').onclick=()=>generationPanel('photo');$('multi_view').onclick=multiViewPanel;$('text_to_cad').onclick=textGenerationPanel;
 const smGroup=document.createElement('div');smGroup.className='group';smGroup.innerHTML='<button class="tool" id="sm_face">Face</button><button class="tool" id="sm_flange">Flange</button><button class="tool" id="sm_tab">Tab</button><button class="tool" id="sm_slot">Slot</button><button class="tool" id="sm_hole">Hole</button><button class="tool" id="sm_cut">Cut</button><button class="tool" id="sm_unfold">Unfold</button><button class="tool" id="sm_refold">Refold</button><button class="tool" id="sm_flat">Flat Pattern</button>';document.querySelector('.ribbon').append(smGroup);for(const key of ['face','flange','tab','slot','hole','cut'])$('sm_'+key).onclick=()=>startSheetFeature(key);$('sm_unfold').onclick=()=>sheetView(true);$('sm_refold').onclick=()=>sheetView(false);$('sm_flat').onclick=sheetPatternPanel;
 const wbGroup=document.createElement('div');wbGroup.className='group';wbGroup.innerHTML='<button class="tool" id="wb_fair">FAI Report</button><button class="tool" id="wb_cam">Facing Preview</button><button class="tool" id="wb_parameters">Parameters</button>';document.querySelector('.ribbon').append(wbGroup);$('wb_fair').onclick=()=>window.EZWorkbenches?.fair();$('wb_cam').onclick=()=>window.EZWorkbenches?.cam();$('wb_parameters').onclick=()=>window.EZWorkbenches?.parameters();
 const specs=[
@@ -101,6 +121,7 @@ const specs=[
 ['#insert_image','Insert Image','Image reference','sketch','Insert','Place an unmodified image on a sketch plane for manual tracing or Auto Sketch.','image'],
 ['#auto_sketch','Auto Sketch','Contour trace','generation','Generation','Place an image on a sketch plane and trace closed contours.','sketch'],
 ['#pdf_to_cad','PDF to CAD','Vector drawing','generation','Generation','Generate editable sketches and extrusion from selected PDF vector profiles.','sheet'],
+['#text_to_cad','Text to CAD','Offline dimensional prompt','generation','Generation','Review a native sketch and extrusion from explicit dimensions.','sketch'],
 ['#multi_view','Multi-View Reconstruction','Photo set or video','generation','Generation','Reconstruct a shared 3D surface from overlapping photos or frames of a static subject.','multiview'],
 ['#image_to_mesh','Image to Mesh','Local reconstruction','generation','Generation','Export an exact photo reference or reconstruct an estimated mesh locally.','loft'],
 ['#new_sketch','Start 2D Sketch','Choose a plane','sketch','Draw','Start a 2D sketch on the top, front or right plane.','sketch'],
@@ -120,6 +141,7 @@ const specs=[
 ['[data-work="hole"]','Hole','Hole wizard','modify','Modify','Cut a plain, counterbored, countersunk or nominal tapped hole.','hole'],
 ['[data-feature="fillet"]','Fillet','Fillet','modify','Modify','Round selected edges using a specified radius.','fillet'],
 ['[data-feature="chamfer"]','Chamfer','Chamfer','modify','Modify','Cut a straight bevel along selected edges.','chamfer'],
+['[data-feature="scale"]','Scale','Uniform scale','modify','Modify','Resize the current solid about its origin or center of mass.','scale'],
 ['[data-feature="shell"]','Shell','Shell','modify','Modify','Remove a face and leave walls of a chosen thickness.','shell'],
 ['[data-work="linear_pattern"]','Rectangular Pattern','Linear pattern','modify','Modify','Pattern a previous additive or cutting feature along one axis.','linear'],
 ['[data-work="circular_pattern"]','Circular Pattern','Circular pattern','modify','Modify','Copy a feature around an axis at angular intervals.','radial'],
@@ -163,7 +185,7 @@ const no=document.createElement('div');no.className='cad-noresults';no.textConte
 let category='solid', lastMode='', focusCommand=null;const search=$('cad_search');
 function choose(cat){category=cat;search.value='';refresh()}
 function getState(){const fs=model.features.filter(f=>!f.suppressed);return {fs,solid:!!mesh?.properties,sketches:fs.filter(f=>f.type==='sketch'),assembly:fs.some(f=>f.type==='component'),moving:fs.some(f=>f.type==='component'&&['revolute','slider'].includes(f.joint?.kind)&&!f.joint?.coupling)}}
-function prerequisite(c,s){if(c.sel==='#finish_sketch')return draft?.type==='sketch'&&draft.kind?'':'Start a sketch and draw a profile first.';if(c.sel==='#cancel_sketch')return ['sketch','sketch_setup'].includes(draft?.type)?'':'No sketch is being edited.';if(c.sel==='#new_sketch'&&draft)return 'Finish or cancel the current command first.';if(c.sel==='[data-feature="loft"]'&&s.sketches.length<2)return 'Create two or more closed sketches on separate planes first.';if(['[data-feature="extrude"]','[data-feature="revolve"]','[data-feature="sweep"]'].includes(c.sel)&&!s.sketches.length)return 'Create and finish a closed sketch first.';if(['[data-work="hole"]','[data-feature="fillet"]','[data-feature="chamfer"]','[data-feature="shell"]','#sheet_export'].includes(c.sel)&&!s.solid)return 'Create a solid part first.';if(c.sel==='#drive_joint'&&!s.moving)return 'Insert parts and define an independent moving joint first.';if(c.sel==='#add_component'&&s.fs.length&&!s.assembly)return 'Start a new empty assembly document first.';if(c.sel==='#flat_export'&&!s.fs.some(f=>['sheet_face','sheet_metal'].includes(f.type)))return 'Create a sheet metal part first.';if(c.sel==='#sm_face'&&s.fs.length)return 'Start an empty document for a sheet metal Face.';if(['#sm_flange','#sm_tab','#sm_slot','#sm_hole','#sm_cut'].includes(c.sel)&&!s.fs.some(f=>f.type==='sheet_face'))return 'Create a native sheet metal Face first.';if(['#sm_unfold','#sm_refold','#sm_flat'].includes(c.sel)&&!s.fs.some(f=>['sheet_face','sheet_metal'].includes(f.type)))return 'Create a sheet metal part first.';if(['[data-work="linear_pattern"]','[data-work="circular_pattern"]','[data-work="mirror"]'].includes(c.sel)&&!s.fs.some(f=>['extrude','revolve','sweep','loft','hole','sheet_metal'].includes(f.type)))return 'Create a repeatable solid or cut feature first.';return ''}
+function prerequisite(c,s){if(c.sel==='#finish_sketch')return draft?.type==='sketch'&&draft.kind?'':'Start a sketch and draw a profile first.';if(c.sel==='#cancel_sketch')return ['sketch','sketch_setup'].includes(draft?.type)?'':'No sketch is being edited.';if(c.sel==='#new_sketch'&&draft)return 'Finish or cancel the current command first.';if(c.sel==='[data-feature="loft"]'&&s.sketches.length<2)return 'Create two or more closed sketches on separate planes first.';if(['[data-feature="extrude"]','[data-feature="revolve"]','[data-feature="sweep"]'].includes(c.sel)&&!s.sketches.length)return 'Create and finish a closed sketch first.';if(['[data-work="hole"]','[data-feature="fillet"]','[data-feature="chamfer"]','[data-feature="shell"]','[data-feature="scale"]','#sheet_export'].includes(c.sel)&&!s.solid)return 'Create a solid part first.';if(c.sel==='#drive_joint'&&!s.moving)return 'Insert parts and define an independent moving joint first.';if(c.sel==='#add_component'&&s.fs.length&&!s.assembly)return 'Start a new empty assembly document first.';if(c.sel==='#flat_export'&&!s.fs.some(f=>['sheet_face','sheet_metal'].includes(f.type)))return 'Create a sheet metal part first.';if(c.sel==='#sm_face'&&s.fs.length)return 'Start an empty document for a sheet metal Face.';if(['#sm_flange','#sm_tab','#sm_slot','#sm_hole','#sm_cut'].includes(c.sel)&&!s.fs.some(f=>f.type==='sheet_face'))return 'Create a native sheet metal Face first.';if(['#sm_unfold','#sm_refold','#sm_flat'].includes(c.sel)&&!s.fs.some(f=>['sheet_face','sheet_metal'].includes(f.type)))return 'Create a sheet metal part first.';if(['[data-work="linear_pattern"]','[data-work="circular_pattern"]','[data-work="mirror"]'].includes(c.sel)&&!s.fs.some(f=>['extrude','revolve','sweep','loft','hole','sheet_metal'].includes(f.type)))return 'Create a repeatable solid or cut feature first.';return ''}
 function context(s){if(draft?.type==='sketch_setup')return ['1 · Choose a plane','Pick the top, front or right plane in Properties.','Choose plane',()=>document.querySelector('[data-plane]')?.focus()];if(draft?.type==='sketch'&&!draft.kind)return ['2 · Draw a shape','Choose a sketch tool, Insert Image, or Auto Sketch.','Show sketch tools',()=>choose('sketch')];if(draft?.type==='sketch')return ['3 · Finish your sketch','Set exact dimensions or drag the profile; a closed sketch need not be fully constrained.','Finish Sketch',()=>$('finish_sketch').click()];if(draft)return ['Editing a feature','Set the dimensions in Properties, then apply or cancel the command.','Show properties',()=>$('form').scrollIntoView({block:'nearest'})];if(s.assembly)return ['Assembly','Insert another part, edit a component to add a joint, or drive an existing joint.','Assembly tools',()=>choose('assembly')];if(s.sketches.length&&!s.solid)return ['4 · Make it 3D','Choose Extrude, Revolve, Sweep or Loft.','Extrude',()=>{choose('solid');document.querySelector('[data-feature="extrude"]').click()}];if(s.solid)return ['Refine your part','Add holes, round or bevel edges, repeat features, or export your design.','Modify tools',()=>choose('modify')];return ['1 · Start your first part','Create a 2D sketch, draw a closed profile, then use Extrude.','Start 2D Sketch',()=>{choose('sketch');$('new_sketch').click()}]}
 function refresh(){const state=getState();const q=search.value.trim().toLowerCase().split(/\s+/).filter(Boolean);let count=0;for(const c of commands){const allowed=category==='all'||category===c.cat||c.cat==='view'||(category==='solid'&&c.sel==='#new_sketch')||(category==='sketch'&&c.sel==='#auto_sketch')||(category==='generation'&&c.sel==='#insert_image');const hay=[c.title,c.sub,c.description,c.cat].join(' ').toLowerCase();const visible=q.length?q.every(v=>hay.includes(v)):allowed;c.b.hidden=!visible;if(visible)count++;const reason=prerequisite(c,state);if(reason)c.b.setAttribute('aria-disabled','true');else c.b.removeAttribute('aria-disabled');c.b.title=c.title+' · '+c.description+(reason?' '+reason:'')}
 for(const g of Object.values(groups))g.hidden=!commands.some(c=>c.g===g&&!c.b.hidden);no.hidden=count!==0;nav.querySelectorAll('[data-cad-tab]').forEach(b=>b.setAttribute('aria-selected',String(!q.length&&b.dataset.cadTab===category)));const [step,tip,label,action]=context(state);$('cad_step').textContent=focusCommand?focusCommand.title:step;$('cad_tip').textContent=focusCommand?(prerequisite(focusCommand,state)||focusCommand.description):tip;$('cad_next').textContent=label;$('cad_next').onclick=action;}
@@ -173,14 +195,159 @@ const observer=new MutationObserver(()=>{const current=draft?.type==='sketch'||d
 })();
 
 // Local model generation and Auto Sketch.
+
+/* Text plan review is session-only; never replace an occupied document implicitly. */
+function textGenerationPanel(){
+    if(draft){status('Finish or cancel the active command first',true);return}
+    const base=model,p=$('form'),editing=base.features.length>0;
+    const targets=base.features.filter(f=>!f.suppressed&&(['extrude','hole','fillet','chamfer'].includes(f.type)||(f.type==='sketch'&&['rectangle','circle'].includes(f.kind))));
+    if(editing&&!targets.length){status('No supported native dimension target in this document',true);return}
+    p.innerHTML='<h3>Text to CAD</h3><p>'+(editing?'Choose a feature to change dimensions, or use Add a 3/8 in through-hole at center; Add a boss 1 x 0.5 in at center; Add a rectangular cutout 1 x 0.5 in at 1, 0 in.':'Create a plate 6 x 4 x 0.25 in, cylinder 30 x 50 mm, or flange 80 x 50 x 24 x 8 x 30 mm (flange OD, neck OD, bore ID, flange thickness, overall height). Optional: with 6 holes diameter 6 mm on 65 mm bolt circle.')+' Inches are the default. No prompt history is saved.</p>'+
+        (editing?'<label for="text_gen_target">Native feature to edit</label><select id="text_gen_target"></select>':'')+
+        '<label for="text_gen_prompt">Modeling request</label><textarea id="text_gen_prompt" rows="3" maxlength="512" autocomplete="off" style="width:100%;background:#101719;color:inherit;border:1px solid var(--border)"></textarea>'+
+        '<div class="actions"><button class="primary" id="text_gen_review">Review Model</button><button id="text_gen_apply" disabled>Apply to Document</button><button id="text_gen_close">Cancel</button></div>'+
+        '<div id="text_gen_preview"></div><p id="text_gen_status" role="status"></p>';
+    const input=$('text_gen_prompt'), marker=$('text_gen_status'), preview=$('text_gen_preview'), review=$('text_gen_review'), applyButton=$('text_gen_apply'), close=$('text_gen_close');
+    const target=$('text_gen_target');
+    if(target){for(const f of targets){const opt=document.createElement('option');opt.value=f.id;opt.textContent=f.name||f.type;target.append(opt)}if(targets.some(f=>f.id===selected))target.value=selected}
+    let serial=0, candidate=null, candidateId=null, applying=false;
+    const active=()=>model===base&&!draft&&$('text_gen_status')===marker;
+    function clear(){serial++;candidate=null;candidateId=null;preview.replaceChildren();applyButton.disabled=true;review.disabled=false;marker.textContent=''}
+    input.oninput=clear;if(target)target.onchange=clear;
+    close.onclick=()=>{if(applying)return;clear();input.value='';renderForm();draw()};
+    review.onclick=async()=>{
+        if(!active()||applying)return;
+        clear();const token=serial;review.disabled=true;marker.textContent='Validating native geometry locally…';
+        try{
+            const result=await generationCall(editing?{operation:'text_edit_plan',prompt:input.value,model:copy(base),feature_id:target.value}:{operation:'text_plan',prompt:input.value});
+            if(!active()||token!==serial)return;
+            const next=editing?copy(result.model):{...copy(base),features:copy(result.model.features)};
+            const data=await build(next);
+            if(!active()||token!==serial)return;
+            const paths=(data.edges||[]).filter(e=>Array.isArray(e)&&e.length>1).map(e=>e.map(v=>[(v[0]-v[1])*.866,(v[0]+v[1])*.5-v[2]]));
+            if(!paths.length||paths.some(e=>e.some(v=>!v.every(Number.isFinite))))throw Error('Native preview returned no valid edges');
+            const pts=paths.flat(),xs=pts.map(v=>v[0]),ys=pts.map(v=>v[1]);
+            const minX=Math.min(...xs),maxX=Math.max(...xs),minY=Math.min(...ys),maxY=Math.max(...ys);
+            const pad=Math.max(maxX-minX,maxY-minY)*.08||1;
+            const ns='http://www.w3.org/2000/svg',svg=document.createElementNS(ns,'svg');
+            svg.setAttribute('viewBox',[minX-pad,minY-pad,maxX-minX+2*pad,maxY-minY+2*pad].join(' '));
+            svg.setAttribute('width','100%');svg.setAttribute('height','180');svg.setAttribute('role','img');svg.setAttribute('aria-label','Native CAD isometric wireframe preview');
+            for(const path of paths){const line=document.createElementNS(ns,'polyline');line.setAttribute('points',path.map(v=>v.join(',')).join(' '));line.setAttribute('fill','none');line.setAttribute('stroke','#bcf36b');line.setAttribute('vector-effect','non-scaling-stroke');line.setAttribute('stroke-width','1.5');svg.append(line)}
+            const info=document.createElement('p');
+            info.textContent='Dimensions: '+result.dimensions_mm.map(v=>Number((v/25.4).toFixed(6))).join(' × ')+' in ('+result.dimensions_mm.map(v=>Number(v.toFixed(6))).join(' × ')+' mm). Volume: '+Number(result.volume_mm3.toFixed(3))+' mm³. '+result.assumptions.join('. ')+'.';
+            if(result.change)info.textContent='Selected '+result.change.dimension+': '+Number((result.change.before_mm/25.4).toFixed(6))+' to '+Number((result.change.after_mm/25.4).toFixed(6))+' in. Volume: '+Number(result.previous_volume_mm3.toFixed(3))+' to '+Number(result.volume_mm3.toFixed(3))+' mm³. '+result.assumptions.join('. ')+'.';
+            if(result.method==='deterministic_text_hole') {const hole=next.features.find(f=>f.id===result.feature_id);if(!hole)throw Error('Missing native hole feature');info.textContent+=' Center X/Y: '+[hole.x,hole.y].map(v=>Number((v/25.4).toFixed(6))).join(', ')+' in. Removed volume: '+Number((result.previous_volume_mm3-result.volume_mm3).toFixed(3))+' mm³.';}
+            if(result.placement_mm)info.textContent+=' Placement X/Y/Z: '+result.placement_mm.map(v=>Number((v/25.4).toFixed(6))).join(', ')+' in. Volume change: '+Number((result.volume_mm3-result.previous_volume_mm3).toFixed(3))+' mm³.';
+            preview.replaceChildren(svg,info);
+            candidate=next;candidateId=result.feature_id||result.change?.feature_id||next.features.at(-1).id;applyButton.disabled=false;marker.textContent='Native solid validated. Review dimensions and apply, or cancel.';
+        }catch(e){if(active()&&token===serial)marker.textContent=e.message}
+        finally{if(active()&&token===serial)review.disabled=false}
+    };
+    applyButton.onclick=async()=>{
+        if(!active()||!candidate||applying)return;
+        applying=true;applyButton.disabled=true;review.disabled=true;input.disabled=true;close.disabled=true;if(target)target.disabled=true;
+        const next=candidate;candidate=null;
+        try{
+            const ok=await commit(next,candidateId);
+            if(ok){input.value='';status((editing?'Native model modification applied.':'Text-generated native sketch and extrusion applied.')+' Save explicitly to retain the document.')}
+            else if(active())marker.textContent='Model was not applied; review again.';
+        }catch(e){if(active())marker.textContent=e.message}
+        finally{applying=false;if(active()){review.disabled=false;input.disabled=false;close.disabled=false;if(target)target.disabled=false}}
+    };
+}
+
 const generationRefs=new Map(),generationImages=new Map();
 async function generationCall(body){const r=await fetch('/api/generation',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});const d=await r.json();if(!r.ok)throw Error(d.error||'Generation failed');return d}
 function sourceBase64(file){return new Promise((resolve,reject)=>{if(!file||file.size>10000000){reject(Error('Choose a source file under 10 MB'));return}const r=new FileReader();r.onload=()=>resolve(String(r.result).split(',')[1]);r.onerror=()=>reject(Error('Cannot read source'));r.readAsDataURL(file)})}
 function downloadGLB(d){const a=document.createElement('a'),url=URL.createObjectURL(new Blob([Uint8Array.from(atob(d.glb),x=>x.charCodeAt(0))],{type:'model/gltf-binary'}));a.href=url;a.download=d.estimated?'estimated-mesh.glb':'photo-reference.glb';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000)}
+// Isolated, bounded review renderer: no changes to the active model or main viewport.
+function drawGenerationPreview(canvas,data,yawDegrees=35,pitchDegrees=25){
+    const w=canvas.width,h=canvas.height,ctx=canvas.getContext('2d'),vs=data.vertices,faces=data.triangles;
+    if(!Array.isArray(vs)||!Array.isArray(faces)||!vs.length||!faces.length||faces.length>250000)throw Error('Invalid reconstruction preview geometry');
+    const yaw=yawDegrees*Math.PI/180,pitch=pitchDegrees*Math.PI/180,cy=Math.cos(yaw),sy=Math.sin(yaw),cp=Math.cos(pitch),sp=Math.sin(pitch);
+    let loX=Infinity,hiX=-Infinity,loY=Infinity,hiY=-Infinity;
+    const projected=vs.map(v=>{
+        if(!Array.isArray(v)||v.length!==3||!v.every(Number.isFinite))throw Error('Invalid reconstruction preview vertex');
+        const x=cy*v[0]-sy*v[1],depth=sy*v[0]+cy*v[1],y=cp*v[2]-sp*depth,z=sp*v[2]+cp*depth;
+        loX=Math.min(loX,x);hiX=Math.max(hiX,x);loY=Math.min(loY,y);hiY=Math.max(hiY,y);return [x,y,z];
+    });
+    const scale=.88*Math.min(w/Math.max(hiX-loX,1e-9),h/Math.max(hiY-loY,1e-9));
+    const points=projected.map(([x,y,z])=>[w/2+(x-(loX+hiX)/2)*scale,h/2-(y-(loY+hiY)/2)*scale,z]);
+    const image=ctx.createImageData(w,h),pix=image.data,depths=new Float32Array(w*h);depths.fill(-Infinity);
+    for(let ti=0;ti<faces.length;ti++){
+        const t=faces[ti];if(!Array.isArray(t)||t.length!==3||t.some(i=>!Number.isInteger(i)||i<0||i>=vs.length))throw Error('Invalid reconstruction preview face');
+        const [a,b,c]=t.map(i=>points[i]),[p,q,r]=t.map(i=>projected[i]),u=q.map((v,i)=>v-p[i]),v=r.map((v,i)=>v-p[i]);
+        const n=[u[1]*v[2]-u[2]*v[1],u[2]*v[0]-u[0]*v[2],u[0]*v[1]-u[1]*v[0]],tone=.5+.5*Math.abs((n[0]*.25+n[1]*.35+n[2]*.9)/(Math.hypot(...n)||1));
+        const rgb=data.face_colors?.[ti]||[154,179,188];
+        const den=(b[1]-c[1])*(a[0]-c[0])+(c[0]-b[0])*(a[1]-c[1]);if(Math.abs(den)<1e-10)continue;
+        const x0=Math.max(0,Math.floor(Math.min(a[0],b[0],c[0]))),x1=Math.min(w-1,Math.ceil(Math.max(a[0],b[0],c[0]))),y0=Math.max(0,Math.floor(Math.min(a[1],b[1],c[1]))),y1=Math.min(h-1,Math.ceil(Math.max(a[1],b[1],c[1])));
+        for(let y=y0;y<=y1;y++)for(let x=x0;x<=x1;x++){
+            const i=y*w+x,l=((b[1]-c[1])*(x+.5-c[0])+(c[0]-b[0])*(y+.5-c[1]))/den,m=((c[1]-a[1])*(x+.5-c[0])+(a[0]-c[0])*(y+.5-c[1]))/den,k=1-l-m;
+            if(l<0||m<0||k<0)continue;const z=l*a[2]+m*b[2]+k*c[2];
+            if(z>depths[i]){depths[i]=z;pix[4*i]=rgb[0]*tone;pix[4*i+1]=rgb[1]*tone;pix[4*i+2]=rgb[2]*tone;pix[4*i+3]=255}
+        }
+    }
+    ctx.putImageData(image,0,0);
+}
 function generationPanel(kind){if(draft&&!(kind==='trace'&&draft.type==='sketch'&&!draft.kind)){status('Finish or cancel the active command first',true);return}const baseModel=model,setup=draft?.type==='sketch'?copy(draft):null;const panel=$('form');const title={trace:'Auto Sketch',pdf:'PDF to CAD',photo:'Image to Mesh'}[kind];const common='<h3>'+title+'</h3><p>Source files are processed locally.</p><div class="field"><label for="gen_file">'+(kind==='pdf'?'PDF drawing':'PNG / JPEG image')+'</label><input type="file" id="gen_file" accept="'+(kind==='pdf'?'.pdf':'image/png,image/jpeg')+'"></div>';
-panel.innerHTML=common+(kind==='trace'?select('Sketch plane','gen_plane',[['XY','XY · Top'],['XZ','XZ · Front'],['YZ','YZ · Right']],setup?.plane||'XY')+field('Plane offset (mm)','gen_offset',setup?.offset||0)+field('Full image width (mm)','gen_width',setup?.reference?.width_mm||100)+select('Foreground','gen_foreground',[['dark','Dark on light'],['light','Light on dark'],['alpha','Opaque on transparent']],'dark')+field('Threshold (0–255)','gen_threshold',128)+field('Fit tolerance (pixels)','gen_simplify',1)+'<label><input type="checkbox" id="gen_smooth" checked> Fit native curves automatically</label>'+field('Minimum area (pixels²)','gen_area',16):kind==='pdf'?field('PDF page (1-based)','gen_page',1)+field('Outer profile width (mm)','gen_width',100)+field('Extrusion thickness (mm)','gen_depth',5):field('Reference width (mm)','gen_width',100)+select('Mesh resolution','gen_resolution',[['128','128 · CAD editing'],['192','192 · Detail'],['256','256 · High detail']],'128')+select('Compute device','gen_device',[['auto','Automatic'],['cpu','CPU'],['cuda:0','CUDA GPU']],'auto')+'<p>Exact reference: original image on a textured plane. 3D reconstruction estimates unseen geometry and may differ from the source. No exact likeness guarantee.</p>')+'<div class="actions"><button class="primary" id="gen_scan">'+(kind==='photo'?'Export Photo Reference':'Detect Profiles')+'</button><button id="gen_close">Close</button></div>'+(kind==='photo'?'<label><input type="checkbox" id="gen_estimate"> Allow estimated 3D geometry (not exact likeness)</label><button id="gen_mesh" style="margin-top:10px">Reconstruct 3D Mesh</button><div id="gen_mesh_actions" hidden class="actions"><button id="gen_mesh_insert">Insert Mesh Body</button><button id="gen_mesh_save">Export GLB</button></div><p id="gen_engine"></p>':'<div id="gen_choices"></div>')+'<p id="gen_result" role="status"></p>';
-const active=()=>model===baseModel&&panel.querySelector('#gen_result');let source=kind==='trace'?(setup?.reference?.source||generationRefs.get(setup?.reference?.source_sha256)||null):null,serial=0;const report=m=>{if(active())$('gen_result').textContent=m};$('gen_close').onclick=()=>{serial++;renderForm();draw()};$('gen_file').onchange=()=>{serial++;source=null;if($('gen_mesh_actions'))$('gen_mesh_actions').hidden=true;if($('gen_choices'))$('gen_choices').replaceChildren();report('')};async function read(){return source||(source=await sourceBase64($('gen_file').files[0]))}if(source)report('Using the image already inserted on the sketch plane. Choose another file to replace it.');
-if(kind==='photo'){generationCall({operation:'status'}).then(d=>{if(active()&&$('gen_engine')){$('gen_engine').textContent=d.photo_engine_configured?'Local reconstruction engine configured.':'Optional local TripoSR runtime is not configured.';$('gen_mesh').disabled=!d.photo_engine_configured}}).catch(e=>report(e.message));$('gen_mesh').onclick=async()=>{const request=++serial;try{if(!$('gen_estimate').checked)throw Error('Enable estimated geometry first');report('Reconstructing locally…');const d=await generationCall({operation:'photo_mesh',source:await read(),allow_estimate:true,resolution:Number($('gen_resolution').value),device:$('gen_device').value});if(active()&&serial===request){$('gen_mesh_actions').hidden=false;$('gen_mesh_insert').onclick=()=>insertMeshData(d.glb,'glb','Generated Mesh',d.artifact_sha256,d.source_sha256);$('gen_mesh_save').onclick=()=>downloadGLB(d);report('Estimated mesh generated · insert into CAD or export GLB')}}catch(e){report(e.message)}}}
+panel.innerHTML=common+(kind==='trace'?select('Sketch plane','gen_plane',[['XY','XY · Top'],['XZ','XZ · Front'],['YZ','YZ · Right']],setup?.plane||'XY')+field('Plane offset (mm)','gen_offset',setup?.offset||0)+field('Full image width (mm)','gen_width',setup?.reference?.width_mm||100)+select('Foreground','gen_foreground',[['dark','Dark on light'],['light','Light on dark'],['alpha','Opaque on transparent']],'dark')+field('Threshold (0–255)','gen_threshold',128)+field('Fit tolerance (pixels)','gen_simplify',1)+'<label><input type="checkbox" id="gen_smooth" checked> Fit native curves automatically</label>'+field('Minimum area (pixels²)','gen_area',16):kind==='pdf'?field('PDF page (1-based)','gen_page',1)+field('Outer profile width (mm)','gen_width',100)+field('Extrusion thickness (mm)','gen_depth',5):field('Reference width (mm)','gen_width',100)+select('Mesh resolution','gen_resolution',[['128','128 · CAD editing'],['192','192 · Detail'],['256','256 · High detail'],['384','384 · Maximum geometry detail (slower)']],'256')+select('Compute device','gen_device',[['auto','Automatic'],['cpu','CPU'],['cuda:0','CUDA GPU']],'auto')+select('Foreground framing','gen_framing',[['0.85','85% · Standard'],['0.70','70% · Extra clearance'],['0.60','60% · Maximum clearance']],'0.85')+'<p>Exact reference: original image on a textured plane. 3D reconstruction estimates unseen geometry and may differ from the source. No exact likeness guarantee.</p>')+'<div class="actions"><button class="primary" id="gen_scan">'+(kind==='photo'?'Export Photo Reference':'Detect Profiles')+'</button><button id="gen_close">Close</button></div>'+(kind==='photo'?'<label><input type="checkbox" id="gen_geometry_only" checked> Geometry only (skip neural color sampling)</label><label><input type="checkbox" id="gen_remove_bg" checked> Remove background locally (original unchanged)</label><label><input type="checkbox" id="gen_estimate"> Allow estimated 3D geometry (not exact likeness)</label><button id="gen_mesh" style="margin-top:10px">Reconstruct 3D Mesh</button><div id="gen_mesh_actions" hidden class="actions"><button id="gen_mesh_insert">Insert Mesh Body</button><button id="gen_mesh_save">Export GLB</button></div><p id="gen_engine"></p><div id="gen_quality" hidden></div>':'<div id="gen_choices"></div>')+'<p id="gen_result" role="status"></p>';
+const generationMarker=$('gen_result');const active=()=>model===baseModel&&$('gen_result')===generationMarker;let source=kind==='trace'?(setup?.reference?.source||generationRefs.get(setup?.reference?.source_sha256)||null):null,serial=0;const report=m=>{if(active())$('gen_result').textContent=m};$('gen_close').onclick=()=>{serial++;renderForm();draw()};$('gen_file').onchange=()=>{serial++;source=null;if($('gen_mesh_actions'))$('gen_mesh_actions').hidden=true;if($('gen_quality')){$('gen_quality').hidden=true;$('gen_quality').replaceChildren()}if($('gen_choices'))$('gen_choices').replaceChildren();report('')};async function read(){return source||(source=await sourceBase64($('gen_file').files[0]))}if(source)report('Using the image already inserted on the sketch plane. Choose another file to replace it.');
+if(kind==='photo'){
+    let configured=false, busy=false, reviewed=null;
+    const run=$('gen_mesh'),quality=$('gen_quality'),actions=$('gen_mesh_actions');
+    function invalidate(){serial++;reviewed=null;actions.hidden=true;quality.hidden=true;quality.replaceChildren();report('')}
+    function buttons(){if(active())run.disabled=busy||!configured}
+    const oldChange=$('gen_file').onchange;
+    $('gen_file').onchange=()=>{oldChange();invalidate()};
+    for(const id of ['gen_resolution','gen_device','gen_estimate','gen_remove_bg','gen_framing','gen_geometry_only'])$(id).onchange=invalidate;
+    run.disabled=true;
+    generationCall({operation:'status'}).then(d=>{if(active()){configured=d.photo_engine_configured;$('gen_engine').textContent=configured?'Local runtime and weight files detected; inference is verified only after a successful reconstruction.':'Optional local TripoSR runtime is not configured.';buttons()}}).catch(e=>{if(active())report(e.message)});
+    run.onclick=async()=>{
+        if(busy||!configured||!active())return;
+        invalidate();const request=serial;
+        try{
+            if(!$('gen_estimate').checked)throw Error('Enable estimated geometry first');
+            busy=true;buttons();
+            const file=$('gen_file').files[0],resolution=Number($('gen_resolution').value),device=$('gen_device').value,remove_background=$('gen_remove_bg').checked,foreground_ratio=Number($('gen_framing').value),geometry_only=$('gen_geometry_only').checked;
+            report('Reconstructing locally…');
+            const raw=await sourceBase64(file);
+            if(!active()||request!==serial)return;
+            const d=await generationCall({operation:'photo_mesh',source:raw,allow_estimate:true,resolution,device,remove_background,foreground_ratio,geometry_only});
+            if(!active()||request!==serial)return;
+            const q=d.quality;
+            if(!q||!Array.isArray(q.normalized_bounds_mm)||q.normalized_bounds_mm.length!==3||!q.normalized_bounds_mm.every(v=>Number.isFinite(v)&&v>0)||q.source_sha256!==d.artifact_sha256||!Number.isFinite(q.normalization_mm)||q.normalization_mm<=0)throw Error('Missing or invalid reconstruction quality receipt');
+            report('Preparing shaded geometry preview…');
+            const geometry=await build({version:1,units:'in',features:[{id:'generation-preview',type:'mesh_body',name:'Transient reconstruction preview',source:d.glb,format:'glb',source_sha256:d.artifact_sha256,size_mm:100,tx:0,ty:0,tz:0,rx:0,ry:0,rz:0,mesh_operation:'separate'}]});
+            if(!active()||serial!==request)return;
+            if(geometry.hybrid?.source_sha256!==d.artifact_sha256)throw Error('Preview geometry does not match generated artifact');
+            const preview=document.createElement('canvas');preview.width=320;preview.height=240;preview.style.cssText='display:block;width:100%;max-width:320px;background:#101719;border:1px solid var(--border)';preview.setAttribute('role','img');preview.setAttribute('aria-label','Shaded preview of actual reconstructed geometry');
+            drawGenerationPreview(preview,geometry);
+            const viewLabel=document.createElement('label');viewLabel.textContent='Preview rotation';
+            const rotate=document.createElement('input');rotate.type='range';rotate.min='0';rotate.max='360';rotate.step='5';rotate.value='35';rotate.setAttribute('aria-label','Preview rotation in degrees');
+            rotate.oninput=()=>{if(active()&&serial===request)drawGenerationPreview(preview,geometry,Number(rotate.value))};
+            const original=document.createElement('img');original.src='data:'+(file.type==='image/jpeg'?'image/jpeg':'image/png')+';base64,'+raw;original.alt='Unmodified source image';original.style.cssText='display:block;width:100%;max-height:180px;object-fit:contain';
+            reviewed=d;
+            const heading=document.createElement('h3');heading.textContent='Reconstruction review';
+            const details=document.createElement('p');
+            details.textContent=q.triangles.toLocaleString()+' triangles · '+q.vertices.toLocaleString()+' vertices · '+q.components+' connected component(s) · '+(q.watertight?'closed surface':'open surface')+' · '+(q.winding_consistent?'consistent winding':'inconsistent winding')+' · '+q.degenerate_faces+' degenerate faces. '+(d.input_preparation?.extraction?.grid_resolution||resolution)+'³ density grid.';
+            const warnings=document.createElement('p');warnings.textContent='Estimated geometry. Physical dimensions and unseen surfaces are not independently verified.'+(q.watertight&&q.winding_consistent&&q.degenerate_faces===0?'':' Repair may be required before solid operations.');
+            const prep=document.createElement('p');prep.textContent=({automatic_local_background_removal:'Background removed locally.',supplied_alpha_on_gray:'Original transparency used as foreground mask.',original_rgb:'Original image used without background removal.',aspect_preserved_rgb:'Image padded without stretching; no background removal.',exif_oriented_rgb:'Camera orientation applied to temporary inference copy.'})[d.input_preparation?.method]||'Input preparation not reported.';
+            quality.replaceChildren(heading,original,preview,viewLabel,rotate,details,warnings,prep);
+            const label=document.createElement('label');label.htmlFor='gen_calibration';label.textContent='Measured longest dimension (inches)';
+            const size=document.createElement('input');size.id='gen_calibration';size.type='number';size.min='0.0001';size.step='any';size.value=String(Number((q.normalization_mm/25.4).toFixed(6)));
+            const dims=document.createElement('p');
+            const insert=$('gen_mesh_insert');
+            function calibrated(){const mm=Number(size.value)*25.4;return Number.isFinite(mm)&&mm>0&&mm<=1e6?mm:null}
+            function update(){const mm=calibrated();insert.disabled=mm===null;dims.textContent=mm===null?'Enter a positive physical dimension.':'Scaled XYZ extents: '+q.normalized_bounds_mm.map(v=>Number((v*mm/q.normalization_mm/25.4).toFixed(6))).join(' × ')+' in'+(Number.isFinite(q.volume_mm3)?' · enclosed volume '+Number((q.volume_mm3*(mm/q.normalization_mm)**3/25.4**3).toFixed(6))+' in³':' · enclosed volume unavailable')+'. GLB export retains original reconstruction scale.'}
+            quality.append(label,size,dims);size.oninput=update;update();
+            quality.hidden=false;actions.hidden=false;
+            insert.onclick=async()=>{if(!active()||serial!==request||reviewed!==d)return;const mm=calibrated();if(mm===null)return;await insertMeshData(d.glb,'glb','Generated Mesh',d.artifact_sha256,d.source_sha256);if(model===baseModel&&draft?.type==='mesh_body'&&draft.source_sha256===d.artifact_sha256){draft.size_mm=mm;renderForm();draw();status('Review calibrated size and orientation, then Apply')}};
+            $('gen_mesh_save').onclick=()=>{if(active()&&request===serial&&reviewed===d)downloadGLB(d)};
+            report('Estimated mesh generated. Review topology and calibrate before insertion.');
+        }catch(e){if(active()&&serial===request)report(e.message)}
+        finally{busy=false;buttons()}
+    };
+}
 $('gen_scan').onclick=async()=>{const request=++serial;try{report(kind==='photo'?'Preparing reference…':'Detecting contours…');const raw=await read();const num=id=>Number($(id).value);if(kind==='photo'){const d=await generationCall({operation:'photo_reference',source:raw,width_mm:num('gen_width')});if(active()&&serial===request){downloadGLB(d);report('Original photo embedded unchanged in GLB')}return}const args=kind==='trace'?{operation:'auto_sketch',source:raw,parameters:{width_mm:num('gen_width'),plane:$('gen_plane').value,offset:num('gen_offset'),foreground:$('gen_foreground').value,threshold:num('gen_threshold'),simplify_px:num('gen_simplify'),minimum_area:num('gen_area'),smooth:$('gen_smooth').checked}}:{operation:'pdf_inspect',source:raw,page:num('gen_page')-1};const d=await generationCall(args);if(!active()||serial!==request)return;const choices=$('gen_choices');choices.replaceChildren();if(!d.profiles.length){report('No vector profiles detected. Render/crop a drawing as an image and use Auto Sketch.');return}const wrap=document.createElement('div');wrap.style.cssText='position:relative;width:100%;background:#fff;line-height:0;margin:10px 0';const im=document.createElement('img');im.style.cssText='width:100%;display:block';im.src=kind==='pdf'?'data:image/png;base64,'+d.preview_png:'data:'+d.reference.mime+';base64,'+raw;wrap.append(im);const overlay=document.createElementNS('http://www.w3.org/2000/svg','svg');overlay.style.cssText='position:absolute;inset:0;width:100%;height:100%;pointer-events:none';const size=kind==='pdf'?d.page_size_pt:[d.reference.width_mm,d.reference.height_mm];overlay.setAttribute('viewBox','0 0 '+size.join(' '));function shape(tag,attrs){const el=document.createElementNS('http://www.w3.org/2000/svg',tag);for(const [k,v] of Object.entries(attrs))el.setAttribute(k,v);overlay.append(el);return el}d.profiles.forEach((p,i)=>{const color=i===0?'#19a253':'#d78316';if(kind==='trace'){for(const [i,loop] of [p.points,...p.holes].map((v,i)=>[i,p.curve_loops?.[i]?.preview||v]))shape('polygon',{points:loop.map(([x,y])=>[x+size[0]/2,size[1]/2-y].join(',')).join(' '),fill:'none',stroke:color,'stroke-width':size[0]/220});const [x,y]=p.points[0];shape('text',{x:x+size[0]/2,y:size[1]/2-y,fill:color,'font-size':size[0]/18}).textContent=i+1}else{const [x,y,x1,y1]=p.bounds_pt;if(p.kind==='circle')shape('ellipse',{cx:(x+x1)/2,cy:(y+y1)/2,rx:(x1-x)/2,ry:(y1-y)/2,fill:'none',stroke:color,'stroke-width':size[0]/300});else if(p.kind==='polygon')shape('polygon',{points:p.points_pt.map(q=>q.join(',')).join(' '),fill:'none',stroke:color,'stroke-width':size[0]/300});else shape('rect',{x,y,width:x1-x,height:y1-y,fill:'none',stroke:color,'stroke-width':size[0]/300});shape('text',{x,y,fill:color,'font-size':size[0]/35}).textContent=p.id+1}});wrap.append(overlay);choices.append(wrap);choices.insertAdjacentHTML('beforeend',select(kind==='trace'?'Closed profile':'Outer profile','gen_profile',d.profiles.map((p,i)=>[String(i),kind==='trace'?'Profile '+(i+1)+' · '+p.holes.length+' inner loop(s)':(p.id+1)+' · '+p.kind]),'0')+(kind==='pdf'?'<div id="gen_holes"></div>':'')+'<button class="primary" id="gen_apply">'+(kind==='trace'?'Create Sketch':'Generate CAD')+'</button>');if(kind==='pdf'){for(const p of d.profiles){const label=document.createElement('label');label.style.cssText='display:block;margin:6px 0';const check=document.createElement('input');check.type='checkbox';check.value=p.id;label.append(check,document.createTextNode(' Cutout '+(p.id+1)+' · '+p.kind));$('gen_holes').append(label)}}report(d.profiles.length+' detected profile(s). Review the numbered outlines.');$('gen_apply').onclick=async()=>{try{if(!active()||serial!==request||model!==baseModel)throw Error('Source or document changed; detect again');const p=d.profiles[Number($('gen_profile').value)];if(kind==='trace'){const previous=setup?.reference;const same=previous?.source_sha256===d.reference.source_sha256;const ref={...d.reference,opacity:same?(previous.opacity??.48):.48,rotation:same?(previous.rotation??0):0,center_x:same?(previous.center_x??0):0,center_y:same?(previous.center_y??0):0};transformTraceProfile(p,ref);generationRefs.set(ref.source_sha256,raw);draft={id:setup?.id||uid(),name:'Auto Sketch '+(model.features.filter(f=>f.type==='sketch').length+1),type:'sketch',kind:'polygon',plane:d.plane,offset:d.offset,x:0,y:0,points:p.points,holes:p.holes,curve_loops:p.curve_loops,reference:ref};mode='sketch';points=[];cursor=null;isEditingProfile=true;view.zoom=Math.min(W()/ref.width_mm,H()/ref.height_mm)*.82;view.px=-(ref.center_x||0)*view.zoom;view.py=(ref.center_y||0)*view.zoom;renderForm();draw();status('Review traced geometry, then Finish Sketch')}else{if(model.features.length&&!confirm('Replace the current document with the generated part?'))return;const result=await generationCall({operation:'pdf_model',source:raw,page:d.page,outer_id:p.id,holes:[...$('gen_holes').querySelectorAll('input:checked')].map(e=>Number(e.value)),reference_width_mm:num('gen_width'),thickness_mm:num('gen_depth')});if(active()&&serial===request){const ok=await commit(result.model,result.model.features.at(-1).id);if(ok)status('Generated CAD · verify against drawing')}}}catch(e){report(e.message)}}}catch(e){if(serial===request)report(e.message)}};
 }
 const generationDraw=drawSketch;drawSketch=function(){const ref=draft?.reference;if(ref){const bytes=ref.source||generationRefs.get(ref.source_sha256);if(bytes){let im=generationImages.get(ref.source_sha256);if(!im){im=new Image();generationImages.set(ref.source_sha256,im);im.onload=()=>draw();im.src='data:'+ref.mime+';base64,'+bytes}if(im.complete&&im.naturalWidth){const [x,y]=sketchProject([ref.center_x??0,ref.center_y??0]);ctx.save();ctx.translate(x,y);ctx.rotate(-(ref.rotation??0)*Math.PI/180);ctx.globalAlpha=Math.max(0,Math.min(1,ref.opacity??.48));ctx.drawImage(im,-ref.width_mm*view.zoom/2,-ref.height_mm*view.zoom/2,ref.width_mm*view.zoom,ref.height_mm*view.zoom);ctx.restore()}}}generationDraw();if(draft?.kind==='polygon')for(const h of draft.holes||[]){ctx.beginPath();h.forEach((p,i)=>{const q=sketchProject(p);i?ctx.lineTo(...q):ctx.moveTo(...q)});ctx.closePath();ctx.strokeStyle='#bcf36b';ctx.lineWidth=1.7;ctx.stroke()}};
@@ -191,7 +358,7 @@ const generationRender=renderForm;renderForm=function(){generationRender();if(dr
 const fittedDraw=drawSketch;
 drawSketch=function(){const f=draft;if(!f?.curve_loops?.some(Boolean))return fittedDraw();const old=f.points,holes=f.holes,editing=isEditingProfile;try{f.points=f.curve_loops[0]?.preview||old;f.holes=(holes||[]).map((h,i)=>f.curve_loops[i+1]?.preview||h);isEditingProfile=false;fittedDraw()}finally{f.points=old;f.holes=holes;isEditingProfile=editing}if(editing){for(const h of profileHandles()){const p=sketchProject(h.p);ctx.fillStyle='#bcf36b';ctx.fillRect(p[0]-3,p[1]-3,6,6)}}};
 const fittedRender=renderForm;
-renderForm=function(){fittedRender();if(!draft?.curve_loops?.some(Boolean))return;const f=draft,a=$('form').querySelector('.actions');if(!a)return;const curves=f.curve_loops.filter(Boolean),err=Math.max(...curves.map(c=>c.sampled_deviation_mm));a.insertAdjacentHTML('beforebegin','<p>Native fitted curves: '+curves.flatMap(c=>c.entities.map(e=>e.kind)).join(', ')+'. Sampled deviation '+fmt(err)+' mm. Dragging an anchor clears that loop’s fit; retrace for automatic refitting.</p><button id="clear_curve_fit">Convert fits to line segments</button>');$('clear_curve_fit').onclick=()=>{delete f.curve_loops;renderForm();draw()};const p=$('f_points');if(p)p.addEventListener('input',()=>{try{if(JSON.stringify(JSON.parse(p.value))!==JSON.stringify(f.curve_loops?.[0]?.anchors)&&f.curve_loops)f.curve_loops[0]=null;draw()}catch{}})};
+renderForm=function(){fittedRender();if(!draft?.curve_loops?.some(Boolean))return;const f=draft,a=$('form').querySelector('.actions');if(!a)return;const curves=f.curve_loops.filter(Boolean),err=Math.max(...curves.map(c=>c.sampled_deviation_mm));a.insertAdjacentHTML('beforebegin','<p>Native fitted curves: '+curves.flatMap(c=>c.entities.map(e=>e.kind)).join(', ')+'. Sampled deviation '+fmt(err)+' mm. Dragging an anchor clears that loop’s fit; retrace for automatic refitting.</p><button id="clear_curve_fit">Convert fits to line segments</button>');$('clear_curve_fit').onclick=()=>{delete f.curve_loops;renderForm();draw()};/* Fitted outer loops are invalidated by accepted native vertex edits in formValues. */};
 
 /* Insert Image is independent of contour tracing, and works on a blank or active sketch. */
 async function referenceMetadata(raw){
@@ -367,9 +534,42 @@ renderForm=function(){
     if(f.curve_loops?.[0]){host.insertAdjacentHTML('beforeend','<p>Line relations require a polyline outer loop. Convert the fitted curves to line segments first if needed.</p>');return}
     const edges=f.points.map((p,i)=>[String(i),'Edge '+(i+1)+' · vertices '+(i+1)+' / '+((i+1)%f.points.length+1)]);
     host.insertAdjacentHTML('beforeend','<h3>Sketch Relations</h3>'+select('Relation','rel_type',[['horizontal','Horizontal'],['vertical','Vertical'],['parallel','Parallel'],['perpendicular','Perpendicular'],['equal','Equal Length'],['length','Dimension Length'],['fixed','Fix Vertex']],'horizontal')+select('Edge / start vertex','rel_i',edges,'0')+select('Second edge','rel_j',edges,'1')+field('Length (mm)','rel_length',Math.hypot(f.points[1][0]-f.points[0][0],f.points[1][1]-f.points[0][1]))+'<button id="rel_add" class="primary">Add Relation</button><div id="rel_list" style="margin-top:10px"></div>');
-    const list=$('rel_list');(f.constraints||[]).forEach((r,i)=>{const row=document.createElement('div');row.className='actions';const label=document.createElement('span');label.textContent=r.type+' · '+(r.i+1)+(r.j!==undefined?' / '+(r.j+1):'');const del=document.createElement('button');del.textContent='Remove';del.onclick=()=>solveDraftRelations(f,(f.constraints||[]).filter((_,j)=>j!==i));row.append(label,del);list.append(row)});
+    const list=$('rel_list');
+    (f.constraints||[]).forEach((r,i)=>{
+        const row=document.createElement('div');
+        row.className='actions';
+        const label=document.createElement('span');
+        label.textContent=r.type+' · '+(r.i+1)+(r.j!==undefined?' / '+(r.j+1):'');
+        row.append(label);
+        if(r.type==='length'){
+            const input=document.createElement('input');
+            input.type='text';input.id='rel_value_'+i;
+            input.value=String(displayLength(r.value));
+            input.setAttribute('aria-label','Edge '+(r.i+1)+' length ('+lengthUnit()+')');
+            input.title='Length in '+lengthUnit()+'; accepts fractions and explicit units';
+            input.style.minWidth='0';input.style.width='100%';
+            const update=document.createElement('button');
+            update.id='rel_update_'+i;update.textContent='Update';
+            update.onclick=()=>{
+                const value=parseLength(input.value);
+                if(!Number.isFinite(value)||value<=0||value>1e6){
+                    input.setCustomValidity('Enter a positive, finite length');
+                    status(input.validationMessage,true);input.reportValidity();return;
+                }
+                input.setCustomValidity('');
+                const next=copy(f.constraints);
+                next[i]={...next[i],value};
+                solveDraftRelations(f,next);
+            };
+            input.oninput=()=>input.setCustomValidity('');
+            row.append(input,update);
+        }
+        const del=document.createElement('button');del.textContent='Remove';
+        del.onclick=()=>solveDraftRelations(f,(f.constraints||[]).filter((_,j)=>j!==i));
+        row.append(del);list.append(row);
+    });
     const type=$('rel_type');function toggle(){ $('rel_j').closest('.field').hidden=!['parallel','perpendicular','equal'].includes(type.value);$('rel_length').closest('.field').hidden=type.value!=='length'}type.onchange=toggle;toggle();
-    $('rel_add').onclick=()=>{const t=type.value,i=Number($('rel_i').value),r={type:t,i};if(['parallel','perpendicular','equal'].includes(t)){r.j=Number($('rel_j').value);if(i===r.j){status('Select two different edges',true);return}}if(t==='length')r.value=readNumeric('rel_length');if(t==='fixed'){r.x=f.points[i][0];r.y=f.points[i][1]}solveDraftRelations(f,[...(f.constraints||[]),r])};
+    $('rel_add').onclick=()=>{const t=type.value,i=Number($('rel_i').value),r={type:t,i};if(['parallel','perpendicular','equal'].includes(t)){r.j=Number($('rel_j').value);if(i===r.j){status('Select two different edges',true);return}}if(t==='length'){r.value=readNumeric('rel_length');if(!Number.isFinite(r.value)||r.value<=0||r.value>1e6){status('Enter a positive, finite length',true);return}}if(t==='fixed'){r.x=f.points[i][0];r.y=f.points[i][1]}solveDraftRelations(f,[...(f.constraints||[]),r])};
 };
 renderForm();draw();
 
@@ -444,6 +644,117 @@ renderForm();draw();
 /* One reconstruction from many viewpoints, never independent single-image meshes. */
 async function multiCall(body){const r=await fetch('/api/multiview',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});const d=await r.json();if(!r.ok)throw Error(d.error||'Multi-view reconstruction failed');return d}
 function multiRead(file){return new Promise((resolve,reject)=>{const r=new FileReader();r.onload=()=>resolve(String(r.result).split(',')[1]);r.onerror=()=>reject(Error('Cannot read '+file.name));r.readAsDataURL(file)})}
+function metricCapturePanel(){
+    if(draft){status('Finish or cancel the active command first',true);return}
+    const base=model,p=$('form');
+    p.innerHTML='<h3>Calibrated Photo Reconstruction</h3><p>Use 3–12 photographs of a fixed 3D marker target and subject, with matching binary subject masks. Match photo and mask filenames before the extension. The calibration JSON supplies camera intrinsics, distortion, marker coordinates and reconstruction bounds in mm. No COLMAP or GPU required.</p>'+
+        '<div class="field"><label for="mc_photos">Photographs</label><input id="mc_photos" type="file" accept="image/png,image/jpeg" multiple></div>'+
+        '<div class="field"><label for="mc_masks">Matching binary PNG masks</label><input id="mc_masks" type="file" accept="image/png" multiple></div>'+
+        '<div class="field"><label for="mc_config">Calibration JSON</label><input id="mc_config" type="file" accept=".json,application/json"></div>'+
+        select('Geometry resolution','mc_resolution',[['64','64 · Draft'],['128','128 · Standard'],['192','192 · Detail'],['256','256 · High detail']],'128')+
+        '<label><input type="checkbox" id="mc_accept"> Allow estimated geometry; hidden surfaces remain uncertain.</label>'+
+        '<div class="actions"><button id="mc_check">Check Calibration</button><button class="primary" id="mc_run">Reconstruct</button><button id="mc_back">Back</button></div><p id="mc_result" role="status"></p><div id="mc_preview"></div><div class="actions" id="mc_actions" hidden><button id="mc_insert">Insert Mesh Body</button><button id="mc_export">Export GLB</button><button id="mc_receipt">Export Receipt</button></div>';
+    const marker=$('mc_result');let busy=false,result=null,serial=0;
+    const active=()=>model===base&&$('mc_result')===marker&&!draft;
+    const controls=['mc_photos','mc_masks','mc_config','mc_resolution','mc_accept','mc_check','mc_run','mc_back'];
+    function reset(){serial++;result=null;$('mc_actions').hidden=true;$('mc_preview').replaceChildren();marker.textContent=''}
+    for(const id of controls.slice(0,5))$(id).onchange=reset;
+    $('mc_back').onclick=()=>{serial++;multiViewPanel()};
+    async function request(check){
+        if(!active()||busy)return;reset();const id=serial;busy=true;for(const c of controls)$(c).disabled=true;
+        try{
+            const photos=[...$('mc_photos').files],masks=[...$('mc_masks').files],config=$('mc_config').files[0];
+            if(photos.length<3||photos.length>12||photos.length!==masks.length||!config||config.size>128000)throw Error('Choose 3–12 photo/mask pairs and a calibration JSON under 128 KB');
+            if(!check&&!$('mc_accept').checked)throw Error('Confirm estimated geometry first');
+            const stem=f=>f.name.replace(/\.[^.]+$/,'').toLowerCase();
+            const byName=new Map(masks.map(f=>[stem(f),f]));
+            if(byName.size!==masks.length||new Set(photos.map(stem)).size!==photos.length||photos.some(f=>!byName.has(stem(f))))throw Error('Photo and mask basenames must match uniquely');
+            if([...photos,...masks].some(f=>f.size>10000000)||[...photos,...masks].reduce((a,f)=>a+f.size,0)>48000000)throw Error('Capture exceeds 48 MB total or 10 MB per file');
+            const cfg=JSON.parse(await config.text());
+            const body={operation:check?'calibrate_markers':'marker_hull',allow_estimate:$('mc_accept').checked,marker_map:cfg.marker_map,intrinsic:cfg.intrinsic,distortion:cfg.distortion,bounds_mm:cfg.bounds_mm,resolution:Number($('mc_resolution').value),images:[],masks:[]};
+            for(const file of photos){body.images.push(await multiRead(file));body.masks.push(await multiRead(byName.get(stem(file))))}
+            if(!active()||serial!==id)return;marker.textContent=check?'Recovering camera poses…':'Recovering camera poses and reconstructing metric geometry…';
+            const d=await multiCall(body);if(!active()||serial!==id)return;
+            if(check){marker.textContent=d.views.length+' calibrated views; maximum RMS '+Math.max(...d.views.map(v=>v.inlier_rms_px)).toFixed(3)+' px. Review target dimensions before reconstructing.';return}
+            const bounds=d.calibrated_bounds_mm,size=d.calibrated_longest_extent_mm;
+            if(!Array.isArray(bounds)||bounds.length!==2||bounds.some(b=>!Array.isArray(b)||b.length!==3||!b.every(Number.isFinite))||!Number.isFinite(size)||size<=0||!d.quality?.watertight)throw Error('Invalid calibrated reconstruction receipt');
+            const placement={size_mm:size,tx:(bounds[0][0]+bounds[1][0])/2,ty:(bounds[0][1]+bounds[1][1])/2,tz:bounds[0][2]};
+            const feature={id:'metric-preview',type:'mesh_body',name:'Calibrated preview',source:d.glb,format:'glb',source_sha256:d.artifact_sha256,rx:0,ry:0,rz:0,mesh_operation:'separate',...placement};
+            const data=await build({version:1,units:'in',features:[feature]});
+            if(!active()||serial!==id)return;
+            if(data.hybrid?.source_sha256!==d.artifact_sha256)throw Error('Preview artifact mismatch');
+            const canvas=document.createElement('canvas');canvas.width=320;canvas.height=240;canvas.style.cssText='display:block;width:100%;max-width:320px;background:#101719';drawGenerationPreview(canvas,data);
+            const rotate=document.createElement('input');rotate.type='range';rotate.min='0';rotate.max='360';rotate.value='35';rotate.setAttribute('aria-label','Preview rotation in degrees');rotate.oninput=()=>{if(active()&&serial===id)drawGenerationPreview(canvas,data,Number(rotate.value))};
+            $('mc_preview').append(canvas,rotate);result={d,placement};$('mc_actions').hidden=false;
+            marker.textContent=d.calibration.views.length+' calibrated views; '+d.quality.triangles.toLocaleString()+' triangles. Reconstructed extents: '+bounds[1].map((v,i)=>((v-bounds[0][i])/25.4).toFixed(4)).join(' × ')+' in. Maximum reprojection RMS '+d.calibration.max_rms_px.toFixed(3)+' px. Scale derived from supplied calibration target, not independently verified.';
+        }catch(e){if(active()&&serial===id)marker.textContent=e.message}
+        finally{busy=false;if(active())for(const c of controls)$(c).disabled=false}
+    }
+    $('mc_check').onclick=()=>request(true);$('mc_run').onclick=()=>request(false);
+    $('mc_export').onclick=()=>{if(active()&&result)downloadGLB(result.d)};
+    $('mc_receipt').onclick=()=>{if(active()&&result){const {glb,...receipt}=result.d;download(new Blob([JSON.stringify(receipt,null,2)],{type:'application/json'}),'calibrated-reconstruction.json')}};
+    $('mc_insert').onclick=async()=>{if(!active()||!result)return;const {d,placement}=result;await insertMeshData(d.glb,'glb','Calibrated Reconstruction',d.artifact_sha256,d.source_sha256);if(model===base&&draft?.type==='mesh_body'&&draft.source_sha256===d.artifact_sha256){Object.assign(draft,placement);const {glb,...receipt}=d;draft.reconstruction=receipt;renderForm();draw();status('Review calibrated placement and size, then Apply')}};
+}
+function humanGeneratePanel(){
+    if(draft){status('Finish or cancel the active command first',true);return}
+    const base=model,p=$('form');
+    p.innerHTML='<h3>Local Photo Model Generator (Experimental)</h3><p>Upload photos of the same head or subject. Mark photos showing the same neutral shape for surface construction. Other expressions may contribute stable camera evidence. Full unclipped subject silhouettes and varying camera elevations are needed. Local landmark and foreground models must be provisioned unless observations and masks are supplied through the API.</p>'+
+        '<div class="field"><label for="hg_photos">3–48 photographs</label><input id="hg_photos" type="file" accept="image/png,image/jpeg" multiple></div>'+
+        '<div class="field"><label for="hg_masks">Optional matching binary PNG masks (same basenames)</label><input id="hg_masks" type="file" accept="image/png" multiple></div>'+
+        '<div id="hg_neutral"></div>'+
+        select('Geometry resolution','hg_resolution',[['64','64 · Draft'],['128','128 · Detail']],'128')+
+        '<label><input type="checkbox" id="hg_dense" checked> Recover supported stereo detail</label>'+
+        '<details><summary>Advanced landmark selection</summary><p>Candidate nose and mid-face landmarks are an experimental geometric heuristic, not verified visibility or neutral-expression labels.</p><input id="hg_labels" type="text" value="1,4,5,6,19,94,168,197,195,98,327,2,97,326,64,294,129,358,49,279,122,351,196,419"></details>'+
+        '<label><input type="checkbox" id="hg_accept"> Selected surface photographs show the same static expression and subject shape. Allow estimated geometry.</label>'+
+        '<div class="actions"><button id="hg_run" class="primary">Generate Model</button><button id="hg_back">Back</button></div><p id="hg_status" role="status"></p><div id="hg_preview"></div><div class="actions" id="hg_actions" hidden><button id="hg_insert">Insert Mesh Body</button><button id="hg_export">Export GLB</button></div>';
+    const message=$('hg_status');let busy=false,result=null,serial=0;
+    const active=()=>model===base&&$('hg_status')===message&&!draft;
+    const controls=['hg_photos','hg_masks','hg_resolution','hg_dense','hg_labels','hg_accept','hg_run','hg_back'];
+    function reset(){serial++;result=null;$('hg_actions').hidden=true;$('hg_preview').replaceChildren();message.textContent=''}
+    $('hg_photos').onchange=()=>{
+        reset();const list=$('hg_neutral');list.replaceChildren();
+        for(const [i,file] of [...$('hg_photos').files].entries()){
+            const label=document.createElement('label');label.style.display='block';
+            const check=document.createElement('input');check.type='checkbox';check.value=String(i);check.checked=true;check.onchange=reset;
+            label.append(check,document.createTextNode(' Surface view: '+file.name));list.append(label)
+        }
+    };
+    for(const id of controls.slice(1,6))$(id).onchange=reset;
+    $('hg_back').onclick=()=>{serial++;multiViewPanel()};
+    $('hg_run').onclick=async()=>{
+        if(!active()||busy)return;reset();const id=serial;busy=true;
+        for(const c of controls)$(c).disabled=true;
+        for(const c of $('hg_neutral').querySelectorAll('input'))c.disabled=true;
+        try{
+            const photos=[...$('hg_photos').files],masks=[...$('hg_masks').files];
+            if(photos.length<3||photos.length>48||[...photos,...masks].reduce((a,f)=>a+f.size,0)>48000000||[...photos,...masks].some(f=>f.size>10000000))throw Error('Choose 3–48 photographs within 48 MB total');
+            if(!$('hg_accept').checked)throw Error('Confirm static surface views and estimated geometry');
+            const neutral=[...$('hg_neutral').querySelectorAll('input:checked')].map(c=>Number(c.value));
+            if(neutral.length<3)throw Error('Select at least three compatible surface views');
+            const labels=$('hg_labels').value.split(',').map(s=>s.trim()).filter(Boolean);
+            if(labels.length<12||labels.length>64||new Set(labels).size!==labels.length||labels.some(s=>!/^\d+$/.test(s)||Number(s)>477))throw Error('Choose 12–64 unique landmark IDs between 0 and 477');
+            const stem=f=>f.name.replace(/\.[^.]+$/,'').toLowerCase();
+            const byName=new Map(masks.map(f=>[stem(f),f]));
+            if(byName.size!==masks.length||new Set(photos.map(stem)).size!==photos.length||masks.some(f=>!photos.some(p=>stem(p)===stem(f))))throw Error('Photo and optional mask basenames must match uniquely');
+            const body={operation:'human_generate',allow_estimate:true,images:[],masks:[],neutral_indices:neutral,stable_labels:labels,resolution:Number($('hg_resolution').value),dense_detail:$('hg_dense').checked};
+            for(const f of photos){body.images.push(await multiRead(f));body.masks.push(byName.has(stem(f))?await multiRead(byName.get(stem(f))):null)}
+            if(!active()||serial!==id)return;
+            message.textContent='Estimating cameras, reconstructing geometry and checking surface detail locally…';
+            const d=await multiCall(body);if(!active()||serial!==id)return;
+            if(!d.native_import||!d.quality?.watertight||!d.geometry_only||!d.glb)throw Error('No valid CAD mesh returned');
+            const preview=await build({version:1,units:'in',features:[{id:'human-preview',type:'mesh_body',name:'Generated geometry',source:d.glb,format:'glb',source_sha256:d.artifact_sha256,size_mm:100,tx:0,ty:0,tz:0,rx:0,ry:0,rz:0,mesh_operation:'separate'}]});
+            if(!active()||serial!==id)return;
+            if(preview.hybrid?.source_sha256!==d.artifact_sha256)throw Error('Preview artifact mismatch');
+            const canvas=document.createElement('canvas');canvas.width=320;canvas.height=240;canvas.style.cssText='display:block;width:100%;max-width:320px;background:#101719';drawGenerationPreview(canvas,preview);
+            const rotate=document.createElement('input');rotate.type='range';rotate.min='0';rotate.max='360';rotate.value='35';rotate.setAttribute('aria-label','Preview rotation in degrees');rotate.oninput=()=>{if(active()&&serial===id)drawGenerationPreview(canvas,preview,Number(rotate.value))};
+            $('hg_preview').append(canvas,rotate);result=d;$('hg_actions').hidden=false;
+            message.textContent=d.quality.triangles.toLocaleString()+' triangles; '+d.reconstruction.accepted_pose_views.length+' accepted camera poses; '+(d.reconstruction.dense_status==='accepted'?'supported stereo detail accepted':'silhouette-only geometry (dense detail: '+d.reconstruction.dense_status+')')+'. Scale estimated; preview uses 100 mm longest extent. Set desired size when inserting.';
+        }catch(e){if(active()&&serial===id)message.textContent=e.message}
+        finally{busy=false;if(active()){for(const c of controls)$(c).disabled=false;for(const c of $('hg_neutral').querySelectorAll('input'))c.disabled=false}}
+    };
+    $('hg_export').onclick=()=>{if(result&&active())download(new Blob([Uint8Array.from(atob(result.glb),c=>c.charCodeAt(0))],{type:'model/gltf-binary'}),'generated-model.glb')};
+    $('hg_insert').onclick=async()=>{if(!result||!active())return;const d=result;await insertMeshData(d.glb,'glb','Generated Photo Model',d.artifact_sha256,d.source_sha256);if(draft?.type==='mesh_body'&&draft.source_sha256===d.artifact_sha256){const {glb,...receipt}=d;draft.reconstruction=receipt}};
+}
 function multiViewPanel(){
     if(draft){status('Finish or cancel the active command first',true);return}
     const base=model,p=$('form');
@@ -451,34 +762,55 @@ function multiViewPanel(){
         select('Source','mv_kind',[['photos','Multiple photographs'],['video','Video frames']],'photos')+
         '<div class="field" id="mv_photos_field"><label for="mv_photos">8–48 PNG/JPEG images · 48 MB total</label><input id="mv_photos" type="file" accept="image/png,image/jpeg" multiple></div>'+
         '<div class="field" id="mv_video_field" hidden><label for="mv_video">Video · 64 MB, up to 3 minutes</label><input id="mv_video" type="file" accept=".mp4,.mov,.avi,.mkv,.webm"></div>'+
-        field('Sample frame count','mv_frames',32)+
+        field('Sample frame count','mv_frames',32)+field('Start time (seconds)','mv_start',0)+field('End time (seconds, blank = end)','mv_end','')+
         '<p id="mv_engine">Checking local engine…</p><label><input type="checkbox" id="mv_accept"> Allow estimated 3D surface. Exact likeness, scale and unseen details are not guaranteed.</label>'+
-        '<div class="actions"><button id="mv_inspect">Inspect Views</button><button id="mv_run" class="primary" disabled>Reconstruct</button><button id="mv_close">Close</button></div><div id="mv_receipt" role="status"></div><div id="mv_actions" class="actions" hidden><button id="mv_insert">Insert Mesh Body</button><button id="mv_export">Export GLB</button><button id="mv_report">Export Receipt</button></div>';
-    const marker=$('mv_receipt');let serial=0,configured=false,busy=false,result=null;
+        '<div class="actions"><button id="mv_human">Local Photo Generator</button><button id="mv_metric">Calibrated Capture (CPU)</button><button id="mv_inspect">Inspect Views</button><button id="mv_register" disabled>Check Camera Registration</button><button id="mv_run" class="primary" disabled>Reconstruct</button><button id="mv_close">Close</button></div><div id="mv_receipt" role="status"></div><div id="mv_review"></div><div id="mv_actions" class="actions" hidden><button id="mv_insert">Insert Mesh Body</button><button id="mv_export">Export GLB</button><button id="mv_report">Export Receipt</button></div>';
+    const marker=$('mv_receipt');let serial=0,configured=false,busy=false,result=null,assessed=null;
     const active=()=>model===base&&$('mv_receipt')===marker&&!draft;
     const report=m=>{if(active())marker.textContent=m};
-    function buttons(){if(!active())return;$('mv_inspect').disabled=busy;$('mv_run').disabled=busy||!configured||!$('mv_accept').checked;$('mv_close').disabled=busy;for(const id of ['mv_kind','mv_photos','mv_video','mv_frames','mv_accept'])$(id).disabled=busy}
-    function clear(){serial++;result=null;$('mv_actions').hidden=true;report('');buttons()}
-    function toggle(){const v=$('mv_kind').value==='video';$('mv_photos_field').hidden=v;$('mv_video_field').hidden=!v;$('mv_frames').closest('.field').hidden=!v;clear()}
-    $('mv_kind').onchange=toggle;$('mv_photos').onchange=clear;$('mv_video').onchange=clear;$('mv_frames').onchange=clear;$('mv_accept').onchange=buttons;$('mv_close').onclick=()=>{serial++;renderForm();draw()};toggle();
+    function buttons(){if(!active())return;$('mv_inspect').disabled=busy;$('mv_register').disabled=busy||!configured;for(const check of $('mv_review').querySelectorAll('input'))check.disabled=busy;$('mv_run').disabled=busy||!configured||!$('mv_accept').checked;$('mv_close').disabled=busy;for(const id of ['mv_kind','mv_photos','mv_video','mv_frames','mv_start','mv_end','mv_accept'])$(id).disabled=busy}
+    function clear(){serial++;result=null;assessed=null;$('mv_review').replaceChildren();$('mv_actions').hidden=true;report('');buttons()}
+    function toggle(){const v=$('mv_kind').value==='video';$('mv_photos_field').hidden=v;$('mv_video_field').hidden=!v;for(const id of ['mv_frames','mv_start','mv_end'])$(id).closest('.field').hidden=!v;clear()}
+    $('mv_kind').onchange=toggle;$('mv_photos').onchange=clear;$('mv_video').onchange=clear;$('mv_frames').onchange=clear;$('mv_start').onchange=clear;$('mv_end').onchange=clear;$('mv_accept').onchange=buttons;$('mv_close').onclick=()=>{serial++;renderForm();draw()};toggle();
     multiCall({operation:'status'}).then(d=>{if(active()){configured=d.configured;$('mv_engine').textContent=configured?'COLMAP executable detected. Dense CUDA support is tested during reconstruction.':'COLMAP not installed. View inspection still works; install CUDA-enabled COLMAP for reconstruction.';buttons()}}).catch(e=>{if(active())$('mv_engine').textContent=e.message});
     async function request(op){
         if(busy||!active())return;const id=++serial;busy=true;buttons();$('mv_actions').hidden=true;result=null;
         try{
             const kind=$('mv_kind').value,body={operation:op,source_kind:kind,allow_estimate:$('mv_accept').checked};
+            if(op==='inspect')body.thumbnails=true;
+            if((op==='reconstruct'||op==='register')&&assessed){body.selected_views=[...$('mv_review').querySelectorAll('input:checked')].map(x=>x.value);if(body.selected_views.length<8)throw Error('Retain at least eight assessed views')}
             if(kind==='photos'){const files=[...$('mv_photos').files];if(files.length<8||files.length>48||files.some(f=>f.size>10000000)||files.reduce((a,f)=>a+f.size,0)>48000000)throw Error('Select 8–48 images, max 10 MB each and 48 MB total');body.images=[];for(const f of files)body.images.push(await multiRead(f))}
-            else{const file=$('mv_video').files[0];if(!file||file.size>64000000)throw Error('Choose a video under 64 MB');body.extension=file.name.split('.').at(-1).toLowerCase();body.frame_count=Number($('mv_frames').value);body.video=await multiRead(file)}
+            else{const file=$('mv_video').files[0];if(!file||file.size>64000000)throw Error('Choose a video under 64 MB');body.extension=file.name.split('.').at(-1).toLowerCase();body.frame_count=Number($('mv_frames').value);body.start_seconds=Number($('mv_start').value);if($('mv_end').value.trim()!=='')body.end_seconds=Number($('mv_end').value);body.video=await multiRead(file)}
             if(!active()||id!==serial)return;
-            report(op==='inspect'?'Extracting and validating views…':'Registering cameras and reconstructing dense surface locally…');
+            report(op==='inspect'?'Extracting and validating views…':op==='register'?'Checking sparse camera registration locally…':'Registering cameras and reconstructing dense surface locally…');
             const d=await multiCall(body);if(!active()||id!==serial)return;
-            if(op==='inspect'){report(d.count+' distinct views. '+(kind==='video'?'Sampled decoded frames; original video unchanged.':'Original photo bytes unchanged.'));return}
+            if(op==='inspect'){
+                assessed=d;const review=$('mv_review');review.replaceChildren();
+                for(const v of d.views){
+                    const label=document.createElement('label');label.style.display='flex';label.style.alignItems='center';label.style.gap='8px';
+                    const check=document.createElement('input');check.type='checkbox';check.checked=true;check.value=v.sha256;label.append(check);
+                    if(v.thumbnail_jpeg){const img=document.createElement('img');img.src='data:image/jpeg;base64,'+v.thumbnail_jpeg;img.width=80;img.alt='View preview';label.append(img)}
+                    const caption=document.createElement('span');caption.textContent=(v.seconds===undefined?v.name:v.seconds.toFixed(2)+' s')+' · '+(v.quality_flags||[]).join(', ')+' · sharpness '+Number(v.sharpness).toFixed(1)+' · '+(v.linked_views??0)+' feature links';label.append(caption);review.append(label);
+                }
+                const o=d.overlap;report(d.count+' distinct views; '+d.flagged_views+' flagged. '+(o?o.links.length+' tentative feature links; '+o.components.length+' connected groups; '+o.isolated_views+' isolated views. ':'')+d.recommendation);return
+            }
+            if(op==='register'){
+                const registered=new Map(d.views.map(v=>[v.sha256,v]));
+                for(const check of $('mv_review').querySelectorAll('input[type=checkbox]')){
+                    const label=check.parentElement;label.querySelector('[data-registration]')?.remove();
+                    const evidence=registered.get(check.value);if(!evidence)continue;
+                    const tag=document.createElement('span');tag.dataset.registration='true';tag.textContent=evidence.registered?'Registered · '+evidence.triangulated_observations+' observations':'Not registered';label.append(tag);
+                }
+                report('Registered '+d.registered_views+' / '+d.count+' selected views ('+(100*d.registered_fraction).toFixed(1)+'%). '+d.triangulated_observations+' triangulated image observations. '+(d.max_optical_axis_separation_deg===null?'':'Maximum optical-axis separation '+d.max_optical_axis_separation_deg.toFixed(1)+'°. ')+(d.dense_ready?'Minimum registration threshold met.':'Capture more overlapping viewpoints before dense reconstruction.')+' Direction spread is not physical surface coverage.');return}
             result=d;report('Registered '+d.registered_views+' / '+d.views.length+' views. '+d.triangles.toLocaleString()+' triangles. '+(d.positive_volume?'Closed positive-volume mesh.':'Surface requires repair before printing.')+' Scale is not calibrated.');
             $('mv_actions').hidden=false;$('mv_insert').disabled=!d.native_import;
             if(!d.native_import)marker.textContent+=' Exceeds native mesh import limits; export GLB.';
         }catch(e){if(active()&&id===serial)report(e.message)}
         finally{busy=false;buttons()}
     }
-    $('mv_inspect').onclick=()=>request('inspect');$('mv_run').onclick=()=>request('reconstruct');
+    $('mv_metric').onclick=()=>{if(!busy)metricCapturePanel()};
+    $('mv_human').onclick=()=>{if(!busy)humanGeneratePanel()};
+    $('mv_inspect').onclick=()=>request('inspect');$('mv_register').onclick=()=>request('register');$('mv_run').onclick=()=>request('reconstruct');
     $('mv_export').onclick=()=>{if(result&&active())download(new Blob([Uint8Array.from(atob(result.glb),c=>c.charCodeAt(0))],{type:'model/gltf-binary'}),'multi-view.glb')};
     $('mv_report').onclick=()=>{if(result&&active()){const {glb,...receipt}=result;download(new Blob([JSON.stringify(receipt,null,2)],{type:'application/json'}),'multi-view-receipt.json')}};
     $('mv_insert').onclick=async()=>{if(!result?.native_import||!active())return;const d=result;await insertMeshData(d.glb,'glb','Multi-View Mesh',d.artifact_sha256,d.source_sha256);if(draft?.type==='mesh_body'&&draft.source_sha256===d.artifact_sha256){const {glb,...receipt}=d;draft.reconstruction=receipt}};

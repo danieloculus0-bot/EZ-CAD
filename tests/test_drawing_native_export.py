@@ -1,0 +1,89 @@
+"""End-to-end drawing exports from native parametric parts, without mocks."""
+import copy
+import csv
+import io
+import unittest
+from xml.etree import ElementTree as ET
+from ezcad.drawing_export import execute
+from ezcad.drawing_sheet import NS
+
+
+def model():
+    return {'version': 1, 'units': 'in', 'features': [
+        dict(id='s', type='sketch', kind='rectangle', x=0, y=0, w=25.4, h=12.7),
+        dict(id='e', type='extrude', sketch='s', distance=6.35),
+        dict(id='h', type='hole', x=0, y=0, offset=6.35, diameter=4, depth=3,
+             hole_kind='plain', head_diameter=4, head_depth=1, included_angle=90),
+    ]}
+
+
+class NativeDrawingExportTests(unittest.TestCase):
+    def test_preview_export_modes_and_inspection_agree(self):
+        part = model()
+        original = copy.deepcopy(part)
+        opts = {'sheet': 'A', 'scale': 1, 'dimensions': [
+            {'id': 'width', 'axis': 'X', 'precision': 3, 'plus': .005, 'minus': .002}
+        ]}
+        visible_edges = None
+        for mode in ('visible', 'hidden', 'wireframe'):
+            with self.subTest(mode=mode):
+                request = {'model': part, 'drawing': dict(opts, display_mode=mode)}
+                preview = execute(dict(request, format='DRAWING_PREVIEW'))
+                payload, mime, filename = execute(dict(request, format='ANSI_A_SVG'))
+                self.assertEqual(payload, preview['svg'].encode('utf-8'))
+                self.assertEqual((mime, filename), ('image/svg+xml', 'drawing-ansi-a.svg'))
+                root = ET.fromstring(payload)
+                self.assertEqual((root.get('width'), root.get('height')), ('11in', '8.5in'))
+                edges = root.findall('{'+NS+'}polyline')
+                hidden = [e for e in edges if e.get('data-edge') == 'hidden']
+                visible = [e.attrib for e in edges if e.get('data-edge') == 'visible']
+                if mode == 'visible':
+                    visible_edges = visible
+                    self.assertFalse(hidden)
+                elif mode == 'hidden':
+                    self.assertEqual(visible, visible_edges)
+                    self.assertTrue(hidden)
+                    self.assertTrue(all(e.get('stroke-dasharray') for e in hidden))
+                else:
+                    self.assertTrue(edges)
+                    self.assertTrue(all(e.get('data-edge') == 'wireframe' for e in edges))
+                csv_data, _, _ = execute(dict(request, format='INSPECTION_CSV'))
+                row = next(csv.DictReader(io.StringIO(csv_data.decode())))
+                self.assertEqual((row['LOWER IN'], row['UPPER IN']), ('0.998', '1.005'))
+                self.assertEqual((row['ACTUAL'], row['RESULT']), ('', ''))
+                self.assertEqual(part, original)
+
+    def test_scale_errors_are_controlled(self):
+        part = model()
+        for value in (True, False, '1', [], {}, 0, -1, float('nan'), float('inf')):
+            with self.subTest(value=value):
+                with self.assertRaisesRegex(ValueError, 'scale'):
+                    execute({'model': part, 'format': 'DRAWING_PREVIEW',
+                             'drawing': {'scale': value}})
+
+    def test_detail_preview_and_export_preserve_native_model(self):
+        part = model()
+        original = copy.deepcopy(part)
+        detail = dict(view='TOP',center_in=[0,0],radius_in=.15,scale=3)
+        request = {'model':part,'drawing':{'sheet':'A','scale':1,'detail':detail}}
+        preview = execute(dict(request,format='DRAWING_PREVIEW'))
+        payload, _, _ = execute(dict(request,format='ANSI_A_SVG'))
+        self.assertEqual(payload,preview['svg'].encode('utf-8'))
+        self.assertEqual(preview['detail'],detail)
+        root = ET.fromstring(payload)
+        callout = root.find(".//*[@data-detail-callout='B']")
+        boundary = root.find(".//*[@data-detail-boundary='B']")
+        self.assertAlmostEqual(float(callout.get('r')),.15)
+        self.assertAlmostEqual(float(boundary.get('r')),.45)
+        self.assertFalse(root.findall(".//*[@data-view='ISO']"))
+        edges = root.findall(".//*[@data-view='DETAIL B']")
+        self.assertTrue(edges)
+        cx,cy = float(boundary.get('cx')),float(boundary.get('cy'))
+        for edge in edges:
+            for point in edge.get('points').split():
+                x,y = map(float,point.split(','))
+                self.assertLessEqual(((x-cx)**2+(y-cy)**2)**.5,.450002)
+        self.assertEqual(part,original)
+        with self.assertRaisesRegex(ValueError,'share the fourth view slot'):
+            execute(dict(request,format='DRAWING_PREVIEW',
+                         drawing=dict(request['drawing'],section={'view':'TOP','offset_in':.125})))

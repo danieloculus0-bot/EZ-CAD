@@ -86,6 +86,100 @@ try:
         page.locator('#finish_sketch').click()
         page.wait_for_function("document.querySelector('#status').textContent==='Geometry regenerated'")
         assert abs(page.evaluate('mesh.properties.volume')-4*25.4**3)<1e-4
+        before=page.evaluate('mesh.properties.volume')
+        page.locator('[data-cad-tab=all]').click()
+        page.locator('[data-feature=scale]').click()
+        page.locator('#f_factor').fill('2')
+        page.locator('#f_pivot').select_option('center')
+        page.locator('#apply').click()
+        page.wait_for_function("document.querySelector('#status').textContent==='Geometry regenerated'")
+        assert abs(page.evaluate('mesh.properties.volume')-8*before)<1e-4
+        page.evaluate("edit(model.features.find(f=>f.type==='scale'))")
+        page.locator('#f_factor').fill('0.5')
+        page.locator('#apply').click()
+        page.wait_for_function("document.querySelector('#status').textContent==='Geometry regenerated'")
+        assert abs(page.evaluate('mesh.properties.volume')-before/8)<1e-4
+        # Polygon coordinates must follow the same document units as scalar dimensions.
+        page.locator('#new').click()
+        page.wait_for_function("document.querySelector('#status').textContent==='Geometry regenerated'")
+        page.evaluate("model.units='in'")
+        page.locator('[data-cad-tab=all]').click()
+        page.locator('[data-tool=polygon]').click()
+        assert '(in)' in page.locator('label[for=f_points]').inner_text()
+        page.locator('#f_points').fill('[[0,0],[2,0],[2,null],[0,1]]')
+        page.locator('#finish_sketch').click()
+        assert not page.locator('#f_points').evaluate('(el)=>el.checkValidity()')
+        assert page.evaluate('model.features.length')==0
+        page.locator('#f_points').fill('[[0,0],[2,0],[2,"1/2"],[0,"1/2 in"]]')
+        page.locator('#finish_sketch').click()
+        page.wait_for_function("document.querySelector('#status').textContent==='Geometry regenerated'")
+        expected=[[0,0],[50.8,0],[50.8,12.7],[0,12.7]]
+        assert page.evaluate('model.features[0].points')==expected
+        page.locator('[data-feature=extrude]').click()
+        page.locator('#f_distance').fill('1/4')
+        page.locator('#apply').click()
+        page.wait_for_function("document.querySelector('#status').textContent==='Geometry regenerated'")
+        assert abs(page.evaluate('mesh.properties.volume')-.25*25.4**3)<1e-5
+        page.evaluate("edit(model.features[0])")
+        assert json.loads(page.locator('#f_points').input_value())==[[0,0],[2,0],[2,.5],[0,.5]]
+        page.locator('#f_points').fill('[[0,0],[2,0],[2,1],[0,1]]')
+        page.locator('#finish_sketch').click()
+        page.wait_for_function("document.querySelector('#status').textContent==='Geometry regenerated'")
+        assert abs(page.evaluate('mesh.properties.volume')-.5*25.4**3)<1e-5
+        page.locator('#undo').click()
+        page.wait_for_function("document.querySelector('#status').textContent==='Geometry regenerated'")
+        assert abs(page.evaluate('mesh.properties.volume')-.25*25.4**3)<1e-5
+        page.locator('#redo').click()
+        page.wait_for_function("document.querySelector('#status').textContent==='Geometry regenerated'")
+        assert abs(page.evaluate('mesh.properties.volume')-.5*25.4**3)<1e-5
+        page.evaluate("model.units='mm'")
+        assert page.evaluate('(p)=>parseSketchPoints(displayPath(p))',expected)==expected
+        # Edit an existing driving length without deleting its sketch relation.
+        page.evaluate("""async () => {
+            const pts=[[0,0],[50.8,0],[50.8,25.4],[0,25.4]];
+            const constraints=[
+                {type:'fixed',i:0,x:0,y:0},
+                {type:'horizontal',i:0},{type:'vertical',i:1},
+                {type:'horizontal',i:2},{type:'vertical',i:3},
+                {type:'length',i:0,value:50.8},{type:'length',i:1,value:25.4}
+            ];
+            await commit({version:1,units:'in',features:[
+                {id:'driven',type:'sketch',name:'Driving dimensions',kind:'polygon',plane:'XY',offset:0,points:pts,constraints},
+                {id:'solid',type:'extrude',name:'Extrude',sketch:'driven',distance:6.35}
+            ]},null);
+            edit(model.features[0]);
+        }""")
+        assert page.locator('#rel_value_5').input_value()=='2'
+        page.locator('#rel_value_5').fill('-1')
+        page.locator('#rel_update_5').click()
+        assert not page.locator('#rel_value_5').evaluate('(el)=>el.checkValidity()')
+        assert page.evaluate('draft.constraints[5].value')==50.8
+        page.locator('#rel_value_5').fill('3 1/2')
+        page.locator('#rel_update_5').click()
+        page.wait_for_function("document.querySelector('#status').textContent==='Sketch relations solved'")
+        assert abs(page.evaluate('draft.constraints[5].value')-88.9)<1e-9
+        assert page.evaluate('draft.constraints.length')==7
+        assert page.evaluate('model.features[0].constraints[5].value')==50.8
+        page.locator('#finish_sketch').click()
+        page.wait_for_function("document.querySelector('#status').textContent==='Geometry regenerated'")
+        assert abs(page.evaluate('mesh.properties.volume')-.875*25.4**3)<1e-4
+        # Opening a native document must not retain another document's undo history.
+        payload=page.evaluate('JSON.stringify(model)').encode()
+        page.locator('#file').set_input_files({'name':'fixture.ezcad','mimeType':'application/json','buffer':payload})
+        page.wait_for_function("document.querySelector('#docname').textContent==='fixture.ezcad'")
+        assert page.evaluate('history.length===0 && future.length===0')
+        with page.expect_download() as saved:
+            page.locator('#save').click()
+        assert saved.value.suggested_filename=='fixture.ezcad'
+        assert json.loads(saved.value.path().read_text())==json.loads(payload)
+        page.locator('#file').set_input_files({'name':'invalid.ezcad','mimeType':'application/json','buffer':b'{"version":1,"features":null}'})
+        page.wait_for_function("document.querySelector('#status').textContent==='Invalid native CAD document'")
+        assert page.locator('#docname').inner_text()=='fixture.ezcad'
+        assert json.loads(page.evaluate('JSON.stringify(model)'))==json.loads(payload)
+        page.locator('#new').click()
+        page.wait_for_function("document.querySelector('#docname').textContent==='Untitled part'")
+        page.locator('#undo').click()
+        assert page.evaluate('model.features.length===0 && history.length===0 && future.length===0')
         browser.close()
 finally:
     server.terminate();server.wait(timeout=10)

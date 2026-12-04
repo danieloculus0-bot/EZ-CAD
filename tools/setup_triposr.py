@@ -22,11 +22,25 @@ def main():
     run(py,'-m','pip','install','--upgrade','pip','setuptools','wheel','cmake','ninja')
     run(py,'-m','pip','install','torch==2.6.0','--index-url',a.torch_index)
     run(py,'-m','pip','install','numpy==1.26.4','omegaconf==2.3.0','Pillow==10.4.0','einops==0.7.0','transformers==4.35.2','trimesh==4.11.1','rembg[cpu]==2.0.61','opencv-python-headless==4.11.0.86','huggingface-hub>=0.20,<1','imageio[ffmpeg]','xatlas==0.0.9','moderngl==5.10.0')
-    run(py,'-m','pip','install','--no-build-isolation','git+https://github.com/tatsy/torchmcubes.git@'+CUBES)
+    # The pinned torchmcubes revision uses scikit-build-core, not setuptools.
+    # Build against the already installed PyTorch ABI (no isolated second torch).
+    run(py,'-m','pip','install','scikit-build-core>=1.0,<2','pybind11>=2.10,<4')
+    torch_prefix=subprocess.check_output([str(py),'-c','import torch; print(torch.utils.cmake_prefix_path)'],text=True).strip()
+    build_env={**os.environ,'CMAKE_PREFIX_PATH':torch_prefix+os.pathsep+os.environ.get('CMAKE_PREFIX_PATH','')}
+    if a.torch_index.endswith('/cpu'):
+        # A CPU wheel must not pick up an unrelated system CUDA compiler.
+        build_env['CMAKE_ARGS']=(build_env.get('CMAKE_ARGS','')+' -DCMAKE_CUDA_COMPILER=NOTFOUND').strip()
+    run(py,'-m','pip','install','--no-build-isolation','git+https://github.com/tatsy/torchmcubes.git@'+CUBES,env=build_env)
+    run(py,'-c','import torch, torchmcubes; v,f=torchmcubes.marching_cubes(torch.arange(27,dtype=torch.float32).reshape(3,3,3),13.5); assert len(v)>0 and len(f)>0')
     weights.mkdir(exist_ok=True)
     run(py,'-c',"from huggingface_hub import hf_hub_download; import sys; [hf_hub_download('stabilityai/TripoSR', filename=f, revision=sys.argv[1], local_dir=sys.argv[2]) for f in ('config.yaml','model.ckpt')]; hf_hub_download('facebook/dino-vitb16', filename='config.json')",WEIGHTS,weights)
     if digest(weights/'model.ckpt')!=WEIGHT_SHA:raise SystemExit('Official checkpoint SHA256 mismatch')
     e={**os.environ,'HF_HUB_OFFLINE':'1','TRANSFORMERS_OFFLINE':'1','TORCH_FORCE_WEIGHTS_ONLY_LOAD':'1'}
+    # Provision the upstream checksum-verified segmentation weight at setup,
+    # not when a private image is being reconstructed.
+    run(py,'-c',"from rembg.sessions.u2net import U2netSession; U2netSession.download_models()",env={**e,'U2NET_HOME':str(weights)})
+    with (weights/'u2net.onnx').open('rb') as handle:
+        if hashlib.file_digest(handle,lambda:hashlib.md5(usedforsecurity=False)).hexdigest()!='60024c5c889badc19c04ad937298a77b':raise SystemExit('Background-removal checkpoint checksum mismatch')
     run(py,src/'run.py','--help',cwd=src,env=e)
     import json
     config={'root':str(src),'python':str(py),'weights':str(weights),'source_revision':SOURCE,'checkpoint_sha256':WEIGHT_SHA}
