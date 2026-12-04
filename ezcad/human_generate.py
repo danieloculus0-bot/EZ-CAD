@@ -331,7 +331,20 @@ def execute(req):
     if len(eligible)<3:raise ValueError('Fewer than three views have adequate stable landmark evidence')
     views=[{**rows[i]['hint'],'observations':observations[i]} for i in eligible]
     from .auto_camera import auto_bootstrap
-    report=auto_bootstrap(views,stable,[j for j,i in enumerate(eligible) if i in neutral],[],req.get('max_error_px',2.))
+    reference_fallback=req.get('face_reference_fallback',True)
+    if type(reference_fallback) is not bool:raise ValueError('Invalid face reference fallback option')
+    local_neutral=[j for j,i in enumerate(eligible) if i in neutral]
+    try:
+        report=auto_bootstrap(views,stable,local_neutral,[],req.get('max_error_px',2.))
+    except (ValueError,cv2.error) as exc:
+        if scope!='head' or not reference_fallback:raise
+        from .face_reference_camera import initialize
+        try:
+            report=initialize(views,stable,local_neutral,req.get('max_error_px',2.))
+        except (ValueError,cv2.error,np.linalg.LinAlgError) as failure:
+            raise ValueError(str(exc)+'; reference initialization: '+str(failure)) from failure
+        report['reference_initialization']['original_failure']=str(exc)[:800]
+        report['reference_initialization']['selected_views']=[eligible[j] for j in report['reference_initialization']['selected_views']]
     for v in report['views']:v['view']=eligible[v['view']]
     for v in report['camera_estimates']:v['view']=eligible[v['view']]
     coherence=req.get('silhouette_coherence',True)
@@ -342,6 +355,7 @@ def execute(req):
         pose=screen(observations,report,neutral,req.get('max_error_px',2.))
         neutral=[i for i in neutral if i not in pose['rejected_surface_views']]
     mesh,stage=build_surface(rows,report,neutral,req.get('resolution',128),req.get('dense_detail',True) is True,coherence,scope)
+    if 'reference_initialization' in report:stage['reference_camera_initialization']=report['reference_initialization']
     if pose is not None:
         from .anatomy_reference import reference
         stage['body_pose_consistency']=pose
