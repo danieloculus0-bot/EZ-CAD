@@ -64,6 +64,17 @@ try:
         assert abs(volume()-16000)<.02
         page.locator('#cancel').click();page.locator('#undo').click();ready()
         assert abs(volume()-8000)<.02
+        page.locator('#new').click();ready();page.evaluate("model.units='mm'")
+        page.locator('[data-tool="rectangle"]').click();page.locator('#f_w').fill('40');page.locator('#f_h').fill('20');apply()
+        page.locator('[data-feature="extrude"]').click()
+        page.locator('#f_extent').select_option('symmetric');page.locator('#f_distance').fill('20');apply()
+        assert abs(volume()-16000)<.02
+        assert abs(page.evaluate('mesh.properties.center[2]'))<1e-6
+        page.locator('#edit').click();page.locator('#f_extent').select_option('two_sided')
+        page.locator('#f_distance').fill('12');page.locator('#f_back_distance').fill('3');apply()
+        assert abs(volume()-12000)<.02
+        assert abs(page.evaluate('mesh.properties.center[2]')-4.5)<1e-6
+        page.locator('#undo').click();ready();assert abs(volume()-16000)<.02
         assert not errors, errors
         browser.close();print('PASS: hole, pattern, mirror, drawing, sheet-metal, flat DXF, assembly placement')
 finally:

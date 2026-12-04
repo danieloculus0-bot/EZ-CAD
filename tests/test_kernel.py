@@ -127,3 +127,41 @@ class NativeRigidPlacement(unittest.TestCase):
         self.assertAlmostEqual(shape.BoundingBox().xlen,20)
         doc['features'][-1]['suppressed']=True
         self.assertAlmostEqual(rebuild(doc).BoundingBox().xlen,40)
+
+class ExtrusionExtents(unittest.TestCase):
+    def test_two_sided_all_planes_and_symmetric(self):
+        for plane in ('XY','XZ','YZ'):
+            for mode,front,back,expected_center,total in (
+                    ('two_sided',12,3,9.5,15),
+                    ('symmetric',16,0,5,16)):
+                with self.subTest(plane=plane,mode=mode):
+                    doc=model(rect(plane=plane,offset=5),ext(extent=mode,distance=front,back_distance=back))
+                    solid=rebuild(doc)
+                    self.assertTrue(solid.isValid())
+                    self.assertAlmostEqual(solid.Volume(),40*20*total,places=5)
+                    normal=cq.Plane.named(plane).zDir
+                    self.assertAlmostEqual(solid.Center().dot(normal),expected_center,places=5)
+
+    def test_equations_persistent_edge_and_step(self):
+        import json
+        doc=model(rect(),ext(extent='two_sided',distance=10,back_distance=5))
+        ref=next(r for r in preview(doc)['edge_refs'] if r['topology']['role']==['min','max','mid'])
+        doc['features'].append(dict(id='c',type='chamfer',size=1,edge_refs=[ref]))
+        doc['units']='in'
+        doc['parameters']={'front':dict(feature='e',field='distance',expression='1/2 in'),
+                           'back':dict(feature='e',field='back_distance',expression='=front/2')}
+        expected=40*20*19.05-.5*19.05
+        shape=rebuild(json.loads(json.dumps(doc)))
+        self.assertAlmostEqual(shape.Volume(),expected,places=5)
+        with tempfile.TemporaryDirectory() as tmp:
+            p=Path(tmp)/'two-sided.step'
+            export_model(doc,p,'STEP')
+            self.assertAlmostEqual(cq.importers.importStep(str(p)).val().Volume(),expected,places=5)
+
+    def test_bidirectional_cut_and_invalid_inputs(self):
+        doc=model(rect(),ext(),dict(id='h',type='sketch',kind='circle',x=0,y=0,r=3,offset=5),
+                  ext('cut','h',operation='cut',extent='two_sided',distance=6,back_distance=6))
+        self.assertAlmostEqual(rebuild(doc).Volume(),8000-90*math.pi,places=5)
+        for kwargs in (dict(extent='symmetric',distance=-1),dict(extent='two_sided',back_distance=0),dict(extent='unknown')):
+            with self.subTest(kwargs=kwargs),self.assertRaises(ValueError):
+                rebuild(model(rect(),ext(**kwargs)))

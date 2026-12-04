@@ -98,7 +98,7 @@ function parameters(){
     if(draft){status('Finish or cancel the current feature first.',true);return}
     const unit=model.units||'in',scale=unit==='in'?25.4:1;
     const message=panel('Parameters','Named dimensions in '+unit+'. Use =d9, =d9/2 or 25.4 mm. Geometry is always stored in millimetres.');
-    const available={sketch:['x','y','w','h','r','offset'],extrude:['distance'],fillet:['size'],chamfer:['size'],shell:['size'],hole:['x','y','diameter','depth','head_diameter','head_depth','offset','pitch','major_diameter'],sheet_metal:['thickness','radius','width','base','flange'],sheet_face:['thickness','width','length'],sheet_flange:['length','radius'],component:['tx','ty','tz'],move_copy:['tx','ty','tz'],linear_pattern:['spacing'],mirror:['offset']};
+    const available={sketch:['x','y','w','h','r','offset'],extrude:['distance','back_distance'],fillet:['size'],chamfer:['size'],shell:['size'],hole:['x','y','diameter','depth','head_diameter','head_depth','offset','pitch','major_diameter'],sheet_metal:['thickness','radius','width','base','flange'],sheet_face:['thickness','width','length'],sheet_flange:['length','radius'],component:['tx','ty','tz'],move_copy:['tx','ty','tz'],linear_pattern:['spacing'],mirror:['offset']};
     const existing=model.parameters||{},names=new Set(Object.keys(existing));let counter=0;
     const table=el('table'),header=el('tr'),rows=[];
     for(const name of ['Parameter','Feature dimension','Equation / value ('+unit+')','Current ('+unit+')','Bind'])header.append(el('th',name));
@@ -106,6 +106,7 @@ function parameters(){
     for(const feature of model.features){
         let fields=available[feature.type]||[];
         if(feature.type==='sketch')fields=fields.filter(k=>feature.kind==='circle'? !['w','h'].includes(k):feature.kind==='polygon'?k==='offset':k!=='r');
+        if(feature.type==='extrude'&&feature.extent!=='two_sided')fields=fields.filter(k=>k!=='back_distance');
         for(const key of fields){
             if(typeof feature[key]!=='number')continue;
             let name=Object.keys(existing).find(k=>existing[k].feature===feature.id&&existing[k].field===key);

@@ -119,10 +119,8 @@ def rebuild(model):
                 if t == 'loft':
                     solid = loft_solid([dependency(sketches, k, 'Loft section') for k in f['sections']], profile, f.get('ruled', False))
                 elif t == 'extrude':
-                    d = number(f['distance'])
-                    if d == 0:
-                        raise ValueError('Extrusion distance cannot be zero')
-                    solid = wp.extrude(d, combine=False).val()
+                    from .modeling import extrusion_solid
+                    solid = extrusion_solid(wp,f)
                 elif t == 'sweep':
                     path = dependency(paths, f['path_id'], 'Sweep path') if f.get('path_id') else {}
                     solid = sweep_profile(wp, {**f, **{k: path[k] for k in ('path', 'curve') if k in path}})

@@ -145,3 +145,25 @@ def move_copy(shape, feature):
     if shape.intersect(result).Volume()>1e-9:
         raise ValueError('Copy overlaps its source')
     return cq.Compound.makeCompound([shape,result])
+
+def extrusion_solid(wp, feature):
+    """Build one exact prism across the selected sketch plane.
+
+    Legacy signed one-sided depth remains unchanged. Symmetric distance is
+    total thickness; two-sided distances are positive extents on each side.
+    """
+    mode=feature.get('extent','one_side')
+    if mode=='one_side':
+        d=val(feature['distance'])
+        if d==0:raise ValueError('Extrusion distance cannot be zero')
+        return wp.extrude(d,combine=False).val()
+    if mode=='symmetric':
+        d=pos(feature['distance'])
+        back=d/2
+    elif mode=='two_sided':
+        front=pos(feature['distance'])
+        back=pos(feature['back_distance'])
+        d=pos(front+back)
+    else:
+        raise ValueError('Unknown extrusion extent')
+    return wp.extrude(d,combine=False).val().translate(wp.plane.zDir.multiply(-back))

@@ -55,7 +55,8 @@ def prism_context(features, shape):
         return None
     return {'source': {'sketch':sketch['id'], 'extrusion':extrusion['id'],
                        'plane':plane,
-                       'direction':1 if float(extrusion['distance']) > 0 else -1},
+                       'direction':1 if float(extrusion['distance']) > 0 else -1,
+                       **({'extent':extrusion['extent']} if extrusion.get('extent','one_side')!='one_side' else {})},
             'bounds':bounds, 'scheme':scheme}
 
 
