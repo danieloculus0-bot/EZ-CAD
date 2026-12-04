@@ -31,12 +31,30 @@ def project(point, basis):
     return tuple(sum(a*b for a,b in zip(point, axis)) for axis in basis)
 
 
-def render_sheet(model, posed_shapes, prior_items=None, scale=None, title='Assembly', revision='', sheet='A', title_block=None, dimensions=None, annotations=None, display_mode='visible', section=None, detail=None, break_view=None, hole_dimensions=None, hole_locations=None, point_dimensions=None):
+def normalize_view_offsets(offsets):
+    if offsets is None:
+        return {}
+    if not isinstance(offsets, dict) or set(offsets)-set(VIEWS):
+        raise ValueError('Invalid drawing view offsets')
+    result = {}
+    for view, offset in offsets.items():
+        if not isinstance(offset,list) or len(offset)!=2 or any(type(v) not in (int,float) or not math.isfinite(v) or abs(v)>20 for v in offset):
+            raise ValueError('Expected finite view offset in sheet inches')
+        xy = [round(v,8) for v in offset]
+        if any(xy):
+            result[view] = xy
+    return result
+
+
+def render_sheet(model, posed_shapes, prior_items=None, scale=None, title='Assembly', revision='', sheet='A', title_block=None, dimensions=None, annotations=None, display_mode='visible', section=None, detail=None, break_view=None, hole_dimensions=None, hole_locations=None, point_dimensions=None, view_offsets=None):
     if scale is not None and (type(scale) not in (int, float) or not math.isfinite(scale) or scale <= 0):
         raise ValueError('Drawing scale must be a finite positive number or automatic')
     section = validate_section(section)
     detail = validate_detail(detail)
     break_view = validate_break(break_view)
+    view_offsets = normalize_view_offsets(view_offsets)
+    if view_offsets and any(v is not None for v in (section, detail, break_view)):
+        raise ValueError('Reset view positions before creating section, detail or break views')
     if sum(v is not None for v in (section, detail, break_view)) > 1:
         raise ValueError('Section, detail and break share the fourth view slot; choose one')
     if display_mode not in DISPLAY_MODES:
@@ -114,12 +132,15 @@ def render_sheet(model, posed_shapes, prior_items=None, scale=None, title='Assem
     transforms = {}
     for name,(visible,hidden,lo,hi) in projected.items():
         x,y,w,h = slots[name]
-        cx,cy = x+w/2,y+h/2
+        dx,dy = view_offsets.get(name,(0,0))
+        if abs(dx)+(hi[0]-lo[0])*scale/50.8 > w/2-.2+1e-8 or abs(dy)+(hi[1]-lo[1])*scale/50.8 > h/2-.35+1e-8:
+            raise ValueError('View geometry must remain within its assigned drawing region: '+name)
+        cx,cy = x+w/2+dx,y+h/2+dy
         mx,my = (lo[0]+hi[0])/2,(lo[1]+hi[1])/2
         def xy(p,cx=cx,cy=cy,mx=mx,my=my):
             return (cx+(p[0]-mx)*scale/25.4,cy-(p[1]-my)*scale/25.4)
         transforms[name] = xy
-        text(x,y-.12,name)
+        text(x,y-.12,name,data_view_handle=name)
         is_section = name == 'SECTION A-A'
         if is_section:
             for stroke in hatch_faces(section_faces, views[name], offset_mm, HATCH_PITCH_IN*25.4/scale):
@@ -180,6 +201,7 @@ def render_sheet(model, posed_shapes, prior_items=None, scale=None, title='Assem
             'snap_targets':snap_targets(model,posed_shapes,projected,transforms,scale,display_mode),
             'point_targets':point_targets(projected,transforms,display_mode),
             'dimensions':resolved_dims, 'annotations':gdt, 'display_mode':display_mode, 'section':section, 'detail':detail, 'break_view':break_view,
+            'view_offsets':view_offsets,
             'projection':'sampled_wireframe_reference' if display_mode == 'wireframe' else 'brep_hidden_line'}
 
 
