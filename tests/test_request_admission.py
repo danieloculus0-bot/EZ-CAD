@@ -103,7 +103,32 @@ class RequestAdmission(unittest.TestCase):
         with patch('ezcad.generation.execute', side_effect=ValueError('fixture')):
             self.assertEqual(self.post('/api/generation', {'operation': 'photo_mesh'})[0], 400)
         with patch('ezcad.multiview.execute', return_value={'ok': True}):
-            self.assertEqual(self.post('/api/multiview', {'operation': 'status'})[0], 200)
+            # Exercise a heavy operation, not status (which bypasses the slot).
+            self.assertEqual(self.post('/api/multiview', {'operation': 'inspect'})[0], 200)
+
+    def test_generation_slot_released_before_response_transmission(self):
+        entered = threading.Event()
+        release = threading.Event()
+        original_send = Handler.send
+
+        def slow_send(handler, status, body, mime, filename=None):
+            if handler.path == '/api/generation' and status == 200:
+                entered.set()
+                if not release.wait(8):
+                    raise RuntimeError('Test synchronization timed out')
+            return original_send(handler,status,body,mime,filename)
+
+        with patch.object(Handler,'send',slow_send), \
+             patch('ezcad.generation.execute',return_value={'ok':True}), \
+             patch('ezcad.multiview.execute',return_value={'ok':True}), \
+             ThreadPoolExecutor(max_workers=1) as pool:
+            pending=pool.submit(self.post,'/api/generation',{'operation':'photo_mesh'})
+            try:
+                self.assertTrue(entered.wait(4))
+                self.assertEqual(self.post('/api/multiview',{'operation':'inspect'})[0],200)
+            finally:
+                release.set()
+            self.assertEqual(pending.result()[0],200)
 
 
 if __name__ == '__main__':

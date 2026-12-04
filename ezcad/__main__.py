@@ -127,10 +127,13 @@ class Handler(BaseHTTPRequestHandler):
                         else:
                             with LOCK:
                                 result = execute(data)
-                    self.send(200,json.dumps(result,allow_nan=False).encode(),'application/json')
+                    body = json.dumps(result,allow_nan=False).encode()
                 finally:
                     if heavy:
                         GENERATION_SLOT.release()
+                # The computation slot must be available before the client
+                # observes completion, including when sending a large mesh.
+                self.send(200,body,'application/json')
                 return
             with LOCK:
                 if self.path in ('/api/fair','/api/cam'):
