@@ -114,7 +114,7 @@ def fair(data):
                 except (TypeError, ValueError):
                     if field != "nominal" or not isinstance(value, str) or len(value) > 250:
                         raise ValueError("Invalid characteristic value")
-                    if value.startswith(("=", "+", "-", "@")):
+                    if value.lstrip().startswith("="):
                         raise ValueError("Spreadsheet formula text is not a characteristic")
             setattr(c, field, value)
         if isinstance(c.lsl, (int, float)) and isinstance(c.usl, (int, float)) and c.lsl > c.usl:
@@ -122,7 +122,7 @@ def fair(data):
         for field in ("tooling", "comments"):
             if field in row:
                 value = str(row[field])[:500]
-                if value.startswith(("=", "+", "-", "@")):
+                if value.lstrip().startswith("="):
                     raise ValueError("Spreadsheet formula text is not allowed")
                 setattr(c, field, value)
         c.char_number = len(selected) + 1
