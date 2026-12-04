@@ -25,7 +25,7 @@ def apply(model,check_initial=False):
     from .parameters import resolve
     rel=model.get('mechanical_relationships')
     if rel is None:return model,[]
-    if not isinstance(rel,dict) or not {'axes','dimensions'}<=set(rel)<={'axes','dimensions','placements'}:
+    if not isinstance(rel,dict) or not {'axes','dimensions'}<=set(rel)<={'axes','dimensions','placements','simultaneous'}:
         raise ValueError('Invalid mechanical relationship table')
     result=copy.deepcopy(model); by_id={}
     for f in result.get('features',[]):
@@ -64,6 +64,11 @@ def apply(model,check_initial=False):
             row['expression']='='+format(target,'.17g')+' mm'
         if len(distinct)<2:raise ValueError('Shared dimension must span separate components')
         receipts.append({'id':name,'kind':'shared_dimension','value_mm':value,'members':len(members)})
+    if 'simultaneous' in rel:
+        if rel.get('placements'):
+            raise ValueError('Choose directed or simultaneous placements, not both')
+        from .mechanical_multi_mates import solve as solve_simultaneous
+        receipts.extend(solve_simultaneous(by_id,rel['simultaneous'],resolve))
     if 'placements' in rel:
         from .mechanical_mates import solve
         receipts.extend(solve(by_id,rel['placements'],resolve))
