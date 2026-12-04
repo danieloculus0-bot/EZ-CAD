@@ -139,7 +139,7 @@ def _downsample(row,P,limit=1024):
     return mask,A@P
 
 
-def build_surface(rows,report,neutral_indices,resolution=128,detail=True,coherence=True):
+def build_surface(rows,report,neutral_indices,resolution=128,detail=True,coherence=True,scope='head'):
     from .visual_hull import reconstruct
     from .dense_surface import reconstruct as stereo
     from .stereo_rectify import rectify
@@ -188,7 +188,11 @@ def build_surface(rows,report,neutral_indices,resolution=128,detail=True,coheren
             else:
                 selected=candidates
                 masks,matrices=all_masks,all_matrices
-            result,hull=reconstruct(masks,matrices,bounds,resolution)
+            if scope=='body':
+                from .body_grid import tight_reconstruction
+                result,hull=tight_reconstruction(masks,matrices,bounds,resolution)
+            else:
+                result,hull=reconstruct(masks,matrices,bounds,resolution)
             break
         except ValueError as exc:
             if 'touches bounds' not in str(exc):
@@ -291,7 +295,7 @@ def execute(req):
         from .body_observations import screen,joint_candidates
         pose=screen(observations,report,neutral,req.get('max_error_px',2.))
         neutral=[i for i in neutral if i not in pose['rejected_surface_views']]
-    mesh,stage=build_surface(rows,report,neutral,req.get('resolution',128),req.get('dense_detail',True) is True,coherence)
+    mesh,stage=build_surface(rows,report,neutral,req.get('resolution',128),req.get('dense_detail',True) is True,coherence,scope)
     if pose is not None:
         stage['body_pose_consistency']=pose
         stage['articulation_landmark_candidates']=joint_candidates(report)

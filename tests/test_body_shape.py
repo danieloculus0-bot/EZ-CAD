@@ -53,9 +53,13 @@ def capture():
 class BodyShape(unittest.TestCase):
     def test_full_figure_proportions_and_separate_lower_legs(self):
         rows,report=capture()
-        mesh,receipt=build_surface(rows,report,list(range(12)),128,False,True)
+        mesh,receipt=build_surface(rows,report,list(range(12)),128,False,True,scope='body')
         self.assertTrue(mesh.is_volume)
         self.assertEqual(mesh.body_count,1)
+        allocation=receipt['hull']['grid_allocation']
+        self.assertTrue(allocation['applied'],allocation)
+        self.assertLess(allocation['final_spacing'][2],allocation['initial_spacing'][2]*.5)
+        self.assertLess(allocation['final_spacing'][1],allocation['initial_spacing'][1])
         # Real overall anatomical geometry checks, not only mesh validity.
         self.assertGreater(mesh.extents[1],280)
         self.assertLess(mesh.extents[1],315)
