@@ -2038,3 +2038,75 @@ window.addEventListener('resize',()=>close());window.addEventListener('blur',()=
   if(next!==ribbon.scrollLeft){e.preventDefault();ribbon.scrollLeft=next}
  },{passive:false});
 })();
+
+/* Compact Properties inspector. Keep original command handlers/inputs in
+ * place; the pinned actions call those controls rather than a second apply
+ * implementation. Hidden hole-specific fields retain their stored values. */
+(()=>{
+'use strict';
+const form=$('form'),panel=form?.closest('.panel.right'),stats=panel?.querySelector('.stats');
+if(!form||!panel||!stats)return;
+const style=document.createElement('style');
+style.textContent=`
+ .main>.panel.right{display:flex;flex-direction:column;overflow:hidden}
+ .main>.panel.right>.panelhead{flex:none;padding:8px 10px}
+ .main>.panel.right>#form{flex:1 1 auto;min-height:0;overflow:auto;scrollbar-width:thin;padding:9px 10px}
+ #form h3{font-size:14px;margin:0 0 4px}
+ #form p{font-size:11px;line-height:1.4;margin:5px 0 9px}
+ #form .field{display:grid;grid-template-columns:minmax(0,43%) minmax(0,1fr);align-items:center;gap:5px;margin-bottom:5px}
+ #form .field label{font-size:11px;line-height:1.25;overflow-wrap:anywhere}
+ #form .field input,#form .field select{min-height:26px;padding:3px 5px;font-size:12px;width:100%;min-width:0}
+ #form .field input[type=checkbox]{width:auto;min-height:0;justify-self:start}
+ #form .field[hidden],#ez_props_actions[hidden],.right>.stats[hidden]{display:none!important}
+ #form button{padding:5px 7px;font-size:11px}
+ #form .actions{gap:4px;margin:7px 0}
+ #form details{margin:5px 0}
+ #form summary{cursor:pointer;padding:3px 0;font-size:12px}
+ #form textarea{max-width:100%;padding:5px}
+ #ez_props_actions{display:flex;gap:5px;flex:none;padding:6px 8px;border-top:1px solid var(--border);background:var(--panel)}
+ #ez_props_actions button{flex:1;min-width:0;padding:6px 4px;font-size:11px;overflow-wrap:anywhere}
+ #ez_props_stats_toggle{font-size:10px;padding:2px 5px;letter-spacing:0;text-transform:none;margin-left:auto;margin-right:5px}
+ .right>.stats{flex:0 1 auto;max-height:28%;overflow:auto;scrollbar-width:thin;padding:6px 10px}
+ .right>.stats .stat{font-size:11px;margin:5px 0}
+ .main>.panel:not(.right) .panelhead{padding:9px 10px}
+ .main>.panel:not(.right) .node{padding:5px 7px}
+ .main>.panel:not(.right) .root{padding:8px 9px}
+ .main>.panel:not(.right) .origin{padding:4px 14px 6px}
+ .viewcontrols{top:10px;right:10px;grid-template-columns:repeat(2,42px);gap:3px}
+ .viewcontrols button{padding:4px 3px}
+ .viewcontrols .iso{height:30px;font-size:12px}
+ `;
+ document.head.append(style);
+ const bar=document.createElement('div');bar.id='ez_props_actions';bar.hidden=true;bar.setAttribute('aria-label','Active feature actions');
+ const accept=document.createElement('button'),dismiss=document.createElement('button');
+ accept.id='ez_props_apply';accept.className='primary';dismiss.id='ez_props_cancel';
+ accept.type=dismiss.type='button';bar.append(accept,dismiss);form.after(bar);
+ const toggle=document.createElement('button');toggle.id='ez_props_stats_toggle';toggle.type='button';toggle.setAttribute('aria-controls','ez_geometry_stats');stats.id='ez_geometry_stats';
+ const head=panel.querySelector('.panelhead');head.insertBefore(toggle,head.querySelector('.badge'));
+ let currentDraft=null,showStats=true;
+ function controls(){return [form.querySelector('#apply'),form.querySelector('#cancel')]}
+ function busy(){return $('status')?.textContent==='Regenerating geometry…'}
+ function syncHole(){
+  const kind=form.querySelector('#f_hole_kind');if(draft?.type!=='hole'||!kind)return;
+  const visible={head_diameter:['counterbore','countersink'],head_depth:['counterbore'],included_angle:['countersink'],major_diameter:['tapped'],pitch:['tapped']};
+  for(const [name,kinds] of Object.entries(visible)){
+   const row=form.querySelector('#f_'+name)?.closest('.field');if(row)row.hidden=!kinds.includes(kind.value);
+  }
+ }
+ function syncStats(){stats.hidden=!showStats;toggle.textContent=showStats?'Hide geometry':'Geometry';toggle.setAttribute('aria-expanded',String(showStats))}
+ function sync(){
+  if(currentDraft!==draft){currentDraft=draft;showStats=!draft;form.scrollTop=0}
+  const [a,b]=controls();const active=!!draft&&!!(a||b);
+  bar.hidden=!active;accept.hidden=!a;dismiss.hidden=!b;
+  if(a){accept.textContent=a.textContent.trim();accept.disabled=a.disabled||busy()}
+  if(b){dismiss.textContent=b.textContent.trim();dismiss.disabled=b.disabled||busy()}
+  syncStats();syncHole();
+ }
+ function forward(index){const target=controls()[index];if(draft&&target&&!target.disabled&&!busy())target.click()}
+ accept.onclick=()=>forward(0);dismiss.onclick=()=>forward(1);
+ toggle.onclick=()=>{showStats=!showStats;syncStats()};
+ form.addEventListener('change',syncHole);
+ new MutationObserver(sync).observe(form,{childList:true,subtree:true,attributes:true,attributeFilter:['disabled']});
+ new MutationObserver(sync).observe($('status'),{childList:true,characterData:true,subtree:true});
+ sync();
+})();
