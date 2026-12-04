@@ -803,13 +803,13 @@ function humanGeneratePanel(){
     const currentKind=()=>$('hg_review_kind').value;
     function canRun(){return runtimeReady||!!review}
     function refreshRun(){if(active())$('hg_run').disabled=busy||!canRun()}
-    function discardReview(){reviewImageSerial++;review=null;reviewSource=null;reviewFiles=[];reviewDimensions=[];reviewLabels={};reviewUndo=[];reviewImage=null;$('hg_review_tools').hidden=true;$('hg_review_status').textContent='';refreshRun()}
+    function discardReview(){reviewImageSerial++;review=null;reviewSource=null;reviewFiles=[];reviewDimensions=[];reviewLabels={};reviewUndo=[];reviewImage=null;$('hg_review_canvas').width=1;$('hg_review_canvas').height=1;$('hg_review_tools').hidden=true;$('hg_review_status').textContent='';refreshRun()}
     function setOptions(el,options){el.replaceChildren(...options.map(([value,label])=>{const o=document.createElement('option');o.value=value;o.textContent=label;return o}))}
     function reviewKeys(){
         const kind=currentKind(),keys=reviewLabels[kind]||[];
         if(kind==='coarse'&&reviewScope()==='head'){
             const stable=$('hg_labels').value.split(',').map(x=>x.trim()).filter(Boolean);
-            return keys.filter(k=>stable.includes(k)||Object.hasOwn(faceNames,k))
+            return keys.filter(k=>stable.includes(k))
         }return keys
     }
     function updateReviewLabels(){const old=$('hg_review_label').value;setOptions($('hg_review_label'),reviewKeys().map(k=>[k,bodyNames[k]||faceNames[k]||k.replaceAll('_',' ')]));if(reviewKeys().includes(old))$('hg_review_label').value=old;drawReview()}
@@ -866,6 +866,7 @@ function humanGeneratePanel(){
         }catch(e){if(active()&&epoch===serial)message.textContent=e.message}
         finally{busy=false;if(active()){for(const c of [...controls,...reviewIds,'hg_scope','hg_setup','hg_combined'])$(c).disabled=false;$('hg_reference').disabled=!lastRuntime?.human?.anatomical_reference_ready;for(const c of $('hg_neutral').querySelectorAll('input'))c.disabled=false;refreshRun();drawReview()}}
     }
+    $('hg_labels').onchange=()=>{reset();if(review)updateReviewLabels()};
     $('hg_review_load').onclick=()=>beginReview(false);$('hg_review_manual').onclick=()=>beginReview(true);
     $('hg_review_view').onchange=loadReviewImage;$('hg_review_kind').onchange=updateReviewLabels;$('hg_review_label').onchange=drawReview;$('hg_review_zoom').oninput=drawReview;
     $('hg_review_canvas').onclick=e=>{if(!review||!reviewImage||busy)return;const b=e.currentTarget.getBoundingClientRect(),[w,h]=reviewDimensions[currentView()];editReview([Math.max(0,Math.min(w-1,(e.clientX-b.left)/b.width*w)),Math.max(0,Math.min(h-1,(e.clientY-b.top)/b.height*h))])};
@@ -888,7 +889,7 @@ function humanGeneratePanel(){
         $('hg_reference_status').textContent=h.anatomical_reference_ready?'Reference asset verified; fit may be rejected if photos disagree.':'Install local human models to obtain the reference asset.';
         $('hg_setup').textContent='Install local human models ('+Math.ceil((h.download_bytes||0)/1000000)+' MB)';
         $('hg_runtime').textContent=(runtimeReady?'Local '+$('hg_scope').value+' landmark model verified.':'Local '+$('hg_scope').value+' landmark model not configured.')
-            +' '+(h.foreground_ready?'Automatic foreground removal available.':'Use transparent photos or matching masks until foreground runtime is configured.');
+            +' '+(h.foreground_ready?'Automatic foreground removal available.':'Use transparent photos or matching masks until foreground runtime is configured.')+' Manual landmark review is available without landmark models.';
     }
     multiCall({operation:'status',human:true}).then(runtime).catch(e=>{if(active())$('hg_runtime').textContent='Human runtime check failed: '+e.message});
     $('hg_setup').onclick=async()=>{
@@ -934,7 +935,7 @@ function humanGeneratePanel(){
             message.textContent=d.quality.triangles.toLocaleString()+' triangles; '+d.reconstruction.accepted_pose_views.length+' accepted camera poses; '+(d.reconstruction.dense_status==='accepted'?'supported stereo detail accepted':'silhouette-only geometry (dense detail: '+d.reconstruction.dense_status+')')+'. Scale estimated; preview uses 100 mm longest extent. Set desired size when inserting.'+(d.reference_candidate?' Reference: '+(d.reference_candidate.available?'separate estimated candidate available':(d.reference_candidate.reconstruction?.reason||'not accepted'))+'.':'');
             if(figureMode)message.textContent=figure?'Qualified figure: '+figure.reconstruction.height_inches+' in; '+figure.reconstruction.face_landmark_count+' independently triangulated facial points; '+Math.round(figure.reconstruction.mean_silhouette_iou*100)+'% mean silhouette overlap; no detected triangle intersections; minimum sampled thickness '+figure.reconstruction.print_integrity.thickness.minimum_sampled_mm.toFixed(2)+' mm.'+(figure.reconstruction.thickness_repair?.accepted?' Local thickness correction accepted (maximum movement '+figure.reconstruction.thickness_repair.max_displacement_mm.toFixed(2)+' mm).':' No thickness correction applied.')+' Preview shows sized figure. Exact likeness, continuous minimum thickness and print supports not independently verified.':'Figure not qualified: '+(d.action_figure_candidate?.reason||'No qualified candidate')+' '+(d.action_figure_candidate?.candidate_failures||[]).map(x=>x.candidate+': '+x.reason+(x.print_integrity?.thickness?.minimum_sampled_mm!=null?' (minimum sampled '+x.print_integrity.thickness.minimum_sampled_mm.toFixed(2)+' mm; requested '+x.print_integrity.thickness.minimum_requested_mm+' mm)':'')).join('; ')+'. Raw reconstruction remains available for correction.';
         }catch(e){if(active()&&serial===id)message.textContent=e.message}
-        finally{busy=false;if(active()){for(const c of [...controls,...reviewIds,'hg_scope','hg_setup'])$(c).disabled=false;$('hg_run').disabled=!runtimeReady;$('hg_reference').disabled=!lastRuntime?.human?.anatomical_reference_ready;$('hg_combined').disabled=false;for(const c of $('hg_neutral').querySelectorAll('input'))c.disabled=false}}
+        finally{busy=false;if(active()){for(const c of [...controls,...reviewIds,'hg_scope','hg_setup'])$(c).disabled=false;refreshRun();drawReview();$('hg_reference').disabled=!lastRuntime?.human?.anatomical_reference_ready;$('hg_combined').disabled=false;for(const c of $('hg_neutral').querySelectorAll('input'))c.disabled=false}}
     };
     $('hg_reference_export').onclick=()=>{const d=result?.reference_candidate;if(d?.available&&active())download(new Blob([Uint8Array.from(atob(d.glb),c=>c.charCodeAt(0))],{type:'model/gltf-binary'}),'estimated-anatomical-reference.glb')};
     function figureExport(key,ext,mime){const d=result?.action_figure_candidate;if(d?.available&&d[key]&&active())download(new Blob([Uint8Array.from(atob(d[key]),c=>c.charCodeAt(0))],{type:mime}),'action-figure.'+ext)}
