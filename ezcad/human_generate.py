@@ -258,6 +258,7 @@ def execute(req):
     gap_candidate=None
     feature_candidate=None
     removal_candidate=None
+    combined_candidate=None
     fine_candidate=None
     joint_candidate=None
     photos=req.get('images');rows=_load(photos,req.get('masks'))
@@ -492,8 +493,9 @@ def execute(req):
         gap_enabled=req.get('gap_completion',True)
         feature_enabled=req.get('feature_completion',True)
         removal_enabled=req.get('gap_removal',True)
+        combined_enabled=req.get('combined_repair',True)
         absent=req.get('confirmed_absent_features',[])
-        if any(type(x) is not bool for x in (gap_enabled,feature_enabled,removal_enabled)):
+        if any(type(x) is not bool for x in (gap_enabled,feature_enabled,removal_enabled,combined_enabled)):
             raise ValueError('Invalid anatomical completion option')
         if not isinstance(absent,list) or any(not isinstance(k,str) or k not in FEATURES for k in absent) or len(set(absent))!=len(absent):
             raise ValueError('Invalid confirmed absent anatomical features')
@@ -512,10 +514,11 @@ def execute(req):
         reference_candidate=optional_candidate(req['anatomical_prior'],report,masks,matrices,
             req.get('confirmed_absent_regions'),observed_mesh=mesh,feature_anchors=supported if feature_enabled else None,
             feature_absent=absent,gap_enabled=gap_enabled,
-            removal_anchors={**report['fixed_anchors'],**supported} if removal_enabled else None)
+            removal_anchors={**report['fixed_anchors'],**supported} if removal_enabled else None,combined=combined_enabled)
         gap_candidate=reference_candidate.pop('gap_completion_candidate',None)
         feature_candidate=reference_candidate.pop('feature_completion_candidate',None)
         removal_candidate=reference_candidate.pop('gap_removal_candidate',None)
+        combined_candidate=reference_candidate.pop('combined_repair_candidate',None)
     # Coverage is diagnostic only: it cannot turn an inferred surface into
     # measured depth or reintroduce rejected/alternate-pose views.
     if req.get('surface_coverage',True) is not False:
@@ -539,7 +542,7 @@ def execute(req):
     if len(data)>MAX_MESH_BYTES:raise ValueError('Generated mesh exceeds native CAD byte budget')
     quality=reconstruction_quality(data)
     if not quality['watertight'] or quality['volume_mm3'] is None:raise ValueError('Generated model failed native CAD reload')
-    return {'kind':'human_generate','scope':scope,**({'gap_removal_candidate':removal_candidate} if removal_candidate is not None else {}),**({'feature_completion_candidate':feature_candidate} if feature_candidate is not None else {}),**({'gap_completion_candidate':gap_candidate} if gap_candidate is not None else {}),**({'joint_surface_candidate':joint_candidate} if joint_candidate is not None else {}),**({'fine_feature_candidate':fine_candidate} if fine_candidate is not None else {}),**({'reference_candidate':reference_candidate} if reference_candidate is not None else {}),'glb':base64.b64encode(data).decode(),'artifact_sha256':_digest(data),
+    return {'kind':'human_generate','scope':scope,**({'combined_repair_candidate':combined_candidate} if combined_candidate is not None else {}),**({'gap_removal_candidate':removal_candidate} if removal_candidate is not None else {}),**({'feature_completion_candidate':feature_candidate} if feature_candidate is not None else {}),**({'gap_completion_candidate':gap_candidate} if gap_candidate is not None else {}),**({'joint_surface_candidate':joint_candidate} if joint_candidate is not None else {}),**({'fine_feature_candidate':fine_candidate} if fine_candidate is not None else {}),**({'reference_candidate':reference_candidate} if reference_candidate is not None else {}),'glb':base64.b64encode(data).decode(),'artifact_sha256':_digest(data),
         'source_hashes':[row['sha256'] for row in rows],'source_sha256':_digest(''.join(row['sha256'] for row in rows).encode()),'estimated':True,'native_import':True,'geometry_only':True,
         'scale_calibrated':False,'relative_longest_extent':extent,'relative_bounds':bounds,'quality':quality,
         'reconstruction':{'method':'local_photo_camera_hull_dense_pipeline','observation_origin':origin,
