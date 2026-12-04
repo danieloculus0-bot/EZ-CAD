@@ -152,9 +152,21 @@ def build_surface(rows,report,neutral_indices,resolution=128,detail=True,coheren
     all_masks,all_matrices=zip(*prepared)
     result=None
     selection_report=None
-    # Infer working volume from sparse subject anchors, expanding only if a
-    # silhouette intersection actually reaches a boundary.
-    for multiplier in (1.6,2.4,3.5,5.0):
+    # Establish a sufficient volume before blaming individual silhouettes.
+    # A cheap preliminary hull avoids interpreting clipped landmark bounds
+    # as inconsistent photographs; its geometry is never returned.
+    multipliers=(1.6,2.4,3.5,5.0)
+    initial=_spread(ids,cameras,center,limit=12)
+    initial_masks,initial_matrices=zip(*[_downsample(rows[i],projections[i]) for i in initial])
+    for start,multiplier in enumerate(multipliers):
+        bounds=np.array([center-multiplier*radius,center+multiplier*radius])
+        try:
+            reconstruct(initial_masks,initial_matrices,bounds,64)
+            break
+        except ValueError as exc:
+            if 'touches bounds' not in str(exc):raise
+    else:raise ValueError('Could not bound the full subject from silhouettes')
+    for multiplier in multipliers[start:]:
         bounds=np.array([center-multiplier*radius,center+multiplier*radius])
         try:
             if coherence:
@@ -170,7 +182,9 @@ def build_surface(rows,report,neutral_indices,resolution=128,detail=True,coheren
             result,hull=reconstruct(masks,matrices,bounds,resolution)
             break
         except ValueError as exc:
-            if 'touches bounds' not in str(exc):raise
+            if 'touches bounds' not in str(exc):
+                if not coherence or 'silhouettes disagree beyond tolerance' not in str(exc):raise
+                if multiplier==multipliers[-1]:raise
     if result is None:raise ValueError('Could not bound the full subject from silhouettes')
     stage={'hull':hull,'hull_views':selected,'dense_pairs':[],'dense_status':'disabled' if not detail else 'insufficient_evidence'}
     if selection_report is not None:

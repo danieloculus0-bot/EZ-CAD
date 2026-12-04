@@ -77,8 +77,13 @@ class HumanGenerate(unittest.TestCase):
         repaired,receipt=build_surface(rows,report,list(range(6)),64,False,True)
         self.assertIn(2,receipt['silhouette_selection']['rejected_photo_indices'])
         self.assertNotIn(2,receipt['hull_views'])
-        truth=4*np.pi*60**3/3
-        self.assertLess(abs(repaired.volume-truth),abs(damaged.volume-truth))
+        # A bad mask can remove true material and coincidentally improve
+        # total volume. Measure actual missing interior points instead.
+        from ezcad.human_fidelity import SurfaceIndex
+        xyz=np.random.default_rng(81).uniform(-60,60,(2000,3))
+        xyz=xyz[np.linalg.norm(xyz,axis=1)<58]
+        missing=lambda mesh:np.count_nonzero(SurfaceIndex(mesh).query(xyz)[1]>0)
+        self.assertLess(missing(repaired),missing(damaged))
         self.assertTrue(repaired.is_volume)
         self.assertTrue(clean.is_volume)
 
