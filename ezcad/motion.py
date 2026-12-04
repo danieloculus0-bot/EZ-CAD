@@ -42,7 +42,13 @@ class Assembly:
             p = vector(joint.get('pivot',[0,0,0])); d = vector(joint.get('axis',[0,0,1])); length=math.hypot(*d)
             if length < 1e-9: raise ValueError('Joint axis cannot be zero')
             d = tuple(x/length for x in d)
-            q=val(joint.get('value',0)); lo=val(joint.get('min',-180)); hi=val(joint.get('max',180))
+            # Sliders use millimetres, not an angular default. Unspecified
+            # travel is unconstrained within the kernel's numeric domain.
+            # Explicit limits from existing documents retain their meaning.
+            default_limit = 1e6 if kind == 'slider' else 180 if kind == 'revolute' else 0
+            q=val(joint.get('value',0))
+            lo=val(joint.get('min',-default_limit))
+            hi=val(joint.get('max',default_limit))
             if lo>hi or not lo<=q<=hi: raise ValueError('Joint value outside limits')
             if kind=='fixed' and q!=0: raise ValueError('Fixed joint must have zero value')
             coupling=joint.get('coupling')
