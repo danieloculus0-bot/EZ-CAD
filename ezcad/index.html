@@ -311,16 +311,23 @@ function parseRegionRows(raw, parseLoop) {
     originalRender();
     if(draft?.type==="sketch"&&draft.kind==="regions"){
       const f=draft,host=$("form");
-      host.innerHTML="<h3>Closed sketch regions</h3>"+select("Sketch plane","f_plane",[["XY","XY"],["XZ","XZ"],["YZ","YZ"]],f.plane)+field("Plane offset","f_offset",f.offset)+"<p>Coordinates in "+lengthUnit()+". Each region has a stable ID, an outer loop and optional inner loops. Add disconnected regions or an island within a hole. IDs are used by downstream extrusions. Curved loops may use {&quot;circle&quot;:[x,y,r]} or {&quot;start&quot;:[x,y],&quot;segments&quot;:[{&quot;arc&quot;:[[midX,midY],[endX,endY]]},{&quot;line&quot;:[x,y]}]}. Curves are exact in the kernel; line detection does not intersect curved entities.</p><textarea id='region_rows' rows='12' style='width:100%;font-family:monospace'></textarea><details><summary>Detect regions from intersecting lines</summary><p>Enter line segments as [[startXY,endXY], ...] in document units. Open or unused lines must be trimmed first. Changed cell geometry requires explicit reselection.</p><textarea id='region_lines' rows='6' style='width:100%;font-family:monospace'></textarea><button id='region_detect'>Detect closed cells</button></details><div class='actions'><button id='apply' class='primary'>Finish sketch</button><button id='cancel'>Cancel</button></div>";
+      host.innerHTML="<h3>Closed sketch regions</h3>"+select("Sketch plane","f_plane",[["XY","XY"],["XZ","XZ"],["YZ","YZ"]],f.plane)+field("Plane offset","f_offset",f.offset)+"<p>Coordinates in "+lengthUnit()+". Each region has a stable ID, an outer loop and optional inner loops. Add disconnected regions or an island within a hole. IDs are used by downstream extrusions. Curved loops may use {&quot;circle&quot;:[x,y,r]} or {&quot;start&quot;:[x,y],&quot;segments&quot;:[{&quot;arc&quot;:[[midX,midY],[endX,endY]]},{&quot;line&quot;:[x,y]}]}. Curves are exact in the kernel, including detected intersections.</p><textarea id='region_rows' rows='12' style='width:100%;font-family:monospace'></textarea><details><summary>Detect regions from lines, arcs and circles</summary><p>Enter line segments as [startXY,endXY], circles as {&quot;circle&quot;:[x,y,r]}, or arcs as {&quot;arc&quot;:[startXY,midXY,endXY]} in document units. Open or unused lines must be trimmed first. Changed cell geometry requires explicit reselection.</p><textarea id='region_lines' rows='6' style='width:100%;font-family:monospace'></textarea><button id='region_detect'>Detect closed cells</button></details><div class='actions'><button id='apply' class='primary'>Finish sketch</button><button id='cancel'>Cancel</button></div>";
       const input=$("region_rows");input.value=showRows(f.regions);
-      function read(){try{f.regions=parseRegionRows(input.value,parseSketchPoints);if(f.regions.some(r=>[r.outer,...r.holes].some(h=>!Array.isArray(h))))delete f.region_partition;f.plane=$("f_plane").value;f.offset=readNumeric("f_offset");input.setCustomValidity("");draw();return true}catch(e){input.setCustomValidity(e.message);return false}}
+      function read(){try{f.regions=parseRegionRows(input.value,parseSketchPoints);f.plane=$("f_plane").value;f.offset=readNumeric("f_offset");input.setCustomValidity("");draw();return true}catch(e){input.setCustomValidity(e.message);return false}}
       input.oninput=read;$("f_plane").onchange=read;$("f_offset").oninput=read;
       $("region_detect").onclick=async()=>{
         const original=input.value,raw=$("region_lines").value;
         try{
           const lines=JSON.parse(raw);
           if(!Array.isArray(lines))throw Error("Enter an array of line segments");
-          const segments=lines.map(seg=>{if(!Array.isArray(seg)||seg.length!==2)throw Error("Line requires two endpoints");return seg.map(p=>{if(!Array.isArray(p)||p.length!==2)throw Error("XY endpoints required");return p.map(v=>{const n=parseLength(v);if(!Number.isFinite(n))throw Error("Invalid line dimension");return n})})});
+          const dim=v=>{const n=parseLength(v);if(!Number.isFinite(n))throw Error("Invalid curve dimension");return n};
+          const point=p=>{if(!Array.isArray(p)||p.length!==2)throw Error("XY endpoints required");return p.map(dim)};
+          const segments=lines.map(seg=>{
+            if(Array.isArray(seg)&&seg.length===2)return seg.map(point);
+            if(Array.isArray(seg?.circle)&&seg.circle.length===3)return {circle:seg.circle.map(dim)};
+            if(Array.isArray(seg?.arc)&&seg.arc.length===3)return {arc:seg.arc.map(point)};
+            throw Error("Expected line, circle or three-point arc");
+          });
           const response=await fetch("/api/sketch-regions",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({segments})});
           const data=await response.json();if(!response.ok)throw Error(data.error);
           if(draft!==f||!input.isConnected||input.value!==original||$("region_lines").value!==raw)return;

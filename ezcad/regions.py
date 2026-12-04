@@ -22,8 +22,6 @@ def validate_regions(sketch):
     accepted={}
     polygons=[]
     curved=any(isinstance(r,dict) and (isinstance(r.get('outer'),dict) or (isinstance(r.get('holes',[]),list) and any(isinstance(h,dict) for h in r.get('holes',[])))) for r in rows)
-    if curved and sketch.get('region_partition'):
-        raise ValueError('Curved loops require explicit regions, not line partition mode')
     unit_solids=[]
     for row in rows:
         if not isinstance(row,dict):
@@ -38,8 +36,9 @@ def validate_regions(sketch):
         if curved:
             from .region_curves import curved_solid
             solid=curved_solid(outer,holes,cq.Plane.named('XY'),1)
-            if any(solid.distance(other)<=1e-7 for other in unit_solids):
-                raise ValueError('Closed regions overlap or touch; split or repair them')
+            for other in unit_solids:
+                if (solid.intersect(other).Volume()>1e-8 if sketch.get('region_partition') else solid.distance(other)<=1e-7):
+                    raise ValueError('Closed regions overlap or touch; split or repair them')
             unit_solids.append(solid)
             accepted[key]=(outer,holes)
             continue

@@ -147,7 +147,13 @@ class Handler(BaseHTTPRequestHandler):
                     self.send(200, json.dumps(values,allow_nan=False).encode(), 'application/json')
                 elif self.path == '/api/sketch-regions':
                     from .region_arrangement import detect_regions
-                    self.send(200,json.dumps({'regions':detect_regions(data['segments'])},allow_nan=False).encode(),'application/json')
+                    entities=data['segments']
+                    if isinstance(entities,list) and any(isinstance(e,dict) for e in entities):
+                        from .curved_arrangement import detect_curved_regions
+                        rows=detect_curved_regions(entities)
+                    else:
+                        rows=detect_regions(entities)
+                    self.send(200,json.dumps({'regions':rows},allow_nan=False).encode(),'application/json')
                 elif self.path == '/api/rebuild':
                     result = preview(data['model'], before_feature=data.get('before_feature'), history_before=data.get('history_before'))
                     self.send(200, json.dumps(result).encode(), 'application/json')
