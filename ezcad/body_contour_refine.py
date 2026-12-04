@@ -135,7 +135,7 @@ def multires_proposal(mesh,masks,projections,train,points,protected,extent):
     return current,levels
 
 
-def refine(mesh,masks,projections,anchors,protected,baseline,extent):
+def refine(mesh,masks,projections,anchors,protected,baseline,extent,*,topology=None):
     from .body_prior_fit import REGIONAL_LABELS,silhouette_scores,regional_gate
     report={'accepted':False,'reason':'insufficient_independent_views'}
     if not any(k in anchors for labels in REGIONAL_LABELS.values() for k in labels):
@@ -152,13 +152,22 @@ def refine(mesh,masks,projections,anchors,protected,baseline,extent):
     if not regions:
         report['reason']='no_supported_regional_deficit';return mesh,baseline,report
     points=[anchors[k] for k in sorted({k for name in regions for k in REGIONAL_LABELS[name]}) if k in anchors]
-    trial,levels=multires_proposal(mesh,masks,projections,train,points,protected,extent)
-    delta=np.linalg.norm(trial.vertices-mesh.vertices,axis=1)
+    from .body_adaptive_mesh import subdivide
+    supported={name:[anchors[k] for k in REGIONAL_LABELS[name] if k in anchors] for name in regions}
+    try:
+        work,edges,subdivision=subdivide(mesh,supported,extent)
+    except ValueError as exc:
+        work=mesh;edges=np.empty((0,2),np.int64)
+        subdivision={'faces_before':len(mesh.faces),'faces_after':len(mesh.faces),
+                     'edges_split':0,'reason':str(exc)}
+    report['subdivision']={**subdivision,'retained':False}
+    trial,levels=multires_proposal(work,masks,projections,train,points,protected,extent)
+    delta=np.linalg.norm(trial.vertices-work.vertices,axis=1)
     report.update(levels=levels,changed_vertices=int(np.count_nonzero(delta>extent*1e-12)),
                   max_shift_relative=float(delta.max()/extent))
     if not report['changed_vertices']:
         report['reason']='no_contour_update';return mesh,baseline,report
-    if not geometry_ok(mesh,trial):
+    if not geometry_ok(work,trial):
         report['reason']='geometry_integrity';return mesh,baseline,report
     scores=silhouette_scores(trial,masks,projections,anchors)
     # Validate all windows and require a held-out regional gain; never use
@@ -177,5 +186,7 @@ def refine(mesh,masks,projections,anchors,protected,baseline,extent):
             if i==h and name in regions:gains.append(y['iou']-x['iou'])
     if not gains or max(gains)<.002 or any(r['status']=='conflict' for r in regional_gate(baseline,scores).values()):
         report['reason']='no_independent_contour_gain';return mesh,baseline,report
+    report['subdivision']['retained']=bool(len(edges))
+    if topology is not None:topology['split_edges']=edges
     report.update(accepted=True,reason='independent_contour_gain',validation_region_max_iou_gain=float(max(gains)))
     return trial,scores,report
