@@ -91,6 +91,9 @@ def equal_dimension_hypotheses(groups, measurements):
 def infer(req, width, height, source_digest):
     if req.get('reviewed_planar_geometry') is not True:
         raise ValueError('Confirm reviewed endpoints on the same orthographic or metric-rectified plane')
+    if 'components' in req:
+        from .mechanical_photo_assembly import infer_components
+        return infer_components(req,width,height,source_digest)
     if 'planes' in req:
         from .mechanical_multiplane import infer_planes
         return infer_planes(req,width,height,source_digest)
