@@ -38,6 +38,12 @@ def execute(req, output_dir=None):
     if op=='fourbar': return {'version':VERSION,'operation':op,**fourbar(**req['parameters'])}
     if op=='gear_dimensions': return {'version':VERSION,'operation':op,**gear_dimensions(req['gear'])}
     if op=='gear_pair': return {'version':VERSION,'operation':op,**gear_pair(req['gear'],req['mate'])}
+    if op=='gear_pair_place':
+        from .gears import place_pair
+        placement=place_pair(req['model'],req['gear'],req['mate'],**req['parameters'])
+        shape=rebuild(placement['model'])
+        if shape is None or not shape.isValid(): raise ValueError('Placed gear assembly is invalid')
+        return {'version':VERSION,'operation':op,**placement,'properties':describe(shape)}
     model=req['model']; shape=rebuild(model)
     if shape is None: raise ValueError('Model has no solid')
     props=describe(shape)
