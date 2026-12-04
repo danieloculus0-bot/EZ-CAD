@@ -32,7 +32,10 @@ def _pairs(views,center):
     choices.sort(key=lambda r:r[:3])
     for a in choices:
         for b in choices:
-            if not set(a[1:3])&set(b[1:3]):return [a,b]
+            if set(a[1:3])&set(b[1:3]):continue
+            centers=[_camera(P)[2] for P in (a[3],a[4],b[3],b[4])]
+            if all(np.linalg.norm(x-y)>1e-4*max(np.linalg.norm(x-center),np.linalg.norm(y-center),1.)
+                   for i,x in enumerate(centers) for y in centers[i+1:]):return [a,b]
     return []
 
 
@@ -84,11 +87,16 @@ def correspond(mesh,canonical,posed,a,b,extent,used=None):
     a,b=np.asarray(a,float),np.asarray(b,float);span=float(np.linalg.norm(b-a))
     c=_region(np.asarray(canonical,float),a,b);p=_region(np.asarray(posed,float),a,b)
     if not len(c) or not len(p):return {},{},0
+    if not np.isfinite(c).all() or not np.isfinite(p).all():raise ValueError('Invalid dense samples')
     tree=cKDTree(mesh.vertices);d,idx=tree.query(c)
     dist,j=cKDTree(p).query(c);_,back=cKDTree(c).query(p)
     cap=min(.02*span,.005*extent)
     valid=(dist<=.015*span)&(back[j]==np.arange(len(c)))&(d<=.04*span)
     valid&=np.linalg.norm(p[j]-mesh.vertices[idx],axis=1)<=cap
+    axis=(b-a)/span
+    cr=c-a-((c-a)@axis)[:,None]*axis
+    pr=p[j]-a-((p[j]-a)@axis)[:,None]*axis
+    valid&=np.einsum('ij,ij->i',cr,pr)>0
     # Preserve geometric normal direction: reject strongly tangential matches.
     shift=p[j]-mesh.vertices[idx];length=np.linalg.norm(shift,axis=1)
     normal=np.asarray(mesh.vertex_normals)[idx]
@@ -117,6 +125,8 @@ def extract(mesh,groups,records,anchors,projections,rows,extent):
         if group.get('dense_surface_auto') is not True or not record.get('accepted'):continue
         name=record['segment'];info={'segment':name,'accepted':False};receipts.append(info)
         try:
+            if record.get('surface_blend_reviewed'):
+                raise ValueError('Manual surface evidence takes precedence')
             a,b=[np.asarray(anchors[k],float) for k in SEGMENTS[name]]
             span=float(np.linalg.norm(b-a));center=(a+b)/2
             fit=record['transform'];R=np.asarray(fit['rotation']);t=np.asarray(fit['translation'])
@@ -138,9 +148,6 @@ def extract(mesh,groups,records,anchors,projections,rows,extent):
             c,p,count=correspond(mesh,*clouds,a,b,extent,used)
             info.update(unique_correspondences=count,retained_samples=len(c))
             if len(c)<6:raise ValueError('Insufficient compatible surface correspondences')
-            # Never replace explicitly reviewed manual samples.
-            if record.get('surface_blend_reviewed'):
-                raise ValueError('Manual surface evidence takes precedence')
             record.update(canonical_surface_samples=c,normalized_samples=p,surface_blend_reviewed=True,
                           surface_sample_origin='disjoint_stereo_pair_consensus')
             info.update(accepted=True,physical_accuracy_verified=False)
