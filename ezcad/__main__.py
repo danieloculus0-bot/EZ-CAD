@@ -146,7 +146,7 @@ class Handler(BaseHTTPRequestHandler):
                     _, values = resolve(data['model'])
                     self.send(200, json.dumps(values,allow_nan=False).encode(), 'application/json')
                 elif self.path == '/api/rebuild':
-                    result = preview(data['model'], before_feature=data.get('before_feature'))
+                    result = preview(data['model'], before_feature=data.get('before_feature'), history_before=data.get('history_before'))
                     self.send(200, json.dumps(result).encode(), 'application/json')
                 elif self.path == '/api/gear':
                     from .gears import dimensions, pair

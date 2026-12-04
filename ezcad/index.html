@@ -132,10 +132,17 @@ function historyEdit(doc, action, id, arg) {
   return next;
 }
 
+function markerPosition(doc,id){
+  if(doc.sheet_flat_view||doc.features.some(f=>["component","mesh_body","sheet_face","sheet_flange","sheet_tab","sheet_slot","sheet_cut","sheet_hole","sheet_metal"].includes(f.type)))throw Error("End of Part requires a native solid part");
+  const ids=doc.features.map((f,i)=>f.id===id?i:-1).filter(i=>i>=0);
+  if(ids.length!==1)throw Error("Unknown or ambiguous history marker");
+  return ids[0];
+}
 (function(){
-  const root=document.createElement("details");root.style.padding="8px";root.innerHTML='<summary>Feature history</summary><p style="font-size:11px">Select a feature. Rollback suppresses the selected feature and all later features as one undoable operation.</p><div style="display:flex;flex-wrap:wrap;gap:4px"><button id="hist_up">Move up</button><button id="hist_down">Move down</button><button id="hist_roll">Roll back before</button><button id="hist_insert">Insert before</button><button id="hist_clear_insert">Cancel insertion</button></div><div style="margin-top:8px"><label>Repair dependency</label><select id="hist_field" style="width:100%"></select><select id="hist_target" style="width:100%"></select><button id="hist_repair">Replace reference</button></div><p id="hist_note" style="font-size:11px"></p>';
+  const root=document.createElement("details");root.style.padding="8px";root.innerHTML='<summary>Feature history</summary><p style="font-size:11px">Select a feature. Rollback suppresses the selected feature and all later features as one undoable operation.</p><div style="display:flex;flex-wrap:wrap;gap:4px"><button id="hist_up">Move up</button><button id="hist_down">Move down</button><button id="hist_roll">Roll back before</button><button id="hist_insert">Move End of Part here</button><button id="hist_clear_insert">Restore End of Part</button></div><div style="margin-top:8px"><label>Repair dependency</label><select id="hist_field" style="width:100%"></select><select id="hist_target" style="width:100%"></select><button id="hist_repair">Replace reference</button></div><p id="hist_note" style="font-size:11px"></p>';
   $("tree").before(root);
-  let busy=false, insertion=null;
+  let busy=false, insertion=null, markerSerial=0;
+  const markerActive=()=>insertion?.document===model&&!!insertion.preview;
   function option(el,value,label){const o=document.createElement("option");o.value=value;o.textContent=label;el.append(o)}
   function targets(){
     const i=model.features.findIndex(f=>f.id===selected), f=model.features[i], refs=f?historyRefs(f):[], row=refs[Number($("hist_field").value)];
@@ -147,14 +154,21 @@ function historyEdit(doc, action, id, arg) {
     const f=model.features.find(f=>f.id===selected), rows=f?historyRefs(f):[], fields=$("hist_field");fields.replaceChildren();
     option(fields,"-1","Select reference");rows.forEach((row,i)=>option(fields,String(i),row.field+(row.index===null?"":" "+(row.index+1))+" · "+row.target));
     if(insertion&&insertion.document!==model)insertion=null;
-    $("hist_note").textContent=insertion?"Next new profile feature inserts before "+insertion.name+"; final geometry will regenerate.":f?"Selected: "+(f.name||f.id):"Select a feature in the model browser.";
+    $("hist_note").textContent=markerActive()?"End of Part before "+insertion.name+". Downstream features retained. New profile features insert here; full geometry regenerates on Apply. Final-model statistics and exports remain unchanged.":f?"Selected: "+(f.name||f.id):"Select a feature in the model browser.";
+    const tree=$("tree"),old=tree.querySelector(".history-marker");if(old)old.remove();
+    if(markerActive()){
+      const index=markerPosition(model,insertion.id),marker=document.createElement("div");
+      marker.className="history-marker";marker.style.cssText="padding:5px 10px;color:#bcf36b;border-top:1px solid #bcf36b;font-size:11px";
+      marker.textContent="END OF PART";
+      tree.insertBefore(marker,tree.children[index]||null);
+    }
     $("hist_insert").disabled=!f||busy;
     $("hist_clear_insert").disabled=!insertion||busy;
     for(const id of ["hist_up","hist_down","hist_roll"])$(id).disabled=!f||busy;
     targets();
   }
   async function run(action,arg){
-    if(busy||draft){status("Finish or cancel the active feature first",true);return}
+    if(busy||draft||markerActive()){status("Finish the active command and restore End of Part before changing history",true);return}
     const id=selected;
     try{
       const next=historyEdit(model,action,id,arg);
@@ -163,23 +177,64 @@ function historyEdit(doc, action, id, arg) {
       if(await commit(next,id))status(action==="rollback"?"History rolled back · Undo restores prior states":"Feature history regenerated");
     }catch(e){status(e.message,true)}finally{busy=false;refresh()}
   }
-  $("hist_insert").onclick=()=>{
+  $("hist_insert").onclick=async()=>{
     if(busy||draft){status("Finish or cancel the active command first",true);return}
-    const f=model.features.find(f=>f.id===selected);
+    const snapshot=model,f=snapshot.features.find(f=>f.id===selected),serial=++markerSerial,request=requestId;
     if(!f)return;
-    insertion={document:model,id:f.id,name:f.name||f.id};refresh();
-    status("Insertion armed · create a new sketch, path, datum or profile-based feature");
+    try{
+      markerPosition(snapshot,f.id);
+      busy=true;refresh();
+      const response=await fetch("/api/rebuild",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({model:snapshot,history_before:f.id})});
+      const data=await response.json();
+      if(!response.ok)throw Error(data.error||"History preview failed");
+      if(serial!==markerSerial||snapshot!==model||request!==requestId||draft)return;
+      insertion={document:snapshot,id:f.id,name:f.name||f.id,preview:data};
+      status("End of Part moved · intermediate geometry");
+    }catch(e){if(serial===markerSerial&&snapshot===model)status(e.message,true)}
+    finally{busy=false;refresh();draw()}
   };
-  $("hist_clear_insert").onclick=()=>{insertion=null;refresh();status("Historical insertion cancelled")};
+  $("hist_clear_insert").onclick=()=>{
+    if(draft){status("Finish or cancel the active command first",true);return}
+    ++markerSerial;insertion=null;refresh();$("vlabel").textContent="MODEL SPACE · ORTHOGRAPHIC";draw();status("End of Part restored");
+  };
+  const priorDraw=draw;
+  draw=function(){
+    if(!markerActive())return priorDraw();
+    const finalMesh=mesh;
+    mesh=insertion.preview;
+    try{priorDraw();$("vlabel").textContent="HISTORY PREVIEW · BEFORE "+insertion.name}
+    finally{mesh=finalMesh}
+  };
+  const priorStart=startFeature;
+  startFeature=function(type){
+    if(!markerActive())return priorStart(type);
+    if(!["sketch","path","datum_plane","extrude","revolve","sweep","loft"].includes(type)){
+      status("Restore End of Part for geometry-selected or unsupported features",true);return;
+    }
+    const sketches=model.features.slice(0,markerPosition(model,insertion.id)).filter(f=>f.type==="sketch"&&!f.suppressed);
+    if(["extrude","revolve","sweep","loft"].includes(type)){
+      if(sketches.length<(type==="loft"?2:1)){status("Create the required sketches before End of Part",true);return}
+      if(!sketches.some(f=>f.id===selected))selected=sketches.at(-1).id;
+    }
+    const result=priorStart(type);
+    if(type==="loft"&&draft?.type==="loft"){draft.sections=sketches.slice(-2).map(f=>f.id);renderForm();draw()}
+    return result;
+  };
+  const priorEdit=edit;
+  edit=function(f){
+    if(markerActive()){status("Restore End of Part before editing an existing feature",true);return}
+    return priorEdit(f);
+  };
   const priorApply=apply;
   apply=async function(f){
-    if(!insertion||insertion.document!==model||model.features.some(x=>x.id===f.id))return priorApply(f);
+    if(!markerActive())return priorApply(f);
+    if(model.features.some(x=>x.id===f.id)){status("Restore End of Part before changing an existing feature",true);return}
     if(busy)return;
     try{
       const next=historyEdit(model,"insert",insertion.id,f);
       directEquations(next,next.features.find(x=>x.id===f.id));
       busy=true;
-      if(await commit(next,f.id)){insertion=null;status("Feature inserted · downstream geometry regenerated")}
+      if(await commit(next,f.id)){insertion=null;$("vlabel").textContent="MODEL SPACE · ORTHOGRAPHIC";status("Feature inserted · downstream geometry regenerated")}
     }catch(e){status(e.message,true)}finally{busy=false;refresh()}
   };
   $("hist_field").onchange=targets;

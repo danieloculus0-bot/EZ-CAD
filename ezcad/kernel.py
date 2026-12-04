@@ -198,9 +198,28 @@ def rebuild(model):
             raise ValueError(f"Feature {i+1} ({f.get('name', f.get('type', '?'))}): {exc}") from exc
     return shape
 
-def preview(model, before_feature=None):
+def history_prefix(model, feature_id):
+    """Return an unsuppressed-history slice of an already resolved native part.
+    
+    No document flags or suppression states are changed.
+    """
+    features = model.get('features', [])
+    unsupported = {'component', 'mesh_body', 'sheet_face', 'sheet_flange',
+                   'sheet_tab', 'sheet_slot', 'sheet_cut', 'sheet_hole', 'sheet_metal'}
+    if model.get('sheet_flat_view') or any(f.get('type') in unsupported for f in features):
+        raise ValueError('History preview requires a native solid part')
+    ids = [i for i, f in enumerate(features) if f['id'] == feature_id]
+    if len(ids) != 1:
+        raise ValueError('Unknown or ambiguous history marker')
+    return {**model, 'features': features[:ids[0]]}
+
+def preview(model, before_feature=None, history_before=None):
     from .parameters import resolve as resolve_parameters
     model, _ = resolve_parameters(model)
+    if history_before is not None:
+        if before_feature is not None:
+            raise ValueError('Choose only one history preview position')
+        model = history_prefix(model, history_before)
     if before_feature is not None:
         # Resolve the complete parameter graph before slicing feature history:
         # an earlier dimension may depend on a later named dimension.

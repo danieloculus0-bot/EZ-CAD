@@ -34,3 +34,14 @@ function extraTests(edit) {
   return count;
 }
 console.log(extraTests(edit)+' insertion and typed dependency assertions passed');
+
+function markerTests(position){
+  let count=0;function check(v){if(!v)throw Error("marker assertion "+count);count++}
+  function fails(fn,m){let error="";try{fn()}catch(e){error=e.message}check(error.includes(m))}
+  const model={features:[{id:"a",type:"sketch"},{id:"b",type:"extrude"},{id:"c",type:"hole",suppressed:true}]};const original=JSON.stringify(model);
+  check(position(model,"a")===0);check(position(model,"c")===2);check(JSON.stringify(model)===original);
+  fails(()=>position(model,"missing"),"Unknown");fails(()=>position({features:[{id:"a"},{id:"a"}]},"a"),"ambiguous");fails(()=>position({features:[{id:"a",type:"mesh_body"}]},"a"),"native solid");
+  return count;
+}
+const position=vm.runInNewContext(code+'\nmarkerPosition');
+console.log(markerTests(position)+' marker assertions passed');
