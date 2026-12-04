@@ -252,6 +252,15 @@ def execute(req):
     if req.get('allow_estimate') is not True:raise ValueError('Confirm estimated reconstruction')
     scope=req.get('scope','head')
     if scope not in ('head','body'):raise ValueError('Choose head or full-body reconstruction')
+    figure=req.get('action_figure')
+    if figure is not None:
+        if scope!='body' or not isinstance(figure,dict) or set(figure)!={'height_inches'}:
+            raise ValueError('Action Figure requires body scope and a finished height')
+        height=figure['height_inches']
+        if type(height) not in (int,float) or not np.isfinite(height) or not 2<=height<=12:
+            raise ValueError('Choose a 2–12 inch finished figure height')
+        req={**req,'auto_detail':True,'combined_repair':True}
+
     if 'anatomical_prior' in req and scope!='body':raise ValueError('Anatomical reference option requires body mode')
     if 'skeletal_pose_groups' in req and scope!='body':raise ValueError('Skeletal pose groups require body mode')
     reference_candidate=None
@@ -556,7 +565,7 @@ def execute(req):
     if len(data)>MAX_MESH_BYTES:raise ValueError('Generated mesh exceeds native CAD byte budget')
     quality=reconstruction_quality(data)
     if not quality['watertight'] or quality['volume_mm3'] is None:raise ValueError('Generated model failed native CAD reload')
-    return {'kind':'human_generate','scope':scope,**({'combined_repair_candidate':combined_candidate} if combined_candidate is not None else {}),**({'gap_removal_candidate':removal_candidate} if removal_candidate is not None else {}),**({'feature_completion_candidate':feature_candidate} if feature_candidate is not None else {}),**({'gap_completion_candidate':gap_candidate} if gap_candidate is not None else {}),**({'joint_surface_candidate':joint_candidate} if joint_candidate is not None else {}),**({'fine_feature_candidate':fine_candidate} if fine_candidate is not None else {}),**({'reference_candidate':reference_candidate} if reference_candidate is not None else {}),'glb':base64.b64encode(data).decode(),'artifact_sha256':_digest(data),
+    result={'kind':'human_generate','scope':scope,**({'combined_repair_candidate':combined_candidate} if combined_candidate is not None else {}),**({'gap_removal_candidate':removal_candidate} if removal_candidate is not None else {}),**({'feature_completion_candidate':feature_candidate} if feature_candidate is not None else {}),**({'gap_completion_candidate':gap_candidate} if gap_candidate is not None else {}),**({'joint_surface_candidate':joint_candidate} if joint_candidate is not None else {}),**({'fine_feature_candidate':fine_candidate} if fine_candidate is not None else {}),**({'reference_candidate':reference_candidate} if reference_candidate is not None else {}),'glb':base64.b64encode(data).decode(),'artifact_sha256':_digest(data),
         'source_hashes':[row['sha256'] for row in rows],'source_sha256':_digest(''.join(row['sha256'] for row in rows).encode()),'estimated':True,'native_import':True,'geometry_only':True,
         'scale_calibrated':False,'relative_longest_extent':extent,'relative_bounds':bounds,'quality':quality,
         'reconstruction':{'method':'local_photo_camera_hull_dense_pipeline','observation_origin':origin,
@@ -566,3 +575,11 @@ def execute(req):
             # checked against an independent reference (human_fidelity).
             'alignment_landmarks':{k:[float(x) for x in p] for k,p in report['fixed_anchors'].items()},
             'limitations':'Same static shape and expression for surface views; estimated intrinsics, no physical scale, no verified exact likeness. Silhouette-only unless dense evidence is accepted.'}}
+
+    if figure is not None:
+        from .action_figure import candidate
+        projections={v['view']:np.asarray(v['projection'],float) for v in report['views'] if v['accepted']}
+        try:result['action_figure_candidate']=candidate(result,rows,projections,stage['hull_views'],figure['height_inches'])
+        except (ValueError,TypeError,KeyError,RuntimeError,ImportError,np.linalg.LinAlgError,cv2.error) as exc:
+            result['action_figure_candidate']={'available':False,'reason':str(exc)}
+    return result
