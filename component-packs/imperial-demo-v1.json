@@ -1,0 +1,65 @@
+{
+  "catalog_id": "imperial-demo-v1",
+  "schema": 1,
+  "basis": "nominal_beta_demo_not_certified",
+  "entries": [
+    {
+      "system": "inch",
+      "designation": "5/16",
+      "thread_label": "5/16-18 UNC",
+      "diameter_mm": 7.9375,
+      "pitch_mm": 1.411111111111111,
+      "head_flats_mm": 12.7,
+      "head_height_mm": 5.334,
+      "nut_flats_mm": 12.7,
+      "nut_height_mm": 6.731,
+      "washer_bore_mm": 8.73125,
+      "washer_od_mm": 19.049999999999997,
+      "washer_thickness_mm": 1.651,
+      "lengths_mm": [
+        12.7,
+        15.875,
+        19.049999999999997,
+        22.224999999999998,
+        25.4,
+        31.75,
+        38.099999999999994,
+        44.449999999999996,
+        50.8,
+        63.5,
+        76.19999999999999,
+        88.89999999999999,
+        101.6
+      ]
+    },
+    {
+      "system": "inch",
+      "designation": "1/2",
+      "thread_label": "1/2-13 UNC",
+      "diameter_mm": 12.7,
+      "pitch_mm": 1.9538461538461538,
+      "head_flats_mm": 19.049999999999997,
+      "head_height_mm": 8.382,
+      "nut_flats_mm": 19.049999999999997,
+      "nut_height_mm": 11.112499999999999,
+      "washer_bore_mm": 13.493749999999999,
+      "washer_od_mm": 26.987499999999997,
+      "washer_thickness_mm": 2.413,
+      "lengths_mm": [
+        12.7,
+        15.875,
+        19.049999999999997,
+        22.224999999999998,
+        25.4,
+        31.75,
+        38.099999999999994,
+        44.449999999999996,
+        50.8,
+        63.5,
+        76.19999999999999,
+        88.89999999999999,
+        101.6
+      ]
+    }
+  ]
+}
