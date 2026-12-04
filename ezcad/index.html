@@ -381,4 +381,157 @@ function parseRegionRows(raw, parseLoop) {
     }
   };
 })();
+</script><script id="multi-entity-script">
+function tangentSegment(a,b,t) {
+  const dx=b[0]-a[0],dy=b[1]-a[1],L=Math.hypot(dx,dy),T=Math.hypot(...t);
+  if(L<1e-6||T<1e-9)throw Error("Choose a distinct arc endpoint and tangent");
+  const ux=t[0]/T,uy=t[1]/T,nx=-uy,ny=ux,q=dx*nx+dy*ny;
+  if(Math.abs(q)<L*1e-6)throw Error("Drag off the tangent line to create a curve");
+  const k=L*L/(2*q),cx=a[0]+k*nx,cy=a[1]+k*ny,R=Math.abs(k),sign=Math.sign(k);
+  if(R>1e6)throw Error("Arc radius exceeds sketch range");
+  const start=Math.atan2(a[1]-cy,a[0]-cx),end=Math.atan2(b[1]-cy,b[0]-cx);
+  const turn=sign*((sign*(end-start)%(2*Math.PI)+2*Math.PI)%(2*Math.PI));
+  const mid=[cx+R*Math.cos(start+turn/2),cy+R*Math.sin(start+turn/2)];
+  return {entity:{arc:[a,mid,b]},tangent:[-sign*(b[1]-cy)/R,sign*(b[0]-cx)/R],radius:R};
+}
+function sketchSnap(p,entities,tolerance,anchor,orthogonal){
+  const pts=[[0,0]];
+  for(const e of entities){
+    if(Array.isArray(e))pts.push(...e);
+    else if(e.arc)pts.push(e.arc[0],e.arc[2]);
+    else if(e.circle)pts.push(e.circle.slice(0,2));
+  }
+  if(anchor)pts.push(anchor);
+  let best=null,dist=tolerance;
+  for(const q of pts){const d=Math.hypot(q[0]-p[0],q[1]-p[1]);if(d<=dist){best=q;dist=d}}
+  if(best)return [...best];
+  if(anchor&&orthogonal){if(Math.abs(p[0]-anchor[0])<=tolerance)return [anchor[0],p[1]];if(Math.abs(p[1]-anchor[1])<=tolerance)return [p[0],anchor[1]]}
+  return p;
+}
+
+(function(){
+  let session=null;
+  const active=()=>session&&session.feature===draft&&mode==="sketch";
+  function begin(){
+    if(draft?.type!=="sketch"||mode!=="sketch"){status("Start a sketch and choose a plane first",true);return}
+    if(draft.kind&&!draft.region_entities){status("Start a fresh sketch for the multi-entity Line tool",true);return}
+    draft.kind="regions";draft.regions=draft.regions||[];
+    session={feature:draft,entities:copy(draft.region_entities||[]),tool:"line",anchor:null,tangent:null,arcPoints:[],press:null,preview:null,busy:false,revision:0};
+    points=[];renderForm();draw();
+  }
+  function clearChain(){session.anchor=null;session.tangent=null;session.arcPoints=[];session.press=null;session.preview=null}
+  function selectTool(tool){if(!active()||session.busy)return;clearChain();session.tool=tool;renderForm();draw()}
+  function point(e,orthogonal=false){return sketchSnap(sketchUnproject(...loc(e)),session.entities,8/view.zoom,session.anchor,orthogonal&&!e.altKey)}
+  function segment(p){return [session.anchor,p]}
+  function append(e){session.entities.push(e);session.revision++;session.feature.region_entities=copy(session.entities);session.feature.regions=[];session.preview=null}
+  function strokeEntity(e,color){
+    let pts;
+    if(Array.isArray(e))pts=e;
+    else if(e.circle)pts=sampledRegionLoop(e);
+    else if(e.arc)pts=sampledRegionLoop({start:e.arc[0],segments:[{arc:e.arc.slice(1)}]});
+    if(!pts?.length)return;
+    ctx.strokeStyle=color;ctx.lineWidth=1.8;ctx.beginPath();pts.forEach((p,i)=>{const q=sketchProject(p);i?ctx.lineTo(...q):ctx.moveTo(...q)});if(e.circle)ctx.closePath();ctx.stroke();
+  }
+  const previousDraw=drawSketch;
+  drawSketch=function(){
+    previousDraw();if(!active())return;
+    for(const e of session.entities)strokeEntity(e,"#bcf36b");
+    if(session.preview)strokeEntity(session.preview,"#59c5ff");
+    const a=session.anchor;if(a){const [x,y]=sketchProject(a);ctx.fillStyle="#59c5ff";ctx.fillRect(x-3,y-3,6,6)}
+    for(const p of session.arcPoints){const [x,y]=sketchProject(p);ctx.fillStyle="#59c5ff";ctx.fillRect(x-3,y-3,6,6)}
+  };
+  const previousRender=renderForm;
+  renderForm=function(){
+    if(!active()){
+      previousRender();
+      if(draft?.type==="sketch"&&mode==="sketch"&&(!draft.kind||draft.region_entities)){
+        const b=document.createElement("button");b.id="multi_entity_start";b.textContent="Line / multi-entity sketch";b.onclick=begin;$("form").prepend(b);
+      }
+      return;
+    }
+    const s=session,f=draft;
+    $("vlabel").textContent="SKETCH SPACE · "+f.plane;
+    $("hint").textContent="Line: click endpoints · drag from last endpoint for tangent arc · Esc ends chain";
+    $("form").innerHTML='<h3>Draw sketch entities</h3><p>Click successive points for lines. Press and drag from the last endpoint to draw a tangent arc. Continue with a line or another arc. Alt bypasses horizontal/vertical inference.</p><div class="actions"><button id="entity_line">Line</button><button id="entity_circle">Circle</button><button id="entity_rect">Rectangle</button><button id="entity_arc">3-point Arc</button></div><p id="entity_count"></p><div class="actions"><button id="entity_end">End chain</button><button id="entity_undo">Undo entity</button></div><p>Circle and rectangle: click two points or drag. Arc: click start, point on arc, end.</p><div class="actions"><button id="apply" class="primary">Finish sketch</button><button id="cancel">Cancel</button></div>';
+    for(const [id,t] of [["entity_line","line"],["entity_circle","circle"],["entity_rect","rectangle"],["entity_arc","arc"]]){$(id).classList.toggle("active",s.tool===t);$(id).onclick=()=>selectTool(t);$(id).disabled=s.busy}
+    $("entity_count").textContent=s.entities.length+" entities · "+s.tool;
+    $("entity_end").onclick=()=>{clearChain();draw()};
+    $("entity_undo").onclick=()=>{if(s.busy)return;s.entities.pop();s.revision++;f.region_entities=copy(s.entities);f.regions=[];clearChain();renderForm();draw()};
+    $("apply").disabled=s.busy;
+    $("apply").onclick=async()=>{
+      if(!s.entities.length){status("Draw a closed profile first",true);return}
+      const revision=s.revision;s.busy=true;renderForm();
+      try{
+        const response=await fetch("/api/sketch-regions",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({segments:s.entities})});
+        const data=await response.json();if(!response.ok)throw Error(data.error||"Region detection failed");
+        if(!active()||session!==s||revision!==s.revision)return;
+        f.regions=data.regions;f.region_partition=true;f.region_entities=copy(s.entities);
+        s.busy=false;session=null;renderForm();draw();
+        apply(copy(f));
+      }catch(e){if(active()&&session===s){s.busy=false;renderForm();status(e.message,true)}}
+    };
+    $("cancel").onclick=()=>{session=null;cancel()};
+  };
+  function consume(e){e.preventDefault();e.stopImmediatePropagation()}
+  function complete(p,dragged,fromAnchor){
+    const s=session,a=s.anchor;
+    if(s.tool==="line"){
+      if(!a){s.anchor=p;return}
+      if(Math.hypot(p[0]-a[0],p[1]-a[1])<1e-6)return;
+      if(dragged&&fromAnchor&&s.tangent){
+        const arc=tangentSegment(a,p,s.tangent);append(arc.entity);s.tangent=arc.tangent;
+      }else{append([a,p]);s.tangent=[p[0]-a[0],p[1]-a[1]]}
+      s.anchor=p;
+    }else if(s.tool==="arc"){
+      s.arcPoints.push(p);
+      if(s.arcPoints.length===3){
+        const [a,b,c]=s.arcPoints,d=(b[0]-a[0])*(c[1]-a[1])-(b[1]-a[1])*(c[0]-a[0]);
+        if(Math.abs(d)<1e-8){s.arcPoints.pop();throw Error("Choose a non-collinear arc endpoint")}
+        append({arc:[a,b,c]});clearChain();
+      }
+    }else{
+      if(!a){s.anchor=p;return}
+      if(s.tool==="circle"){
+        const radius=Math.hypot(p[0]-a[0],p[1]-a[1]);if(radius<1e-6)return;
+        append({circle:[...a,radius]});
+      }else{
+        if(Math.abs(p[0]-a[0])<1e-6||Math.abs(p[1]-a[1])<1e-6)return;
+        const corners=[a,[p[0],a[1]],p,[a[0],p[1]]];
+        for(let i=0;i<4;i++)append([corners[i],corners[(i+1)%4]]);
+      }
+      clearChain();
+    }
+  }
+  window.addEventListener("pointerdown",e=>{
+    if(!active()||session.busy||e.target!==c||e.button!==0||keyMode)return;
+    consume(e);c.focus();const p=point(e),a=session.anchor;
+    session.press={id:e.pointerId,p,screen:loc(e),fromAnchor:!!a&&Math.hypot(p[0]-a[0],p[1]-a[1])<1e-6};
+    c.setPointerCapture(e.pointerId);
+  },true);
+  window.addEventListener("pointermove",e=>{
+    if(!active()||session.busy||e.target!==c||keyMode||drag)return;
+    consume(e);const s=session,a=s.anchor,p=point(e,s.tool==="line"&&!s.press?.fromAnchor);s.preview=null;
+    if(s.tool==="line"&&a){
+      try{s.preview=s.press?.fromAnchor&&s.tangent&&Math.hypot(...loc(e).map((v,i)=>v-s.press.screen[i]))>5?tangentSegment(a,p,s.tangent).entity:segment(p)}catch{}
+    }else if(s.tool==="circle"&&(a||s.press)){const center=a||s.press.p;s.preview={circle:[...center,Math.hypot(p[0]-center[0],p[1]-center[1])]}}
+    else if(s.tool==="rectangle"&&(a||s.press)){const q=a||s.press.p; s.preview=[q,[p[0],q[1]],p,[q[0],p[1]],q]}
+    else if(s.tool==="arc"&&s.arcPoints.length===2)s.preview={arc:[...s.arcPoints,p]};
+    draw();
+  },true);
+  window.addEventListener("pointerup",e=>{
+    if(!active()||session.busy||!session.press||session.press.id!==e.pointerId)return;
+    consume(e);const s=session,press=s.press,dragged=Math.hypot(...loc(e).map((v,i)=>v-press.screen[i]))>5;s.press=null;
+    try{
+      const p=point(e,s.tool==="line"&&!(dragged&&press.fromAnchor));
+      if(!s.anchor&&dragged&&["circle","rectangle"].includes(s.tool))s.anchor=press.p;
+      complete(p,dragged,press.fromAnchor);renderForm();draw();
+    }catch(err){status(err.message,true);draw()}
+  },true);
+  window.addEventListener("pointercancel",()=>{if(active()){session.press=null;session.preview=null;draw()}},true);
+  window.addEventListener("keydown",e=>{
+    if(!active()||session.busy||["INPUT","TEXTAREA","SELECT"].includes(e.target.tagName))return;
+    if(e.key==="Escape"){consume(e);clearChain();draw();status("Chain ended · choose next start point")}
+  },true);
+})();
+
 </script></body></html>

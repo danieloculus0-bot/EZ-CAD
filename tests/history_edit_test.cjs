@@ -59,3 +59,17 @@ function curveTests(map, sample, select){
 const regionCode=html.split('<script id="closed-regions-script">')[1].split('(function(){')[0];
 const curveFns=vm.runInNewContext(regionCode+'\n[mapRegionLoop,sampledRegionLoop,regionSelection]');
 console.log(curveTests(...curveFns)+' region selection and curve preview assertions passed');
+
+function gestureTests(arc,snap){
+  let n=0;function check(v){if(!v)throw Error("gesture assertion "+n);n++}
+  const x=arc([0,0],[10,10],[1,0]);check(Math.abs(x.radius-10)<1e-9);check(Math.abs(x.entity.arc[1][0]-Math.sqrt(50))<1e-9);check(Math.abs(x.tangent[0])<1e-9&&Math.abs(x.tangent[1]-1)<1e-9);
+  const y=arc([0,0],[10,-10],[1,0]);check(y.entity.arc[1][1]<0&&y.tangent[1]<-.99);
+  const z=arc([0,0],[-10,10],[1,0]);check(z.entity.arc[1][0]>0&&z.entity.arc[1][1]>10);
+  let bad=false;try{arc([0,0],[10,0],[1,0])}catch(e){bad=true}check(bad);
+  check(snap([9.9,10.1],[[[0,0],[10,10]]],.3,null,false).join(",")==="10,10");
+  check(snap([5,.1],[],.3,[0,0],true).join(",")==="5,0");
+  check(snap([5,.1],[],.3,[0,0],false).join(",")==="5,0.1");
+  return n;
+}
+const gestureCode=html.split('<script id="multi-entity-script">')[1].split('(function(){')[0];
+console.log(gestureTests(...vm.runInNewContext(gestureCode+'\n[tangentSegment,sketchSnap]'))+' tangent gesture assertions passed');
