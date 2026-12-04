@@ -32,3 +32,28 @@ class NamedSketchDimensions(unittest.TestCase):
         s['region_patterns'].reverse()
         result,_=resolve(m)
         self.assertEqual(result['features'][0]['region_patterns'][0]['options']['center'],[1,8])
+
+    def test_native_named_pattern_extrusion_and_reopen(self):
+        import math
+        import json
+        from ezcad.kernel import rebuild
+        from ezcad.curved_arrangement import detect_curved_regions
+        from ezcad.sketch_patterns import expand_patterns
+        seed=[{'circle':[0,0,6.35]}]
+        p=[{'parameter_id':'p','indices':[0],'options':{'type':'rectangular','nx':3,'ny':1,'dx':25.4,'dy':0}}]
+        e=expand_patterns(seed,p)
+        rows=detect_curved_regions(e)
+        s={'id':'s','type':'sketch','kind':'regions','plane':'XY','region_entities':seed,
+           'region_constraints':[{'parameter_id':'r','type':'radius','a':0,'value':6.35},
+                                 {'type':'fixed','a':0,'point_a':'center','target':[0,0]}],
+           'region_patterns':p,'region_materialized_entities':e,'regions':rows,'region_partition':True}
+        m={'version':1,'units':'in','features':[s,{'id':'e','type':'extrude','sketch':'s','distance':3.175,'region_ids':[r['id'] for r in rows]}],
+           'parameters':{'radius':{'feature':'s','field':'constraint/r/value','expression':'1/4 in'},
+                         'pitch':{'feature':'s','field':'pattern/p/dx','expression':'radius*4'},
+                         'depth':{'feature':'e','field':'distance','expression':'radius/2'}}}
+        for expression,radius in [('1/4 in',6.35),('3/8 in',9.525)]:
+            m['parameters']['radius']['expression']=expression
+            shape=rebuild(json.loads(json.dumps(m)))
+            self.assertTrue(shape.isValid())
+            self.assertEqual(len(shape.Solids()),3)
+            self.assertAlmostEqual(shape.Volume(),3*math.pi*radius**3/2,places=5)

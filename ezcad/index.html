@@ -1194,10 +1194,14 @@ function moveMixedHandle(loop,handle,p){
     }
   };
   renderForm=function(){
-    previousRender();if(!eligible()||!$("region_rows"))return;
+    previousRender();
+    if(draft?.type==="sketch"&&!draft.kind&&mode==="sketch"){
+      const b=document.createElement("button");b.textContent="Draw mixed line / arc / spline sketch";b.id="mixed_start";b.onclick=()=>{draft.kind="regions";draft.regions=[];draft.region_partition=false;points=[];ensure();renderForm();draw()};$("form").prepend(b);return;
+    }
+    if(!eligible()||!$("region_rows"))return;
     const host=$("form"),launch=document.createElement("button");
     launch.textContent="Graphical mixed-curve editor";
-    launch.onclick=()=>{ensure();renderForm();draw()};host.prepend(launch);
+    launch.onclick=()=>{if(draft.regions.length&&!$("region_rows").oninput()){status("Repair the region coordinates first",true);return}ensure();renderForm();draw()};host.prepend(launch);
     if(!active())return;
     const box=document.createElement("div");box.innerHTML='<h3>Mixed line / arc / cubic spline</h3><label>Mode <select id="mixed_mode"><option value="draw">Draw closed loop</option><option value="edit">Edit handles</option></select></label><label>Segment <select id="mixed_tool"><option value="line">Line</option><option value="arc">Three-point arc</option><option value="bezier">Cubic spline</option></select></label><label>Existing loop <select id="mixed_select"></select></label><p id="mixed_status"></p><div class="actions"><button id="mixed_close">Close with line</button><button id="mixed_add">Add closed region</button><button id="mixed_undo">Undo</button><button id="mixed_exit">Exit editor</button></div>';host.prepend(box);
     const choices=loopChoices();
