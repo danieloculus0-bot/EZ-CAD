@@ -38,7 +38,8 @@ def inverse_kinematics(a,tip,point,target,joints,tolerance=.01):
     lo=[];hi=[];q=[]
     for j in joints:
         if j not in a.parts or j in a.couplings or a.parts[j][2]=='fixed': raise ValueError('IK requires independent movable joints')
-        item=a.parts[j];lo.append(item[6]);hi.append(item[7]);q.append(item[5])
+        item=a.parts[j]; lower,upper=a.travel_limits(j)
+        lo.append(lower);hi.append(upper);q.append(min(upper,max(lower,item[5])))
         if lo[-1]>=hi[-1]:raise ValueError('IK joint has no travel')
     def res(x):
         frames,_=a.frames(dict(zip(joints,x)));return point_world(p,frames[tip])-t

@@ -67,6 +67,35 @@ class Assembly:
             self.parts[f['id']]=(s,parent,kind,p,d,q,lo,hi,base)
         if not self.parts: raise ValueError('Empty assembly')
 
+    def travel_limits(self, driver):
+        """Intersect independent travel with all affine downstream constraints.
+
+        Propagate intervals backward through the acyclic coupling graph.
+        Values use each joint's native units (degrees or millimetres).
+        """
+        if driver not in self.parts or driver in self.couplings or self.parts[driver][2]=='fixed':
+            raise ValueError('Select an independent movable joint')
+        limits = {fid: (item[6], item[7]) for fid, item in self.parts.items()}
+        # Only descendants of this driver can restrict its travel.
+        affected = {driver}
+        for fid, (source, factor, offset) in self.couplings.items():
+            if source in affected:
+                affected.add(fid)
+        for fid, (source, factor, offset) in reversed(list(self.couplings.items())):
+            if fid not in affected:
+                continue
+            lo, hi = limits[fid]
+            if factor == 0:
+                if not lo <= offset <= hi:
+                    raise ValueError('No feasible coupled joint travel')
+                continue
+            a, b = sorted(((lo-offset)/factor, (hi-offset)/factor))
+            lower, upper = limits[source]
+            limits[source] = max(lower, a), min(upper, b)
+            if limits[source][0] > limits[source][1]:
+                raise ValueError('No feasible coupled joint travel')
+        return limits[driver]
+
     def frames(self, overrides=None):
         overrides=overrides or {}; frames={}; values={}
         if set(overrides)-self.parts.keys(): raise ValueError('Unknown driven component')
@@ -108,6 +137,11 @@ def scan(assembly,driver,start,end,samples,tolerance=1e-6):
     if type(samples) is not int or not 2<=samples<=101: raise ValueError('Choose 2–101 samples')
     if len(assembly.parts)>30 or samples*len(assembly.parts)*(len(assembly.parts)-1)//2>10000: raise ValueError('Motion scan exceeds pair budget')
     start,end=val(start),val(end); frames=[]
+    lo,hi=assembly.travel_limits(driver)
+    if not (lo<=start<=hi and lo<=end<=hi):
+        raise ValueError('Motion scan outside limits of coupled joints')
+    # Validate the requested endpoints before any geometry/intersection work.
+    assembly.frames({driver:start}); assembly.frames({driver:end})
     for i in range(samples):
         q=start+(end-start)*i/(samples-1)
         shapes=assembly.pose({driver:q}); hits=collisions(shapes,tolerance)
