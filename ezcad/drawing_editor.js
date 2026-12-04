@@ -15,6 +15,28 @@ function openEditor(){
   const bar=document.createElement('div');bar.style.cssText='display:flex;gap:7px;flex-wrap:wrap;align-items:center';
   const paper=document.createElement('div');paper.style.cssText='flex:1;min-height:0;overflow:auto;display:grid;place-items:center;background:#293238';
   const note=document.createElement('div');note.setAttribute('role','status');
+  const savedState=document.createElement('span');savedState.setAttribute('aria-live','polite');savedState.dataset.drawingSaveState='true';
+  let cleanSnapshot=null,sourceDigest=null;
+  // Canonical key order makes the fingerprint independent of JSON property order.
+  function canonical(value){
+    if(Array.isArray(value))return '['+value.map(canonical).join(',')+']';
+    if(value!==null&&typeof value==='object')return '{'+Object.keys(value).sort().map(k=>JSON.stringify(k)+':'+canonical(value[k])).join(',')+'}';
+    return JSON.stringify(value);
+  }
+  async function fingerprint(){
+    if(sourceDigest===null){
+      if(!globalThis.crypto?.subtle)throw Error('Drawing source fingerprint requires the local secure CAD origin');
+      const bytes=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(canonical(source)));
+      sourceDigest=Array.from(new Uint8Array(bytes),v=>v.toString(16).padStart(2,'0')).join('');
+    }
+    return sourceDigest;
+  }
+  function setup(){return {version:1,kind:'drawing-setup',sheet,scale,display_mode:displayMode,section,detail,break_view:breakView,title_block:block,dimensions,hole_dimensions:holeDimensions,hole_locations:holeLocations,point_dimensions:pointDimensions,annotations,item_ledger:ledger};}
+  function dirty(){return cleanSnapshot!==null&&canonical(setup())!==cleanSnapshot;}
+  function updateSavedState(){savedState.textContent=dirty()?'Unsaved drawing changes':'No unsaved drawing changes';}
+  function markClean(){cleanSnapshot=canonical(setup());updateSavedState();}
+  const guardUnload=e=>{if(dirty()||busy){e.preventDefault();e.returnValue='';}};
+  function canDiscard(){return !dirty()||confirm('Discard unsaved drawing changes?');}
   const select=document.createElement('select');for(const [key,label] of [['A','ANSI A (11 × 8.5 in)'],['B','ANSI B (17 × 11 in)']]){const o=document.createElement('option');o.value=key;o.textContent=label;select.append(o);}
   const scaleSelect=document.createElement('select');scaleSelect.setAttribute('aria-label','Drawing scale');
   for(const n of [null,10,5,2,1,.5,.25,.2,.1,.05,.02,.01,.005]){const o=document.createElement('option');o.value=n===null?'auto':String(n);o.textContent=n===null?'Auto scale':n>=1?'Scale '+n+':1':'Scale 1:'+(1/n);scaleSelect.append(o);}
@@ -83,16 +105,18 @@ function openEditor(){
     try{
       const opts={sheet:nextSheet,scale:nextScale,display_mode:nextMode,section:nextSection,detail:nextDetail,break_view:nextBreak,title:sourceTitle,dimensions:clone(nextDimensions),hole_dimensions:clone(nextHoles),hole_locations:clone(nextLocations),point_dimensions:clone(nextPoints),annotations:clone(nextAnnotations),...(next?{title_block:next}:{}),...(nextLedger?{item_ledger:nextLedger}:{})};
       const data=await (await call('DRAWING_PREVIEW',opts)).json();
-      if(closed||seq!==request)return;
-      section=data.section??null;detail=data.detail??null;breakView=data.break_view??null;removeBreak.disabled=!breakView;breakBtn.textContent=breakView?'Edit break view':'Break view';removeDetail.disabled=!detail;detailBtn.textContent=detail?'Edit detail B':'Detail B';removeSection.disabled=!section;sectionBtn.textContent=section?'Edit section A-A':'Section A-A';displayMode=data.display_mode;modeSelect.value=displayMode;scale=nextScale;scaleSelect.value=scale===null?'auto':String(scale);block=data.title_block;sheet=data.sheet;ledger=data.item_ledger;dimensions=clone(nextDimensions);holeDimensions=clone(nextHoles);holeLocations=clone(nextLocations);pointDimensions=clone(nextPoints);annotations=clone(data.annotations||nextAnnotations);last=data;
-      select.value=sheet;toggle.textContent=block.visible?'Suppress title block':'Show title block';
+      if(closed||seq!==request)return false;
       const parsed=new DOMParser().parseFromString(data.svg,'image/svg+xml');
       if(parsed.querySelector('parsererror'))throw Error('Invalid SVG preview');
       const svg=document.importNode(parsed.documentElement,true);
+      section=data.section??null;detail=data.detail??null;breakView=data.break_view??null;removeBreak.disabled=!breakView;breakBtn.textContent=breakView?'Edit break view':'Break view';removeDetail.disabled=!detail;detailBtn.textContent=detail?'Edit detail B':'Detail B';removeSection.disabled=!section;sectionBtn.textContent=section?'Edit section A-A':'Section A-A';displayMode=data.display_mode;modeSelect.value=displayMode;scale=nextScale;scaleSelect.value=scale===null?'auto':String(scale);block=data.title_block;sheet=data.sheet;ledger=data.item_ledger;dimensions=clone(nextDimensions);holeDimensions=clone(nextHoles);holeLocations=clone(nextLocations);pointDimensions=clone(nextPoints);annotations=clone(data.annotations||nextAnnotations);last=data;
+      select.value=sheet;toggle.textContent=block.visible?'Suppress title block':'Show title block';
       svg.style.cssText='width:min(100%,1400px);height:auto;max-height:100%;display:block;background:white;touch-action:none';
       paper.replaceChildren(svg);attach(svg);
-      note.textContent='Double-click dimensions to edit tolerances; right-click for more options. Changes remain unsaved.';
-    }catch(err){if(!closed&&seq===request){select.value=sheet;modeSelect.value=displayMode;scaleSelect.value=scale===null?'auto':String(scale);note.textContent=err.message;}}finally{if(seq===request)busy=false;}
+      if(cleanSnapshot===null)markClean();else updateSavedState();
+      note.textContent='Double-click dimensions to edit tolerances; right-click for more options.';
+      return true;
+    }catch(err){if(!closed&&seq===request){select.value=sheet;modeSelect.value=displayMode;scaleSelect.value=scale===null?'auto':String(scale);note.textContent=err.message;}return false;}finally{if(seq===request)busy=false;}
   }
   function change(fn){if(!block||closed||busy)return;const next=clone(block);try{fn(next);refresh(next);}catch(err){note.textContent=err.message;}}
   function editCell(ri,ci){const c=block.rows[ri].cells[ci];const label=prompt('Field label',c.label);if(label===null)return;if(c.binding){change(b=>b.rows[ri].cells[ci].label=label);return;}const value=prompt('Field text',c.text);if(value!==null)change(b=>Object.assign(b.rows[ri].cells[ci],{label,text:value}));}
@@ -482,9 +506,51 @@ function openEditor(){
   modeSelect.onchange=()=>{if(busy){modeSelect.value=displayMode;return;}refresh(block,sheet,dimensions,ledger,annotations,scale,modeSelect.value);};
   select.onchange=()=>{if(busy){select.value=sheet;return;}refresh(block,select.value);};
   logoInput.onchange=async()=>{const f=logoInput.files[0];logoInput.value='';if(!f)return;if(f.size>1_000_000){note.textContent='Logo exceeds 1 MB';return;}const reader=new FileReader();reader.onload=()=>change(b=>b.logo=reader.result);reader.onerror=()=>note.textContent='Logo read failed';reader.readAsDataURL(f);};
-  loadInput.onchange=async()=>{const f=loadInput.files[0];loadInput.value='';if(!f)return;try{if(f.size>1_500_000)throw Error('Drawing setup too large');const t=JSON.parse(await f.text());if(t.version!==1||!['A','B'].includes(t.sheet)||!t.title_block)throw Error('Invalid title block template');if(busy)return;if(t.kind==='drawing-setup'){if(!Array.isArray(t.dimensions)||!t.item_ledger||typeof t.item_ledger!=='object'||Array.isArray(t.item_ledger))throw Error('Invalid drawing setup');if(t.annotations!==undefined&&!Array.isArray(t.annotations))throw Error('Invalid annotations');if(t.scale!=null&&(!Number.isFinite(t.scale)||t.scale<=0||![10,5,2,1,.5,.25,.2,.1,.05,.02,.01,.005].includes(t.scale)))throw Error('Invalid drawing scale');if(t.display_mode!==undefined&&!['visible','hidden','wireframe'].includes(t.display_mode))throw Error('Invalid drawing display mode');refresh(t.title_block,t.sheet,t.dimensions,t.item_ledger,t.annotations||[],t.scale??null,t.display_mode??'wireframe',t.section??null,t.detail??null,t.break_view??null,t.hole_dimensions??[],t.hole_locations??[],t.point_dimensions??[]);}else refresh(t.title_block,t.sheet);}catch(err){note.textContent=err.message;}};
+  loadInput.onchange=async()=>{
+    const f=loadInput.files[0];loadInput.value='';
+    if(!f||busy||closed)return;
+    busy=true;
+    try{
+      if(f.size>1_500_000)throw Error('Drawing setup too large');
+      const t=JSON.parse(await f.text());
+      if(closed)return;
+      if(t.version!==1||!['A','B'].includes(t.sheet)||!t.title_block)throw Error('Invalid drawing setup or title block template');
+      if(t.kind==='drawing-setup'){
+        if(!Array.isArray(t.dimensions)||!t.item_ledger||typeof t.item_ledger!=='object'||Array.isArray(t.item_ledger))throw Error('Invalid drawing setup');
+        for(const name of ['annotations','hole_dimensions','hole_locations','point_dimensions']){
+          if(t[name]!==undefined&&!Array.isArray(t[name]))throw Error('Invalid '+name);
+        }
+        if(t.scale!=null&&(!Number.isFinite(t.scale)||t.scale<=0||![10,5,2,1,.5,.25,.2,.1,.05,.02,.01,.005].includes(t.scale)))throw Error('Invalid drawing scale');
+        if(t.display_mode!==undefined&&!['visible','hidden','wireframe'].includes(t.display_mode))throw Error('Invalid drawing display mode');
+        if(t.source_sha256!==undefined&&(typeof t.source_sha256!=='string'||!/^[a-f0-9]{64}$/.test(t.source_sha256)))throw Error('Invalid drawing source fingerprint');
+        const matches=t.source_sha256===await fingerprint();
+        if(!matches&&!confirm(t.source_sha256?'This setup belongs to a different model snapshot. Apply it to the current model and revalidate all references?':'This legacy setup has no source fingerprint. Apply it to the current model and revalidate all references?')){
+          note.textContent='Drawing setup load cancelled';return;
+        }
+        if(!canDiscard()){note.textContent='Drawing setup load cancelled';return;}
+        const ok=await refresh(t.title_block,t.sheet,t.dimensions,t.item_ledger,t.annotations||[],t.scale??null,t.display_mode??'wireframe',t.section??null,t.detail??null,t.break_view??null,t.hole_dimensions??[],t.hole_locations??[],t.point_dimensions??[]);
+        if(ok&&matches){markClean();note.textContent='Drawing setup reopened and model references validated.';}
+        else if(ok){cleanSnapshot='';updateSavedState();note.textContent='Setup applied to current model. Review all dimensions and explicitly save a new setup.';}
+      }else{
+        // A title block template is a drawing edit, not a saved drawing setup.
+        await refresh(t.title_block,t.sheet);
+      }
+    }catch(err){if(!closed)note.textContent=err.message;}
+    finally{busy=false;}
+  };
   function saveTemplate(){if(!last||busy)return;download(new Blob([JSON.stringify({version:1,sheet,title_block:block},null,2)],{type:'application/json'}),'drawing-title-block.json');}
-  function saveSetup(){if(!last||busy)return;download(new Blob([JSON.stringify({version:1,kind:'drawing-setup',sheet,scale,display_mode:displayMode,section,detail,break_view:breakView,title_block:block,dimensions,hole_dimensions:holeDimensions,hole_locations:holeLocations,point_dimensions:pointDimensions,annotations,item_ledger:ledger},null,2)],{type:'application/json'}),'drawing-setup.json');}
+  async function saveSetup(){
+    if(!last||busy||closed)return;
+    busy=true;
+    try{
+      const state=clone(setup());
+      const source_sha256=await fingerprint();
+      if(closed)return;
+      download(new Blob([JSON.stringify({...state,source_sha256},null,2)],{type:'application/json'}),'drawing-setup.json');
+      markClean();note.textContent='Drawing setup download requested. Keep it with the source model.';
+    }catch(err){note.textContent=err.message;}
+    finally{busy=false;}
+  }
   async function exportFile(fmt){
     if(!last||busy||closed)return;
     cancelSnap();const opts=options(),filename=fmt==='FAIR_NATIVE_ZIP'?'drawing-FAI.zip':fmt==='INSPECTION_CSV'?'drawing-inspection.csv':fmt==='BOM_CSV'?'drawing-bom.csv':'drawing-ansi-'+opts.sheet.toLowerCase()+'.'+fmt.split('_').pop().toLowerCase();
@@ -493,11 +559,11 @@ function openEditor(){
     catch(err){if(!closed)note.textContent=err.message;}
     finally{busy=false;}
   }
-  const close=()=>{cancelSnap();closed=true;request++;overlay.remove();};
+  const close=()=>{if(busy){note.textContent='Drawing operation in progress';return;}if(!canDiscard())return;cancelSnap();closed=true;request++;window.removeEventListener('beforeunload',guardUnload);overlay.remove();};
   bar.append(select,scaleSelect,modeSelect,sectionBtn,removeSection,detailBtn,removeDetail,breakBtn,removeBreak,toggle,btn('Add dimension',()=>dimensionDialog()),btn('Point dimension',()=>pointDialog()),btn('Angular dimension',()=>pointDialog(null,'angular')),btn('Hole diameter',()=>holeDialog()),btn('Hole radius',()=>beginSnap('radius')),btn('Hole location / spacing',()=>locationDialog()),btn('GD&T frame',()=>gdtDialog('frame')),btn('Datum',()=>gdtDialog('datum')),btn('Save template',saveTemplate),btn('Save drawing setup',saveSetup),btn('Load template / setup',()=>loadInput.click()),btn('Export SVG',()=>exportFile('ANSI_'+sheet+'_SVG')),btn('Export PDF',()=>exportFile('ANSI_'+sheet+'_PDF')),btn('Export DXF',()=>exportFile('ANSI_'+sheet+'_DXF')),btn('Export BOM CSV',()=>exportFile('BOM_CSV')),btn('Export inspection CSV',()=>exportFile('INSPECTION_CSV')),btn('Export native FAI',()=>exportFile('FAIR_NATIVE_ZIP')),btn('Close',close));
-  overlay.append(bar,paper,note,logoInput,loadInput,menu);overlay.addEventListener('click',e=>{if(!menu.contains(e.target))closeMenu();});
+  bar.append(savedState);overlay.append(bar,paper,note,logoInput,loadInput,menu);overlay.addEventListener('click',e=>{if(!menu.contains(e.target))closeMenu();});
   overlay.addEventListener('keydown',e=>{e.stopPropagation();if(e.key==='Escape'){if(menu.style.display!=='none')closeMenu();else close();}});
-  document.body.append(overlay);refresh();
+  document.body.append(overlay);window.addEventListener('beforeunload',guardUnload);refresh();
 }
 const nav=document.querySelector('.cad-nav')||document.querySelector('header');
 if(nav)nav.append(btn('Drawing sheet editor',openEditor));

@@ -1,7 +1,7 @@
 name: Drawing snap browser verification
 on:
   pull_request:
-    branches: [main, release/beta-2026-12-04]
+    branches: [main, release/beta-2026-12-04, co/chatgpt-drawings-beta-usability]
   push:
     branches: [develop/drawings-manufacturing]
     paths:

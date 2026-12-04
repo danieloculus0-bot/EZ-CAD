@@ -54,7 +54,10 @@ try:
                 errors.append('Unexpected dialog: '+d.message)
                 d.dismiss()
             else:
-                d.accept(answers.pop(0))
+                answer=answers.pop(0)
+                if answer is False:d.dismiss()
+                elif answer is True:d.accept()
+                else:d.accept(answer)
         page.on('dialog',dialog)
         editor.get_by_role('button',name='Hole diameter',exact=True).click()
         overlay=editor.locator('[data-snap-overlay]')
@@ -133,6 +136,7 @@ try:
         with page.expect_download() as ev:
             editor.get_by_role('button',name='Save drawing setup',exact=True).click()
         saved=json.loads(Path(ev.value.path()).read_text(encoding='utf-8'))
+        assert len(saved['source_sha256'])==64
         assert len(saved['point_dimensions'])==2 and len(saved['hole_dimensions'])==1
         assert saved['point_dimensions'][1]['direction']=='angular'
         assert 'vertex' in saved['point_dimensions'][1]
@@ -154,6 +158,41 @@ try:
             assert pdf[0].get_drawings()
             assert '90.00' in pdf[0].get_text()
             assert '0.25' in pdf[0].get_text()
+        # Explicit save/reopen: no silent persistence and no lost annotations.
+        from playwright.sync_api import expect
+        state=editor.locator('[data-drawing-save-state]')
+        expect(state).to_have_text('No unsaved drawing changes')
+        editor.get_by_role('button',name='Suppress title block',exact=True).click()
+        expect(state).to_have_text('Unsaved drawing changes')
+        answers.append(False)
+        editor.get_by_role('button',name='Close',exact=True).click()
+        expect(editor).to_be_visible()
+        answers.append(True)
+        editor.get_by_role('button',name='Close',exact=True).click()
+        expect(editor).to_have_count(0)
+        page.get_by_role('button',name='Drawing sheet editor').click()
+        svg.wait_for()
+        expect(state).to_have_text('No unsaved drawing changes')
+        assert editor.locator('[data-angle-dimension]').count()==0
+        loader=editor.locator('input[accept=".json,application/json"]')
+        def load_setup(value):
+            loader.set_input_files(dict(name='fixture.json',mimeType='application/json',buffer=json.dumps(value).encode()))
+        with page.expect_response(lambda r:'/api/drawing' in r.url and r.request.method=='POST') as reopened:
+            load_setup(saved)
+        assert reopened.value.ok
+        expect(editor.locator('[data-angle-dimension] text')).to_have_text('90.00° ±0.25°')
+        expect(state).to_have_text('No unsaved drawing changes')
+        with page.expect_download() as ev:
+            editor.get_by_role('button',name='Save drawing setup',exact=True).click()
+        roundtrip=json.loads(Path(ev.value.path()).read_text(encoding='utf-8'))
+        assert roundtrip==saved
+        # A foreign fingerprint must never silently replace an open drawing.
+        foreign=dict(saved,source_sha256='0'*64,point_dimensions=[])
+        answers.append(False)
+        load_setup(foreign)
+        expect(editor.get_by_role('status')).to_have_text('Drawing setup load cancelled')
+        expect(editor.locator('[data-angle-dimension]')).to_have_count(1)
+        expect(state).to_have_text('No unsaved drawing changes')
         assert page.evaluate('JSON.stringify(model)')==original
         assert not answers,answers
         assert not errors,errors
