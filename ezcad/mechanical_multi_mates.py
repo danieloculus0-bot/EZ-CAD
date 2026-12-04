@@ -82,7 +82,25 @@ def solve(by_id, spec, resolve):
         raise ValueError('Conflicting or unresolved simultaneous assembly constraints')
     # Central differences in physical local pose coordinates at the solution.
     step=1e-5;J=np.column_stack([(residual(zero+v*step,solved)-residual(zero-v*step,solved))/(2*step) for v in np.eye(len(zero))])
-    sv=np.linalg.svd(J,compute_uv=False);rank=int(np.sum(sv>max(1e-8,sv[0]*1e-7)))
+    _,sv,vh=np.linalg.svd(J,full_matrices=True);rank=int(np.sum(sv>max(1e-8,sv[0]*1e-7)))
+    null=vh[rank:].T
+    def directions(block):
+        if not block.size:return []
+        u,s,_=np.linalg.svd(block,full_matrices=False)
+        return [u[:,i].tolist() for i in range(len(s)) if s[i]>1e-7]
+    mobility=[]
+    for k in sorted(by_id):
+        if k in grounds:
+            block=np.zeros((6,0));state='grounded'
+        elif k in free:
+            i=free.index(k);block=null[6*i:6*i+6];state='constrained'
+        else:
+            block=np.eye(6);state='outside_network'
+        t,r=solved[k]
+        tr,rot=directions(block[:3]),directions(block[3:])
+        mobility.append({'component':k,'state':state,'origin_mm':t.tolist(),
+                         'local_dof':len(directions(block)),
+                         'translation_directions':tr,'rotation_axes':rot})
     for k in free:
         t,r=solved[k]
         with warnings.catch_warnings():
@@ -91,6 +109,7 @@ def solve(by_id, spec, resolve):
         for key,v in zip(('tx','ty','tz','rx','ry','rz'),[*t,*e]):by_id[k][key]=num(float(v))
     return [{'kind':'simultaneous_placement','grounded':grounds.copy(),'solved_components':free,
              'constraint_count':len(rows),'jacobian_rank':rank,'remaining_dof':len(zero)-rank,
+             'component_mobility':mobility,
              'max_position_residual_mm':float(max(np.linalg.norm(p) for p,a in blocks)),
              'max_orientation_residual':float(max(np.linalg.norm(a) for p,a in blocks)),
              'mobility_basis':'local linearized Jacobian; not a global motion guarantee'}]

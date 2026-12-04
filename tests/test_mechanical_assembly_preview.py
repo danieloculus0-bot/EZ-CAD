@@ -41,3 +41,22 @@ class AssemblyMatePreview(unittest.TestCase):
         self.assertAlmostEqual(max(zs),34,places=6)
         self.assertAlmostEqual(out['mesh']['properties']['volume'],math.pi*1500,places=5)
         self.assertAlmostEqual(rebuild(model).Volume(),out['mesh']['properties']['volume'],places=5)
+        mobility={m['component']:m for m in out['relationship_receipts'][0]['component_mobility']}
+        self.assertEqual(mobility['a']['state'],'grounded')
+        self.assertEqual(mobility['a']['local_dof'],0)
+        self.assertEqual(mobility['b']['local_dof'],1)
+        self.assertEqual(mobility['b']['translation_directions'],[])
+        self.assertAlmostEqual(abs(mobility['b']['rotation_axes'][0][2]),1,places=7)
+        self.assertEqual(out['interferences'],[])
+        model['mechanical_relationships']['simultaneous']['constraints']=rows[:1]
+        coaxial=execute({'operation':'mechanical_assembly_mate_preview','model':model})
+        m=coaxial['relationship_receipts'][0]['component_mobility'][1]
+        self.assertEqual(m['local_dof'],2)
+        self.assertEqual(len(m['translation_directions']),1)
+        self.assertEqual(len(m['rotation_axes']),1)
+        self.assertAlmostEqual(abs(m['translation_directions'][0][2]),1,places=7)
+        rows[1]['offset_mm']=-5
+        model['mechanical_relationships']['simultaneous']['constraints']=rows
+        overlap=execute({'operation':'mechanical_assembly_mate_preview','model':model})
+        self.assertEqual(len(overlap['interferences']),1)
+        self.assertAlmostEqual(overlap['interferences'][0]['volume_mm3'],math.pi*25*5,places=5)

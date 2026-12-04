@@ -8,7 +8,7 @@ def inspect(model):
     from .mechanical_relationships import apply
     from .mechanical_face_datums import geometry
     from .topology import persistent_reference
-    from .motion import Assembly,move
+    from .motion import Assembly,move,collisions
     if not isinstance(model,dict):raise ValueError('Select an assembly document')
     doc,_=resolve(model)
     doc,receipts=apply(doc)
@@ -31,4 +31,5 @@ def inspect(model):
             if triangles>200000:raise ValueError('Assembly face selection exceeds triangle budget')
             meshes.append({'component':f['id'],'kind':kind,'datum':datum,
                            'vertices':[list(p.toTuple()) for p in v],'triangles':[list(i) for i in t]})
-    return {'mesh':preview(doc),'face_meshes':meshes,'relationship_receipts':receipts}
+    return {'mesh':preview(doc),'face_meshes':meshes,'relationship_receipts':receipts,
+            'interferences':collisions(assembly.pose())}

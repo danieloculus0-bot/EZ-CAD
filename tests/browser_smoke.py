@@ -282,6 +282,8 @@ try:
             page.locator('#mate_add').click()
             page.locator('#mate_preview').click()
             page.wait_for_function("document.querySelector('#mate_result')?.textContent.includes('Remaining DOF: 2')")
+            assert 'T1 / R1' in page.locator('#mate_diagnostics').inner_text()
+            assert 'Grounded' in page.locator('#mate_diagnostics').inner_text()
         pick_mate_faces()
         assert page.evaluate('JSON.stringify(model)')==original
         page.locator('#mate_cancel').click()
