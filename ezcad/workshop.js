@@ -709,7 +709,7 @@ function multiRead(file){return new Promise((resolve,reject)=>{const r=new FileR
 function metricCapturePanel(){
     if(draft){status('Finish or cancel the active command first',true);return}
     const base=model,p=$('form');
-    p.innerHTML='<h3>Calibrated Photo Reconstruction</h3><p>Use 3–12 photographs of a fixed 3D marker target and subject, with matching binary subject masks. Match photo and mask filenames before the extension. The calibration JSON supplies camera intrinsics, distortion, marker coordinates and reconstruction bounds in mm. No COLMAP or GPU required.</p>'+
+    p.innerHTML='<h3>Calibrated Photo Reconstruction</h3><p>Use 3–24 photographs of a fixed 3D marker target and subject, with matching binary subject masks. Match photo and mask filenames before the extension. The calibration JSON supplies camera intrinsics, distortion, marker coordinates and reconstruction bounds in mm. No COLMAP or GPU required. More than 12 views automatically selects a coherent subset.</p>'+
         '<div class="field"><label for="mc_photos">Photographs</label><input id="mc_photos" type="file" accept="image/png,image/jpeg" multiple></div>'+
         '<div class="field"><label for="mc_masks">Matching binary PNG masks</label><input id="mc_masks" type="file" accept="image/png" multiple></div>'+
         '<div class="field"><label for="mc_config">Calibration JSON</label><input id="mc_config" type="file" accept=".json,application/json"></div>'+
@@ -726,7 +726,7 @@ function metricCapturePanel(){
         if(!active()||busy)return;reset();const id=serial;busy=true;for(const c of controls)$(c).disabled=true;
         try{
             const photos=[...$('mc_photos').files],masks=[...$('mc_masks').files],config=$('mc_config').files[0];
-            if(photos.length<3||photos.length>12||photos.length!==masks.length||!config||config.size>128000)throw Error('Choose 3–12 photo/mask pairs and a calibration JSON under 128 KB');
+            if(photos.length<3||photos.length>24||photos.length!==masks.length||!config||config.size>128000)throw Error('Choose 3–24 photo/mask pairs and a calibration JSON under 128 KB');
             if(!check&&!$('mc_accept').checked)throw Error('Confirm estimated geometry first');
             const stem=f=>f.name.replace(/\.[^.]+$/,'').toLowerCase();
             const byName=new Map(masks.map(f=>[stem(f),f]));
@@ -734,6 +734,7 @@ function metricCapturePanel(){
             if([...photos,...masks].some(f=>f.size>10000000)||[...photos,...masks].reduce((a,f)=>a+f.size,0)>48000000)throw Error('Capture exceeds 48 MB total or 10 MB per file');
             const cfg=JSON.parse(await config.text());
             const body={operation:check?'calibrate_markers':'marker_hull',allow_estimate:$('mc_accept').checked,marker_map:cfg.marker_map,intrinsic:cfg.intrinsic,distortion:cfg.distortion,bounds_mm:cfg.bounds_mm,resolution:Number($('mc_resolution').value),images:[],masks:[]};
+            if(photos.length>12)body.view_selection={count:12};
             for(const file of photos){body.images.push(await multiRead(file));body.masks.push(await multiRead(byName.get(stem(file))))}
             if(!active()||serial!==id)return;marker.textContent=check?'Recovering camera poses…':'Recovering camera poses and reconstructing metric geometry…';
             const d=await multiCall(body);if(!active()||serial!==id)return;
@@ -748,7 +749,8 @@ function metricCapturePanel(){
             const canvas=document.createElement('canvas');canvas.width=320;canvas.height=240;canvas.style.cssText='display:block;width:100%;max-width:320px;background:#101719';drawGenerationPreview(canvas,data);
             const rotate=document.createElement('input');rotate.type='range';rotate.min='0';rotate.max='360';rotate.value='35';rotate.setAttribute('aria-label','Preview rotation in degrees');rotate.oninput=()=>{if(active()&&serial===id)drawGenerationPreview(canvas,data,Number(rotate.value))};
             $('mc_preview').append(canvas,rotate);result={d,placement};$('mc_actions').hidden=false;
-            marker.textContent=d.calibration.views.length+' calibrated views; '+d.quality.triangles.toLocaleString()+' triangles. Reconstructed extents: '+bounds[1].map((v,i)=>((v-bounds[0][i])/25.4).toFixed(4)).join(' × ')+' in. Maximum reprojection RMS '+d.calibration.max_rms_px.toFixed(3)+' px. Scale derived from supplied calibration target, not independently verified.';
+            const selection=d.view_selection?(' Used '+d.view_selection.selected.length+' of '+d.view_selection.candidates+' views; rejected inconsistent views: '+(d.view_selection.rejected_incoherent.map(v=>v.view+1).join(', ')||'none')+'. '):' ';
+            marker.textContent=d.calibration.views.length+' calibrated views; '+d.quality.triangles.toLocaleString()+' triangles.'+selection+'Reconstructed extents: '+bounds[1].map((v,i)=>((v-bounds[0][i])/25.4).toFixed(4)).join(' × ')+' in. Maximum reprojection RMS '+d.calibration.max_rms_px.toFixed(3)+' px. Scale derived from supplied calibration target, not independently verified.';
         }catch(e){if(active()&&serial===id)marker.textContent=e.message}
         finally{busy=false;if(active())for(const c of controls)$(c).disabled=false}
     }
