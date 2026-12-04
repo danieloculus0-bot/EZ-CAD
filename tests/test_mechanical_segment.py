@@ -47,3 +47,17 @@ class MechanicalSegmentation(unittest.TestCase):
         self.assertEqual(result['regions'][0]['outline_class'],'unclassified')
         self.assertEqual(result['regions'][0]['primitive_candidates'],[])
         with self.assertRaises(ValueError):inspect(buf.getvalue(),foreground='alpha')
+
+    def test_equal_brightness_color_parts_through_api(self):
+        im=Image.new('RGB',(320,180),(0,130,0))
+        d=ImageDraw.Draw(im)
+        d.rectangle((20,20,120,80),fill=(255,0,0))
+        d.ellipse((180,30,250,100),fill=(255,0,0))
+        buf=io.BytesIO();im.save(buf,format='PNG')
+        raw=buf.getvalue()
+        out=execute({'operation':'mechanical_component_candidates','source':base64.b64encode(raw).decode()})
+        self.assertEqual(out['foreground'],'color')
+        self.assertEqual(out['background_rgb'],[0.,130.,0.])
+        self.assertEqual([r['outline_class'] for r in out['regions']],['rectangular_outline','round_outline'])
+        self.assertTrue(all(r['review_required'] and not r['depth_known'] for r in out['regions']))
+        with self.assertRaises(ValueError):inspect(raw,foreground='dark',threshold=76)

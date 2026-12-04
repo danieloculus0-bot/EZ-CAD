@@ -9,7 +9,7 @@ from PIL import Image
 def inspect(raw,foreground='auto',threshold=None,minimum_area_px=64):
     from .generation import image_info
     info=image_info(raw)
-    if foreground not in ('auto','alpha','dark','light'):
+    if foreground not in ('auto','alpha','dark','light','color'):
         raise ValueError('Invalid foreground mode')
     if threshold is not None and (type(threshold) not in (int,float) or not math.isfinite(threshold) or not 0<threshold<255):
         raise ValueError('Threshold must be between zero and 255')
@@ -26,11 +26,17 @@ def inspect(raw,foreground='auto',threshold=None,minimum_area_px=64):
     if foreground=='auto':
         if np.mean(alpha<16)>.02 and np.any(alpha>128):
             foreground='alpha'
+        elif threshold is None:
+            foreground='color'
         elif np.std(border)<=20:
             foreground='dark' if np.median(border)>=128 else 'light'
         else:
             raise ValueError('Background is not uniform; select foreground mode or supply an isolated image')
-    if foreground=='alpha':
+    background=None
+    if foreground=='color':
+        from .mechanical_background import color_mask
+        used,mask,background=color_mask(rgba,threshold)
+    elif foreground=='alpha':
         used=float(threshold if threshold is not None else 128)
         mask=(alpha>used).astype(np.uint8)*255
     else:
@@ -101,6 +107,6 @@ def inspect(raw,foreground='auto',threshold=None,minimum_area_px=64):
     if not result:
         raise ValueError('No usable component silhouettes')
     return {'kind':'mechanical_component_candidates','source_sha256':info['source_sha256'],
-            'image_size_px':[width,height],'foreground':foreground,'threshold':float(used),
+            'image_size_px':[width,height],'foreground':foreground,'threshold':float(used),'background_rgb':background,
             'regions':result,'review_required':True,
             'limitations':'Disconnected visible silhouette candidates only. Touching, occluded or overlapping parts may be merged. Round or hexagonal outlines do not prove 3D shape, threads, depth or component identity. No physical dimensions or placements inferred.'}
