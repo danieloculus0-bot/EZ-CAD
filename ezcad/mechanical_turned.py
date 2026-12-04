@@ -63,7 +63,16 @@ def reconstruct(raw,req):
     x0,y0,x1,y1=region['bounds_px']
     crop=mask[y0:y1,x0:x1]>0
     if axis=='Y':crop=crop.T
-    runs=axial_sections(crop,tolerance)
+    mode=req.get('profile_mode','stepped')
+    if mode not in ('stepped','linear_transitions'):
+        raise ValueError('Unknown turned profile mode')
+    if mode=='linear_transitions':
+        from .mechanical_turned_linear import linear_sections
+        runs=linear_sections(crop,tolerance)
+        keys=('length','diameter_start','diameter_end')
+    else:
+        runs=axial_sections(crop,tolerance)
+        keys=('length','diameter')
     ref=req.get('reference_length')
     if not isinstance(ref,dict) or ref.get('unit') not in ('mm','in'):
         raise ValueError('Supply stated overall shaft length and units')
@@ -79,43 +88,50 @@ def reconstruct(raw,req):
     sections=[]
     for i,run in enumerate(runs,1):
         dims={}
-        for key in ('length','diameter'):
+        for key in keys:
             p=run[key+'_px']
             if p<=error:raise ValueError('Section below measurement resolution')
             raw_mm=p*scale
             bounds=[(p-error)*lo,(p+error)*hi]
             dims[key]={'raw_mm':raw_mm,'interval_mm':bounds,
                        **nominal_candidates(raw_mm,*bounds,profile)}
-        sections.append({'id':'section-'+str(i),'dimensions':dims})
+        section={'id':'section-'+str(i),'dimensions':dims}
+        if mode=='linear_transitions':
+            section.update(continuous_from_previous=run['continuous_from_previous'],
+                           max_residual_px=run['max_residual_px'])
+        sections.append(section)
     out={'kind':'mechanical_turned_profile','source_sha256':receipt['source_sha256'],
-         'region_id':region['id'],'axis':axis,'reference_length_mm':length,
+         'region_id':region['id'],'axis':axis,'reference_length_mm':length,'profile_mode':mode,
          'scale_mm_per_px':scale,'sections':sections,'review_required':True,
-         'limitations':'Solid, axis-aligned stepped silhouettes only. No bore, threads, tapers or hidden features inferred.'}
+         'limitations':'Reviewed solid axis-aligned silhouette; straight steps or linear transitions only. No true fillet, bore, thread or hidden feature inferred.'}
     if req.get('reviewed_native_revolve') is not True:return out
     accepted=req.get('accepted_sections_mm')
     if not isinstance(accepted,list) or len(accepted)!=len(sections):
         raise ValueError('Review all axial sections')
     reviewed=[]
     for row,section in zip(accepted,sections):
-        if not isinstance(row,dict) or set(row)!= {'id','length','diameter'} or row['id']!=section['id']:
+        if not isinstance(row,dict) or set(row)!= {'id',*keys} or row['id']!=section['id']:
             raise ValueError('Review ordered section IDs and dimensions')
         values={}
-        for key in ('length','diameter'):
+        for key in keys:
             value=number(row[key],1e-9,1e6)
             low,high=section['dimensions'][key]['interval_mm']
             if not low<=value<=high:raise ValueError('Accepted section dimension outside measured bounds')
             values[key]=value
+        if mode=='linear_transitions' and section['continuous_from_previous'] and abs(reviewed[-1]['diameter_end']-values['diameter_start'])>1e-7:
+            raise ValueError('Accepted continuous transition diameters must agree')
         reviewed.append(values)
     total=sum(s['length'] for s in reviewed)
     if abs(total-length)>uncertainty+1e-7:
         raise ValueError('Accepted section lengths disagree with overall reference')
     points=[[0.,0.]]; axial=0.; expected=0.
     for row in reviewed:
-        radius=row['diameter']/2
-        p=[radius,axial]
+        r0=row.get('diameter_start',row.get('diameter'))/2
+        r1=row.get('diameter_end',row.get('diameter'))/2
+        p=[r0,axial]
         if p!=points[-1]:points.append(p)
-        axial+=row['length'];points.append([radius,axial])
-        expected+=math.pi*radius**2*row['length']
+        axial+=row['length'];points.append([r1,axial])
+        expected+=math.pi*row['length']*(r0*r0+r0*r1+r1*r1)/3
     points.append([0.,axial])
     model={'version':1,'units':'in','features':[
         {'id':'turned-profile','type':'sketch','name':'Axial turned profile','kind':'polygon','plane':'XZ','points':points},
