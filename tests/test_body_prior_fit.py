@@ -75,6 +75,41 @@ class BodyPriorFit(unittest.TestCase):
         self.assertGreater(r['holdout_max_relative'],.08)
         score.assert_not_called()
 
+    def test_regional_windows_detect_local_missing_material(self):
+        from ezcad.body_prior_fit import regional_windows,regional_gate
+        m=np.zeros((200,200),bool)
+        m[30:170,70:130]=True
+        m[60:80,130:170]=True
+        q=m.copy();q[60:80,145:170]=False
+        P=np.array([[100.,0,100,0],[0,100.,100,0],[0,0,1.,0]])
+        anchors={'b15':[4.,-3.,10.],'b19':[6.,-3.,10.]}
+        before=regional_windows(m,m,P,anchors)
+        after=regional_windows(m,q,P,anchors)
+        self.assertGreater((m&q).sum()/(m|q).sum(),.94)
+        self.assertLess(after['left_hand']['iou'],.7)
+        self.assertNotIn('right_hand',after)
+        self.assertEqual(regional_gate([{'regions':before}],[{'regions':after}])['left_hand']['status'],'ambiguous')
+        self.assertNotIn('left_hand',regional_windows(m,q,P,{'b15':anchors['b15']}))
+        self.assertNotIn('left_hand',regional_windows(m,q,P,{'b15':[9.,-3.,10.],'b19':[10.,-3.,10.]}))
+
+    def test_regional_conflict_blocks_otherwise_acceptable_fit(self):
+        from ezcad.body_prior_fit import regional_gate
+        def rows(value,directions):
+            return [{'iou':.94,'missing_fraction':.02,'excess_fraction':.02,
+                     'regions':{'left_hand':{'iou':value,'missing_fraction':1-value,
+                         'excess_fraction':0.,'view_direction':d}}} for d in directions]
+        directions=[[1.,0.,0.],[0.,1.,0.],[0.,0.,1.]]
+        a=rows(.92,directions);b=rows(.60,directions)
+        self.assertEqual(regional_gate(a,b)['left_hand']['status'],'conflict')
+        self.assertEqual(regional_gate(a,b)['right_hand']['status'],'insufficient_evidence')
+        duplicate=[[1.,0.,0.],[-1.,0.,0.],[1.,0.,0.]]
+        self.assertEqual(regional_gate(rows(.92,duplicate),rows(.60,duplicate))['left_hand']['status'],'ambiguous')
+        with patch('ezcad.body_prior_fit.silhouette_scores',side_effect=[a,b]):
+            candidate,receipt=fit(*self.fixture())
+        self.assertIsNone(candidate)
+        self.assertEqual(receipt['reason'],'regional_silhouette_evidence_conflict')
+        self.assertFalse(receipt['observed_reconstruction_replaced'])
+
     def test_no_candidate_without_authorized_reference(self):
         from ezcad.multiview import execute
         with self.assertRaisesRegex(ValueError,'authorization'):
