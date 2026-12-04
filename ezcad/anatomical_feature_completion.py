@@ -95,3 +95,46 @@ def complete(mesh,reference,feature,anchors,masks,projections,absent=()):
     report=validate(mesh,trial,bounds,masks,projections,extent)
     report['feature']=feature;report['repair_bounds']=bounds.tolist()
     return (trial if report['accepted'] else mesh),report
+
+
+def propose(mesh,reference,anchors,masks,projections,absent=()):
+    """Rank observed feature endpoints that actually expose a silhouette gap."""
+    from .body_region_coverage import raster
+    extent=float(max(mesh.extents));reports=[];options=[]
+    # No fine observations means no topology-changing candidate.
+    if not any(all(k in anchors for k in (labels[0],labels[-1])) for labels in FEATURES.values()):
+        return mesh,{'accepted':False,'reason':'no_observed_feature_endpoints','attempts':[]}
+    prepared=[]
+    for m,P in zip(masks,projections):
+        m=np.asarray(m,bool);P=np.asarray(P,float)
+        h,w=m.shape;s=min(1.,512/max(h,w));nw,nh=round(w*s),round(h*s)
+        if (nh,nw)!=(h,w):
+            sx,sy=nw/w,nh/h
+            m=cv2.resize(m.astype(np.uint8),(nw,nh),interpolation=cv2.INTER_NEAREST_EXACT)>0
+            P=np.array([[sx,0,(sx-1)/2],[0,sy,(sy-1)/2],[0,0,1.]])@P
+        prepared.append((m,P,raster(mesh,P,m.shape)))
+    for name,labels in sorted(FEATURES.items()):
+        if labels[0] not in anchors or labels[-1] not in anchors:continue
+        try:bounds=region(name,anchors,extent,absent)
+        except ValueError as exc:
+            reports.append({'feature':name,'accepted':False,'reason':str(exc)});continue
+        points=np.asarray([anchors[k] for k in labels if k in anchors],float)
+        rays=[]
+        for m,P,old in prepared:
+            q=points@P[:,:3].T+P[:,3]
+            if np.any(q[:,2]<=1e-8):continue
+            uv=q[:,:2]/q[:,2,None];h,w=m.shape
+            ids=np.flatnonzero((uv[:,0]>=0)&(uv[:,0]<w)&(uv[:,1]>=0)&(uv[:,1]<h))
+            x,y=np.clip(np.rint(uv[ids]).astype(int),[0,0],[w-1,h-1]).T
+            if not np.any(m[y,x]&~old[y,x]):continue
+            ray=-np.linalg.solve(P[:,:3],P[:,3])-bounds.mean(0)
+            if np.linalg.norm(ray)>1e-8:rays.append(ray/np.linalg.norm(ray))
+        if any(abs(float(a@b))<np.cos(np.deg2rad(12)) for i,a in enumerate(rays) for b in rays[i+1:]):
+            options.append((-len(rays),name))
+    # Bounded beta workload: return the first independently qualified candidate.
+    for _,name in sorted(options)[:3]:
+        out,receipt=complete(mesh,reference,name,anchors,masks,projections,absent)
+        reports.append({'feature':name,**receipt})
+        if receipt['accepted']:
+            return out,{**receipt,'attempts':reports,'ranked_feature_count':len(options)}
+    return mesh,{'accepted':False,'reason':'no_qualified_feature_completion','attempts':reports,'ranked_feature_count':len(options)}
