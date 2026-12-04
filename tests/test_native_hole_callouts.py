@@ -8,7 +8,8 @@ import unittest
 
 from ezcad.hole_callouts import parse_hole_callout
 from ezcad.kernel import preview, rebuild
-from ezcad.native_hole_callouts import callout, length, model_callouts, thread_catalog, thread_designation
+from ezcad.native_hole_callouts import (callout, clearance_catalog, hole_standards, length, model_callouts,
+                                        thread_catalog, thread_designation)
 
 IN = 25.4
 
@@ -129,6 +130,29 @@ class Catalog(unittest.TestCase):
         ids = [r['id'] for r in rows]
         self.assertLess(ids.index('1/4-20 UNC'), ids.index('1/4-28 UNF'))
         self.assertIn('M6x1', ids)
+
+
+class Clearance(unittest.TestCase):
+    def test_published_values(self):
+        rows = {r['id']: r for r in clearance_catalog()}
+        self.assertEqual(len(rows), len(clearance_catalog()))
+        # Spot checks against ASME B18.2.8 and ISO 273 tables.
+        for key, inches in (('1/4 close', .266), ('1/4 normal', .281), ('1/4 loose', .297), ('#10 normal', .221)):
+            self.assertAlmostEqual(rows[key]['diameter_mm'], inches * IN, places=9)
+        for key, mm in (('M6 fine', 6.4), ('M6 medium', 6.6), ('M6 coarse', 7.0), ('M10 medium', 11.0)):
+            self.assertAlmostEqual(rows[key]['diameter_mm'], mm, places=9)
+        self.assertEqual(rows['1/4 normal']['label'], '1/4 · normal fit · Ø.281')
+        self.assertEqual(rows['M6 medium']['standard'], 'ISO 273')
+        # Every clearance hole is larger than its screw.
+        for r in rows.values():
+            major = float(r['fastener'][1:]) if r['system'] == 'metric' else None
+            if major:
+                self.assertGreater(r['diameter_mm'], major)
+
+    def test_clearance_hole_callout(self):
+        [row] = callouts(plate(.5, hole(diameter=.281 * IN)))
+        self.assertEqual(row['text'], 'Ø.281 THRU')
+        self.assertEqual(set(hole_standards()), {'threads', 'clearance'})
 
 
 class Preview(unittest.TestCase):

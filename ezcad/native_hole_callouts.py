@@ -14,8 +14,8 @@ the thread runs the full drilled depth; the callout says exactly that.
 """
 import math
 
-from .hole_standards import (INCH, INCH_SCREW_MAJOR, INCH_TAP_DRILLS, METRIC_COARSE_PITCH,
-                             drill_diameter_in)
+from .hole_standards import (INCH, INCH_CLEARANCE, INCH_FITS, INCH_SCREW_MAJOR, INCH_TAP_DRILLS,
+                             METRIC_CLEARANCE, METRIC_COARSE_PITCH, METRIC_FITS, drill_diameter_in)
 
 # Unified internal threads default to class 2B, ISO metric internal to 6H.
 INCH_CLASS, METRIC_CLASS = '2B', '6H'
@@ -168,3 +168,29 @@ def thread_catalog():
                      'major_mm': float(major), 'pitch_mm': float(pitch), 'tap_drill': f'{tap:g} mm', 'tap_mm': tap,
                      'label': f'M{major:g}×{pitch:g} · tap {tap:g} mm'})
     return rows
+
+
+def clearance_catalog():
+    """Fastener clearance hole diameters for pickers.
+
+    Inch: ASME B18.2.8 close / normal / loose. Metric: ISO 273 fine / medium /
+    coarse. Values are the tabulated hole diameters; nothing here certifies a
+    fit for a particular assembly.
+    """
+    rows = []
+    for size, values in sorted(INCH_CLEARANCE.items(), key=lambda kv: INCH_SCREW_MAJOR[kv[0]]):
+        for fit, value in zip(INCH_FITS, values):
+            mm = value * INCH
+            rows.append({'id': f'{size} {fit}', 'system': 'inch', 'fastener': size, 'fit': fit,
+                         'standard': 'ASME B18.2.8', 'diameter_mm': mm,
+                         'label': f'{size} · {fit} fit · Ø{length(mm, "in")}'})
+    for major, values in sorted(METRIC_CLEARANCE.items()):
+        for fit, value in zip(METRIC_FITS, values):
+            rows.append({'id': f'M{major:g} {fit}', 'system': 'metric', 'fastener': f'M{major:g}', 'fit': fit,
+                         'standard': 'ISO 273', 'diameter_mm': float(value),
+                         'label': f'M{major:g} · {fit} · Ø{value:g} mm'})
+    return rows
+
+
+def hole_standards():
+    return {'threads': thread_catalog(), 'clearance': clearance_catalog()}

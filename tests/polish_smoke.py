@@ -151,7 +151,17 @@ try:
         assert page.locator('#hole_callout code').all_inner_texts() == ['Ø.250 THRU']
         page.evaluate("edit(model.features.find(f=>f.type==='hole'))")
         assert not page.locator('#f_head_diameter').is_visible() and not page.locator('#f_pitch').is_visible()
+        # Clearance picker for drilled holes; typing a standard size selects it.
+        page.wait_for_selector('#f_clearance')
+        assert page.locator('#f_clearance').input_value() == ''
+        page.locator('#f_clearance').select_option('1/4 normal')
+        assert page.locator('#f_diameter').input_value() == '0.281'
+        page.locator('#f_diameter').fill('.266')
+        assert page.locator('#f_clearance').input_value() == '1/4 close'
+        page.locator('#f_hole_kind').select_option('counterbore')
+        assert page.locator('#f_clearance').is_visible() and page.locator('#f_head_depth').is_visible()
         page.locator('#f_hole_kind').select_option('tapped')
+        assert not page.locator('#f_clearance').is_visible()
         # Thread picker: one choice fills major diameter, pitch and tap drill.
         page.wait_for_selector('#f_thread')
         assert page.locator('#f_thread').input_value() == '1/4-20 UNC'
