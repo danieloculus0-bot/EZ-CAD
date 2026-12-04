@@ -127,3 +127,17 @@ function mirrorGroupTests(mirror){
  return n;
 }
 console.log(mirrorGroupTests(vm.runInNewContext(gestureCode+'\nmirrorSketchGroup'))+' group mirror assertions passed');
+
+function patternTests(pattern){
+ let n=0;const check=v=>{if(!v)throw Error("pattern assertion "+n);n++},e=[{circle:[1,0,0.2]},[[1,0],[2,0]],{arc:[[1,0],[2,1],[3,0]]}],original=JSON.stringify(e);
+ const rect=pattern(e,[0,1,2],{type:"rectangular",nx:2,ny:2,dx:4,dy:5});
+ check(rect.length===9);check(rect[0].circle.join(",")==="5,0,0.2");check(rect[4][0].join(",")==="1,5");check(rect[8].arc[2].join(",")==="7,5");
+ const ring=pattern(e,[0],{type:"circular",count:4,center:[0,0],angle:360});
+ check(ring.length===3);check(ring[0].circle.join(",")==="0,1,0.2");check(ring[1].circle.join(",")==="-1,0,0.2");check(ring[2].circle.join(",")==="0,-1,0.2");
+ const part=pattern(e,[1],{type:"circular",count:3,center:[0,0],angle:90});
+ check(part[1][1].join(",")==="0,2");check(JSON.stringify(e)===original);
+ for(const opts of [{type:"rectangular",nx:2,ny:1,dx:0,dy:0},{type:"rectangular",nx:100,ny:2,dx:2,dy:2},{type:"circular",count:1,center:[0,0],angle:360}]){
+ let failed=false;try{pattern(e,[0],opts)}catch{failed=true}check(failed);
+ }return n;
+}
+console.log(patternTests(vm.runInNewContext(gestureCode+'\npatternSketchGroup'))+' sketch pattern assertions passed');

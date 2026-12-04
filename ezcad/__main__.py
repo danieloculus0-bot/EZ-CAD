@@ -153,6 +153,17 @@ class Handler(BaseHTTPRequestHandler):
                     from .sketch_projection import projection_preview
                     result=projection_preview(data['model'],data['target'],data['source'])
                     self.send(200,json.dumps({'regions':result['regions'],'region_partition':result['region_partition']},allow_nan=False).encode(),'application/json')
+                elif self.path == '/api/sketch-edge-projection':
+                    from .solid_edge_projection import projection_source,edge_candidates,materialize_edge_projection
+                    target=data['target']
+                    shape,prefix=projection_source(data['model'],target,data['source'])
+                    if 'refs' in data:
+                        target={**target,'region_edge_refs':data['refs'],'region_edge_mode':data.get('mode','reference')}
+                        result=materialize_edge_projection(shape,prefix,target)
+                        payload={'entities':result['region_projected_entities'],'regions':result.get('regions',[])}
+                    else:
+                        payload={'candidates':edge_candidates(shape,prefix,target)}
+                    self.send(200,json.dumps(payload,allow_nan=False).encode(),'application/json')
                 elif self.path == '/api/sketch-constraints':
                     from .entity_constraints import solve_entities
                     entities,report=solve_entities(data['segments'],data['constraints'],drag=data.get('drag'))

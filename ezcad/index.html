@@ -86,7 +86,7 @@ $('file').onchange=async()=>{const input=$('file'),f=input.files[0];input.value=
 };$('export').onclick=()=>exportPanel();$('drawing').onclick=()=>exportPanel(true);renderTree();renderForm();resize();
 </script><script src="/workshop.js"></script><script src="/workbenches.js"></script><script src="/drawing_editor.js"></script><script src="/hybrid-region.js"></script><script id="history-edit-script">
 function historyRefs(f) {
-  const map={sketch:{datum_ref:["datum_plane"],profile_ref:["sketch"],region_projection_source:["sketch"]},datum_plane:{datum_ref:["datum_plane"]},extrude:{sketch:["sketch"]},revolve:{sketch:["sketch"]},sweep:{sketch:["sketch"],path_id:["path"]},loft:{sections:["sketch"]},linear_pattern:{source:["extrude","revolve","sweep","loft","hole","gear","faceted_brep"]},circular_pattern:{source:["extrude","revolve","sweep","loft","hole","gear","faceted_brep"]},mirror:{source:["extrude","revolve","sweep","loft","hole","gear","faceted_brep"]}};
+  const map={sketch:{datum_ref:["datum_plane"],profile_ref:["sketch"],region_projection_source:["sketch"],region_edge_source:["extrude","revolve","sweep","loft","hole","gear","fillet","chamfer","shell","linear_pattern","circular_pattern","mirror","scale","faceted_brep"]},datum_plane:{datum_ref:["datum_plane"]},extrude:{sketch:["sketch"]},revolve:{sketch:["sketch"]},sweep:{sketch:["sketch"],path_id:["path"]},loft:{sections:["sketch"]},linear_pattern:{source:["extrude","revolve","sweep","loft","hole","gear","faceted_brep"]},circular_pattern:{source:["extrude","revolve","sweep","loft","hole","gear","faceted_brep"]},mirror:{source:["extrude","revolve","sweep","loft","hole","gear","faceted_brep"]}};
   const types={...map[f.type]};
   if(["extrude","revolve","sweep","loft","hole","linear_pattern","circular_pattern","mirror"].includes(f.type))types.body_target=["extrude","revolve","sweep","loft","gear","faceted_brep"];
   const rows=[];
@@ -545,6 +545,36 @@ function mirrorSketchGroup(entities,indices,axis){
  if(!Array.isArray(indices)||!indices.length||new Set(indices).size!==indices.length||indices.some(i=>!Number.isInteger(i)||i<0||i>=entities.length))throw Error("Select distinct source entities");
  return indices.map(i=>reflectSketchEntity(entities[i],axis));
 }
+function patternSketchGroup(entities,ids,options){
+  if(!Array.isArray(ids)||!ids.length||new Set(ids).size!==ids.length||ids.some(i=>!Number.isInteger(i)||i<0||i>=entities.length))throw Error("Select distinct source entities");
+  const out=[],finite=v=>Number.isFinite(v)&&Math.abs(v)<=1e6;
+  const count=n=>{if(!Number.isInteger(n)||n<1||n>100)throw Error("Pattern count must be an integer from 1 to 100");return n};
+  function transform(e,p){
+    if(Array.isArray(e))return e.map(p);
+    if(e.circle)return {circle:[...p(e.circle.slice(0,2)),e.circle[2]]};
+    if(e.arc)return {arc:e.arc.map(p)};
+    throw Error("Unsupported pattern entity");
+  }
+  function add(p){
+    if(entities.length+out.length+ids.length>100)throw Error("Pattern exceeds the 100-entity sketch limit");
+    for(const i of ids)out.push(transform(entities[i],q=>{const x=p(q);if(!x.every(finite))throw Error("Pattern exceeds sketch bounds");return x.map(v=>Math.abs(v)<1e-12?0:v)}));
+  }
+  if(options.type==="rectangular"){
+    const nx=count(options.nx),ny=count(options.ny),{dx,dy}=options;
+    if(!finite(dx)||!finite(dy)||(nx>1&&Math.abs(dx)<1e-6)||(ny>1&&Math.abs(dy)<1e-6))throw Error("Enter nonzero spacing along repeated axes");
+    for(let j=0;j<ny;j++)for(let i=0;i<nx;i++)if(i||j)add(p=>[p[0]+i*dx,p[1]+j*dy]);
+  }else if(options.type==="circular"){
+    const n=count(options.count),{center,angle}=options;
+    if(!Array.isArray(center)||center.length!==2||!center.every(finite)||!Number.isFinite(angle)||Math.abs(angle)>360||Math.abs(angle)<1e-6)throw Error("Invalid rotation center or sweep");
+    const full=Math.abs(angle)===360,step=angle*Math.PI/180/(full?n:Math.max(1,n-1));
+    for(let i=1;i<n;i++){
+      const a=i*step,c=Math.cos(a),s=Math.sin(a);
+      add(p=>{const x=p[0]-center[0],y=p[1]-center[1];return [center[0]+c*x-s*y,center[1]+s*x+c*y]});
+    }
+  }else throw Error("Unknown pattern type");
+  if(!out.length)throw Error("Pattern must add at least one occurrence");
+  return out;
+}
 (function(){
   let session=null;
   const active=()=>session&&session.feature===draft&&mode==="sketch";
@@ -552,14 +582,14 @@ function mirrorSketchGroup(entities,indices,axis){
     if(draft?.type!=="sketch"||mode!=="sketch"){status("Start a sketch and choose a plane first",true);return}
     if(draft.kind&&!draft.region_entities){status("Start a fresh sketch for the multi-entity Line tool",true);return}
     draft.kind="regions";draft.regions=draft.regions||[];
-    session={feature:draft,entities:copy(draft.region_entities||[]),tool:"line",anchor:null,tangent:null,arcPoints:[],press:null,preview:null,busy:false,revision:0,undo:[],selectedEntity:null,constraints:copy(draft.region_constraints||[]),report:null,auto:false,relationPick:null,chainSource:null,topologyChanged:false,annotations:[],dragPoint:null,dragPreview:null,dragRequest:null,lastPreviewAt:0,construction:copy(draft.region_construction||[]),cornerPick:null,modifySize:"",modifySide:"1",mirrorAxis:"Y",group:[]};
+    session={feature:draft,entities:copy(draft.region_entities||[]),tool:"line",anchor:null,tangent:null,arcPoints:[],press:null,preview:null,busy:false,revision:0,undo:[],selectedEntity:null,constraints:copy(draft.region_constraints||[]),report:null,auto:false,relationPick:null,chainSource:null,topologyChanged:false,annotations:[],dragPoint:null,dragPreview:null,dragRequest:null,lastPreviewAt:0,construction:copy(draft.region_construction||[]),cornerPick:null,modifySize:"",modifySide:"1",mirrorAxis:"Y",group:[],patternNX:"2",patternNY:"1",patternDX:"1",patternDY:"1",patternCount:"4",patternAngle:"360",patternCX:"0",patternCY:"0",edgeCandidates:[],edgeSource:draft.region_edge_source||"",edgeMode:draft.region_edge_mode||"reference",edgeSelected:[],projected:copy(draft.region_projected_entities||[])};
     points=[];renderForm();draw();
   }
   function clearChain(){session.anchor=null;session.tangent=null;session.arcPoints=[];session.press=null;session.preview=null;session.chainSource=null;session.relationPick=null;session.dragPoint=null;session.dragPreview=null;session.cornerPick=null;session.group=[]}
   function selectTool(tool){if(!active()||session.busy)return;clearChain();session.selectedEntity=null;session.tool=tool;renderForm();draw()}
-  function point(e,orthogonal=false){return sketchSnap(sketchUnproject(...loc(e)),[...session.entities,...session.construction],8/view.zoom,session.anchor,orthogonal&&!e.altKey)}
+  function point(e,orthogonal=false){return sketchSnap(sketchUnproject(...loc(e)),[...session.entities,...session.construction,...session.projected],8/view.zoom,session.anchor,orthogonal&&!e.altKey)}
   function segment(p){return [session.anchor,p]}
-  function saveUndo(){const s=session;s.undo.push({entities:copy(s.entities),constraints:copy(s.constraints),construction:copy(s.construction),topologyChanged:s.topologyChanged})}
+  function saveUndo(){const s=session;s.undo.push({entities:copy(s.entities),constraints:copy(s.constraints),construction:copy(s.construction),projected:copy(s.projected),edgeSource:s.edgeSource,edgeMode:s.edgeMode,edgeRefs:copy(s.feature.region_edge_refs||[]),topologyChanged:s.topologyChanged})}
   function syncEntities(){const s=session;s.revision++;s.report=null;s.feature.region_entities=copy(s.entities);s.feature.region_constraints=copy(s.constraints);s.feature.region_construction=copy(s.construction);s.feature.regions=[];s.preview=null}
   function replaceEntities(next,inferred=[],topology=false){const s=session;saveUndo();if(topology||next.length!==s.entities.length)s.topologyChanged=true;s.entities=next;s.constraints.push(...inferred);syncEntities()}
   function append(e,tangentFrom=null,allowAuto=true){const s=session,next=[...s.entities,e];replaceEntities(next,s.auto&&allowAuto?inferEntityRelations(next,s.entities.length,tangentFrom):[])}
@@ -581,7 +611,7 @@ function mirrorSketchGroup(entities,indices,axis){
   const previousDraw=drawSketch;
   drawSketch=function(){
     previousDraw();if(!active())return;
-    ctx.save();ctx.setLineDash([6,4]);session.construction.forEach((e,i)=>strokeEntity(e,session.mirrorAxis==="c"+i?"#ffb85c":"#9ca3af"));ctx.restore();
+    ctx.save();ctx.setLineDash([6,4]);session.construction.forEach((e,i)=>strokeEntity(e,session.mirrorAxis==="c"+i?"#ffb85c":"#9ca3af"));ctx.restore();ctx.save();ctx.setLineDash([3,3]);for(const e of session.projected)strokeEntity(e,"#d4a5ff");ctx.restore();
     session.annotations=[];(session.dragPreview||session.entities).forEach((e,i)=>{strokeEntity(e,session.group.includes(i)||i===session.cornerPick||i===session.selectedEntity?"#ffb85c":session.report?.fixed_entities?.[i]?"#b8c5cc":"#59c5ff");const p=Array.isArray(e)?[(e[0][0]+e[1][0])/2,(e[0][1]+e[1][1])/2]:e.circle?[e.circle[0]+e.circle[2],e.circle[1]]:e.arc[1];const q=sketchProject(p);ctx.fillStyle="#e1ffb1";ctx.fillText(String(i+1),q[0]+4,q[1]-5)});
     session.constraints.forEach((row,i)=>{
       const e=(session.dragPreview||session.entities)[row.a];if(!e)return;
@@ -598,6 +628,49 @@ function mirrorSketchGroup(entities,indices,axis){
     const a=session.anchor;if(a){const [x,y]=sketchProject(a);ctx.fillStyle="#59c5ff";ctx.fillRect(x-3,y-3,6,6)}
     for(const p of session.arcPoints){const [x,y]=sketchProject(p);ctx.fillStyle="#59c5ff";ctx.fillRect(x-3,y-3,6,6)}
   };
+  function renderSolidEdgePanel(s,f){
+    const panel=$("entity_edge_panel"),select=$("entity_edge_source"),index=model.features.findIndex(x=>x.id===f.id);
+    const choices=model.features.slice(0,index<0?model.features.length:index).filter(x=>!x.suppressed&&["extrude","revolve","sweep","loft","hole","gear","fillet","chamfer","shell","linear_pattern","circular_pattern","mirror","scale","faceted_brep"].includes(x.type));
+    for(const x of choices){const o=document.createElement("option");o.value=x.id;o.textContent=x.name||x.id;select.append(o)}
+    if(s.edgeSource)select.value=s.edgeSource;
+    $("entity_edge_mode").value=s.edgeMode;
+    $("entity_edge_mode").onchange=()=>s.edgeMode=$("entity_edge_mode").value;
+    select.onchange=()=>{s.edgeCandidates=[];s.edgeSelected=[];$("entity_edge_list").replaceChildren();$("entity_edge_apply").disabled=true};
+    panel.open=!!s.edgeCandidates.length||!!f.region_edge_source;
+    $("entity_edge_load").disabled=s.busy||!choices.length;
+    $("entity_edge_apply").disabled=s.busy||!s.edgeSelected.length;
+    function describe(e){const fmt=p=>p.map(v=>Number((v/lengthScale()).toPrecision(5))).join(", ");return Array.isArray(e)?"Line ["+fmt(e[0])+"] to ["+fmt(e[1])+"]":e.circle?"Circle center ["+fmt(e.circle.slice(0,2))+"] R"+fmt([e.circle[2]]):"Arc ["+fmt(e.arc[0])+"] to ["+fmt(e.arc[2])+"]"}
+    s.edgeCandidates.forEach((row,i)=>{
+      const label=document.createElement("label"),check=document.createElement("input");
+      label.style.display="block";check.type="checkbox";check.checked=s.edgeSelected.includes(i);check.disabled=s.busy;label.append(check,document.createTextNode(" "+describe(row.entity)));$("entity_edge_list").append(label);
+      check.onchange=()=>{s.edgeSelected=check.checked?[...s.edgeSelected,i]:s.edgeSelected.filter(j=>j!==i);$("entity_edge_apply").disabled=!s.edgeSelected.length};
+    });
+    $("entity_edge_load").onclick=async()=>{
+      const source=select.value,revision=s.revision;s.busy=true;renderForm();
+      try{
+        const response=await fetch("/api/sketch-edge-projection",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({model,target:f,source})});
+        const data=await response.json();if(!response.ok)throw Error(data.error);
+        if(!active()||session!==s||revision!==s.revision)return;
+        s.edgeSource=source;s.edgeCandidates=data.candidates;s.edgeSelected=[];status(data.candidates.length+" projectable edges");
+      }catch(e){status(e.message,true)}finally{if(active()&&session===s){s.busy=false;renderForm();$("entity_edge_panel").open=true;draw()}}
+    };
+    $("entity_edge_apply").onclick=async()=>{
+      const source=s.edgeSource,refs=s.edgeSelected.map(i=>s.edgeCandidates[i].ref),mode=s.edgeMode,revision=s.revision;
+      if(mode==="profile"&&(s.entities.length||s.constraints.length||s.construction.length)){status("Use an empty sketch for a linked closed profile",true);return}
+      s.busy=true;renderForm();
+      try{
+        const response=await fetch("/api/sketch-edge-projection",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({model,target:f,source,refs,mode})});
+        const data=await response.json();if(!response.ok)throw Error(data.error);
+        if(!active()||session!==s||revision!==s.revision)return;
+        saveUndo();f.region_edge_source=source;f.region_edge_refs=copy(refs);f.region_edge_mode=mode;f.region_projected_entities=copy(data.entities);s.projected=data.entities;
+        if(mode==="profile"){
+          const next={...f,kind:"regions",regions:data.regions,region_partition:true,region_entities:[],region_constraints:[]};
+          session=null;await apply(next);return;
+        }
+        syncEntities();status("Linked reference edges projected");
+      }catch(e){status(e.message,true)}finally{if(active()&&session===s){s.busy=false;renderForm();draw()}}
+    };
+  }
   function fillProjectionSources(select,f){
     const index=model.features.findIndex(x=>x.id===f.id);
     for(const source of model.features.slice(0,index<0?model.features.length:index).filter(x=>x.type==="sketch"&&!x.suppressed&&(x.plane||"XY")===(f.plane||"XY")&&["rectangle","circle","polygon","regions"].includes(x.kind))){
@@ -620,6 +693,9 @@ function mirrorSketchGroup(entities,indices,axis){
   }
   const previousRender=renderForm;
   renderForm=function(){
+    if(draft?.type==="sketch"&&draft.region_edge_mode==="profile"&&draft.region_edge_source){
+      previousRender();$("form").innerHTML='<h3>Linked solid-edge profile</h3><p>Edit the earlier solid to regenerate this profile. Source edges are resolved by their recorded references.</p><button id="cancel">Close</button>';$("cancel").onclick=cancel;return;
+    }
     if(draft?.type==="sketch"&&draft.region_projection_source){
       const f=draft;previousRender();
       $("form").innerHTML='<h3>Linked projected profile</h3><p>Geometry is regenerated from the earlier sketch. Edit the source to change its profile.</p><select id="linked_source"></select><div class="actions"><button id="apply">Refresh / apply source</button><button id="cancel">Cancel</button></div>';
@@ -635,10 +711,10 @@ function mirrorSketchGroup(entities,indices,axis){
     const s=session,f=draft;
     $("vlabel").textContent="SKETCH SPACE · "+f.plane;
     $("hint").textContent="Line: click endpoints · drag from last endpoint for tangent arc · Esc ends chain";
-    $("form").innerHTML='<h3>Draw sketch entities</h3><p>Click successive points for lines. Press and drag from the last endpoint to draw a tangent arc. Continue with a line or another arc. Alt bypasses horizontal/vertical inference and persistent inferred constraints.</p><div class="actions"><button id="entity_line">Line</button><button id="entity_circle">Circle</button><button id="entity_rect">Rectangle</button><button id="entity_arc">3-point Arc</button><button id="entity_trim">Trim</button><button id="entity_extend">Extend</button><button id="entity_dimension">Dimension</button><button id="entity_drag">Move point</button><button id="entity_fillet">Fillet</button><button id="entity_chamfer">Chamfer</button><button id="entity_offset">Offset</button><button id="entity_mirror">Mirror</button><button id="entity_construction">Construction line</button><button id="entity_chain_offset">Offset chain</button><button id="entity_group_mirror">Mirror group</button></div><div id="entity_modify_panel" hidden><label>Size (document units)</label><input id="entity_modify_size" type="text"><select id="entity_modify_side"><option value="1">Left / outward</option><option value="-1">Right / inward</option></select><select id="entity_mirror_axis"><option value="Y">Y axis</option><option value="X">X axis</option></select><p id="entity_modify_hint"></p><button id="entity_group_apply" hidden>Apply selected group</button></div><div id="entity_projection_panel"><label>Project earlier sketch as linked profile</label><select id="entity_projection_source"></select><button id="entity_projection_apply">Project profile</button></div><p id="entity_count"></p><label><input id="entity_auto" type="checkbox"> Persist inferred constraints</label><details id="constraint_panel"><summary>Geometric constraints</summary><p>Entity numbers are shown on the canvas. Add explicit constraints, then solve. Fixed targets and dimensions use document units.</p><select id="relation_type"></select><select id="relation_a"></select><select id="relation_point_a"></select><button id="relation_pick_a">Pick A on canvas</button><select id="relation_b"></select><select id="relation_point_b"></select><button id="relation_pick_b">Pick B on canvas</button><input id="relation_value" placeholder="Length/radius or fixed X,Y"><select id="relation_mode"><option value="external">External / left / Y symmetry</option><option value="internal">Internal / right / X symmetry</option></select><button id="relation_add">Add constraint</button><button id="relation_solve">Solve</button><div id="relation_list"></div><p id="relation_report"></p></details><div id="entity_dim_panel" hidden><label id="entity_dim_label"></label><input id="entity_dim_value" type="text"><button id="entity_dim_apply">Set dimension</button></div><div class="actions"><button id="entity_end">End chain</button><button id="entity_undo">Undo entity</button></div><p>Circle and rectangle: click two points or drag. Arc: click start, point on arc, end.</p><div class="actions"><button id="apply" class="primary">Finish sketch</button><button id="cancel">Cancel</button></div>';
-    for(const [id,t] of [["entity_line","line"],["entity_circle","circle"],["entity_rect","rectangle"],["entity_arc","arc"],["entity_trim","trim"],["entity_extend","extend"],["entity_dimension","dimension"],["entity_drag","drag"],["entity_fillet","fillet"],["entity_chamfer","chamfer"],["entity_offset","offset"],["entity_mirror","mirror"],["entity_construction","construction"],["entity_chain_offset","chain_offset"],["entity_group_mirror","group_mirror"]]){$(id).classList.toggle("active",s.tool===t);$(id).onclick=()=>selectTool(t);$(id).disabled=s.busy}
+    $("form").innerHTML='<h3>Draw sketch entities</h3><p>Click successive points for lines. Press and drag from the last endpoint to draw a tangent arc. Continue with a line or another arc. Alt bypasses horizontal/vertical inference and persistent inferred constraints.</p><div class="actions"><button id="entity_line">Line</button><button id="entity_circle">Circle</button><button id="entity_rect">Rectangle</button><button id="entity_arc">3-point Arc</button><button id="entity_trim">Trim</button><button id="entity_extend">Extend</button><button id="entity_dimension">Dimension</button><button id="entity_drag">Move point</button><button id="entity_fillet">Fillet</button><button id="entity_chamfer">Chamfer</button><button id="entity_offset">Offset</button><button id="entity_mirror">Mirror</button><button id="entity_construction">Construction line</button><button id="entity_chain_offset">Offset chain</button><button id="entity_group_mirror">Mirror group</button><button id="entity_rect_pattern">Rectangular pattern</button><button id="entity_circ_pattern">Circular pattern</button></div><div id="entity_pattern_panel" hidden><label>Columns / count <input id="pattern_nx" type="number" min="1" max="100"></label><label>Rows <input id="pattern_ny" type="number" min="1" max="100"></label><label>X spacing <input id="pattern_dx"></label><label>Y spacing <input id="pattern_dy"></label><label>Rotation center X <input id="pattern_cx"></label><label>Rotation center Y <input id="pattern_cy"></label><label>Sweep (degrees) <input id="pattern_angle"></label></div><div id="entity_modify_panel" hidden><label>Size (document units)</label><input id="entity_modify_size" type="text"><select id="entity_modify_side"><option value="1">Left / outward</option><option value="-1">Right / inward</option></select><select id="entity_mirror_axis"><option value="Y">Y axis</option><option value="X">X axis</option></select><p id="entity_modify_hint"></p><button id="entity_group_apply" hidden>Apply selected group</button></div><div id="entity_projection_panel"><label>Project earlier sketch as linked profile</label><select id="entity_projection_source"></select><button id="entity_projection_apply">Project profile</button></div><details id="entity_edge_panel"><summary>Project solid edges</summary><p>Choose an earlier solid state and load its exact line/circular edge references. Purple geometry is linked reference geometry, not material.</p><select id="entity_edge_source"></select><button id="entity_edge_load">Load edges</button><div id="entity_edge_list"></div><select id="entity_edge_mode"><option value="reference">Reference only</option><option value="profile">Linked closed profile</option></select><button id="entity_edge_apply">Project selected edges</button></details><p id="entity_count"></p><label><input id="entity_auto" type="checkbox"> Persist inferred constraints</label><details id="constraint_panel"><summary>Geometric constraints</summary><p>Entity numbers are shown on the canvas. Add explicit constraints, then solve. Fixed targets and dimensions use document units.</p><select id="relation_type"></select><select id="relation_a"></select><select id="relation_point_a"></select><button id="relation_pick_a">Pick A on canvas</button><select id="relation_b"></select><select id="relation_point_b"></select><button id="relation_pick_b">Pick B on canvas</button><input id="relation_value" placeholder="Length/radius or fixed X,Y"><select id="relation_mode"><option value="external">External / left / Y symmetry</option><option value="internal">Internal / right / X symmetry</option></select><button id="relation_add">Add constraint</button><button id="relation_solve">Solve</button><div id="relation_list"></div><p id="relation_report"></p></details><div id="entity_dim_panel" hidden><label id="entity_dim_label"></label><input id="entity_dim_value" type="text"><button id="entity_dim_apply">Set dimension</button></div><div class="actions"><button id="entity_end">End chain</button><button id="entity_undo">Undo entity</button></div><p>Circle and rectangle: click two points or drag. Arc: click start, point on arc, end.</p><div class="actions"><button id="apply" class="primary">Finish sketch</button><button id="cancel">Cancel</button></div>';
+    for(const [id,t] of [["entity_line","line"],["entity_circle","circle"],["entity_rect","rectangle"],["entity_arc","arc"],["entity_trim","trim"],["entity_extend","extend"],["entity_dimension","dimension"],["entity_drag","drag"],["entity_fillet","fillet"],["entity_chamfer","chamfer"],["entity_offset","offset"],["entity_mirror","mirror"],["entity_construction","construction"],["entity_chain_offset","chain_offset"],["entity_group_mirror","group_mirror"],["entity_rect_pattern","rect_pattern"],["entity_circ_pattern","circ_pattern"]]){$(id).classList.toggle("active",s.tool===t);$(id).onclick=()=>selectTool(t);$(id).disabled=s.busy}
     $("entity_count").textContent=s.entities.length+" entities · "+s.tool+(s.report?" · "+s.report.degrees_of_freedom+" local DOF":"");
-    $("entity_modify_panel").hidden=!["fillet","chamfer","offset","mirror","chain_offset","group_mirror"].includes(s.tool);
+    $("entity_modify_panel").hidden=!["fillet","chamfer","offset","mirror","chain_offset","group_mirror","rect_pattern","circ_pattern"].includes(s.tool);
     $("entity_modify_size").value=s.modifySize;$("entity_modify_side").value=s.modifySide;
     s.construction.forEach((_,i)=>{const o=document.createElement("option");o.value="c"+i;o.textContent="Construction line "+(i+1);$("entity_mirror_axis").append(o)});
     $("entity_mirror_axis").value=s.mirrorAxis;
@@ -647,13 +723,24 @@ function mirrorSketchGroup(entities,indices,axis){
     $("entity_mirror_axis").onchange=()=>{s.mirrorAxis=$("entity_mirror_axis").value;draw()};
     $("entity_modify_size").hidden=["mirror","group_mirror"].includes(s.tool);$("entity_modify_side").hidden=!["offset","chain_offset"].includes(s.tool);$("entity_mirror_axis").hidden=!["mirror","group_mirror"].includes(s.tool);
     $("entity_modify_hint").textContent=["fillet","chamfer"].includes(s.tool)?"Enter radius or equal setback, then select two connected lines.":s.tool==="offset"?"Enter offset distance and side, then pick an entity to copy.":"Choose an origin axis, then pick an entity to reflect.";
-    const groupMode=["chain_offset","group_mirror"].includes(s.tool);
+    const patternMode=["rect_pattern","circ_pattern"].includes(s.tool),rectPattern=s.tool==="rect_pattern";
+    $("entity_pattern_panel").hidden=!patternMode;
+    for(const [id,key] of [["pattern_nx",rectPattern?"patternNX":"patternCount"],["pattern_ny","patternNY"],["pattern_dx","patternDX"],["pattern_dy","patternDY"],["pattern_cx","patternCX"],["pattern_cy","patternCY"],["pattern_angle","patternAngle"]]){
+      $(id).value=s[key];$(id).oninput=()=>s[key]=$(id).value;
+      $(id).parentElement.hidden=!(id==="pattern_nx"||(rectPattern?["pattern_ny","pattern_dx","pattern_dy"].includes(id):["pattern_cx","pattern_cy","pattern_angle"].includes(id)));
+    }
+    const groupMode=["chain_offset","group_mirror","rect_pattern","circ_pattern"].includes(s.tool);
     $("entity_group_apply").hidden=!groupMode;
     $("entity_group_apply").disabled=s.busy||!s.group.length;
     if(groupMode)$("entity_modify_hint").textContent="Click entities to toggle selection · "+s.group.length+" selected. "+(s.tool==="chain_offset"?"Choose one closed chain; + outward, − inward.":"Choose an origin or construction axis.");
+    if(patternMode)$("entity_modify_hint").textContent="Select source entities, enter pattern dimensions in document units, then apply. "+s.group.length+" selected.";
     $("entity_group_apply").onclick=async()=>{
       if(s.busy)return;
       try{
+        if(patternMode){
+          const options=rectPattern?{type:"rectangular",nx:Number(s.patternNX),ny:Number(s.patternNY),dx:parseLength(s.patternDX),dy:parseLength(s.patternDY)}:{type:"circular",count:Number(s.patternCount),center:[parseLength(s.patternCX),parseLength(s.patternCY)],angle:Number(s.patternAngle)};
+          replaceEntities([...s.entities,...patternSketchGroup(s.entities,s.group,options)],[],true);s.group=[];renderForm();draw();return;
+        }
         if(s.tool==="group_mirror"){
           replaceEntities([...s.entities,...mirrorSketchGroup(s.entities,s.group,mirrorAxisLine(s))],[],true);s.group=[];renderForm();draw();return;
         }
@@ -666,8 +753,9 @@ function mirrorSketchGroup(entities,indices,axis){
       }catch(e){status(e.message,true)}
       finally{if(active()&&session===s){s.busy=false;renderForm();draw()}}
     };
+    renderSolidEdgePanel(s,f);
     fillProjectionSources($("entity_projection_source"),f);
-    $("entity_projection_panel").hidden=!!s.entities.length||!!s.constraints.length||!!s.construction.length;
+    $("entity_projection_panel").hidden=!!s.entities.length||!!s.constraints.length||!!s.construction.length||!!f.region_edge_source;
     $("entity_projection_apply").disabled=s.busy||!$("entity_projection_source").value;
     $("entity_projection_apply").onclick=()=>createProjection(f,$("entity_projection_source").value,s);
     if(s.tool==="construction")$("hint").textContent="Click two endpoints for reference-only geometry.";
@@ -711,7 +799,7 @@ function mirrorSketchGroup(entities,indices,axis){
         $("entity_dim_apply").onclick=()=>{try{const value=parseLength($("entity_dim_value").value);if(!Number.isFinite(value)||value<=1e-6||value>1e6)throw Error("Enter a positive finite dimension");if(s.constraints.length||s.auto||e?.arc){solveTransaction([...s.constraints.filter(c=>!(c.type===kind&&c.a===s.selectedEntity)),{type:kind,a:s.selectedEntity,value}])}else{replaceEntities(exactSketchEntity(s.entities,s.selectedEntity,kind,value));renderForm();draw()}}catch(e){status(e.message,true)}}}
     }
     $("entity_end").onclick=()=>{clearChain();draw()};
-    $("entity_undo").onclick=()=>{if(s.busy)return;if(!s.undo.length)return;const old=s.undo.pop();s.entities=old.entities;s.constraints=old.constraints;s.construction=old.construction||[];s.topologyChanged=old.topologyChanged;syncEntities();s.selectedEntity=null;clearChain();renderForm();draw()};
+    $("entity_undo").onclick=()=>{if(s.busy)return;if(!s.undo.length)return;const old=s.undo.pop();s.entities=old.entities;s.constraints=old.constraints;s.construction=old.construction||[];s.projected=old.projected||[];s.edgeSource=old.edgeSource||"";s.edgeMode=old.edgeMode||"reference";s.feature.region_edge_source=s.edgeSource||undefined;s.feature.region_edge_mode=s.edgeMode;s.feature.region_edge_refs=old.edgeRefs||[];s.feature.region_projected_entities=copy(s.projected);s.edgeCandidates=[];s.edgeSelected=[];s.topologyChanged=old.topologyChanged;syncEntities();s.selectedEntity=null;clearChain();renderForm();draw()};
     $("apply").disabled=s.busy;
     $("apply").onclick=async()=>{
       if(!s.entities.length){status("Draw a closed profile first",true);return}
@@ -774,7 +862,7 @@ function mirrorSketchGroup(entities,indices,axis){
       if(Math.hypot(p[0]-a[0],p[1]-a[1])<1e-6)return;
       saveUndo();s.construction.push([a,p]);syncEntities();clearChain();return;
     }
-    if(["chain_offset","group_mirror"].includes(s.tool)){
+    if(["chain_offset","group_mirror","rect_pattern","circ_pattern"].includes(s.tool)){
       const i=pick(p);s.group=s.group.includes(i)?s.group.filter(j=>j!==i):[...s.group,i];return;
     }
     if(["fillet","chamfer","offset","mirror"].includes(s.tool)){
@@ -855,7 +943,7 @@ function mirrorSketchGroup(entities,indices,axis){
         points.sort((a,b)=>Math.hypot(a[1][0]-p[0],a[1][1]-p[1])-Math.hypot(b[1][0]-p[0],b[1][1]-p[1]));
         $("relation_"+role).value=String(i);$("relation_point_"+role).value=points[0][0];s.selectedEntity=i;s.relationPick=null;draw();status("Selected entity "+(i+1)+" for "+role.toUpperCase());return;
       }
-      const p=["trim","extend","dimension","fillet","chamfer","offset","mirror","chain_offset","group_mirror"].includes(s.tool)?sketchUnproject(...loc(e)):point(e,s.tool==="line"&&!(dragged&&press.fromAnchor));
+      const p=["trim","extend","dimension","fillet","chamfer","offset","mirror","chain_offset","group_mirror","rect_pattern","circ_pattern"].includes(s.tool)?sketchUnproject(...loc(e)):point(e,s.tool==="line"&&!(dragged&&press.fromAnchor));
       if(!s.anchor&&dragged&&["circle","rectangle"].includes(s.tool))s.anchor=press.p;
       complete(p,dragged,press.fromAnchor,!e.altKey);renderForm();draw();
     }catch(err){status(err.message,true);draw()}

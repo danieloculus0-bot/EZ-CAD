@@ -103,6 +103,8 @@ def rebuild(model):
         return Assembly(model, rebuild).compound()
     sketches = {}
     paths = {}
+    projection_sources={f.get('region_edge_source') for f in features if f.get('region_edge_source') and not f.get('suppressed')}
+    projection_states={}
     def dependency(mapping, key, kind):
         if not isinstance(key, str) or key not in mapping:
             raise ValueError(f"{kind} reference {key!r} must identify an earlier active feature; restore or reselect it")
@@ -124,12 +126,17 @@ def rebuild(model):
                 raise ValueError('Assembly supports component placement only')
             if t == 'mesh_body':raise ValueError('Use hybrid preview/export for mesh documents')
             if t == 'sketch':
+                if f.get('region_edge_source'):
+                    from .solid_edge_projection import materialize_edge_projection
+                    if f.get('region_projection_source'):raise ValueError('Choose only one linked projection source')
+                    source_shape,prefix=dependency(projection_states,f['region_edge_source'],'Projected solid')
+                    f=materialize_edge_projection(source_shape,prefix,f)
                 if f.get('kind') == 'regions':
                     from .regions import validate_regions
                     if f.get('region_projection_source'):
                         from .sketch_projection import project_profile
                         f=project_profile(dependency(sketches,f['region_projection_source'],'Projected sketch'),f)
-                    else:
+                    elif f.get('region_edge_mode')!='profile':
                         f=materialize_constrained_regions(f)
                     validate_regions(f)
                     if f.get('plane','XY') not in PLANES:
@@ -232,6 +239,7 @@ def rebuild(model):
                 raise ValueError('Unsupported feature type')
             if not shape.isValid() or not shape.Solids() or shape.Volume() <= 1e-9:
                 raise ValueError('Operation did not produce a valid positive-volume solid')
+            if fid in projection_sources:projection_states[fid]=(shape,features[:i+1])
         except Exception as exc:
             raise ValueError(f"Feature {i+1} ({f.get('name', f.get('type', '?'))}): {exc}") from exc
     return shape
