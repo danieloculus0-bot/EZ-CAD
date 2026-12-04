@@ -73,12 +73,12 @@ def native_rows(result):
     dims = _groups(root, 'data-dimension')
     title = title_metadata(result['title_block'])
     rows, excluded = [], []
-    def add(kind, ident, reference, nominal, lower, upper, raw, rect, extra):
+    def add(kind, ident, reference, nominal, lower, upper, raw, rect, extra, units='in'):
         rows.append(dict(char_number=len(rows)+1, reference_location=reference,
                          nominal=nominal, lsl=lower, usl=upper, type=kind,
                          page_index=0, rect=rect, raw_text=raw, actual='',
                          tooling='', comments='', metadata={**title, **extra,
-                         'native_drawing_id':ident, 'units':'in'}))
+                         'native_drawing_id':ident, 'units':units}))
     for d in result['dimensions']:
         if d['notation'] == 'basic' or d['label'].endswith(' (REF)'):
             excluded.append({'id':d['id'], 'requirement':d['label'],
@@ -88,6 +88,8 @@ def native_rows(result):
         if kind.startswith('HOLE_') or kind=='PROJECTED_LINEAR':
             reference=d['reference']
             kind='LINEAR'
+        elif kind == 'ANGULAR':
+            reference = d['reference']+' (deg)'
         elif kind in ('DIAMETER','RADIUS'):
             reference=d['view']+' '+d['feature_id']+' '+d['role']
         else:
@@ -97,7 +99,8 @@ def native_rows(result):
             float(d['upper_text']),d['label'],_dimension_rect(dims[d['id']],page_size),
             {'tolerance_status':'explicit','tolerance_source':'native_drawing',
              'notation':d['notation'],'nominal_text':d['nominal_text'],
-             'lower_text':d['lower_text'],'upper_text':d['upper_text']})
+             'lower_text':d['lower_text'],'upper_text':d['upper_text']},
+            units='deg' if kind=='ANGULAR' else 'in')
     for a in result['annotations']:
         if a['kind'] != 'frame':
             continue
@@ -149,7 +152,7 @@ def export_native_fai(result):
         book = load_workbook(books[0])
         try:
             for i, row in enumerate(rows):
-                if row['type'] not in ('LINEAR','DIAMETER','RADIUS'):
+                if row['type'] not in ('LINEAR','DIAMETER','RADIUS','ANGULAR'):
                     continue
                 tab, offset = divmod(i,25)
                 sheet = book['FAI FORM' if tab == 0 else f'FAI FORM {tab+1}']
@@ -163,6 +166,10 @@ def export_native_fai(result):
                 lower = n - Decimal(row['metadata']['lower_text'])
                 upper = Decimal(row['metadata']['upper_text']) - n
                 index = 24 + offset
+                if row['type'] == 'ANGULAR':
+                    sheet[f'D{index}'] = float(n)
+                    sheet[f'F{index}'] = 'ANGULAR'
+                    fmt += '"°"'
                 sheet[f'C{index}'] = f'=D{index}-{lower.normalize():f}'
                 sheet[f'E{index}'] = f'=D{index}+{upper.normalize():f}'
                 for col in ('C','D','E'):
@@ -171,7 +178,7 @@ def export_native_fai(result):
         finally:
             book.close()
         receipt = {'schema':'ezcad-native-fai-v1','source_sha256':hashlib.sha256(raw).hexdigest(),
-                   'units':'in','fair_engine':engine,'title_block':title_metadata(result['title_block']),
+                   'units':'mixed' if any(row['metadata']['units']=='deg' for row in rows) else 'in','fair_engine':engine,'title_block':title_metadata(result['title_block']),
                    'rows':rows,'excluded':excluded,
                    'status':'drawing requirements only; inspection actuals not generated'}
         output = io.BytesIO()
