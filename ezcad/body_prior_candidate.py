@@ -4,7 +4,7 @@ import hashlib
 import numpy as np
 
 
-def candidate(options,report,masks,projections,confirmed_absent,*,observed_mesh=None,feature_anchors=None,feature_absent=(),gap_enabled=True):
+def candidate(options,report,masks,projections,confirmed_absent,*,observed_mesh=None,feature_anchors=None,feature_absent=(),gap_enabled=True,removal_anchors=None):
     if not isinstance(options,dict) or options.get('reference_authorized') is not True:
         raise ValueError('Confirm authorization for the supplied reference mesh')
     if set(options)-{'reference_authorized','prior','source_landmarks','holdout_labels','reference_absent_regions','reference_absent_features','provider'}:
@@ -82,6 +82,26 @@ def candidate(options,report,masks,projections,confirmed_absent,*,observed_mesh=
                     'quality':feature_quality,'reconstruction':feature_receipt}
         except (ValueError,TypeError,KeyError,RuntimeError,np.linalg.LinAlgError) as exc:
             receipt['feature_completion']={'accepted':False,'reason':str(exc),'observed_reconstruction_replaced':False}
+    subtractive=None
+    if observed_mesh is not None and removal_anchors is not None:
+        from .anatomical_gap_removal import propose as subtract
+        try:
+            trial,removal=subtract(observed_mesh,result,removal_anchors,masks,projections,
+                                   [*(confirmed_absent or []),*feature_absent])
+            receipt['gap_removal']=removal
+            if removal['accepted']:
+                trial=trial.copy();trial.visual=trimesh.visual.ColorVisuals(mesh=trial)
+                trial.apply_transform(trimesh.transformations.rotation_matrix(-np.pi/2,[1,0,0]))
+                cut_data=trial.export(file_type='glb')
+                if len(cut_data)>MAX_MESH_BYTES:raise ValueError('Gap removal exceeds native byte budget')
+                cut_quality=reconstruction_quality(cut_data)
+                if not cut_quality['watertight'] or cut_quality['volume_mm3'] is None:
+                    raise ValueError('Gap removal failed native reload')
+                subtractive={'available':True,'estimated':True,'geometry_only':True,'native_import':True,
+                    'glb':base64.b64encode(cut_data).decode(),'artifact_sha256':hashlib.sha256(cut_data).hexdigest(),
+                    'quality':cut_quality,'reconstruction':removal}
+        except (ValueError,TypeError,KeyError,RuntimeError,np.linalg.LinAlgError) as exc:
+            receipt['gap_removal']={'accepted':False,'reason':str(exc),'observed_reconstruction_replaced':False}
     result.visual=trimesh.visual.ColorVisuals(mesh=result)
     result.apply_transform(trimesh.transformations.rotation_matrix(-np.pi/2,[1,0,0]))
     data=result.export(file_type='glb')
@@ -91,13 +111,13 @@ def candidate(options,report,masks,projections,confirmed_absent,*,observed_mesh=
         raise ValueError('Reference candidate failed native reload')
     return {'available':True,'estimated':True,'geometry_only':True,'native_import':True,
             'glb':base64.b64encode(data).decode(),'artifact_sha256':hashlib.sha256(data).hexdigest(),
-            'quality':quality,'reconstruction':receipt,**({'gap_completion_candidate':completion} if completion is not None else {}),**({'feature_completion_candidate':feature_completion} if feature_completion is not None else {})}
+            'quality':quality,'reconstruction':receipt,**({'gap_completion_candidate':completion} if completion is not None else {}),**({'feature_completion_candidate':feature_completion} if feature_completion is not None else {}),**({'gap_removal_candidate':subtractive} if subtractive is not None else {})}
 
 
-def optional_candidate(options,report,masks,projections,confirmed_absent,*,observed_mesh=None,feature_anchors=None,feature_absent=(),gap_enabled=True):
+def optional_candidate(options,report,masks,projections,confirmed_absent,*,observed_mesh=None,feature_anchors=None,feature_absent=(),gap_enabled=True,removal_anchors=None):
     # An unqualified reference must not abort a valid measured reconstruction.
     try:return candidate(options,report,masks,projections,confirmed_absent,observed_mesh=observed_mesh,
-                         feature_anchors=feature_anchors,feature_absent=feature_absent,gap_enabled=gap_enabled)
+                         feature_anchors=feature_anchors,feature_absent=feature_absent,gap_enabled=gap_enabled,removal_anchors=removal_anchors)
     except (ValueError,TypeError,KeyError,np.linalg.LinAlgError) as exc:
         return {'available':False,'reconstruction':{'accepted':False,
                  'reason':str(exc),'observed_reconstruction_replaced':False}}
