@@ -119,7 +119,7 @@ function openEditor(){
   function beginSnap(kind,id=null){
     if(!last||busy||closed)return;
     cancelSnap();closeMenu();
-    const diameter=kind==='diameter',old=(diameter?holeDimensions:holeLocations).find(d=>d.id===id);
+    const diameter=kind==='diameter'||kind==='radius',old=(diameter?holeDimensions:holeLocations).find(d=>d.id===id);
     const svg=paper.querySelector('svg');
     const refs=(last.snap_targets||[]).filter(r=>diameter?!holeDimensions.some(d=>d.id!==id&&d.feature_id===r.feature_id&&d.role===r.role):r.role==='bore');
     if(!refs.length){note.textContent='No eligible visible hole references. Choose a hidden-line or visible-edge drawing.';return;}
@@ -171,7 +171,7 @@ function openEditor(){
       const p=point(e);
       if(phase==='first'){
         first=candidate(p);if(!first)return;
-        if(diameter){phase='place';note.textContent='Click to place diameter label';}
+        if(diameter){phase='place';note.textContent='Click to place '+kind+' label';}
         else if(kind==='spacing'){phase='second';note.textContent='Snap to the second hole center';}
         else{phase='edge';note.textContent='Snap to a highlighted datum edge';}
       }else if(phase==='second'){
@@ -187,7 +187,7 @@ function openEditor(){
         try{
           const tol=toleranceInput(old);if(!tol){note.textContent='Dimension cancelled';return;}
           const d={id:id||(globalThis.crypto?.randomUUID?.()||'snap-'+Date.now()),feature_id:first.feature_id,role:first.role,...tol};
-          if(diameter){d.at=placement;refresh(block,sheet,dimensions,ledger,annotations,scale,displayMode,section,detail,breakView,[...holeDimensions.filter(v=>v.id!==id),d]);}
+          if(diameter){d.at=placement;if(kind==='radius')d.measure='radius';refresh(block,sheet,dimensions,ledger,annotations,scale,displayMode,section,detail,breakView,[...holeDimensions.filter(v=>v.id!==id),d]);}
           else{d.kind=kind;d.axis=axis;d.line_in=placement[1-first.axes.indexOf(axis)];if(target){d.target_id=target.feature_id;d.target_role=target.role;}else d.datum=edge.datum;
             refresh(block,sheet,dimensions,ledger,annotations,scale,displayMode,section,detail,breakView,holeDimensions,[...holeLocations.filter(v=>v.id!==id),d]);}
         }catch(err){note.textContent=err.message;}
@@ -261,7 +261,7 @@ function openEditor(){
     snapSession={cleanup(){svg.removeEventListener('pointermove',move);svg.removeEventListener('click',click,true);document.removeEventListener('keydown',key,true);layer.remove();svg.style.cursor=cursor;}};
     note.textContent='Snap to first endpoint (square) or midpoint (triangle). Esc cancels.';redraw();
   }
-  function holeDialog(id=null){beginSnap('diameter',id);}
+  function holeDialog(id=null){beginSnap(holeDimensions.find(d=>d.id===id)?.measure||'diameter',id);}
   function locationDialog(id=null){
     const old=holeLocations.find(d=>d.id===id);
     const choice=prompt('Dimension type: baseline, ordinate, or spacing',old?.kind||'baseline');
@@ -431,7 +431,7 @@ function openEditor(){
   function saveSetup(){if(!last||busy)return;download(new Blob([JSON.stringify({version:1,kind:'drawing-setup',sheet,scale,display_mode:displayMode,section,detail,break_view:breakView,title_block:block,dimensions,hole_dimensions:holeDimensions,hole_locations:holeLocations,point_dimensions:pointDimensions,annotations,item_ledger:ledger},null,2)],{type:'application/json'}),'drawing-setup.json');}
   async function exportFile(fmt){if(!last||busy)return;try{const r=await call(fmt,options());download(await r.blob(),fmt==='FAIR_NATIVE_ZIP'?'drawing-FAI.zip':fmt==='INSPECTION_CSV'?'drawing-inspection.csv':fmt==='BOM_CSV'?'drawing-bom.csv':'drawing-ansi-'+sheet.toLowerCase()+'.'+fmt.split('_').pop().toLowerCase());}catch(err){note.textContent=err.message;}}
   const close=()=>{cancelSnap();closed=true;request++;overlay.remove();};
-  bar.append(select,scaleSelect,modeSelect,sectionBtn,removeSection,detailBtn,removeDetail,breakBtn,removeBreak,toggle,btn('Add dimension',()=>dimensionDialog()),btn('Point dimension',()=>pointDialog()),btn('Hole diameter',()=>holeDialog()),btn('Hole location / spacing',()=>locationDialog()),btn('GD&T frame',()=>gdtDialog('frame')),btn('Datum',()=>gdtDialog('datum')),btn('Save template',saveTemplate),btn('Save drawing setup',saveSetup),btn('Load template / setup',()=>loadInput.click()),btn('Export SVG',()=>exportFile('ANSI_'+sheet+'_SVG')),btn('Export PDF',()=>exportFile('ANSI_'+sheet+'_PDF')),btn('Export DXF',()=>exportFile('ANSI_'+sheet+'_DXF')),btn('Export BOM CSV',()=>exportFile('BOM_CSV')),btn('Export inspection CSV',()=>exportFile('INSPECTION_CSV')),btn('Export native FAI',()=>exportFile('FAIR_NATIVE_ZIP')),btn('Close',close));
+  bar.append(select,scaleSelect,modeSelect,sectionBtn,removeSection,detailBtn,removeDetail,breakBtn,removeBreak,toggle,btn('Add dimension',()=>dimensionDialog()),btn('Point dimension',()=>pointDialog()),btn('Hole diameter',()=>holeDialog()),btn('Hole radius',()=>beginSnap('radius')),btn('Hole location / spacing',()=>locationDialog()),btn('GD&T frame',()=>gdtDialog('frame')),btn('Datum',()=>gdtDialog('datum')),btn('Save template',saveTemplate),btn('Save drawing setup',saveSetup),btn('Load template / setup',()=>loadInput.click()),btn('Export SVG',()=>exportFile('ANSI_'+sheet+'_SVG')),btn('Export PDF',()=>exportFile('ANSI_'+sheet+'_PDF')),btn('Export DXF',()=>exportFile('ANSI_'+sheet+'_DXF')),btn('Export BOM CSV',()=>exportFile('BOM_CSV')),btn('Export inspection CSV',()=>exportFile('INSPECTION_CSV')),btn('Export native FAI',()=>exportFile('FAIR_NATIVE_ZIP')),btn('Close',close));
   overlay.append(bar,paper,note,logoInput,loadInput,menu);overlay.addEventListener('click',e=>{if(!menu.contains(e.target))closeMenu();});
   overlay.addEventListener('keydown',e=>{e.stopPropagation();if(e.key==='Escape'){if(menu.style.display!=='none')closeMenu();else close();}});
   document.body.append(overlay);refresh();

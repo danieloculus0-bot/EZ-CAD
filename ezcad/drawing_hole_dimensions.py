@@ -20,7 +20,7 @@ def render_holes(root, model, pose, specs, projected, transforms, slots, scale, 
     centers=set()
     rows=[]
     for s in specs:
-        if not isinstance(s,dict) or set(s)-{'id','feature_id','role','at','precision','plus','minus'}:
+        if not isinstance(s,dict) or set(s)-{'id','feature_id','role','at','precision','plus','minus','measure'}:
             raise ValueError('Invalid hole callout specification')
         ident=s.get('id')
         key=(s.get('feature_id'),s.get('role','bore'))
@@ -43,8 +43,11 @@ def render_holes(root, model, pose, specs, projected, transforms, slots, scale, 
         if not any(len(path)>=5 and all(abs(math.dist(p,point)-radius_mm)<=tol for p in path)
                    for path in paths):
             raise ValueError('Hole rim is not visible in its drawing view')
-        d=format_size(ref['diameter_in'],s)
-        d['label']='Ø'+d['label']
+        measure=s.get('measure','diameter')
+        if measure not in ('diameter','radius'):
+            raise ValueError('Unsupported circular measurement')
+        d=format_size(ref['diameter_in']/(2 if measure=='radius' else 1),s)
+        d['label']=('R' if measure=='radius' else 'Ø')+d['label']
         at=s.get('at')
         if not isinstance(at,list) or len(at)!=2 or any(type(v) not in (int,float) or not math.isfinite(v) for v in at):
             raise ValueError('Expected diameter label position in sheet inches')
@@ -76,6 +79,6 @@ def render_holes(root, model, pose, specs, projected, transforms, slots, scale, 
         ET.SubElement(g,NS+'polygon',{'points':' '.join(f'{a},{b}' for a,b in (tip,a,b)),'fill':'black'})
         ET.SubElement(g,NS+'text',{'x':str(tx),'y':str(ty),'font-size':'.105','font-family':'monospace',
                                   'data-diameter-label':'true'}).text=d['label']
-        rows.append({**d,'id':ident,'kind':'DIAMETER','feature_id':key[0],'role':key[1],
+        rows.append({**d,'id':ident,'kind':'RADIUS' if measure=='radius' else 'DIAMETER','feature_id':key[0],'role':key[1],
                      'view':view,'component_id':None,'at':list(at)})
     return rows

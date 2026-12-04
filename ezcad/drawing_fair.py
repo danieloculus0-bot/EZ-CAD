@@ -87,7 +87,7 @@ def native_rows(result):
         if kind.startswith('HOLE_') or kind=='PROJECTED_LINEAR':
             reference=d['reference']
             kind='LINEAR'
-        elif kind=='DIAMETER':
+        elif kind in ('DIAMETER','RADIUS'):
             reference=d['view']+' '+d['feature_id']+' '+d['role']
         else:
             view = VIEW[d['axis']]
