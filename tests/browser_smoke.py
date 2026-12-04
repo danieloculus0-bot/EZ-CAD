@@ -105,6 +105,154 @@ try:
         page.locator('#apply').click();ready()
         assert abs(page.evaluate('mesh.properties.volume')-7980)<1e-5
         assert page.evaluate('selectionGeometry()===mesh')
+        # A real hybrid workflow must expose fresh geometry controls immediately
+        # after a commit, not only after reselecting the feature in the tree.
+        import base64, json, tempfile
+        import trimesh
+        page.locator('#new').click();ready()
+        raw=trimesh.creation.box(extents=[10]*3).export(file_type='stl')
+        body=dict(id='beta-cut-body',type='mesh_body',name='Beta cut body',format='stl',
+                  source=base64.b64encode(raw).decode(),size_mm=10)
+        # The mesh placement and native base controls must honor imperial
+        # display/input while retaining millimetres in the document.
+        imperial=dict(version=1,units='in',features=[body])
+        assert page.evaluate("(m)=>commit(m,m.features[0].id)",imperial)
+        page.evaluate("edit(model.features[0])")
+        assert page.locator('label[for="m_size_mm"]').inner_text()=='Longest dimension (in)'
+        page.locator('#m_size_mm').fill('1/2')
+        page.locator('#m_tx').fill('1 in')
+        page.locator('#apply').click();ready()
+        assert abs(page.evaluate('model.features[0].size_mm')-12.7)<1e-8
+        assert abs(page.evaluate('model.features[0].tx')-25.4)<1e-8
+        page.evaluate("addMeshBase()")
+        assert page.locator('label[for="base_depth"]').inner_text()=='Thickness (in)'
+        page.locator('#base_depth').fill('1/4')
+        page.locator('#base_overlap').fill('1/32')
+        page.locator('#base_apply').click();ready()
+        assert abs(page.evaluate('model.features.at(-1).distance')-6.35)<1e-8
+        assert page.evaluate('model.features[0].source')==body['source']
+        fixture=dict(version=1,units='mm',features=[body])
+        assert page.evaluate("(m)=>commit(m,m.features[0].id)",fixture)
+        page.locator('#region_cut').click()
+        page.locator('#cut_offset').fill('3')
+        page.locator('#cut_apply').click();ready()
+        assert page.evaluate("model.features.length")==2
+        assert page.evaluate("mesh.hybrid.bodies.map(b=>Math.round(b.volume))")==[300,700]
+        assert page.locator('#vol').inner_text()=='Not combined'
+        assert page.locator('#solids').inner_text()=='—'
+        # Edited body placement must not silently invalidate replay hashes.
+        page.evaluate("edit(model.features[0])")
+        assert page.locator('#m_tx').is_disabled()
+        assert page.locator('#m_size_mm').is_disabled()
+        assert page.locator('#m_operation').is_enabled()
+        page.locator('#cancel').click()
+        page.evaluate("selected=model.features[1].id;renderTree();renderForm()")
+        # The selected new child must immediately support another edit.
+        page.locator('#region_cut').click()
+        assert page.locator('#cut_apply').is_visible()
+        page.locator('#cut_cancel').click()
+        page.locator('#undo').click();ready()
+        assert page.evaluate("model.features.length")==1
+        page.locator('#redo').click();ready()
+        assert page.evaluate("model.features.length")==2
+        page.locator('#export').click()
+        page.locator('#hybrid_export_body').select_option('beta-cut-body')
+        with page.expect_download() as d:page.locator('#hybrid_body_stl').click()
+        with tempfile.TemporaryDirectory() as tmp:
+            path=Path(tmp)/'body.stl'
+            d.value.save_as(path)
+            result=trimesh.load_mesh(path,process=True)
+            assert result.is_volume
+            assert abs(result.volume-300)<.001
+        with page.expect_download() as d:page.locator('#hybrid_body_glb').click()
+        with tempfile.TemporaryDirectory() as tmp:
+            path=Path(tmp)/'body.glb'
+            d.value.save_as(path)
+            scene=trimesh.load_scene(path)
+            assert len(scene.graph.nodes_geometry)==1
+            result=trimesh.util.concatenate(scene.dump())
+            assert result.is_volume
+            assert abs(result.volume*1e9-300)<.001
+        # Opening a validated project creates a new history scope. A failed
+        # open must not discard the current geometry, title or undo stack.
+        with page.expect_download() as d:page.locator('#save').click()
+        with tempfile.TemporaryDirectory() as tmp:
+            saved=Path(tmp)/'split_project.ezcad'
+            d.value.save_as(saved)
+            expected=json.loads(saved.read_text(encoding='utf-8'))
+            assert expected['features'][0]['source']==body['source']
+            page.locator('#new').click();ready()
+            assert page.locator('#docname').inner_text()=='Untitled part'
+            assert page.evaluate('history.length===0 && future.length===0')
+            page.locator('#file').set_input_files(str(saved));ready()
+            assert page.locator('#docname').inner_text()=='split_project.ezcad'
+            assert page.evaluate('model')==expected
+            assert page.evaluate('history.length===0 && future.length===0')
+            page.locator('#undo').click()
+            assert page.evaluate('model')==expected
+            page.locator('#file').set_input_files({'name':'invalid.ezcad','mimeType':'application/json','buffer':b'{"version":999,"features":[]}'})
+            page.wait_for_function("document.querySelector('#status').classList.contains('err')")
+            assert page.evaluate('model')==expected
+            assert page.locator('#docname').inner_text()=='split_project.ezcad'
+        # End-to-end mixed mesh/native document: real UI commands, actual
+        # rebuilds and actual explicit download/reopen, then edit both kinds.
+        mixed=dict(version=1,units='mm',features=[
+            dict(body,id='mixed-mesh',name='Mixed mesh'),
+            dict(id='s1',type='sketch',name='Near sketch',kind='rectangle',plane='XY',x=0,y=0,w=8,h=8,offset=5),
+            dict(id='e1',type='extrude',name='Near extrusion',sketch='s1',distance=10,operation='join'),
+            dict(id='s2',type='sketch',name='Far sketch',kind='rectangle',plane='XY',x=30,y=0,w=6,h=6,offset=0),
+            dict(id='e2',type='extrude',name='Far extrusion',sketch='s2',distance=4,operation='join')])
+        assert page.evaluate("(m)=>commit(m,'mixed-mesh')",mixed)
+        page.locator('#region_cut').click()
+        page.locator('#cut_offset').fill('1')
+        page.locator('#cut_keep').select_option('positive')
+        page.locator('#cut_apply').click();ready()
+        assert abs(page.evaluate('mesh.hybrid.bodies[0].volume')-900)<.001
+        page.evaluate("edit(model.features[0])")
+        page.locator('#m_operation').select_option('intersection')
+        page.locator('#m_target').select_option('e1')
+        page.locator('#apply').click();ready()
+        assert abs(page.evaluate('mesh.hybrid.bodies[0].volume')-320)<.001
+        with page.expect_download() as d:page.locator('#save').click()
+        with tempfile.TemporaryDirectory() as tmp:
+            saved=Path(tmp)/'mixed.ezcad'
+            d.value.save_as(saved)
+            expected=json.loads(saved.read_text(encoding='utf-8'))
+            assert expected['features'][0]['source']==body['source']
+            page.locator('#new').click();ready()
+            page.locator('#file').set_input_files(str(saved));ready()
+            assert page.evaluate('model')==expected
+            assert page.evaluate('history.length===0 && future.length===0')
+        page.get_by_text('Far extrusion',exact=True).dblclick()
+        page.locator('#f_distance').fill('7')
+        page.locator('#apply').click();ready()
+        assert abs(page.evaluate('mesh.hybrid.cad_bounds[1][2]')-7)<1e-5
+        assert abs(page.evaluate('mesh.hybrid.bodies[0].volume')-320)<.001
+        page.evaluate("edit(model.features[0])")
+        page.locator('#m_operation').select_option('separate')
+        page.locator('#apply').click();ready()
+        page.locator('#region_cut').click()
+        page.locator('#cut_offset').fill('2')
+        page.locator('#cut_keep').select_option('positive')
+        page.locator('#cut_apply').click();ready()
+        assert abs(page.evaluate('mesh.hybrid.bodies[0].volume')-800)<.001
+        assert page.evaluate('model.features[0].source')==body['source']
+        assert page.evaluate('model.features[4].distance')==7
+        # Conversion availability follows the same conservative kernel gate.
+        assert page.locator('#region_convert_faceted').is_enabled()
+        assert page.locator('#region_convert_planar').is_enabled()
+        page.locator('#region_convert_planar').click();ready()
+        assert page.evaluate("model.features[0].type")=='faceted_brep'
+        assert page.evaluate("model.features[0].mesh_source.source")==body['source']
+        page.locator('#undo').click();ready()
+        assert page.evaluate("model.features[0].type")=='mesh_body'
+        opened=trimesh.creation.box(extents=[10]*3)
+        opened.update_faces(list(range(11)))
+        open_body=dict(body,id='open-mesh',source=base64.b64encode(opened.export(file_type='stl')).decode())
+        assert page.evaluate("(m)=>commit(m,'open-mesh')",dict(version=1,units='in',features=[open_body]))
+        for mode in ('faceted','planar','cylinder'):
+            assert page.locator('#region_convert_'+mode).is_disabled()
+        assert page.locator('#region_open').is_enabled()
         assert not errors,errors
         browser.close()
         print('PASS: sketch edits, sample, sweep creation/edit/undo, native save, STEP export, no JS errors')

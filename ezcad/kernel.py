@@ -130,6 +130,11 @@ def rebuild(model):
                 op = f.get('operation', 'join')
                 shape = combine(shape, solid, op)
                 tools[fid] = (solid, op)
+            elif t == 'faceted_brep':
+                from .hybrid_conversion import build as convert_mesh
+                solid, _ = convert_mesh(f)
+                shape = combine(shape, solid, 'join')
+                tools[fid] = (solid, 'join')
             elif t == 'gear':
                 from .gears import gear_solid
                 solid = gear_solid(f)
@@ -208,6 +213,12 @@ def preview(model, before_feature=None):
         else:raise ValueError('Flat pattern requires a native sheet metal document')
     if shape is None:
         return {'vertices': [], 'triangles': [], 'edges': [], 'properties': None}
+    conversions = []
+    for f in model.get('features', []):
+        if f.get('type') == 'faceted_brep' and not f.get('suppressed'):
+            from .hybrid_conversion import build as convert_mesh
+            _, receipt = convert_mesh(f)
+            conversions.append({'id': f['id'], **receipt})
     bb = shape.BoundingBox()
     verts, faces = shape.tessellate(0.12, 0.15)
     edges = []
@@ -220,13 +231,16 @@ def preview(model, before_feature=None):
         edge_refs.append(reference(e))
         pts, _ = e.sample(2 if e.geomType() == 'LINE' else 36)
         edges.append([list(p.toTuple()) for p in pts])
-    return {'sheet':sheet_info(model) if sheet else None,'sheet_flat_view':bool(model.get('sheet_flat_view')), 'vertices': [list(v.toTuple()) for v in verts], 'triangles': [list(t) for t in faces], 'edges': edges, 'edge_refs': edge_refs, 'face_meshes': face_meshes,
+    return {'conversions':conversions,'sheet':sheet_info(model) if sheet else None,'sheet_flat_view':bool(model.get('sheet_flat_view')), 'vertices': [list(v.toTuple()) for v in verts], 'triangles': [list(t) for t in faces], 'edges': edges, 'edge_refs': edge_refs, 'face_meshes': face_meshes,
             'properties': {'volume': shape.Volume(), 'area': shape.Area(), 'solids': len(shape.Solids()),
                            'bounds': [bb.xlen, bb.ylen, bb.zlen], 'center': list(bb.center.toTuple())}}
 
-def export_model(model, path, fmt, sketch_id=None, view='iso'):
+def export_model(model, path, fmt, sketch_id=None, view='iso', body_id=None):
     from .parameters import resolve as resolve_parameters
     model, _ = resolve_parameters(model)
+    if body_id is not None:
+        from .hybrid_export_body import export_body
+        return export_body(model, body_id, path, fmt)
     from .hybrid import active, export as hybrid_export
     if active(model) and fmt!='DXF':return hybrid_export(model,path,fmt)
     if fmt in ('FLAT_DXF','FLAT_DXF_BENDS'):

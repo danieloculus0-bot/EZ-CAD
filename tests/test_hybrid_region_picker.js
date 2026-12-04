@@ -1,0 +1,14 @@
+const assert=require('node:assert/strict');
+const {frontTriangle,pick}=require('../ezcad/hybrid-region.js');
+const vs=[[0,0,0],[20,0,0],[0,20,0],[0,0,2],[20,0,2],[0,20,2]];
+const ts=[[0,1,2],[3,4,5]];
+const back={editable:true,face_start:0,face_count:1,vertex_start:0,vertex_count:3};
+const front={editable:true,face_start:1,face_count:1,vertex_start:3,vertex_count:3};
+assert.equal(frontTriangle(vs,ts,3,3),1);
+assert.equal(pick(vs,ts,back,'face',3,3),null);
+assert.equal(pick(vs,ts,front,'face',3,3),0);
+assert.equal(pick(vs,ts,front,'vertex',19,0.5),1);
+assert.deepEqual(pick(vs,ts,front,'edge',10,1),[0,1]);
+assert.equal(pick(vs,ts,{...front,editable:false},'face',3,3),null);
+assert.equal(pick(vs,ts,front,'face',50,50),null);
+console.log('7 region picker assertions passed');

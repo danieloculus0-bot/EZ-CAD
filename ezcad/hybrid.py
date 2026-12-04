@@ -46,7 +46,7 @@ def load_body(f,retain_scene=False):
     m=trimesh.Trimesh(vertices=m.vertices,faces=m.faces,vertex_colors=colors,process=True)
     def transform(matrix):
         m.apply_transform(matrix)
-        if retain_scene:scene.apply_transform(matrix)
+        if retain_scene or (fmt=='glb' and f.get('mesh_edits')):scene.apply_transform(matrix)
     if not len(m.faces) or not np.isfinite(m.vertices).all():raise ValueError('Empty or invalid mesh')
     if fmt=='glb':
         # glTF Y-up to CAD Z-up, preserving handedness.
@@ -58,6 +58,22 @@ def load_body(f,retain_scene=False):
     transform(trimesh.transformations.scale_matrix(size/extent))
     center=m.bounds.mean(axis=0);center[2]=m.bounds[0,2]
     transform(trimesh.transformations.translation_matrix(-center+np.array([number(f.get(k,0)) for k in ('tx','ty','tz')])))
+    if 'mesh_edits' in f:
+        from .hybrid_edits import apply_edits, MAX_EDITS
+        if not isinstance(f['mesh_edits'], list) or len(f['mesh_edits']) > MAX_EDITS:
+            raise ValueError('Invalid mesh edit list')
+        if any(not isinstance(edit, dict) for edit in f['mesh_edits']):
+            raise ValueError('Invalid mesh edit record')
+    if f.get('mesh_edits'):
+        if fmt=='glb' and any(isinstance(e,dict) and e.get('type') in ('extrude_region','fill_triangle','fill_planar_loop','extract_component','reduce_planar','refine_region','plane_cut','emboss') for e in f['mesh_edits']):
+            raise ValueError('Topology-changing edits support STL only; GLB materials are not remapped')
+        edited=apply_edits(m,f['mesh_edits'])
+        if fmt=='glb':
+            from .hybrid_scene_edits import deform_scene
+            scene=deform_scene(scene,m,edited)
+        elif retain_scene:
+            scene=trimesh.Scene(edited)
+        m=edited
     return (m,digest,scene) if retain_scene else (m,digest)
 
 def cad_mesh(shape):
@@ -72,36 +88,56 @@ def cad_mesh(shape):
     if not isinstance(m,trimesh.Trimesh) or not m.is_volume:raise ValueError('CAD tessellation is not a closed positive volume')
     return m
 
+def boolean_available(model, mesh, body_id):
+    """Report eligibility for a selected body, not just engine presence."""
+    from .kernel import rebuild
+    if any(f.get('type') == 'mesh_body' and not f.get('suppressed')
+           and f.get('id') != body_id and f.get('mesh_operation', 'separate') != 'separate'
+           for f in model['features']):
+        return False
+    part = rebuild(native(model))
+    return bool(part is not None and len(part.Solids()) == 1 and mesh.is_volume
+                and ('manifold' in trimesh.boolean.engines_available or len(mesh.faces) <= 2000))
+
+
+def require_single_boolean_operand(part):
+    """Reject ambiguous native operands until stable body targeting exists."""
+    if part is not None and len(part.Solids()) != 1:
+        raise ValueError("Experimental mesh Boolean requires exactly one native solid")
+
+
 def occt_boolean(mesh,part,operation):
     """Bounded faceted-solid fallback for low-poly watertight meshes."""
-    import cadquery as cq
-    if len(mesh.faces)>2000 or len(mesh.split(only_watertight=False))!=1:
-        raise ValueError('Install Manifold3D for larger or multi-shell mesh Booleans')
-    faces=[cq.Face.makeFromWires(cq.Wire.makePolygon([cq.Vector(*v) for v in tri],close=True)) for tri in mesh.triangles]
-    shell=cq.Shell.makeShell(faces)
-    if not shell.isValid() or not shell.Closed():raise ValueError('Mesh sewing did not yield a closed shell')
-    solid=cq.Solid.makeSolid(shell)
-    if not solid.isValid() or not math.isclose(solid.Volume(),mesh.volume,rel_tol=1e-6,abs_tol=1e-7):
-        raise ValueError('Mesh sewing failed volume validation')
-    result=(solid.fuse(part) if operation=='union' else solid.cut(part)).clean()
+    from .hybrid_conversion import faceted_solid
+    solid=faceted_solid(mesh)
+    result={'union':solid.fuse,'difference':solid.cut,'intersection':solid.intersect}[operation](part).clean()
     if not result.isValid() or not result.Solids():raise ValueError('Faceted Boolean failed')
     return cad_mesh(result)
 
 def evaluate(model):
     from .kernel import rebuild
+    from .hybrid_targets import targeted
+    if targeted(model):
+        from .hybrid_bodies import evaluate_bodies
+        results, residual, _ = evaluate_bodies(model)
+        if len(results) != 1:
+            raise ValueError('Use multi-body preview for multiple active meshes')
+        _, mesh, out, digest, _, engine = results[0]
+        return mesh,residual,out,digest,engine
     bodies=[f for f in model['features'] if f.get('type')=='mesh_body' and not f.get('suppressed')]
     if len(bodies)!=1:raise ValueError('Hybrid documents currently support one active mesh body')
     if any(f.get('type')=='component' and not f.get('suppressed') for f in model['features']):raise ValueError('Mesh bodies cannot be used in a motion assembly yet')
     f=bodies[0];m,digest=load_body(f)
     part=rebuild(native(model));solid=cad_mesh(part) if part is not None else None
     operation=f.get('mesh_operation','separate')
-    if operation not in ('separate','union','difference'):raise ValueError('Invalid mesh operation')
+    if operation not in ('separate','union','difference','intersection'):raise ValueError('Invalid mesh operation')
     combined=None;engine=None
     if operation!='separate':
+        require_single_boolean_operand(part)
         if solid is None:raise ValueError('Create a CAD solid before combining')
         if not m.is_volume:raise ValueError('Mesh Boolean requires a watertight, consistently oriented positive-volume mesh')
         if 'manifold' in trimesh.boolean.engines_available:
-            fn=trimesh.boolean.union if operation=='union' else trimesh.boolean.difference
+            fn={'union':trimesh.boolean.union,'difference':trimesh.boolean.difference,'intersection':trimesh.boolean.intersection}[operation]
             combined=fn([m,solid],engine='manifold',check_volume=True);engine='manifold3d'
         else:
             combined=occt_boolean(m,part,operation);engine='occt_faceted'
@@ -110,7 +146,26 @@ def evaluate(model):
     return m,solid,combined,digest,engine
 
 def preview(model):
+    from .hybrid_bodies import active_bodies, preview_bodies
+    bodies=active_bodies(model)
+    from .hybrid_targets import targeted, options, for_mesh
+    if len(bodies)>1 or targeted(model):return preview_bodies(model)
     m,c,joined,digest,engine=evaluate(model)
+    from .hybrid_edits import selection_record
+    body=bodies[0]
+    out=joined if joined is not None else m
+    record={**selection_record(body,m,out),
+            'source_sha256':digest,
+            'bounds':out.bounds.tolist(),
+            'source_bounds':m.bounds.tolist(),
+            'triangles':len(out.faces),
+            'watertight':bool(out.is_watertight),
+            'volume':float(out.volume) if out.is_volume else None,
+            'mode':body.get('mesh_operation','separate'),
+            'engine':engine,
+            'native_target':None}
+    record['mesh_boolean_available']=boolean_available(model,m,body['id'])
+    record['native_targets']=for_mesh(model,m,body['id'],options(model))
     visible=joined if joined is not None else trimesh.util.concatenate([m,c]) if c is not None else m
     known=joined is not None or (c is None and m.is_volume)
     # Separate bodies may overlap: never label summed volumes as a fused solid.
@@ -118,10 +173,16 @@ def preview(model):
     colors=None
     if joined is None and m.visual.kind=='vertex':
         colors=m.visual.face_colors[:,:3].tolist()+([[154,179,188]]*len(c.faces) if c is not None else [])
-    return {'face_colors':colors,'vertices':visible.vertices.tolist(),'triangles':visible.faces.tolist(),'edges':[],'edge_refs':[],'face_meshes':[],'properties':props,
-            'hybrid':{'source_sha256':digest,'mesh_bounds':m.bounds.tolist(),'mesh_watertight':bool(m.is_watertight),'mesh_triangles':len(m.faces),'has_cad':c is not None,'cad_bounds':c.bounds.tolist() if c is not None else None,'combined':joined is not None,'mode':'mesh_boolean' if joined is not None else 'separate','mesh_boolean_engine':engine,'mesh_boolean_available':'manifold' in trimesh.boolean.engines_available or (m.is_volume and len(m.faces)<=2000)}}
+    from .hybrid_native_selection import native_selection
+    native_refs=native_selection(model,visible=c is not None and joined is None)
+    from .hybrid_conversion import conversion_receipts
+    return {**native_refs,'conversions':conversion_receipts(model),'face_colors':colors,'vertices':visible.vertices.tolist(),'triangles':visible.faces.tolist(),'properties':props,
+            'hybrid':{'bodies':[record],'source_sha256':digest,'mesh_bounds':m.bounds.tolist(),'mesh_watertight':bool(m.is_watertight),'mesh_triangles':len(m.faces),'has_cad':c is not None,'cad_bounds':c.bounds.tolist() if c is not None else None,'combined':joined is not None,'mode':'mesh_boolean' if joined is not None else 'separate','mesh_boolean_engine':engine,'mesh_boolean_available':record['mesh_boolean_available']}}
 
 def export(model,path,fmt):
+    from .hybrid_bodies import active_bodies, export_bodies
+    from .hybrid_targets import targeted
+    if len(active_bodies(model))>1 or targeted(model):return export_bodies(model,path,fmt)
     from pathlib import Path
     m,c,joined,_,_=evaluate(model)
     if fmt not in ('STL','OBJ','GLB'):raise ValueError('Hybrid models export STL, OBJ or GLB; native STEP cannot represent this mesh')
