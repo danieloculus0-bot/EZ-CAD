@@ -6,6 +6,8 @@ from .advanced import path_points, path_wire, loft_solid
 from .drafting import constrained_polygon, drawing_sheet
 from .modeling import hole_tool, copies, combine, reference, resolve, sheet_solid, sheet_flat, component_solid
 
+from .topology import prism_context, persistent_reference, resolve_persistent
+
 PLANES = {'XY': 'XY', 'XZ': 'XZ', 'YZ': 'YZ'}
 SELECTORS = {'all': None, 'vertical': '|Z', 'top': '>Z', 'bottom': '<Z', 'x': '|X', 'y': '|Y'}
 
@@ -174,16 +176,17 @@ def rebuild(model):
             elif t in ('fillet', 'chamfer', 'shell'):
                 if shape is None:
                     raise ValueError('Feature requires a solid')
+                context = prism_context(features[:i], shape)
                 wp = cq.Workplane('XY').newObject([shape])
                 if t == 'shell':
                     side = f.get('side', 'top')
                     if side not in ('top', 'bottom'):
                         raise ValueError('Shell opening must be top or bottom')
-                    faces = wp.newObject([resolve(shape.Faces(), f['face_ref'])]) if f.get('face_ref') else wp.faces(SELECTORS[side])
+                    faces = wp.newObject([resolve_persistent(shape.Faces(), f['face_ref'], context)]) if f.get('face_ref') else wp.faces(SELECTORS[side])
                     shape = faces.shell(-positive(f['size'])).val()
                 else:
                     sel = SELECTORS[f.get('edges', 'all')]
-                    edges = wp.newObject([resolve(shape.Edges(), r) for r in f['edge_refs']]) if f.get('edge_refs') else (wp.edges(sel) if sel else wp.edges())
+                    edges = wp.newObject([resolve_persistent(shape.Edges(), r, context) for r in f['edge_refs']]) if f.get('edge_refs') else (wp.edges(sel) if sel else wp.edges())
                     if not edges.size():
                         raise ValueError('No edges match selector')
                     shape = getattr(edges, t)(positive(f['size'])).val()
@@ -229,11 +232,12 @@ def preview(model, before_feature=None):
     edges = []
     edge_refs = []
     face_meshes = []
+    context = prism_context(model.get('features', []), shape) if not model.get('sheet_flat_view') else None
     for face in shape.Faces():
         v,t = face.tessellate(0.12, 0.15)
-        face_meshes.append({'vertices':[list(p.toTuple()) for p in v], 'triangles':[list(i) for i in t], 'ref':reference(face)})
+        face_meshes.append({'vertices':[list(p.toTuple()) for p in v], 'triangles':[list(i) for i in t], 'ref':persistent_reference(face, context)})
     for e in shape.Edges():
-        edge_refs.append(reference(e))
+        edge_refs.append(persistent_reference(e, context))
         pts, _ = e.sample(2 if e.geomType() == 'LINE' else 36)
         edges.append([list(p.toTuple()) for p in pts])
     return {'conversions':conversions,'sheet':sheet_info(model) if sheet else None,'sheet_flat_view':bool(model.get('sheet_flat_view')), 'vertices': [list(v.toTuple()) for v in verts], 'triangles': [list(t) for t in faces], 'edges': edges, 'edge_refs': edge_refs, 'face_meshes': face_meshes,
