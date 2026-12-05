@@ -405,7 +405,7 @@ function loopMotionPanel(){
 // Task-oriented ribbon. Move existing buttons, preserving their original handlers and IDs.
 (()=>{
 const genGroup=document.createElement('div');genGroup.className='group';genGroup.innerHTML='<button class="tool" id="mesh_import">Import Mesh</button><button class="tool" id="mesh_base">Add Base</button><button class="tool" id="mesh_combine">Combine Mesh</button><button class="tool" id="insert_image">Insert Image</button><button class="tool" id="auto_sketch">Auto Sketch</button><button class="tool" id="pdf_to_cad">PDF to CAD</button><button class="tool" id="image_to_mesh">Image to Mesh</button><button class="tool" id="human_reconstruction">Human Reconstruction</button><button class="tool" id="multi_view">Multi-View Reconstruction</button><button class="tool" id="text_to_cad">Text to CAD</button>';document.querySelector('.ribbon').append(genGroup);$('mesh_import').onclick=importMeshPanel;$('mesh_base').onclick=addMeshBase;$('mesh_combine').onclick=combineMeshPanel;$('insert_image').onclick=insertSketchImage;$('auto_sketch').onclick=()=>generationPanel('trace');$('pdf_to_cad').onclick=()=>generationPanel('pdf');$('image_to_mesh').onclick=()=>generationPanel('photo');$('human_reconstruction').onclick=humanGeneratePanel;$('multi_view').onclick=multiViewPanel;$('text_to_cad').onclick=textGenerationPanel;
-const smGroup=document.createElement('div');smGroup.className='group';smGroup.innerHTML='<button class="tool" id="sm_face">Face</button><button class="tool" id="sm_flange">Flange</button><button class="tool" id="sm_tab">Tab</button><button class="tool" id="sm_slot">Slot</button><button class="tool" id="sm_hole">Hole</button><button class="tool" id="sm_cut">Cut</button><button class="tool" id="sm_unfold">Unfold</button><button class="tool" id="sm_refold">Refold</button><button class="tool" id="sm_flat">Flat Pattern</button>';document.querySelector('.ribbon').append(smGroup);for(const key of ['face','flange','tab','slot','hole','cut'])$('sm_'+key).onclick=()=>startSheetFeature(key);$('sm_unfold').onclick=()=>sheetView(true);$('sm_refold').onclick=()=>sheetView(false);$('sm_flat').onclick=sheetPatternPanel;
+const smGroup=document.createElement('div');smGroup.className='group';smGroup.innerHTML='<button class="tool" id="sm_face">Face</button><button class="tool" id="sm_flange">Flange</button><button class="tool" id="sm_edge_flange">Edge Flange</button><button class="tool" id="sm_tab">Tab</button><button class="tool" id="sm_slot">Slot</button><button class="tool" id="sm_hole">Hole</button><button class="tool" id="sm_cut">Cut</button><button class="tool" id="sm_unfold">Unfold</button><button class="tool" id="sm_refold">Refold</button><button class="tool" id="sm_flat">Flat Pattern</button>';document.querySelector('.ribbon').append(smGroup);for(const key of ['face','flange','edge_flange','tab','slot','hole','cut'])$('sm_'+key).onclick=()=>startSheetFeature(key);$('sm_unfold').onclick=()=>sheetView(true);$('sm_refold').onclick=()=>sheetView(false);$('sm_flat').onclick=sheetPatternPanel;
 const wbGroup=document.createElement('div');wbGroup.className='group';wbGroup.innerHTML='<button class="tool" id="wb_fair">FAI Report</button><button class="tool" id="wb_cam">Facing Preview</button><button class="tool" id="wb_fea">Structural Analysis</button><button class="tool" id="wb_parameters">Parameters</button>';document.querySelector('.ribbon').append(wbGroup);$('wb_fair').onclick=()=>window.EZWorkbenches?.fair();$('wb_cam').onclick=()=>window.EZWorkbenches?.cam();$('wb_fea').onclick=()=>window.EZWorkbenches?.fea();$('wb_parameters').onclick=()=>window.EZWorkbenches?.parameters();
 const surfaceCommands=[['surface_patch','Patch'],['surface_extrude','Surface Extrude'],['surface_revolve','Surface Revolve'],['surface_sweep','Surface Sweep'],['surface_loft','Surface Loft'],['surface_trim','Trim'],['surface_extend','Extend'],['surface_stitch','Stitch'],['surface_thicken','Thicken']];
 for(const [id,label] of surfaceCommands){const b=document.createElement('button');b.id=id+'_cmd';b.className='tool';b.textContent=label;wbGroup.append(b);b.onclick=()=>startNativeSurface(id,label)}
@@ -450,6 +450,7 @@ const specs=[
 ['#wb_fea','Structural Analysis','Experimental EZ FEA','fea','Analysis','Send one native solid to the separate local EZ FEA solver.','sheet'],
 ['#sm_face','Face','Sheet metal base','fabricate','Create','Create a base panel with stock thickness, width and K factor.','sheetface'],
 ['#sm_flange','Flange','Straight bend','fabricate','Create','Append a straight flange to the end of the sheet with angle and inside radius.','bend'],
+['#sm_edge_flange','Edge Flange','Start or side flange','fabricate','Create','Flange the base Face start, left or right edge for trays and enclosures; corners stay open with a relief gap.','bend'],
 ['#sm_tab','Tab','Panel edge tab','fabricate','Modify','Add a rectangular tab on a free panel edge.','sheettab'],
 ['#sm_slot','Slot','Rounded slot','fabricate','Modify','Cut a rounded slot through a selected planar panel.','slot'],
 ['#sm_hole','Hole','Sheet metal hole','fabricate','Modify','Cut a circular hole through a selected planar panel.','hole'],
@@ -972,7 +973,7 @@ renderForm=function(){
 renderForm();draw();
 
 /* Sheet metal feature history and reversible developed view. */
-const smTypes=new Set(['sheet_face','sheet_flange','sheet_tab','sheet_slot','sheet_hole','sheet_cut']);
+const smTypes=new Set(['sheet_face','sheet_flange','sheet_edge_flange','sheet_tab','sheet_slot','sheet_hole','sheet_cut']);
 function smPanels(){return model.features.filter(f=>['sheet_face','sheet_flange'].includes(f.type)&&!f.suppressed)}
 function smRoot(){return smPanels()[0]}
 function startSheetFeature(kind){
@@ -982,6 +983,7 @@ function startSheetFeature(kind){
     if(kind!=='face'&&!root){status('Create a Face before adding sheet features',true);return}
     const type='sheet_'+kind;
     const panel=panels.find(f=>f.id===selected)||last;
+    if(kind==='edge_flange'){const used=new Set(model.features.filter(f=>f.type==='sheet_edge_flange'&&!f.suppressed).map(f=>f.edge));const free=['right','left','start'].find(e=>!used.has(e));if(!free){status('Start, left and right edges already have flanges',true);return}draft={id:uid(),type,name:'Edge Flange '+(used.size+1),edge:free,length:25,angle:90,radius:root.radius??3,k_factor:root.k_factor??.4,relief:root.thickness};mode='model';renderForm();draw();return}
     draft={id:uid(),type,name:kind[0].toUpperCase()+kind.slice(1)+' '+(active.filter(f=>f.type===type).length+1),length:kind==='face'?60:kind==='flange'?25:10,width:kind==='face'?40:kind==='hole'?6:4,thickness:2,radius:3,k_factor:root?.k_factor??.4,angle:90,panel:panel?.id,edge:'end',position:0,span:8,depth:5,x:panel?(panel.length/2):0,y:0};
     if(kind==='hole')draft.length=6;
     mode='model';renderForm();draw()
@@ -992,6 +994,7 @@ renderForm=function(){
     const f=draft,typ=f.type,p=$('form'),panels=smPanels();
     let h='<h3>'+escape(f.name)+'</h3>';
     if(typ==='sheet_face')h+='<p>Base rectangular sheet · dimensions in '+lengthUnit()+'.</p>'+numberFields(f,[['length','Panel tangent length'],['width','Sheet width'],['thickness','Stock thickness'],['k_factor','Default K factor']]);
+    else if(typ==='sheet_edge_flange')h+='<p>Flange on an edge of the base Face. Side flanges stop a relief gap short of adjacent bends so corners stay open.</p>'+select('Base edge','sm_edge',[['right','Right side'],['left','Left side'],['start','Start edge']],f.edge)+numberFields(f,[['length','Flange tangent length'],['angle','Signed bend angle (°)'],['radius','Inside bend radius'],['k_factor','K factor'],['relief','Corner relief gap']]);
     else if(typ==='sheet_flange')h+='<p>Full-width flange at the end of the preceding panel. Signed bend angle sets bend direction. Length is tangent-to-edge, not an outside dimension.</p>'+numberFields(f,[['length','Flange tangent length'],['angle','Signed bend angle (°)'],['radius','Inside bend radius'],['k_factor','K factor']]);
     else {
         h+=select('Panel','sm_panel',panels.map(p=>[p.id,p.name]),f.panel);
@@ -999,7 +1002,7 @@ renderForm=function(){
         else h+=numberFields(f,[['x','Center along panel'],['y','Center across width'],['length',typ==='sheet_hole'?'Diameter':'Cut length'],...(typ==='sheet_hole'?[]:[['width','Cut width']])])+'<p>Through cut on the selected planar panel; geometry must stay clear of bends and edges.</p>'
     }
     p.innerHTML=h+'<div class="actions"><button class="primary" id="apply">Apply</button><button id="cancel">Cancel</button></div>';
-    $('apply').onclick=()=>{for(const k of ['length','width','thickness','k_factor','angle','radius','position','span','depth','x','y'])if($('f_'+k))f[k]=readNumeric('f_'+k);if($('sm_panel'))f.panel=$('sm_panel').value;if($('sm_edge'))f.edge=$('sm_edge').value;apply(copy(f))};
+    $('apply').onclick=()=>{for(const k of ['length','width','thickness','k_factor','angle','radius','position','span','depth','x','y','relief'])if($('f_'+k))f[k]=readNumeric('f_'+k);if($('sm_panel'))f.panel=$('sm_panel').value;if($('sm_edge'))f.edge=$('sm_edge').value;apply(copy(f))};
     $('cancel').onclick=cancel;
 };
 let sheetViewSerial=0;

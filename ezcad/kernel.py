@@ -440,7 +440,7 @@ def history_prefix(model, feature_id):
     """
     features = model.get('features', [])
     unsupported = {'component', 'mesh_body', 'sheet_face', 'sheet_flange',
-                   'sheet_tab', 'sheet_slot', 'sheet_cut', 'sheet_hole', 'sheet_metal'}
+                   'sheet_tab', 'sheet_slot', 'sheet_cut', 'sheet_hole', 'sheet_metal', 'sheet_edge_flange'}
     if model.get('sheet_flat_view') or any(f.get('type') in unsupported or f.get('type','').startswith('surface_') for f in features):
         raise ValueError('History preview requires a native solid part')
     ids = [i for i, f in enumerate(features) if f['id'] == feature_id]

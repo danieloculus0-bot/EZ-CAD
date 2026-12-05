@@ -107,7 +107,7 @@ function historyRefs(f) {
   return rows;
 }
 function historyEdit(doc, action, id, arg) {
-  if(doc.features.some(f=>(["component","mesh_body","sheet_face","sheet_flange","sheet_tab","sheet_slot","sheet_cut","sheet_hole","sheet_metal"].includes(f.type)||String(f.type).startsWith("surface_"))))throw Error("History operations currently support native solid parts only");
+  if(doc.features.some(f=>(["component","mesh_body","sheet_face","sheet_flange","sheet_edge_flange","sheet_tab","sheet_slot","sheet_cut","sheet_hole","sheet_metal"].includes(f.type)||String(f.type).startsWith("surface_"))))throw Error("History operations currently support native solid parts only");
   const next=JSON.parse(JSON.stringify(doc)), fs=next.features, i=fs.findIndex(f=>f.id===id);
   if(i<0)throw Error("Select a feature first");
   if(action==="rollback"){
@@ -142,7 +142,7 @@ function historyEdit(doc, action, id, arg) {
 }
 
 function markerPosition(doc,id){
-  if(doc.sheet_flat_view||doc.features.some(f=>(["component","mesh_body","sheet_face","sheet_flange","sheet_tab","sheet_slot","sheet_cut","sheet_hole","sheet_metal"].includes(f.type)||String(f.type).startsWith("surface_"))))throw Error("End of Part requires a native solid part");
+  if(doc.sheet_flat_view||doc.features.some(f=>(["component","mesh_body","sheet_face","sheet_flange","sheet_edge_flange","sheet_tab","sheet_slot","sheet_cut","sheet_hole","sheet_metal"].includes(f.type)||String(f.type).startsWith("surface_"))))throw Error("End of Part requires a native solid part");
   const ids=doc.features.map((f,i)=>f.id===id?i:-1).filter(i=>i>=0);
   if(ids.length!==1)throw Error("Unknown or ambiguous history marker");
   return ids[0];
