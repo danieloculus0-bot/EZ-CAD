@@ -165,3 +165,12 @@ def test_upright_output_frame():
     assert (Y[10]-Y[152])[2] > .95*np.linalg.norm(Y[10]-Y[152])          # forehead above chin
     assert (Y[1]-Y[[234, 454]].mean(0))[1] < 0                            # face toward -Y
     assert _upright({'fixed_anchors': {}}) is None                        # no face prior: unchanged
+
+
+def test_flat_base_is_planar_and_closed():
+    head = trimesh.creation.icosphere(subdivisions=4, radius=1.); head.apply_scale([70, 90, 110])
+    X = _face_points(head); up, _, _ = seed_fit.head_axes(X)
+    out, r = seed_fit.flat_base(head, X, 20.)
+    h = out.vertices@up; plane = X[seed_fit.CHIN]@up-20.
+    assert out.is_watertight and out.volume > 0
+    assert abs(h.min()-plane) < 1e-3 and r['base_area_mm2'] > 1000

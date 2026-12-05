@@ -460,13 +460,17 @@ def _seeded_surface(rows,photos,report,neutral,options):
     with Image.open(io.BytesIO(base64.b64decode(photos[seed_view],validate=True))) as im:rgba=np.asarray(im.convert('RGBA')).copy()
     rgba[:,:,3]=np.where(rows[seed_view]['mask'],255,0)
     buf=io.BytesIO();Image.fromarray(rgba).save(buf,'PNG')
+    import time;t0=time.perf_counter()
     data,prep=photo_mesh(buf.getvalue(),allow_estimate=True,resolution=256,device=options.get('device','auto'),
                          return_preparation=True,remove_background=False,geometry_only=False)
     seed=trimesh.load(io.BytesIO(data),file_type='glb',force='mesh',process=False)
+    t_seed=time.perf_counter()-t0
     corr,corr_receipt=seed_fit.find_correspondence(seed,detector)
+    t_corr=time.perf_counter()-t0-t_seed
     views=[{'projection':projections[i],'mask':rows[i]['mask']} for i in ids]
     mesh,receipt=seed_fit.fit(seed,corr,X,views)
     receipt.pop('correspondence',None)
+    receipt['timing_s'].update(seed_engine=round(t_seed,2),seed_correspondence=round(t_corr,2))
     receipt.update(seed_view=seed_view,seed_correspondence=corr_receipt,seed_extraction=prep.get('extraction'),silhouette_views=ids)
     return mesh,{'seed_first':receipt}
 

@@ -755,6 +755,7 @@ function humanGeneratePanel(){
         '<div id="hg_neutral"></div>'+
         select('Method','hg_method',[['seeded','Neural seed + photo fit (heads; uses local TripoSR)'],['reconstruction','Photo reconstruction only']],'seeded')+
         '<p id="hg_engine">Checking local seed engine…</p>'+
+        select('Print height','hg_print',[['4','4 in'],['6','6 in'],['8','8 in'],['12','12 in'],['life','Estimated life size']],'6')+
         select('Geometry resolution','hg_resolution',[['64','64 · Draft'],['128','128 · Detail']],'128')+
         '<label><input type="checkbox" id="hg_dense" checked> Recover supported stereo detail</label>'+
         '<details><summary>Advanced landmark selection</summary><p>Candidate nose and mid-face landmarks are an experimental geometric heuristic, not verified visibility or neutral-expression labels.</p><input id="hg_labels" type="text" value="1,4,5,6,19,94,168,197,195,98,327,2,97,326,64,294,129,358,49,279,122,351,196,419"></details>'+
@@ -762,7 +763,7 @@ function humanGeneratePanel(){
         '<div class="actions"><button id="hg_run" class="primary">Generate Model</button><button id="hg_back">Back</button></div><p id="hg_status" role="status"></p><div id="hg_preview"></div><div class="actions" id="hg_actions" hidden><button id="hg_insert">Insert Mesh Body</button><button id="hg_export">Export GLB</button></div>';
     const message=$('hg_status');let busy=false,result=null,serial=0;
     const active=()=>model===base&&$('hg_status')===message&&!draft;
-    const controls=['hg_photos','hg_masks','hg_method','hg_resolution','hg_dense','hg_labels','hg_accept','hg_run','hg_back'];
+    const controls=['hg_photos','hg_masks','hg_method','hg_print','hg_resolution','hg_dense','hg_labels','hg_accept','hg_run','hg_back'];
     let seedReady=false;
     function methodOptions(){
         // Resolution and stereo detail apply only to photo reconstruction.
@@ -783,7 +784,7 @@ function humanGeneratePanel(){
             label.append(check,document.createTextNode(' Surface view: '+file.name));list.append(label)
         }
     };
-    for(const id of controls.slice(1,7))$(id).onchange=reset;
+    for(const id of controls.slice(1,8))if(id!=='hg_print')$(id).onchange=reset;
     $('hg_method').onchange=()=>{reset();methodOptions()};
     $('hg_back').onclick=()=>{serial++;multiViewPanel()};
     $('hg_run').onclick=async()=>{
@@ -817,12 +818,16 @@ function humanGeneratePanel(){
             const r=d.reconstruction,poses=d.quality.triangles.toLocaleString()+' triangles; '+r.accepted_pose_views.length+' accepted camera poses; ';
             const how=r.method_used==='seeded'?'neural seed fitted to '+r.seed_first.silhouette_views.length+' views (outline agreement '+Math.round(100*r.seed_first.mean_iou)+'%; back and unseen areas are the seed\'s estimate)':
                 (r.seed_failure?'seed unavailable for this capture ('+r.seed_failure+'); used photo reconstruction: ':'')+(r.dense_status==='accepted'?'supported stereo detail accepted':'silhouette-only geometry (dense detail: '+r.dense_status+')');
-            message.textContent=poses+how+'. Scale estimated; preview uses 100 mm longest extent. Set desired size when inserting.';
+            message.textContent=poses+how+'. Scale estimated; the print height above is applied when inserting.';
         }catch(e){if(active()&&serial===id)message.textContent=e.message}
         finally{busy=false;if(active()){for(const c of controls)$(c).disabled=false;for(const c of $('hg_neutral').querySelectorAll('input'))c.disabled=false;methodOptions()}}
     };
     $('hg_export').onclick=()=>{if(result&&active())download(new Blob([Uint8Array.from(atob(result.glb),c=>c.charCodeAt(0))],{type:'model/gltf-binary'}),'generated-model.glb')};
-    $('hg_insert').onclick=async()=>{if(!result||!active())return;const d=result;await insertMeshData(d.glb,'glb','Generated Photo Model',d.artifact_sha256,d.source_sha256);if(draft?.type==='mesh_body'&&draft.source_sha256===d.artifact_sha256){const {glb,...receipt}=d;draft.reconstruction=receipt}};
+    $('hg_insert').onclick=async()=>{if(!result||!active())return;const d=result,choice=$('hg_print').value;await insertMeshData(d.glb,'glb','Generated Photo Model',d.artifact_sha256,d.source_sha256);if(draft?.type==='mesh_body'&&draft.source_sha256===d.artifact_sha256){const {glb,...receipt}=d;draft.reconstruction=receipt;
+        // Print height is measured along Z (upright output); the CAD size field scales the longest extent.
+        const b=d.relative_bounds,upright=!!d.reconstruction.output_orientation,height=upright?b[1][2]-b[0][2]:d.relative_longest_extent;
+        if(height>0){const target=choice==='life'?height:Number(choice)*25.4;draft.size_mm=Math.round(1000*target*d.relative_longest_extent/height)/1000;renderForm();draw();
+            status((choice==='life'?'Estimated life size (scale is not calibrated)':(upright?'Print height ':'Longest dimension ')+choice+' in')+' applied; review placement, then Apply')}}};
 }
 function multiViewPanel(){
     if(draft){status('Finish or cancel the active command first',true);return}

@@ -279,12 +279,15 @@ def crown_deform(vertices, base, up, right, fwd, params, ramp=40.):
     return v+w[:, None]*((sx-1)*ar[:, None]*right+(depth*af)[:, None]*fwd)+((sv-1)*h*w)[:, None]*up
 
 
-def crown_fit(mesh, X, views, keep=None, ramp=40., steps=(.08, .04, .02, .01), bounds=(.8, 1.5), split_depth=True):
+def crown_fit(mesh, X, views, keep=None, ramp=40., steps=(.08, .04, .02, .01), bounds=(.8, 1.5), split_depth=True, proxy=None):
     """Coordinate search of crown scales by mean IoU: height, front depth,
-    back depth (when split_depth) and breadth."""
-    up, right, fwd = head_axes(X); base = X[list(HAIRLINE)].mean(0); v0 = np.asarray(mesh.vertices)
-    def make(p):
-        return trimesh.Trimesh(crown_deform(v0, base, up, right, fwd, p, ramp), mesh.faces, process=False)
+    back depth (when split_depth) and breadth. The scales are global, so the
+    search may run on a coarse ``proxy`` of the same surface and the result is
+    applied to ``mesh``."""
+    up, right, fwd = head_axes(X); base = X[list(HAIRLINE)].mean(0)
+    search = mesh if proxy is None else proxy; v0 = np.asarray(search.vertices)
+    def make(p, target=search):
+        return trimesh.Trimesh(crown_deform(np.asarray(target.vertices), base, up, right, fwd, p, ramp), target.faces, process=False)
     def score(p):
         r = np.sort(silhouette_iou(make(p), views, keep)); r = r[~np.isnan(r)]
         # One inconsistent photo (hair moved, strong tilt) must not drive the
@@ -301,13 +304,27 @@ def crown_fit(mesh, X, views, keep=None, ramp=40., steps=(.08, .04, .02, .01), b
                     if not bounds[0] <= q[k] <= bounds[1]:continue
                     s = score(q); evals += 1
                     if s > best+1e-4:p, best, improved = q, s, True
-    out = make(p)
-    try:out.visual.vertex_colors = mesh.visual.vertex_colors
-    except (AttributeError, ValueError):pass
+    out = make(p, mesh)
     names = ('height', 'front_depth', 'back_depth', 'breadth') if split_depth else ('height', 'depth', 'breadth')
     return out, {**{k: float(x) for k, x in zip(names, p)},
                  'iou_before': start, 'iou_after': best, 'evaluations': evals, 'ramp_mm': ramp,
-                 'objective': 'mean IoU without the single worst view (>= 6 views)'}
+                 'objective': 'mean IoU without the single worst view (>= 6 views)',
+                 'searched_on': 'proxy' if proxy is not None else 'mesh', 'search_faces': int(len(search.faces))}
+
+
+def flat_base(mesh, X, height_below_chin):
+    """Cut the neck with an exact plane perpendicular to head-up, so the
+    print stands on a true flat face. Returns (mesh, receipt)."""
+    import manifold3d as mf
+    up, _, _ = head_axes(X); offset = float(X[CHIN]@up-height_below_chin)
+    M = mf.Manifold(mf.Mesh(np.asarray(mesh.vertices, np.float32), np.asarray(mesh.faces, np.uint32)))
+    cut = M.trim_by_plane(up.tolist(), offset)
+    if cut.is_empty() or cut.status() != mf.Error.NoError:raise ValueError('Flat base cut failed')
+    out = cut.to_mesh(); res = trimesh.Trimesh(np.asarray(out.vert_properties)[:, :3], np.asarray(out.tri_verts), process=False)
+    base = res.vertices@up < offset+1e-3
+    area = float(res.area_faces[(base[res.faces].all(1))].sum())
+    return res, {'plane_below_chin_mm': float(height_below_chin), 'base_area_mm2': area,
+                 'watertight': bool(res.is_watertight)}
 
 
 def fit(seed, seed_corr, X, views, neck_mm=110., pitch=1.4, refine_iterations=8, ramp=40., face_budget=240_000, neck_radius=72., refine_smooth=None):
@@ -315,7 +332,10 @@ def fit(seed, seed_corr, X, views, neck_mm=110., pitch=1.4, refine_iterations=8,
     seed_corr: landmark correspondence on it; X: evidence face points (mm);
     views: [{'projection', 'label'}] or [{'projection', 'mask'}] (labels
     then come from the subject mask and the aligned seed). Returns (mesh, receipt)."""
+    import time
     from .face_prior import CONTOUR
+    clock = [time.perf_counter()]; timing = {}
+    def lap(name):clock.append(time.perf_counter()); timing[name] = round(clock[-1]-clock[-2], 2)
     w = np.ones(len(X), bool); w[list(CONTOUR)] = False
     aligned, r_sim = similarity(seed, seed_corr, X, w)
     if not r_sim['proper_rotation']:raise ValueError('Seed alignment needs a reflection; landmarks are mirrored')
@@ -334,24 +354,27 @@ def fit(seed, seed_corr, X, views, neck_mm=110., pitch=1.4, refine_iterations=8,
         pitch = max(pitch*np.sqrt(len(solid.faces)/(.96*face_budget)), .75)
     if best_solid is None:raise ValueError('Seed solid exceeds the triangle budget')
     pitch, solid = best_solid
+    lap('solidify')
     corr, transfer_mm = transfer(P, solid)
     region = np.asarray(solid.vertices)@up > chin-(neck_mm-5)
-    warped, r_coarse = coarse_fit(solid, corr, X, region)
+    warped, r_coarse = coarse_fit(solid, corr, X, region); lap('coarse_fit')
     keep_eval = neck_keep(X, neck_mm-10, neck_radius, margin=-2.)
-    crowned, r_crown = crown_fit(warped, X, views, keep_eval, ramp)
+    proxy_solid = solidify(aligned, max(3.5, pitch), keep_solid)
+    proxy_corr, _ = transfer(P, proxy_solid, samples=500_000)
+    proxy, _ = coarse_fit(proxy_solid, proxy_corr, X, np.asarray(proxy_solid.vertices)@up > chin-(neck_mm-5))
+    crowned, r_crown = crown_fit(warped, X, views, keep_eval, ramp, proxy=proxy); lap('crown_fit')
     # Refine moves only above the neck cut, with displacement smoothing that
     # spans ~20 mm whatever the pitch: outline correction, not new bumps.
     region = np.asarray(crowned.vertices)@up > chin-(neck_mm-25)
     smooth = (20./pitch)**2 if refine_smooth is None else refine_smooth
-    final, r_ref = refine(crowned, corr, X, views, region, iterations=refine_iterations, step=1., smooth=smooth)
-    try:final.visual.vertex_colors = crowned.visual.vertex_colors
-    except (AttributeError, ValueError):pass
-    per_view = silhouette_iou(final, views, keep_eval)
-    return final, {'method': 'seed_first_neural_then_evidence',
+    final, r_ref = refine(crowned, corr, X, views, region, iterations=refine_iterations, step=1., smooth=smooth); lap('refine')
+    final, r_base = flat_base(final, X, neck_mm-8.); lap('flat_base')
+    per_view = silhouette_iou(final, views, keep_eval); lap('score')
+    return final, {'method': 'seed_first_neural_then_evidence', 'timing_s': timing,
                    'similarity': r_sim, 'solid': {'pitch_mm': pitch, 'pitch_search': tried, 'vertices': int(len(solid.vertices)),
                    'watertight': bool(solid.is_watertight), 'landmark_transfer_max_mm': transfer_mm},
                    'coarse': r_coarse, 'crown': r_crown, 'refine': {**{k: v for k, v in r_ref.items() if k != 'mean_known_pixel_iou'}, 'smooth': smooth},
-                   'per_view_iou': [None if np.isnan(x) else round(float(x), 4) for x in per_view],
+                   'flat_base': r_base, 'per_view_iou': [None if np.isnan(x) else round(float(x), 4) for x in per_view],
                    'mean_iou': float(np.nanmean(per_view)), 'watertight': bool(final.is_watertight),
                    'correspondence': corr,
                    'limitations': 'Unseen regions come from the single-image seed and are not measured. '
