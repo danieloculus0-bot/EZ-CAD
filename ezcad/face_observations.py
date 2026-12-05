@@ -87,8 +87,11 @@ def detect(req):
                 rgb=np.ascontiguousarray(im.convert('RGB'))
             result=detector.detect(mp.Image(image_format=mp.ImageFormat.SRGB,data=rgb))
             points,state=candidate_points(result.face_landmarks,w,h)
+            # Monocular relative depth (detector units, scaled like x): a shape
+            # hint for the face prior, never treated as measured depth.
+            depths={str(i):float(p.z)*w for i,p in enumerate(result.face_landmarks[0]) if str(i) in points} if len(result.face_landmarks)==1 else {}
             views.append({'source_sha256':hashlib.sha256(raw).hexdigest(),'dimensions':[w,h],
-                'candidates':points,'status':state,'detected_faces':len(result.face_landmarks),'camera_hint':hint})
+                'candidates':points,'candidate_depths':depths,'status':state,'detected_faces':len(result.face_landmarks),'camera_hint':hint})
     return {'method':'local_face_landmark_candidates','model_sha256':digest,'views':views,
         'estimated':True,'requires_visibility_review':True,'physical_scale_verified':False,
         'limitations':'Predicted 2D observations only. Occluded landmarks may be inferred by the detector. Review actual visibility and consistent expression before triangulation; no identity matching or metric depth prediction.'}

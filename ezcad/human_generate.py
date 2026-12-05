@@ -123,7 +123,7 @@ def _select(rows,projections,ids,cameras,center,radius):
     """
     from .view_selection import select_views
     if len(ids)<4:return _spread(ids,cameras,center),{'method':'direction_spread','reason':'fewer than four candidate views'}
-    prepared=[_downsample(rows[i],projections[i]) for i in ids]
+    prepared=[_hull_view(rows[i],projections[i]) for i in ids]
     masks,matrices=zip(*prepared)
     bounds=np.array([center-2.4*radius,center+2.4*radius])
     try:
@@ -156,7 +156,32 @@ def _downsample(row,P,limit=1024):
     return mask,A@P
 
 
-def build_surface(rows,report,neutral_indices,resolution=128,detail=True,fusion=True):
+def _clipped(mask):
+    return bool(mask[0].any() or mask[-1].any() or mask[:,0].any() or mask[:,-1].any())
+
+
+def _hull_view(row,P,limit=1024):
+    """Hull silhouette; a frame-clipped mask is replicate-padded first.
+
+    Beyond the image edge nothing is known, so a subject that touches the
+    edge must not be carved there: replicating the edge pixels outward keeps
+    the silhouette a conservative constraint instead of discarding the view.
+    """
+    m=row['mask']
+    if _clipped(m):
+        h,w=m.shape;pad=round(.2*max(h,w))
+        m=cv2.copyMakeBorder(m.astype(np.uint8),pad,pad,pad,pad,cv2.BORDER_REPLICATE).astype(bool)
+        P=np.array([[1,0,pad],[0,1,pad],[0,0,1.]])@np.asarray(P,float)
+        row={'gray':np.empty(m.shape,np.uint8),'mask':m}
+        m,P=_downsample(row,P,limit);m=m.copy()
+        # Only the outermost ring, 20% of the frame beyond the real edge, is
+        # cleared, so the solver's own unclipped-silhouette rule still holds.
+        m[0]=m[-1]=False;m[:,0]=m[:,-1]=False
+        return m,P
+    return _downsample(row,P,limit)
+
+
+def build_surface(rows,report,neutral_indices,resolution=128,detail=True,fusion=True,smoothing=True):
     from .visual_hull import reconstruct
     from .dense_surface import reconstruct as stereo
     from .stereo_rectify import rectify
@@ -170,16 +195,17 @@ def build_surface(rows,report,neutral_indices,resolution=128,detail=True,fusion=
     ids=[i for i in sorted(neutral_indices) if i in projections and rows[i]['mask'] is not None]
     # Require full, unclipped silhouettes. Expressive views may establish rigid
     # camera pose but cannot carve a neutral surface.
-    ids=[i for i in ids if not any((rows[i]['mask'][0].any(),rows[i]['mask'][-1].any(),
-                                  rows[i]['mask'][:,0].any(),rows[i]['mask'][:,-1].any()))]
-    if len(ids)<3:raise ValueError('Need three accepted unclipped static-expression silhouettes')
+    # Frame-clipped silhouettes are kept as conservative constraints
+    # (_hull_view); they are no longer discarded.
+    clipped=[i for i in ids if _clipped(rows[i]['mask'])]
+    if len(ids)<3:raise ValueError('Need three accepted static-expression silhouettes')
     selected,selection=_select(rows,projections,ids,cameras,center,radius)
-    prepared=[_downsample(rows[i],projections[i]) for i in selected]
+    prepared=[_hull_view(rows[i],projections[i]) for i in selected]
     masks,matrices=zip(*prepared)
     result=None
     # Infer working volume from sparse subject anchors, expanding only if a
     # silhouette intersection actually reaches a boundary.
-    envelope_receipt=None
+    envelope_receipt=None;anatomical=None
     for multiplier in (1.6,2.4,3.5,5.0):
         bounds=np.array([center-multiplier*radius,center+multiplier*radius])
         try:
@@ -187,22 +213,49 @@ def build_surface(rows,report,neutral_indices,resolution=128,detail=True,fusion=
             break
         except ValueError as exc:
             if 'touches bounds' not in str(exc) and 'in front of every camera' not in str(exc):raise
-            if multiplier==2.4:
-                # Front-hemisphere captures never close the cones behind the
-                # head. Bound only that unobserved region anatomically.
-                from .cranial_prior import envelope
-                field,envelope_receipt=envelope(report['fixed_anchors'])
-                if field is not None:
-                    try:
-                        result,hull=reconstruct(masks,matrices,bounds,resolution,field);break
-                    except ValueError as inner:
-                        envelope_receipt={**envelope_receipt,'status':'failed','reason':str(inner)[:200]}
-            if 'in front of every camera' in str(exc):break
+            failure=str(exc)
+        # Front-hemisphere captures never close the cones behind the head.
+        # Bound only the unobserved regions anatomically, at the same size.
+        if anatomical is None:
+            from .cranial_prior import envelope,frame
+            face=report.get('face_prior_points')
+            field,envelope_receipt=envelope(report['fixed_anchors'],front_sides=face is not None)
+            support=None
+            if field is not None and face is not None:
+                # A fitted subject face bounds the front, as the cranial
+                # envelope bounds the back, and is itself kept solid so
+                # imprecise silhouette cones cannot cut creases into it.
+                from .face_prior import front_field,face_solid
+                fr=frame(report['fixed_anchors']);back=field;front=front_field(face,fr,.01*radius)
+                field=lambda p,back=back,front=front:np.minimum(back(p),front(p))
+                support=face_solid(face,fr,.25*fr['width'])
+                envelope_receipt={**envelope_receipt,'front':'fitted subject face surface','face_solid':'kept against silhouette carving',
+                                  'front_sides':'cranial breadth x1.25 for ears; unconstrained above forehead'}
+            anatomical=(field,support)
+        if anatomical[0] is not None:
+            try:
+                # Cover the anatomical envelope rather than growing a cube
+                # toward the cameras.
+                box=getattr(anatomical[0],'extent',None)
+                if box is None and envelope_receipt.get('status')=='applied':box=envelope(report['fixed_anchors'],True)[0].extent
+                b2=bounds if box is None else np.array([np.minimum(bounds[0],box()[0]),np.maximum(bounds[1],box()[1])])
+                result,hull=reconstruct(masks,matrices,b2,resolution,*anatomical);break
+            except ValueError as inner:
+                envelope_receipt={**envelope_receipt,'status':'failed','reason':str(inner)[:200]}
+                if 'touches bounds' not in str(inner):break
+        if 'in front of every camera' in failure:break
     if result is None:raise ValueError('Could not bound the full subject from silhouettes')
     if envelope_receipt is not None:hull['anatomical_envelope']=envelope_receipt
-    stage={'hull':hull,'hull_views':selected,'hull_view_selection':selection,'dense_pairs':[],'dense_status':'disabled' if not detail else 'insufficient_evidence'}
+    final_evidence=None
+    stage={'hull':hull,'hull_views':selected,'frame_clipped_views':clipped,'hull_view_selection':selection,'dense_pairs':[],'dense_status':'disabled' if not detail else 'insufficient_evidence'}
     # Preserve the original hull as a valid, explicitly labeled lower-detail
     # result if the supplied capture cannot support dense stereo.
+    if detail and report.get('face_prior_points') is not None and detail!='force':
+        # Selfie-like captures (face prior active): the head turns under fixed
+        # room light and glasses reflect, so photo-consistency carves false
+        # pits. Keep the evidence-fitted face unless dense is forced.
+        stage.update(dense_status='skipped',dense_reason='face-prior capture: lighting moves with the head; use dense_detail="force" to override')
+        detail=False
     if detail:
         # Primary dense path: multi-view photo-consistency over every accepted
         # unclipped view, carving the conservative hull where photographs agree.
@@ -210,7 +263,7 @@ def build_surface(rows,report,neutral_indices,resolution=128,detail=True,fusion=
         try:
             improved,receipt=photo_refine(result,[{'gray':rows[i]['gray'],'mask':rows[i]['mask'],'projection':projections[i]} for i in ids])
             evidence=receipt.pop('vertex_evidence')
-            result=improved
+            result=improved;final_evidence=evidence
             stage.update(dense_status='accepted',dense_method='multi_view_photo_consistency',dense_refinement=receipt,
                          surface_evidence={'observed_vertices':int((evidence=='observed').sum()),'inferred_vertices':int((evidence=='inferred').sum())})
             detail=False
@@ -221,7 +274,7 @@ def build_surface(rows,report,neutral_indices,resolution=128,detail=True,fusion=
                 try:
                     fused,fusion_receipt=fuse(result,[{'gray':rows[i]['gray'],'mask':rows[i]['mask'],'projection':projections[i]} for i in ids])
                     evidence=fusion_receipt.pop('vertex_evidence')
-                    result=fused
+                    result=fused;final_evidence=evidence
                     stage.update(dense_method='multi_view_photo_consistency+depth_map_sdf_fusion',depth_fusion=fusion_receipt,
                                  surface_evidence={'observed_vertices':int((evidence=='observed').sum()),'inferred_vertices':int((evidence=='inferred').sum())})
                 except (ValueError,cv2.error,np.linalg.LinAlgError,MemoryError) as exc:
@@ -265,7 +318,62 @@ def build_surface(rows,report,neutral_indices,resolution=128,detail=True,fusion=
                     result=improved;stage.update(dense_status='accepted',dense_refinement=receipt)
                 else:stage['dense_status']='no_accepted_improvement'
             except ValueError as exc:stage.update(dense_status='rejected',dense_reason=str(exc))
+    parts=result.split(only_watertight=True)
+    if len(parts)>1:
+        # Floating fragments (mask specks, glasses arms) are not subject
+        # geometry: drop disconnected pieces under 0.5% of the total volume.
+        total=sum(p.volume for p in parts);keep=[p for p in parts if p.volume>=.005*total]
+        stage['removed_fragments']={'count':len(parts)-len(keep),'volume_fraction':float(1-sum(p.volume for p in keep)/total)}
+        result=trimesh.util.concatenate(keep) if len(keep)>1 else keep[0];final_evidence=None
+    if smoothing:
+        # Evidence-weighted refinement: silhouette-only and inferred geometry
+        # (staircases, seams, envelope) is smoothed; supported detail is kept.
+        from .adaptive_smooth import smooth,strength_from_evidence
+        supported=np.zeros(len(result.vertices),bool)
+        if final_evidence is not None and len(final_evidence)==len(result.vertices):supported|=final_evidence=='observed'
+        face=report.get('face_prior_points')
+        if face is not None:
+            from .face_prior import surface as face_surface
+            from .cranial_prior import frame
+            fr=frame(report['fixed_anchors'])
+            if fr is not None:
+                from scipy.spatial import cKDTree
+                samples,_=trimesh.sample.sample_surface(face_surface(face),40000,seed=0)
+                dist,_=cKDTree(samples).query(result.vertices)
+                supported|=dist<.03*fr['width']
+        try:
+            result,receipt=smooth(result,strength_from_evidence(result,supported))
+            stage['adaptive_refinement']={**receipt,'supported_vertex_fraction':float(supported.mean())}
+        except ValueError as exc:stage['adaptive_refinement']={'accepted':False,'reason':str(exc)}
     return result,stage
+
+
+def _face_prior_report(rows,full,depths,neutral):
+    """Report in the auto_bootstrap shape from the face-mesh prior, or None."""
+    from .face_prior import N,subject_template,fit
+    if full is None or depths is None:return None
+    keys=[str(k) for k in range(N)]
+    usable=[i for i in neutral if i<len(full) and all(k in full[i] for k in keys) and all(k in depths[i] for k in keys)]
+    if len(usable)<2:return None
+    shapes=[np.c_[np.array([full[i][k] for k in keys],float),np.array([depths[i][k] for k in keys],float)] for i in usable]
+    try:
+        template,info=subject_template(shapes)
+        priors=[rows[i]['hint']['focal_px_prior'] for i in usable if rows[i]['hint']['focal_px_prior']]
+        cams,X,receipt=fit({i:s[:,:2] for i,s in zip(usable,shapes)},{i:(rows[i]['gray'].shape[1],rows[i]['gray'].shape[0]) for i in usable},
+                           template,float(np.median(priors)) if priors else None)
+    except (ValueError,cv2.error,np.linalg.LinAlgError):
+        return None
+    views=[];estimates=[]
+    for i in usable:
+        if i in cams:
+            K,P=cams[i];views.append({'view':i,'accepted':True,'projection':P.tolist()})
+            estimates.append({'view':i,'accepted':True,'intrinsics':K.tolist(),'focal_px':float(K[0,0]),'focal_method':'face_prior_shared_focal'})
+        else:
+            views.append({'view':i,'accepted':False,'reason':receipt['rejected_views'].get(str(i),'rejected')})
+            estimates.append({'view':i,'accepted':False})
+    receipt['template_spread_mm_median']=float(np.median(info['per_point_spread_mm']))
+    return {'views':views,'camera_estimates':estimates,'fixed_anchors':{k:X[int(k)].tolist() for k in keys},
+            'face_prior_points':X,'face_prior':receipt,'landmarks':{}}
 
 
 def _feature_refine(rows,report,observations,neutral,stable):
@@ -312,28 +420,53 @@ def execute(req):
     if not isinstance(stable,list) or not 12<=len(stable)<=64 or any(not isinstance(k,str) or not k for k in stable) or len(set(stable))!=len(stable):
         raise ValueError('Supply 12–64 stable anatomical landmark labels')
     _segment(rows,photos,neutral)
-    observations=req.get('observations')
+    observations=req.get('observations');depths=req.get('observation_depths');full=None
     if observations is None:
         from .face_observations import detect
         detected=detect({'images':photos,'allow_estimate':True})['views']
+        full=[v['candidates'] for v in detected];depths=[v.get('candidate_depths',{}) for v in detected]
         observations=[{k:p for k,p in v['candidates'].items() if k in stable} for v in detected]
         origin='automatic_local_landmark_candidates'
-    else:origin='supplied_observations'
+    else:
+        origin='supplied_observations';full=observations
+        if depths is not None and (not isinstance(depths,list) or len(depths)!=len(rows) or any(not isinstance(d,dict) for d in depths)):
+            raise ValueError('Supply one landmark depth dictionary per image')
+        observations=[{k:p for k,p in o.items() if k in stable} for o in observations] if isinstance(observations,list) and all(isinstance(o,dict) for o in observations) else observations
+    face_prior=req.get('face_prior','auto')
+    if face_prior not in ('auto',True,False):raise ValueError('Invalid face prior option')
     if not isinstance(observations,list) or len(observations)!=len(rows) or any(not isinstance(o,dict) for o in observations):
         raise ValueError('Supply one landmark dictionary per image')
     eligible=[i for i,o in enumerate(observations) if len(set(o)&set(stable))>=12]
     if len(eligible)<3:raise ValueError('Fewer than three views have adequate stable landmark evidence')
     views=[{**rows[i]['hint'],'observations':observations[i]} for i in eligible]
     from .auto_camera import auto_bootstrap
-    report=auto_bootstrap(views,stable,[j for j,i in enumerate(eligible) if i in neutral],[],req.get('max_error_px',2.))
-    for v in report['views']:v['view']=eligible[v['view']]
-    for v in report['camera_estimates']:v['view']=eligible[v['view']]
+    report=None;landmark_failure=None
+    if face_prior is not True:
+        try:
+            report=auto_bootstrap(views,stable,[j for j,i in enumerate(eligible) if i in neutral],[],req.get('max_error_px',2.))
+            for v in report['views']:v['view']=eligible[v['view']]
+            for v in report['camera_estimates']:v['view']=eligible[v['view']]
+        except (ValueError,cv2.error) as exc:
+            if face_prior is False:raise
+            landmark_failure=str(exc)[:400]
+    rejected=report is not None and any(not v['accepted'] for v in report['views'] if v['view'] in neutral)
+    if face_prior is not False and (report is None or rejected):
+        # Sparse or uncontrolled captures: fit a subject face shape and
+        # cameras from all 468 face-mesh points and monocular depth hints.
+        prior=_face_prior_report(rows,full,depths,neutral)
+        if prior is not None:
+            if report is not None:prior['face_prior']['replaced_landmark_cameras']='landmark solve rejected a photo'
+            report=prior
+        elif report is None:raise ValueError('Landmark camera estimation failed and the face prior is unavailable: '+(landmark_failure or ''))
+    if landmark_failure and 'face_prior' in report:report['face_prior']['landmark_failure']=landmark_failure
     feature_receipt=None
     if req.get('feature_refinement',True) is True:
         feature_receipt=_feature_refine(rows,report,observations,neutral,stable)
     fusion=req.get('depth_fusion',True)
     if type(fusion) is not bool:raise ValueError('Invalid depth fusion option')
-    mesh,stage=build_surface(rows,report,neutral,req.get('resolution',128),req.get('dense_detail',True) is True,fusion)
+    dense=req.get('dense_detail',True)
+    if dense not in (True,False,'force'):raise ValueError('Invalid dense detail option')
+    mesh,stage=build_surface(rows,report,neutral,req.get('resolution',128),dense,fusion)
     if feature_receipt is not None:stage['feature_camera_refinement']=feature_receipt
     if not mesh.is_volume:raise ValueError('No closed positive-volume model generated')
     from .generation import reconstruction_quality
@@ -351,6 +484,7 @@ def execute(req):
         'reconstruction':{'method':'local_photo_camera_hull_dense_pipeline','observation_origin':origin,
             'camera_estimates':report['camera_estimates'],'accepted_pose_views':[v['view'] for v in report['views'] if v['accepted']],
             'mask_sources':[row['mask_source'] for row in rows],**stage,
+            **({'face_prior':report['face_prior']} if 'face_prior' in report else {}),
             # Stable anchors in the relative_bounds frame, so the mesh can be
             # checked against an independent reference (human_fidelity).
             'alignment_landmarks':{k:[float(x) for x in p] for k,p in report['fixed_anchors'].items()},

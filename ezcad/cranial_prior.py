@@ -23,6 +23,9 @@ import numpy as np
 
 REQUIRED = ('127', '356', '10', '152', '1')
 BREADTH, LENGTH, VERTEX = 1.10, 1.38, .30
+EAR_BREADTH = 1.25
+HAT_REACH = .6
+NECK_LENGTH = .6
 
 
 def frame(anchors):
@@ -38,7 +41,7 @@ def frame(anchors):
             'temple_mid': (a['127']+a['356'])/2, 'nose': a['1'], 'chin': a['152'], 'forehead': a['10']}
 
 
-def envelope(anchors):
+def envelope(anchors, front_sides=False):
     """Return (field, receipt): field(points) > 0 inside the permitted volume."""
     f = frame(anchors)
     if f is None:return None, {'status': 'unavailable', 'reason': 'required facial landmarks not triangulated'}
@@ -59,11 +62,36 @@ def envelope(anchors):
         e = 1-np.sqrt((X/(breadth/2))**2+((Y-centre_y)/half_h)**2+((Z-centre_z)/(length/2))**2)
         neck_axis_z = f['chin']@f['z']-.35*W
         n = 1-np.hypot(X, Z-neck_axis_z)/neck_r
-        n = np.where(Y < bottom+.1*H, n, -1)
+        # Neck: from just below the cranium down to 0.6 face heights under the chin.
+        n = np.where((Y < bottom+.1*H) & (Y > bottom-NECK_LENGTH*H), n, -1)
         inside = np.maximum(e, n)*min(breadth, length)/2
-        # In front of the coronal plane the envelope never constrains.
-        return np.where(Z > coronal, np.inf, inside).astype(np.float32)
+        if not front_sides:
+            # In front of the coronal plane the envelope never constrains.
+            return np.where(Z > coronal, np.inf, inside).astype(np.float32)
+        # Optional front-lateral bound (sides, cheeks, ears) for captures whose
+        # silhouettes do not close there either. Ears get extra breadth; the
+        # region above the forehead (hair, hats) stays unconstrained; below the
+        # chin the neck may not come forward of the chin.
+        e2 = 1-np.sqrt((X/(EAR_BREADTH*breadth/2))**2+((Y-centre_y)/half_h)**2+((Z-centre_z)/(length/2))**2)
+        side = e2*min(breadth, length)/2
+        neck_front = (f['chin']@f['z']-.10*W)-Z
+        front = np.where(Y < bottom, np.minimum(np.maximum(side, n*min(breadth, length)/2), neck_front), side)
+        # Above the forehead hair or a hat may project well forward (a cap
+        # brim), but not without limit: at most 0.6 W ahead of the forehead.
+        hat = (f['forehead']@f['z']+HAT_REACH*W)-Z
+        front = np.where(Y > f['forehead']@f['y'], hat, front)
+        return np.where(Z > coronal, front, inside).astype(np.float32)
 
+    def extent(margin=.05):
+        """World-axis bounding box of the permitted volume (sampled)."""
+        g = np.linspace(-1, 1, 25); a, b, c = np.meshgrid(g, g, g, indexing='ij')
+        local = np.c_[a.ravel()*EAR_BREADTH*breadth/2, b.ravel()*half_h+centre_y-.6*H*(b.ravel() < 0), c.ravel()*(length/2+HAT_REACH*W)+centre_z+.3*W]
+        P = np.outer(local[:, 0]+f['temple_mid']@f['x'], f['x'])+np.outer(local[:, 1], f['y'])+np.outer(local[:, 2], f['z'])
+        P = P[field(P) > 0]
+        lo, hi = P.min(0), P.max(0); pad = margin*(hi-lo)
+        return np.array([lo-pad, hi+pad])
+
+    field.extent = extent
     return field, {'status': 'applied', 'region': 'behind the coronal plane through the temples',
                    'bitemporal_width': W, 'face_height': H, 'cranial_breadth': breadth, 'cranial_length': length,
                    'ratios': {'breadth_to_width': BREADTH, 'length_to_width': LENGTH, 'vertex_above_forehead_to_height': VERTEX},
