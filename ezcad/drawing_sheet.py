@@ -68,6 +68,10 @@ def normalize_auxiliary_views(items):
     return sorted(result,key=lambda a:a['slot'])
 
 
+def scale_label(k):
+    return f'{k:g}:1' if k >= 1 else f'1:{1/k:g}'
+
+
 def render_sheet(model, posed_shapes, prior_items=None, scale=None, title='Assembly', revision='', sheet='A', title_block=None, dimensions=None, annotations=None, display_mode='visible', section=None, detail=None, break_view=None, hole_dimensions=None, hole_locations=None, point_dimensions=None, view_offsets=None, balloon_positions=None, auxiliary_views=None, drawing_sketch=None):
     if scale is not None and (type(scale) not in (int, float) or not math.isfinite(scale) or scale <= 0):
         raise ValueError('Drawing scale must be a finite positive number or automatic')
@@ -113,6 +117,7 @@ def render_sheet(model, posed_shapes, prior_items=None, scale=None, title='Assem
     slots = {'TOP': (.45,.65,leftw,rowh), 'FRONT': (.45,.65+rowh+.55,leftw,rowh),
              'RIGHT': (.70+leftw,.65+rowh+.55,rightw,rowh), 'ISO': (.70+leftw,.65,rightw,rowh)}
     projected = {}
+    fits = {}
     limit = math.inf
     views = dict(VIEWS)
     if section:
@@ -137,13 +142,23 @@ def render_sheet(model, posed_shapes, prior_items=None, scale=None, title='Assem
         lo = tuple(min(p[i] for p in pts) for i in (0,1))
         hi = tuple(max(p[i] for p in pts) for i in (0,1))
         x,y,w,h = slots[name]
-        limit = min(limit, (w-.4)*25.4/max(hi[0]-lo[0],1e-9),
-                    (h-.7)*25.4/max(hi[1]-lo[1],1e-9))
+        fit = min((w-.4)*25.4/max(hi[0]-lo[0],1e-9), (h-.7)*25.4/max(hi[1]-lo[1],1e-9))
+        fits[name] = fit
+        # The pictorial view is a reference view with its own labeled scale,
+        # so it does not constrain the measured orthographic sheet scale.
+        if name != 'ISO':
+            limit = min(limit, fit)
         projected[name] = (visible,hidden,lo,hi)
     if scale is None:
         scale = next((s for s in SCALES if s <= limit), None)
     if scale is None or not math.isfinite(scale) or scale <= 0 or scale > limit:
         raise ValueError('Requested scale does not fit ANSI '+sheet)
+    view_scales = {name: scale for name in projected}
+    if 'ISO' in projected and scale > fits['ISO']:
+        iso_scale = next((s for s in SCALES if s <= fits['ISO']), None)
+        if iso_scale is None:
+            raise ValueError('Pictorial view does not fit ANSI '+sheet)
+        view_scales['ISO'] = iso_scale
     ET.register_namespace('', NS)
     root = ET.Element('{'+NS+'}svg', width=f'{sw:g}in', height=f'{sh:g}in', viewBox=f'0 0 {sw:g} {sh:g}')
     def el(tag, **attrs):
@@ -159,17 +174,19 @@ def render_sheet(model, posed_shapes, prior_items=None, scale=None, title='Assem
     for name,(visible,hidden,lo,hi) in projected.items():
         x,y,w,h = slots[name]
         dx,dy = view_offsets.get(name,(0,0))
-        if abs(dx)+(hi[0]-lo[0])*scale/50.8 > w/2-.2+1e-8 or abs(dy)+(hi[1]-lo[1])*scale/50.8 > h/2-.35+1e-8:
+        if abs(dx)+(hi[0]-lo[0])*view_scales[name]/50.8 > w/2-.2+1e-8 or abs(dy)+(hi[1]-lo[1])*view_scales[name]/50.8 > h/2-.35+1e-8:
             raise ValueError('View geometry must remain within its assigned drawing region: '+name)
+        k = view_scales[name]
         cx,cy = x+w/2+dx,y+h/2+dy
         mx,my = (lo[0]+hi[0])/2,(lo[1]+hi[1])/2
-        def xy(p,cx=cx,cy=cy,mx=mx,my=my):
-            return (cx+(p[0]-mx)*scale/25.4,cy-(p[1]-my)*scale/25.4)
+        def xy(p,cx=cx,cy=cy,mx=mx,my=my,k=k):
+            return (cx+(p[0]-mx)*k/25.4,cy-(p[1]-my)*k/25.4)
         transforms[name] = xy
         if name in ('TOP','FRONT','RIGHT'):
             view_frames[name] = {'origin':list(xy((0,0))), 'scale':scale, 'region':[x,y,w,h],
-                                 'min_in':[v/25.4 for v in lo], 'max_in':[v/25.4 for v in hi]}
-        text(x,y-.12,name,data_view_handle=name)
+                                 'min_in':[round(v/25.4,9) for v in lo], 'max_in':[round(v/25.4,9) for v in hi]}
+        label = name if view_scales[name] == scale else f'{name} (SCALE {scale_label(view_scales[name])})'
+        text(x,y-.12,label,data_view_handle=name)
         is_section = name == 'SECTION A-A'
         if is_section:
             for stroke in hatch_faces(section_faces, views[name], offset_mm, HATCH_PITCH_IN*25.4/scale):
@@ -291,7 +308,7 @@ def render_sheet(model, posed_shapes, prior_items=None, scale=None, title='Assem
             'snap_targets':snap_targets(model,posed_shapes,projected,transforms,scale,display_mode),
             'point_targets':point_targets(projected,transforms,display_mode,sketch),
             'dimensions':resolved_dims, 'annotations':gdt, 'display_mode':display_mode, 'section':section, 'detail':detail, 'break_view':break_view,
-            'view_offsets':view_offsets, 'balloon_positions':custom, 'view_frames':view_frames, 'auxiliary_views':auxiliary_views, 'drawing_sketch':drawing_sketch,
+            'view_offsets':view_offsets, 'view_scales':view_scales, 'balloon_positions':custom, 'view_frames':view_frames, 'auxiliary_views':auxiliary_views, 'drawing_sketch':drawing_sketch,
             'projection':'sampled_wireframe_reference' if display_mode == 'wireframe' else 'brep_hidden_line'}
 
 

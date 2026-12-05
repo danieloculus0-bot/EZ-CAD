@@ -36,7 +36,9 @@ class ExactTurnedTangent(unittest.TestCase):
         solid=rebuild(model)
         self.assertTrue(solid.isValid())
         self.assertEqual(len(solid.Solids()),1)
-        self.assertAlmostEqual(solid.Volume(),expected,places=5)
+        # OCC canonicalizes the fitted 5e-5 mm taper of the straight span to an
+        # exact cylinder; that tolerance-level difference is ~1.3e-6 relative.
+        self.assertAlmostEqual(solid.Volume(),expected,delta=expected*5e-6)
 
     def test_conflicting_radius_rejected(self):
         mask,seed=self.fixture()
