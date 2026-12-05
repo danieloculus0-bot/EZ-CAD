@@ -65,3 +65,19 @@ class PhotoRefine(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class DepthFusion(unittest.TestCase):
+    def test_fused_surface_keeps_concavity_and_labels_unseen_regions(self):
+        from ezcad.depth_fusion import fuse
+        truth = dented(); V = views(truth)
+        coarse, _ = refine(trimesh.creation.icosphere(3, 50.), V, edge_mm=2.)
+        out, receipt = fuse(coarse, V, voxel=1.)
+        self.assertTrue(out.is_volume)
+        r = np.linalg.norm(out.vertices-out.vertices.mean(0)*0, axis=1); u = out.vertices/r[:, None]
+        self.assertLess(np.median(r[u[:, 2] > np.cos(np.radians(6))]), 50-2.)
+        rim = (u[:, 2] < np.cos(np.radians(35))) & (u[:, 2] > .5)
+        self.assertLess(np.abs(np.median(r[rim])-50.), .6)
+        back = u[:, 2] < -.6
+        self.assertTrue(np.all(receipt['vertex_evidence'][back] == 'inferred'))
+        self.assertGreater(receipt['consistent_depth_samples'], 2000)

@@ -156,7 +156,7 @@ def _downsample(row,P,limit=1024):
     return mask,A@P
 
 
-def build_surface(rows,report,neutral_indices,resolution=128,detail=True):
+def build_surface(rows,report,neutral_indices,resolution=128,detail=True,fusion=True):
     from .visual_hull import reconstruct
     from .dense_surface import reconstruct as stereo
     from .stereo_rectify import rectify
@@ -201,6 +201,18 @@ def build_surface(rows,report,neutral_indices,resolution=128,detail=True):
             stage.update(dense_status='accepted',dense_method='multi_view_photo_consistency',dense_refinement=receipt,
                          surface_evidence={'observed_vertices':int((evidence=='observed').sum()),'inferred_vertices':int((evidence=='inferred').sum())})
             detail=False
+            if fusion:
+                # Re-extract from per-view depth maps fused into a signed
+                # distance field: finer detail and no folded crease flaps.
+                from .depth_fusion import fuse
+                try:
+                    fused,fusion_receipt=fuse(result,[{'gray':rows[i]['gray'],'mask':rows[i]['mask'],'projection':projections[i]} for i in ids])
+                    evidence=fusion_receipt.pop('vertex_evidence')
+                    result=fused
+                    stage.update(dense_method='multi_view_photo_consistency+depth_map_sdf_fusion',depth_fusion=fusion_receipt,
+                                 surface_evidence={'observed_vertices':int((evidence=='observed').sum()),'inferred_vertices':int((evidence=='inferred').sum())})
+                except (ValueError,cv2.error,np.linalg.LinAlgError,MemoryError) as exc:
+                    stage['depth_fusion_reason']=str(exc)[:400]
         except (ValueError,cv2.error,np.linalg.LinAlgError) as exc:
             stage['multi_view_dense_reason']=str(exc)[:400]
     if detail:
@@ -306,7 +318,9 @@ def execute(req):
     feature_receipt=None
     if req.get('feature_refinement',True) is True:
         feature_receipt=_feature_refine(rows,report,observations,neutral,stable)
-    mesh,stage=build_surface(rows,report,neutral,req.get('resolution',128),req.get('dense_detail',True) is True)
+    fusion=req.get('depth_fusion',True)
+    if type(fusion) is not bool:raise ValueError('Invalid depth fusion option')
+    mesh,stage=build_surface(rows,report,neutral,req.get('resolution',128),req.get('dense_detail',True) is True,fusion)
     if feature_receipt is not None:stage['feature_camera_refinement']=feature_receipt
     if not mesh.is_volume:raise ValueError('No closed positive-volume model generated')
     from .generation import reconstruction_quality
