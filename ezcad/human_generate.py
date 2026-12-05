@@ -410,8 +410,47 @@ def _feature_refine(rows,report,observations,neutral,stable):
     return receipt
 
 
+def _seeded_surface(rows,photos,report,neutral,options):
+    """Seed-first method: local TripoSR mesh from one photo, modified by the
+    face-prior points and every accepted silhouette (seed_fit)."""
+    from . import seed_fit
+    from .face_observations import render_landmarker
+    from .generation import photo_mesh
+    from .face_prior import N
+    if not all(str(k) in report['fixed_anchors'] for k in range(N)):
+        raise ValueError('Seeded reconstruction needs the face-mesh prior (all face points)')
+    X=np.array([report['fixed_anchors'][str(k)] for k in range(N)],float)
+    projections={v['view']:np.asarray(v['projection'],float) for v in report['views'] if v['accepted']}
+    ids=[i for i in neutral if i in projections and rows[i]['mask'] is not None]
+    if len(ids)<3:raise ValueError('Seeded reconstruction needs three accepted silhouettes')
+    detector=render_landmarker()
+    if detector is None:raise ValueError('Seeded reconstruction needs the local landmark model')
+    _,_,fwd=seed_fit.head_axes(X)
+    def facing(i):   # camera looking most directly at the face
+        P=projections[i];C=-np.linalg.solve(P[:,:3],P[:,3]);d=C-X[1];return float(d@fwd/np.linalg.norm(d))
+    seed_view=options.get('seed_view')
+    if seed_view is None:seed_view=max(ids,key=facing)
+    if type(seed_view) is not int or seed_view not in ids:raise ValueError('Seed view must be an accepted static-expression photo')
+    # Subject on transparent background: TripoSR places it on gray itself.
+    with Image.open(io.BytesIO(base64.b64decode(photos[seed_view],validate=True))) as im:rgba=np.asarray(im.convert('RGBA')).copy()
+    rgba[:,:,3]=np.where(rows[seed_view]['mask'],255,0)
+    buf=io.BytesIO();Image.fromarray(rgba).save(buf,'PNG')
+    data,prep=photo_mesh(buf.getvalue(),allow_estimate=True,resolution=256,device=options.get('device','auto'),
+                         return_preparation=True,remove_background=False,geometry_only=False)
+    seed=trimesh.load(io.BytesIO(data),file_type='glb',force='mesh',process=False)
+    corr,corr_receipt=seed_fit.find_correspondence(seed,detector)
+    views=seed_fit.views_from_masks([rows[i]['mask'] for i in ids],[projections[i] for i in ids],X)
+    mesh,receipt=seed_fit.fit(seed,corr,X,views)
+    receipt.pop('correspondence',None)
+    receipt.update(seed_view=seed_view,seed_correspondence=corr_receipt,seed_extraction=prep.get('extraction'),silhouette_views=ids)
+    return mesh,{'seed_first':receipt}
+
+
 def execute(req):
     if req.get('allow_estimate') is not True:raise ValueError('Confirm estimated reconstruction')
+    method=req.get('method','reconstruction')
+    if method not in ('reconstruction','seeded'):raise ValueError('Choose reconstruction or seeded method')
+    if method=='seeded' and req.get('face_prior','auto') is False:raise ValueError('Seeded reconstruction needs the face prior')
     photos=req.get('images');rows=_load(photos,req.get('masks'))
     neutral=req.get('neutral_indices')
     if not isinstance(neutral,list) or len(neutral)<3 or any(type(i) is not int or not 0<=i<len(rows) for i in neutral) or len(set(neutral))!=len(neutral):
@@ -434,6 +473,7 @@ def execute(req):
         observations=[{k:p for k,p in o.items() if k in stable} for o in observations] if isinstance(observations,list) and all(isinstance(o,dict) for o in observations) else observations
     face_prior=req.get('face_prior','auto')
     if face_prior not in ('auto',True,False):raise ValueError('Invalid face prior option')
+    if method=='seeded':face_prior=True
     if not isinstance(observations,list) or len(observations)!=len(rows) or any(not isinstance(o,dict) for o in observations):
         raise ValueError('Supply one landmark dictionary per image')
     eligible=[i for i,o in enumerate(observations) if len(set(o)&set(stable))>=12]
@@ -466,7 +506,9 @@ def execute(req):
     if type(fusion) is not bool:raise ValueError('Invalid depth fusion option')
     dense=req.get('dense_detail',True)
     if dense not in (True,False,'force'):raise ValueError('Invalid dense detail option')
-    mesh,stage=build_surface(rows,report,neutral,req.get('resolution',128),dense,fusion)
+    if method=='seeded':
+        mesh,stage=_seeded_surface(rows,photos,report,neutral,{k:req[k] for k in ('seed_view','device') if k in req})
+    else:mesh,stage=build_surface(rows,report,neutral,req.get('resolution',128),dense,fusion)
     if feature_receipt is not None:stage['feature_camera_refinement']=feature_receipt
     if not mesh.is_volume:raise ValueError('No closed positive-volume model generated')
     from .generation import reconstruction_quality
@@ -481,7 +523,7 @@ def execute(req):
     return {'kind':'human_generate','glb':base64.b64encode(data).decode(),'artifact_sha256':_digest(data),
         'source_hashes':[row['sha256'] for row in rows],'source_sha256':_digest(''.join(row['sha256'] for row in rows).encode()),'estimated':True,'native_import':True,'geometry_only':True,
         'scale_calibrated':False,'relative_longest_extent':extent,'relative_bounds':bounds,'quality':quality,
-        'reconstruction':{'method':'local_photo_camera_hull_dense_pipeline','observation_origin':origin,
+        'reconstruction':{'method':'local_seed_first_neural_then_evidence' if method=='seeded' else 'local_photo_camera_hull_dense_pipeline','observation_origin':origin,
             'camera_estimates':report['camera_estimates'],'accepted_pose_views':[v['view'] for v in report['views'] if v['accepted']],
             'mask_sources':[row['mask_source'] for row in rows],**stage,
             **({'face_prior':report['face_prior']} if 'face_prior' in report else {}),

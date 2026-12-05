@@ -97,6 +97,24 @@ def detect(req):
         'limitations':'Predicted 2D observations only. Occluded landmarks may be inferred by the detector. Review actual visibility and consistent expression before triangulation; no identity matching or metric depth prediction.'}
 
 
+def render_landmarker():
+    """Callable rgb -> (468, 2) pixel landmarks for synthetic renders of a
+    local seed mesh, or None when the verified model is not provisioned."""
+    config=configured_model()
+    if config is None:return None
+    import mediapipe as mp
+    vision=mp.tasks.vision
+    options=vision.FaceLandmarkerOptions(base_options=mp.tasks.BaseOptions(model_asset_path=str(config[0])),
+        running_mode=vision.RunningMode.IMAGE,num_faces=1,min_face_detection_confidence=.5)
+    def detect_render(rgb):
+        rgb=np.ascontiguousarray(rgb,dtype=np.uint8);h,w=rgb.shape[:2]
+        with vision.FaceLandmarker.create_from_options(options) as detector:
+            faces=detector.detect(mp.Image(image_format=mp.ImageFormat.SRGB,data=rgb)).face_landmarks
+        if len(faces)!=1:return None
+        return np.array([[p.x*w,p.y*h] for p in faces[0][:468]],float)
+    return detect_render
+
+
 def execute(req):
     if req.get('operation')=='human_detect':return detect(req)
     if req.get('operation')=='human_reviewed_auto_camera':
