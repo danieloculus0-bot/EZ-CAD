@@ -274,5 +274,18 @@ new MutationObserver(refresh).observe($('form'),{childList:true});
 window.addEventListener('beforeunload',e=>{
     if(draft||pending||documents.some(doc=>dirty(doc))){e.preventDefault();e.returnValue=''}
 });
+// Inventor-style quick access toolbar in the title bar: icon buttons with
+// tooltips, so the viewport keeps the row the toolbar used to occupy.
+{
+    const menus=header.querySelector('.ez-menu-bar');
+    if(menus){menus.after(quick);quick.classList.add('in-title')}
+    const css=document.createElement('style');
+    css.textContent='header .ez-quickbar.in-title{border:0;background:none;padding:0 0 0 10px;margin-left:6px;border-left:1px solid var(--border);gap:1px}'
+        +'header .ez-quickbar.in-title button{height:28px;width:30px;justify-content:center;padding:0}'
+        +'header .ez-quickbar.in-title button>span{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}'
+        +'header .ez-quickbar.in-title>:not(button){display:none}'
+        +'@media (max-width:1500px){header .tag,header .badge{display:none}}';
+    document.head.append(css);
+}
 refresh();
 })();
