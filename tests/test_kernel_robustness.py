@@ -138,3 +138,100 @@ class Draft(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class PolygonPersistentNaming(unittest.TestCase):
+    POINTS = [[0, 0], [60, 0], [60, 20], [30, 40], [0, 20]]
+
+    def model(self, *extra):
+        return doc(dict(id='s', type='sketch', kind='polygon', plane='XY', points=[list(p) for p in self.POINTS]),
+                   dict(id='e', type='extrude', sketch='s', distance=10), *extra)
+
+    def refs(self, model):
+        from ezcad.kernel import preview
+        data = preview(model)
+        return data['edge_refs'], [f['ref'] for f in data['face_meshes']]
+
+    def pick(self, refs, role):
+        return next(r for r in refs if (r.get('topology') or {}).get('role') == role)
+
+    def test_every_boundary_is_named_by_sketch_index(self):
+        edges, faces = self.refs(self.model())
+        roles = sorted(tuple(r['topology']['role']) for r in edges)
+        self.assertEqual(roles, sorted([(k, i) for i in range(5) for k in ('bottom', 'top', 'vertical')]))
+        self.assertEqual(sorted(tuple(r['topology']['role']) for r in faces),
+                         sorted([('side', i) for i in range(5)] + [('cap', 'min'), ('cap', 'max')]))
+
+    def test_apex_fillet_follows_dimension_edits(self):
+        import copy
+        import json
+        edges, _ = self.refs(self.model())
+        model = json.loads(json.dumps(self.model(dict(id='f', type='fillet', size=3,
+                                                      edge_refs=[self.pick(edges, ['vertical', 3])]))))
+        base = rebuild(self.model()).Volume()
+        # A 3 mm fillet on the apex edge removes r^2 (cot(t/2) - (pi - t)/2) * h
+        # where t is the interior angle at the apex.
+        def removed(apex):
+            a, b, c = (self.POINTS[2], apex, self.POINTS[4])
+            u = (a[0] - b[0], a[1] - b[1]); v = (c[0] - b[0], c[1] - b[1])
+            t = math.acos((u[0] * v[0] + u[1] * v[1]) / math.hypot(*u) / math.hypot(*v))
+            return 9 * (1 / math.tan(t / 2) - (math.pi - t) / 2) * 10
+        self.assertAlmostEqual(base - rebuild(model).Volume(), removed([30, 40]), places=4)
+        moved = copy.deepcopy(model)
+        moved['features'][0]['points'][3] = [30, 60]
+        shape = rebuild(moved)
+        self.assertTrue(shape.isValid())
+        unfilleted = rebuild(dict(moved, features=moved['features'][:2])).Volume()
+        self.assertAlmostEqual(unfilleted - shape.Volume(), removed([30, 60]), places=4)
+
+    def test_vertex_count_change_requires_reselection(self):
+        import copy
+        edges, _ = self.refs(self.model())
+        model = self.model(dict(id='f', type='fillet', size=3, edge_refs=[self.pick(edges, ['vertical', 3])]))
+        model['features'][0]['points'].insert(1, [30, -5])
+        with self.assertRaisesRegex(ValueError, 'reselect'):
+            rebuild(model)
+
+    def test_cap_edge_chamfer_survives_through_hole_edits(self):
+        import copy
+        hole = dict(id='h', type='hole', plane='XY', x=30, y=15, diameter=6, start='surface', extent='through_all')
+        edges, _ = self.refs(self.model(hole))
+        model = self.model(hole, dict(id='c', type='chamfer', size=1, edge_refs=[self.pick(edges, ['top', 0])]))
+        # prism area 1800 mm^2; 1 mm x 1 mm chamfer is 0.5 mm^2 along 60 mm
+        expected = 60 * 20 * 10 + .5 * 60 * 20 * 10 - math.pi * 9 * 10 - .5 * 60
+        self.assertAlmostEqual(rebuild(model).Volume(), expected, places=4)
+        moved = copy.deepcopy(model)
+        moved['features'][2]['x'] = 20
+        self.assertAlmostEqual(rebuild(moved).Volume(), expected, places=4)
+        wider = copy.deepcopy(model)
+        wider['features'][0]['points'][1] = [90, 0]
+        wider['features'][0]['points'][2] = [90, 20]
+        area = .5 * abs(sum(a[0] * b[1] - b[0] * a[1] for a, b in
+                            zip(wider['features'][0]['points'], wider['features'][0]['points'][1:] + wider['features'][0]['points'][:1])))
+        self.assertAlmostEqual(rebuild(wider).Volume(), area * 10 - math.pi * 9 * 10 - .5 * 90, places=4)
+
+
+class StaleHoleProvenance(unittest.TestCase):
+    def test_preview_resolves_surface_holes_without_stored_offset(self):
+        from ezcad.kernel import preview
+        hole = dict(id='h', type='hole', plane='XY', x=0, y=0, diameter=6, start='surface', extent='through_all')
+        data = preview(doc(*PLATE, hole))
+        self.assertEqual(sum((r.get('topology') or {}).get('scheme') == 'through-cut-ring-v1' for r in data['edge_refs']), 2)
+
+    def test_rim_chamfer_follows_thickness_with_stale_ui_offset(self):
+        import copy
+        from ezcad.kernel import preview
+        # The desktop stores the entry offset it saw at creation time.
+        hole = dict(id='h', type='hole', plane='XY', x=0, y=0, diameter=6, offset=10, depth=10,
+                    start='surface', extent='through_all')
+        model = doc(*PLATE, hole)
+        rim = next(r for r in preview(model)['edge_refs']
+                   if (r.get('topology') or {}).get('scheme') == 'through-cut-ring-v1'
+                   and r['topology']['ring']['role'][-1] == 'max')
+        model['features'].append(dict(id='c', type='chamfer', size=1, edge_refs=[rim]))
+        thick = copy.deepcopy(model)
+        thick['features'][1]['distance'] = 20
+        cone = math.pi / 3 * ((3 + 1)**2 + (3 + 1) * 3 + 9) - math.pi * 9
+        shape = rebuild(thick)
+        self.assertAlmostEqual(shape.Volume(), 80 * 40 * 20 - math.pi * 9 * 20 - cone, places=4)
+        self.assertFalse(shape.isInside(cq.Vector(3.5, 0, 19.8)))
