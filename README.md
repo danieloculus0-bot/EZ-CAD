@@ -41,6 +41,7 @@ Start a 2D sketch, enter dimensions or draw a profile, finish the sketch, then e
 | EZ FAIR | Integrated inspection reporting, including the native drawing-to-FAI workflow |
 | EZ CAM | Integrated limited facing preview; not a full production CAM suite |
 | Model generation | Auto Sketch, vector PDF-to-CAD, local single-image neural reconstruction, multi-view assessment and reconstruction, reviewed engineering-dimension inference and native assembly planning |
+| Mechanical design (text to assembly) | Engineering request → native EZpt parts and jointed EZasm assembly, verified for B-rep validity, interference across motion, fits, walls and printability; geometry-derived joint limits; STEP/STL/3MF/BOM package. See [docs/MECHANICAL-DESIGN-ENGINE.md](docs/MECHANICAL-DESIGN-ENGINE.md) |
 | Hybrid geometry (experimental) | Imported meshes, native CAD additions, independent body targeting, mesh editing and Boolean operations |
 
 The static [browser preview](https://danieloculus0-bot.github.io/EZ-CAD/) has a reduced client-side mesh engine. It is not the desktop B-rep kernel and does not perform neural inference.

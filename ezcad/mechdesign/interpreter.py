@@ -132,7 +132,8 @@ def interpret(text, options=None):
     composer = REGISTRY[name]
     dims = dimensions(text)
     spec['dimensions'] = dims
-    metric = any(d['unit'].startswith(('mm', 'millim', 'cm', 'centim')) for d in dims) or 'metric' in text.lower()
+    metric = (any(d['unit'].startswith(('mm', 'millim', 'cm', 'centim')) for d in dims) or 'metric' in text.lower()
+              or bool(re.search(r'\d\s*(mm|cm|millimet(?:er|re)s?)\b', text.lower())))
     spec['units'] = options.get('units') or ('mm' if metric else 'in')
     if options.get('units'):
         spec['explicit'].append(('units', options['units'], 'caller option'))
