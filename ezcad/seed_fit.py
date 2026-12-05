@@ -116,22 +116,66 @@ def find_correspondence(mesh, detector, size=1024):
     raise ValueError('No face found on the seed from any axis-aligned view')
 
 
-def views_from_masks(masks, projections, X, neck_mm=150.):
-    """ANATOMY/BACKGROUND labels from subject masks; the body below the neck
-    crop is UNKNOWN (the seed is cut there, the photos are not)."""
-    up, right, fwd = head_axes(X); plane = X[CHIN]-up*(neck_mm-10)
-    def box(lo, hi, half):
-        b = trimesh.creation.box(extents=(2*half, 2*half, hi-lo))
-        T = np.eye(4); T[:3, :3] = np.column_stack([right, fwd, up]); T[:3, 3] = plane+up*(lo+hi)/2
-        b.apply_transform(T); return b
-    below = box(-260., 0., 170.)
-    above = box(0., 260., 120.)
+def neck_keep(X, neck_mm=110., neck_radius=72., margin=0.):
+    """Head plus neck; the unmeasured shoulders are cut away. The allowed
+    radius about the neck axis widens smoothly from the neck (25 mm below the
+    chin) to the full head (35 mm above it), so the jaw and ears are kept and
+    the collar and trapezius are not."""
+    up, _, fwd = head_axes(X); chin = X[CHIN]@up; axis = X[[234, 454]].mean(0)+12.*fwd
+    def keep(p):
+        h = p@up-chin; a = p-axis; r = np.linalg.norm(a-np.outer(a@up, up), axis=1)
+        s = np.clip((h+25.)/60., 0, 1); limit = neck_radius+margin+s*s*(3-2*s)*400.
+        return (h > -(neck_mm-margin)) & (r < limit)
+    return keep
+
+
+def views_from_masks(masks, projections, X, neck_mm=110., neck_radius=72.):
+    """ANATOMY/BACKGROUND labels from subject masks. Subject pixels whose ray
+    passes the neck axis where the solid is cropped (shoulders, chest) are
+    UNKNOWN: the seed is cut there, the photographs are not. Ray geometry
+    only, so close selfie cameras need no clipping."""
+    up, _, fwd = head_axes(X); axis = X[[234, 454]].mean(0)+12.*fwd
+    keep = neck_keep(X, neck_mm, neck_radius, margin=8.)
     out = []
     for m, P in zip(masks, projections):
         P = np.asarray(P, float); lab = np.where(m, ANATOMY, 0).astype(np.int8)
+        ys, xs = np.nonzero(m)
+        if len(xs):
+            C = -np.linalg.solve(P[:, :3], P[:, 3])
+            d = np.linalg.solve(P[:, :3], np.stack([xs, ys, np.ones_like(xs)]).astype(float)).T
+            d /= np.linalg.norm(d, axis=1, keepdims=True)
+            # Closest point on each ray to the vertical neck axis.
+            w0 = C-axis; b = d@up; dd = w0@up; e = d@w0
+            t = np.maximum((b*dd-e)/np.maximum(1-b*b, 1e-9), 0.)
+            lab[ys[~keep(C+t[:, None]*d)], xs[~keep(C+t[:, None]*d)]] = UNKNOWN
+        out.append({'projection': P, 'label': lab})
+    return out
+
+
+def seed_labels(views, seed_aligned, keep, near=15.):
+    """Fill missing labels for views given as {'projection', 'mask'}: subject
+    pixels where the visible aligned seed surface lies outside the crop
+    (its shoulders, chest) become UNKNOWN."""
+    v = np.asarray(seed_aligned.vertices); f = np.asarray(seed_aligned.faces)
+    outside = ~keep(v[f].mean(1))
+    out = []
+    for view in views:
+        if 'label' in view:out.append(view); continue
+        P = np.asarray(view['projection'], float); m = np.asarray(view['mask'], bool)
+        lab = views_from_masks([m], [P], view['X'])[0]['label'] if 'X' in view else np.where(m, ANATOMY, 0).astype(np.int8)
+        n = P[2, :3]/np.linalg.norm(P[2, :3]); dz = P[2, 3]/np.linalg.norm(P[2, :3])
+        front = (v@n+dz)[f].min(1) > near                   # faces wholly in front of the camera
+        sub = trimesh.Trimesh(v, f[front], process=False)
         try:
-            b = _render_ids(below, P, m.shape) >= 0; a = _render_ids(above, P, m.shape) >= 0
-            lab[b & ~a] = UNKNOWN
+            ids = _render_ids(sub, P, m.shape); hit = ids >= 0
+            fid = np.flatnonzero(front)[ids[hit]]
+            shoulder = np.zeros(m.shape, bool); shoulder[hit] = outside[fid]
+            head = np.zeros(m.shape, bool); head[hit] = ~outside[fid]
+            # The seed's shoulders are often narrower than the photo's: grow
+            # the shoulder region outward, never over the seed's head/neck.
+            r = max(3, int(.03*max(m.shape)))
+            grown = cv2.dilate(shoulder.astype(np.uint8), cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2*r+1, 2*r+1))).astype(bool)
+            lab[m & (shoulder | (grown & ~head))] = UNKNOWN
         except ValueError:pass
         out.append({'projection': P, 'label': lab})
     return out
@@ -224,26 +268,34 @@ def crown_deform(vertices, base, up, right, fwd, params, ramp=40.):
 
     Lift g(h) = (sv-1) h w(h) and lateral scaling weighted by w(h), with w a
     smoothstep over ``ramp`` mm: zero value and slope at the hairline."""
-    sv, sz, sx = params; v = np.asarray(vertices, float); d = v-base
+    if len(params) == 3:sv, sz, sx = params; sb = sz
+    else:sv, sz, sb, sx = params
+    v = np.asarray(vertices, float); d = v-base
     h = d@up; s = np.clip(h/ramp, 0, 1); w = s*s*(3-2*s)
     above = v[(h > -ramp/4) & (h < ramp/4)]
     axis = above.mean(0) if len(above) else base        # head axis at the hairline
     a = v-axis; ar = a@right; af = a@fwd
-    return v+w[:, None]*((sx-1)*ar[:, None]*right+(sz-1)*af[:, None]*fwd)+((sv-1)*h*w)[:, None]*up
+    depth = np.where(af >= 0, sz-1, sb-1)          # front and back of the axis
+    return v+w[:, None]*((sx-1)*ar[:, None]*right+(depth*af)[:, None]*fwd)+((sv-1)*h*w)[:, None]*up
 
 
-def crown_fit(mesh, X, views, keep=None, ramp=40., steps=(.08, .04, .02, .01), bounds=(.8, 1.5)):
-    """Coordinate search of crown (height, depth, breadth) scales by mean IoU."""
+def crown_fit(mesh, X, views, keep=None, ramp=40., steps=(.08, .04, .02, .01), bounds=(.8, 1.5), split_depth=True):
+    """Coordinate search of crown scales by mean IoU: height, front depth,
+    back depth (when split_depth) and breadth."""
     up, right, fwd = head_axes(X); base = X[list(HAIRLINE)].mean(0); v0 = np.asarray(mesh.vertices)
     def make(p):
         return trimesh.Trimesh(crown_deform(v0, base, up, right, fwd, p, ramp), mesh.faces, process=False)
-    def score(p):return float(np.nanmean(silhouette_iou(make(p), views, keep)))
-    p = np.ones(3); best = score(p); start = best; evals = 1
+    def score(p):
+        r = np.sort(silhouette_iou(make(p), views, keep)); r = r[~np.isnan(r)]
+        # One inconsistent photo (hair moved, strong tilt) must not drive the
+        # crown: drop the worst view when there are enough.
+        return float(np.mean(r[1:] if len(r) >= 6 else r))
+    p = np.ones(4 if split_depth else 3); best = score(p); start = best; evals = 1
     for step in steps:
         improved = True
         while improved:
             improved = False
-            for k in range(3):
+            for k in range(len(p)):
                 for sgn in (1, -1):
                     q = p.copy(); q[k] += sgn*step
                     if not bounds[0] <= q[k] <= bounds[1]:continue
@@ -252,40 +304,53 @@ def crown_fit(mesh, X, views, keep=None, ramp=40., steps=(.08, .04, .02, .01), b
     out = make(p)
     try:out.visual.vertex_colors = mesh.visual.vertex_colors
     except (AttributeError, ValueError):pass
-    return out, {'height': float(p[0]), 'depth': float(p[1]), 'breadth': float(p[2]),
-                 'iou_before': start, 'iou_after': best, 'evaluations': evals, 'ramp_mm': ramp}
+    names = ('height', 'front_depth', 'back_depth', 'breadth') if split_depth else ('height', 'depth', 'breadth')
+    return out, {**{k: float(x) for k, x in zip(names, p)},
+                 'iou_before': start, 'iou_after': best, 'evaluations': evals, 'ramp_mm': ramp,
+                 'objective': 'mean IoU without the single worst view (>= 6 views)'}
 
 
-def fit(seed, seed_corr, X, views, neck_mm=150., pitch=2., refine_iterations=8, ramp=40., face_budget=240_000):
+def fit(seed, seed_corr, X, views, neck_mm=110., pitch=1.4, refine_iterations=8, ramp=40., face_budget=240_000, neck_radius=72., refine_smooth=None):
     """Full seed-first modification. seed: neural mesh in its own frame;
     seed_corr: landmark correspondence on it; X: evidence face points (mm);
-    views: [{'projection', 'label'}]. Returns (mesh, receipt)."""
+    views: [{'projection', 'label'}] or [{'projection', 'mask'}] (labels
+    then come from the subject mask and the aligned seed). Returns (mesh, receipt)."""
     from .face_prior import CONTOUR
     w = np.ones(len(X), bool); w[list(CONTOUR)] = False
     aligned, r_sim = similarity(seed, seed_corr, X, w)
     if not r_sim['proper_rotation']:raise ValueError('Seed alignment needs a reflection; landmarks are mirrored')
     up, _, _ = head_axes(X); chin = X[CHIN]@up
-    keep_solid = lambda p:p@up > chin-neck_mm
+    keep_solid = neck_keep(X, neck_mm, neck_radius)
+    views = seed_labels([{**v, 'X': X} if 'label' not in v else v for v in views], aligned, neck_keep(X, neck_mm, neck_radius, margin=8.))
     P = landmark_points(np.asarray(aligned.vertices), np.asarray(aligned.faces), seed_corr)
-    solid = solidify(aligned, pitch, keep_solid)
-    for _ in range(3):       # native CAD triangle budget: coarsen, do not decimate
-        if len(solid.faces) <= face_budget:break
-        pitch *= 1.05*np.sqrt(len(solid.faces)/face_budget); solid = solidify(aligned, pitch, keep_solid)
-    if len(solid.faces) > face_budget:raise ValueError('Seed solid exceeds the triangle budget')
+    # Native CAD triangle budget: choose the finest voxel pitch that fits
+    # (faces scale ~ pitch^-2), never decimate.
+    best_solid = None; tried = []
+    for _ in range(4):
+        solid = solidify(aligned, pitch, keep_solid); tried.append((round(pitch, 3), len(solid.faces)))
+        if len(solid.faces) <= face_budget and (best_solid is None or len(solid.faces) > len(best_solid[1].faces)):
+            best_solid = (pitch, solid)
+        if .9*face_budget <= len(solid.faces) <= face_budget:break
+        pitch = max(pitch*np.sqrt(len(solid.faces)/(.96*face_budget)), .75)
+    if best_solid is None:raise ValueError('Seed solid exceeds the triangle budget')
+    pitch, solid = best_solid
     corr, transfer_mm = transfer(P, solid)
     region = np.asarray(solid.vertices)@up > chin-(neck_mm-5)
     warped, r_coarse = coarse_fit(solid, corr, X, region)
-    keep_eval = lambda p:p@up > chin-(neck_mm-10)
+    keep_eval = neck_keep(X, neck_mm-10, neck_radius, margin=-2.)
     crowned, r_crown = crown_fit(warped, X, views, keep_eval, ramp)
-    region = np.asarray(crowned.vertices)@up > chin-(neck_mm-5)
-    final, r_ref = refine(crowned, corr, X, views, region, iterations=refine_iterations, step=1.)
+    # Refine moves only above the neck cut, with displacement smoothing that
+    # spans ~20 mm whatever the pitch: outline correction, not new bumps.
+    region = np.asarray(crowned.vertices)@up > chin-(neck_mm-25)
+    smooth = (20./pitch)**2 if refine_smooth is None else refine_smooth
+    final, r_ref = refine(crowned, corr, X, views, region, iterations=refine_iterations, step=1., smooth=smooth)
     try:final.visual.vertex_colors = crowned.visual.vertex_colors
     except (AttributeError, ValueError):pass
     per_view = silhouette_iou(final, views, keep_eval)
     return final, {'method': 'seed_first_neural_then_evidence',
-                   'similarity': r_sim, 'solid': {'pitch_mm': pitch, 'vertices': int(len(solid.vertices)),
+                   'similarity': r_sim, 'solid': {'pitch_mm': pitch, 'pitch_search': tried, 'vertices': int(len(solid.vertices)),
                    'watertight': bool(solid.is_watertight), 'landmark_transfer_max_mm': transfer_mm},
-                   'coarse': r_coarse, 'crown': r_crown, 'refine': {k: v for k, v in r_ref.items() if k != 'mean_known_pixel_iou'},
+                   'coarse': r_coarse, 'crown': r_crown, 'refine': {**{k: v for k, v in r_ref.items() if k != 'mean_known_pixel_iou'}, 'smooth': smooth},
                    'per_view_iou': [None if np.isnan(x) else round(float(x), 4) for x in per_view],
                    'mean_iou': float(np.nanmean(per_view)), 'watertight': bool(final.is_watertight),
                    'correspondence': corr,

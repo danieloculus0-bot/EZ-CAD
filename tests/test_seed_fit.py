@@ -107,7 +107,26 @@ def test_crown_fit_recovers_short_crown():
     out, r = seed_fit.crown_fit(short, X, views, steps=(.08, .04))
     assert r['iou_after'] > r['iou_before']+.02
     assert r['height'] > 1.1 and r['iou_after'] > .97
-    assert out.is_watertight
+    assert {'front_depth', 'back_depth', 'breadth'} <= set(r) and out.is_watertight
+
+
+def test_crown_back_depth_only_moves_the_back():
+    v = np.array([[0, -50., 60.], [0, 50., 60.]])      # fwd is -y: first point is in front
+    out = seed_fit.crown_deform(v, np.zeros(3), np.array([0, 0, 1.]), np.array([1, 0, 0.]), np.array([0, -1, 0.]),
+                                (1., 1., 1.3, 1.), ramp=40.)
+    assert np.allclose(out[0], v[0]) and out[1, 1] > v[1, 1]+10
+
+
+def test_neck_keep_cuts_shoulders_keeps_jaw():
+    head = trimesh.creation.icosphere(subdivisions=4, radius=1.); head.apply_scale([70, 90, 110])
+    X = _face_points(head); keep = seed_fit.neck_keep(X)
+    up, right, fwd = seed_fit.head_axes(X); chin = X[seed_fit.CHIN]
+    axis = X[[234, 454]].mean(0)
+    shoulder = axis+up*((chin-axis)@up-60)+right*150
+    neck = axis+up*((chin-axis)@up-60)
+    deep = axis+up*((chin-axis)@up-140)
+    assert keep(np.array([chin, neck, X[454]])).all()
+    assert not keep(np.array([shoulder, deep])).any()
 
 
 def _tiny_request(**extra):

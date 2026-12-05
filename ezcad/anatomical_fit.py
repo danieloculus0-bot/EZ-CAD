@@ -131,7 +131,7 @@ def refine(mesh, corr, X, views, region, iterations=8, step=.6, smooth=4., landm
     def score(m):
         res = [_contour_terms(m, v['projection'], v['label'], s, region) for v, s in zip(views, sdts)]
         return res, float(np.mean([r[2] for r in res]))
-    best = mesh.copy(); res, best_score = score(best); history = [best_score]; current = best
+    best = mesh.copy(); res, best_score = score(best); history = [best_score]; current = best; held_total = 0
     for _ in range(iterations):
         n = len(idx); target = np.zeros((n, 3)); weight = np.zeros(n)
         for cand, d3, _, _ in res:
@@ -145,14 +145,23 @@ def refine(mesh, corr, X, views, region, iterations=8, step=.6, smooth=4., landm
         target = np.where(weight[:, None] > 0, target/np.maximum(weight, 1e-9)[:, None], 0)
         A = diags(np.minimum(weight, 3.)+1e-3)+smooth*L
         disp = np.column_stack([spsolve(A.tocsc(), np.minimum(weight, 3.)*target[:, k]) for k in range(3)])
-        trial = current.copy(); vv = np.asarray(trial.vertices).copy(); vv[idx] += step*disp; trial.vertices = vv
+        base_v = np.asarray(current.vertices); vv = base_v.copy(); vv[idx] += step*disp
+        trial = trimesh.Trimesh(vv, f, process=False); held = 0
+        # Hold back only the vertices of faces the step would fold (and their
+        # neighbours); halve the whole step only if folds persist.
+        for _ in range(4):
+            bad = np.einsum('ij,ij->i', trial.face_normals, current.face_normals) <= 0
+            if not bad.any():break
+            verts = np.unique(f[bad]); ring = np.unique(f[np.isin(f, verts).any(1)])
+            vv[ring] = base_v[ring]; held += len(ring); trial = trimesh.Trimesh(vv, f, process=False)
         if (np.einsum('ij,ij->i', trial.face_normals, current.face_normals) <= 0).any():step *= .5;continue
+        held_total += held
         res_t, sc = score(trial); history.append(sc)
         current, res = trial, res_t
         if sc > best_score:best, best_score = trial.copy(), sc
         elif sc < best_score-.01:step *= .5
     return best, {'method': 'render_compare_deform_silhouette_and_face_points', 'iterations': len(history)-1,
-                  'mean_known_pixel_iou': history, 'best_mean_iou': best_score,
+                  'mean_known_pixel_iou': history, 'best_mean_iou': best_score, 'held_vertices': int(held_total),
                   'landmark_rms': float(np.sqrt(np.mean(np.sum((landmark_points(np.asarray(best.vertices), f, corr)-X)**2, 1))))}
 
 

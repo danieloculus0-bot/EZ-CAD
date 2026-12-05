@@ -439,7 +439,7 @@ def _seeded_surface(rows,photos,report,neutral,options):
                          return_preparation=True,remove_background=False,geometry_only=False)
     seed=trimesh.load(io.BytesIO(data),file_type='glb',force='mesh',process=False)
     corr,corr_receipt=seed_fit.find_correspondence(seed,detector)
-    views=seed_fit.views_from_masks([rows[i]['mask'] for i in ids],[projections[i] for i in ids],X)
+    views=[{'projection':projections[i],'mask':rows[i]['mask']} for i in ids]
     mesh,receipt=seed_fit.fit(seed,corr,X,views)
     receipt.pop('correspondence',None)
     receipt.update(seed_view=seed_view,seed_correspondence=corr_receipt,seed_extraction=prep.get('extraction'),silhouette_views=ids)
