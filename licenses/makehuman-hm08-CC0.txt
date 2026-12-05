@@ -1,0 +1,5 @@
+MakeHuman HM08 base mesh (ezcad/data/anatomical_base_hm08.npz)
+Source: makehumancommunity/makehuman revision a8bc2d54ff0ac92e78ff71431b1023eda42bf482,
+makehuman/data/3dobjs/base.obj (git blob d26635e9326e3cca30778fd7b9c00062b03cce09).
+License: CC0 1.0 Universal (public domain dedication), as declared by the MakeHuman project for its base mesh assets.
+Only the closed "body" group is stored, converted to millimetres; regenerate with tools/build_anatomical_base.py.
