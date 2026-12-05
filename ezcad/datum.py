@@ -1,0 +1,105 @@
+"""Associative construction frames, points and axes for native part documents."""
+import math
+import cadquery as cq
+PLANES={'XY','XZ','YZ'}
+
+def length(value):
+    v=float(value)
+    if not math.isfinite(v) or abs(v)>1e6:
+        raise ValueError('Invalid datum distance')
+    return v
+
+def vector(v):
+    if not isinstance(v,(tuple,list)) or len(v)!=3:raise ValueError('Expected XYZ coordinates')
+    return cq.Vector(*(length(x) for x in v))
+
+def frame(plane):
+    return {'origin':list(plane.origin.toTuple()),'x_dir':list(plane.xDir.toTuple()),
+            'y_dir':list(plane.yDir.toTuple()),'normal':list(plane.zDir.toTuple())}
+
+def from_frame(f):
+    return cq.Plane(vector(f['origin']),xDir=vector(f['x_dir']),normal=vector(f['normal']))
+
+def offset_plane(p, distance):
+    return cq.Plane(p.origin+p.zDir.multiply(length(distance)),xDir=p.xDir,normal=p.zDir)
+
+def materialize(features):
+    planes, sketches, out = {}, {}, []
+    points,axes={},{}
+    def earlier(mapping,key,label):
+        if key not in mapping:raise ValueError(label+' must identify an earlier active construction feature')
+        return mapping[key]
+    for f in features:
+        if f.get('suppressed'):
+            out.append(f)
+            continue
+        f=dict(f)
+        typ=f.get('type')
+        if typ=='datum_point':
+            p=vector(f.get('position',[0,0,0]))
+            if f.get('datum_ref'):
+                _,_,plane=earlier(planes,f['datum_ref'],'Point plane')
+                p=plane.toWorldCoords(p)
+            points[f['id']]=p
+            f['_construction']={'kind':'point','position':list(p.toTuple())}
+        elif typ=='datum_axis':
+            a=earlier(points,f['start_ref'],'Axis start') if f.get('start_ref') else vector(f.get('start',[0,0,0]))
+            b=earlier(points,f['end_ref'],'Axis end') if f.get('end_ref') else vector(f.get('end',[0,0,1]))
+            if (b-a).Length<1e-7:raise ValueError('Construction axis requires distinct points')
+            direction=(b-a).normalized()
+            axes[f['id']]=(a,direction)
+            f['_construction']={'kind':'axis','origin':list(a.toTuple()),'direction':list(direction.toTuple())}
+        elif typ=='datum_plane':
+            base=f.get('plane','XY')
+            offset=length(f.get('offset',0))
+            if f.get('datum_ref'):
+                base,parent,p=earlier(planes,f['datum_ref'],'Datum parent')
+            else:
+                if base not in PLANES:raise ValueError('Invalid datum plane')
+                parent=0;p=cq.Plane.named(base)
+            if f.get('point_ref'):
+                p=cq.Plane(earlier(points,f['point_ref'],'Plane origin'),xDir=p.xDir,normal=p.zDir)
+            if f.get('axis_ref'):
+                origin,n=earlier(axes,f['axis_ref'],'Plane normal axis')
+                x=p.xDir-n.multiply(p.xDir.dot(n))
+                if x.Length<1e-7:x=p.yDir-n.multiply(p.yDir.dot(n))
+                p=cq.Plane(origin,xDir=x.normalized(),normal=n)
+            p=p.rotated((length(f.get('tilt_x',0)),length(f.get('tilt_y',0)),0))
+            p=offset_plane(p,offset)
+            planes[f['id']]=(base,parent+offset,p)
+        elif typ=='sketch':
+            ref=f.get('datum_ref')
+            if ref:
+                base,parent,p=earlier(planes,ref,'Sketch datum')
+                f['plane']=base
+                f['_frame']=frame(offset_plane(p,f.get('offset',0)))
+                f['offset']=length(parent+length(f.get('offset',0)))
+            ref=f.get('profile_ref')
+            if ref:
+                source=sketches.get(ref)
+                if (source is None or source.get('kind')!=f.get('kind')
+                        or source.get('plane','XY')!=f.get('plane','XY')
+                        or f.get('kind') not in ('rectangle','circle')
+                        or source.get('face_source') or f.get('face_source')):
+                    raise ValueError('Projected profile requires an earlier active parallel rectangle or circle of the same kind')
+                def plane_of(s):
+                    return from_frame(s['_frame']) if s.get('_frame') else offset_plane(cq.Plane.named(s.get('plane','XY')).rotated((length(s.get('tilt_x',0)),length(s.get('tilt_y',0)),0)),s.get('offset',0))
+                src,dst=plane_of(source),plane_of(f)
+                if (src.xDir-dst.xDir).Length>1e-7 or (src.yDir-dst.yDir).Length>1e-7:
+                    raise ValueError('Linked profile planes must have the same orientation; use Project Geometry instead')
+                local=dst.toLocalCoords(src.toWorldCoords((source['x'],source['y'],0)))
+                f['x'],f['y']=local.x,local.y
+                for key in (('r',) if f['kind']=='circle' else ('w','h')):
+                    f[key]=source[key]
+            sketches[f['id']]=f
+        out.append(f)
+    return out,planes,sketches
+
+def face_frame(face,offset=0):
+    if face.geomType()!='PLANE':raise ValueError('Sketch requires a planar face')
+    n=face.normalAt().normalized()
+    x=cq.Vector(1,0,0)
+    x=x-n.multiply(x.dot(n))
+    if x.Length<1e-7:
+        x=cq.Vector(0,1,0);x=x-n.multiply(x.dot(n))
+    return offset_plane(cq.Plane(face.Center(),xDir=x.normalized(),normal=n),offset)

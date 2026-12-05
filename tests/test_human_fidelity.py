@@ -181,11 +181,31 @@ class SyntheticHeadFidelity(unittest.TestCase):
         self.assertGreater(s['f_scores'][2]['f_score'], .94)
         # Concavities cannot be carved by silhouettes and are reported as excess,
         # while silhouette-rim regions stay close to the truth.
-        for k in ('eye_socket_l', 'eye_socket_r', 'ear_l', 'ear_r'):
+        for k in ('eye_socket_l', 'eye_socket_r'):
             self.assertGreater(g[k]['mean_signed_mm'], 2.5, k)
+        # Ears are partly carvable from side silhouettes; coherence/carving view
+        # selection (human_generate._select) reduced their excess from ~3 mm to
+        # ~2 mm. They must still be reported as excess, never as missing.
+        for k in ('ear_l', 'ear_r'):
+            self.assertGreater(g[k]['mean_signed_mm'], 1., k)
         for k in ('forehead', 'crown', 'mouth_chin'):
             self.assertLess(abs(g[k]['mean_signed_mm']), 1., k)
         self.assertGreater(g['back_of_head']['mean_signed_mm'], 1.5)
+
+    def test_coherence_selected_hull_against_frozen_baseline(self):
+        from tools.synthetic_head import run_exact
+        _, baseline, _, _, _ = run_exact(64, prepared=self.prepared)
+        stage, improved, _, _, _ = run_exact(64, prepared=self.prepared, coherence=True)
+        self.assertIn('silhouette_selection',stage)
+        self.assertEqual(len(stage['hull_views']),12)
+        a,b=baseline['surface'],improved['surface']
+        self.assertLess(b['completeness']['max_missing_mm'],3.)
+        self.assertLess(b['chamfer_mean_mm'],1.5)
+        self.assertGreater(b['f_scores'][2]['f_score'],.94)
+        self.assertLessEqual(b['chamfer_mean_mm'],a['chamfer_mean_mm']+.1)
+        print('human_coherence_comparison',{'baseline_chamfer_mm':a['chamfer_mean_mm'],
+            'selected_chamfer_mm':b['chamfer_mean_mm'],'baseline_ear_l_mm':a['regions']['ear_l']['mean_signed_mm'],
+            'selected_ear_l_mm':b['regions']['ear_l']['mean_signed_mm']})
 
     def test_full_estimated_pipeline(self):
         from tools.synthetic_head import run_pipeline, STABLE

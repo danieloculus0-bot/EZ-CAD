@@ -26,6 +26,27 @@ try:
             page.set_content(html)
         else:page.goto(url)
         page.evaluate("model.units='mm'")  # Existing regression fixtures explicitly use metric.
+        # Real native preview references before and after an upstream edit.
+        # The browser must highlight/deselect the same boundary despite moved
+        # geometry, while refusing a different corner or replaced source ID.
+        refs=page.evaluate("""async()=>{
+            const part={version:1,features:[
+                {id:'s',type:'sketch',kind:'rectangle',x:0,y:0,w:40,h:20},
+                {id:'e',type:'extrude',sketch:'s',distance:10}]};
+            const build=async()=>{const response=await fetch('/api/rebuild',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({model:part})});if(!response.ok)throw Error('preview failed');return response.json()};
+            const before=await build();
+            part.features[0].w=65;part.features[1].distance=15;
+            const after=await build();
+            const old=before.edge_refs.find(r=>r.topology?.role.join(',')==='min,max,mid');
+            const moved=after.edge_refs.find(r=>r.topology?.role.join(',')==='min,max,mid');
+            const other=after.edge_refs.find(r=>r.topology?.role.join(',')==='max,max,mid');
+            part.features[1].id='replacement';
+            const replaced=(await build()).edge_refs.find(r=>r.topology?.role.join(',')==='min,max,mid');
+            return {moved:same(old,moved),other:same(old,other),replaced:same(old,replaced),
+                geometryChanged:JSON.stringify(old.center)!==JSON.stringify(moved.center)};
+        }""")
+        assert refs=={'moved':True,'other':False,'replaced':False,'geometryChanged':True},refs
+
         page.locator('[data-cad-tab=all]').click()
         def ready():page.wait_for_function("document.querySelector('#status').textContent==='Geometry regenerated'",timeout=15000)
         def apply():page.locator('#apply').click();ready()
@@ -50,6 +71,58 @@ try:
         page.locator('#component_file').set_input_files({'name':'part.ezcad','mimeType':'application/json','buffer':json.dumps(part).encode()});apply();assert abs(volume()-1000)<.02
         page.locator('#component_file').set_input_files({'name':'part2.ezcad','mimeType':'application/json','buffer':json.dumps(part).encode()});page.locator('#f_tx').fill('20');apply();assert abs(volume()-2000)<.02
         assert page.locator('#solids').inner_text()=='2'
+        page.locator('#new').click();ready()
+        page.evaluate("model.units='mm'")
+        page.locator('[data-tool="rectangle"]').click();page.locator('#f_w').fill('40');page.locator('#f_h').fill('20');apply()
+        page.locator('[data-feature="extrude"]').click();apply()
+        page.locator('#native_move_copy').click()
+        page.locator('#f_tx').fill('60');page.locator('#move_action').select_option('copy');apply()
+        assert page.locator('#solids').inner_text()=='2'
+        assert abs(volume()-16000)<.02
+        page.locator('#edit').click();page.locator('#f_tx').fill('20')
+        page.locator('#apply').click()
+        page.wait_for_function("document.querySelector('#status').classList.contains('err')")
+        assert abs(volume()-16000)<.02
+        page.locator('#cancel').click();page.locator('#undo').click();ready()
+        assert abs(volume()-8000)<.02
+        page.locator('#new').click();ready();page.evaluate("model.units='mm'")
+        page.locator('[data-tool="rectangle"]').click();page.locator('#f_w').fill('40');page.locator('#f_h').fill('20');apply()
+        page.locator('[data-feature="extrude"]').click()
+        page.locator('#f_extent').select_option('symmetric');page.locator('#f_distance').fill('20');apply()
+        assert abs(volume()-16000)<.02
+        assert abs(page.evaluate('mesh.properties.center[2]'))<1e-6
+        page.locator('#edit').click();page.locator('#f_extent').select_option('two_sided')
+        page.locator('#f_distance').fill('12');page.locator('#f_back_distance').fill('3');apply()
+        assert abs(volume()-12000)<.02
+        assert abs(page.evaluate('mesh.properties.center[2]')-4.5)<1e-6
+        page.locator('#undo').click();ready();assert abs(volume()-16000)<.02
+        # Context commands use the exact selected sketch; browsing cannot
+        # discard an unfinished feature. Renaming goes through native undo.
+        sketch=page.locator('#tree .node').first
+        sketch_id=page.evaluate("model.features[0].id")
+        sketch.click(button='right')
+        page.locator('#ez_model_context [data-command="extrude"]').click()
+        assert page.evaluate("draft.type === 'extrude' && draft.sketch === model.features[0].id")
+        draft_id=page.evaluate("draft.id")
+        page.locator('#tree .node').last.click()
+        assert page.evaluate("draft && draft.id")==draft_id
+        assert 'Finish or cancel' in page.locator('#status').inner_text()
+        page.locator('#cancel').click()
+        previous_name=page.evaluate("model.features[0].name")
+        sketch.click(button='right')
+        page.once('dialog',lambda d:d.accept('Context sketch'))
+        page.locator('#ez_model_context [data-command="rename"]').click()
+        ready()
+        assert page.evaluate("model.features[0].name")=='Context sketch'
+        assert page.evaluate("model.features[0].id")==sketch_id
+        assert abs(volume()-16000)<.02
+        page.locator('#undo').click();ready()
+        assert page.evaluate("model.features[0].name")==previous_name
+        sketch.focus()
+        page.keyboard.press('Shift+F10')
+        assert page.locator('#ez_model_context').is_visible()
+        page.keyboard.press('Escape')
+        assert not page.locator('#ez_model_context').is_visible()
         assert not errors, errors
         browser.close();print('PASS: hole, pattern, mirror, drawing, sheet-metal, flat DXF, assembly placement')
 finally:

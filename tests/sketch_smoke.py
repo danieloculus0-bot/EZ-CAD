@@ -55,6 +55,39 @@ try:
         pts=json.loads(page.locator('#f_points').input_value());assert len(pts)==4,pts
         assert pts[0][1]==pts[1][1] and pts[1][0]==pts[2][0] and pts[2][1]==pts[3][1],pts
         page.locator('#finish_sketch').click();ready();page.locator('[data-feature="extrude"]').click();apply();assert volume()>1900
+        # Exercise real projection controls, no injected geometry receipts.
+        page.evaluate("""async()=>await commit({version:1,units:'mm',features:[
+            {id:'ps',type:'sketch',name:'Projection base',kind:'rectangle',plane:'XY',x:0,y:0,w:40,h:20,offset:0},
+            {id:'pe',type:'extrude',name:'Projection extrusion',sketch:'ps',distance:10}
+        ]},null)""");ready()
+        page.locator('#new_sketch').click()
+        page.locator('#new_plane_offset').fill('20')
+        page.locator('[data-plane=XY]').click()
+        page.locator('#ribbon_project_geometry').click()
+        page.locator('#projection_edge').wait_for()
+        ids=page.evaluate("mesh.edge_refs.map((r,i)=>[r,i]).filter(([r])=>r.topology?.role?.[2]==='max').map(([,i])=>String(i))")
+        assert len(ids)==4
+        for idx in ids:
+            page.locator('#projection_edge').select_option(idx)
+            page.locator('#projection_add').click()
+        page.locator('#projection_profile').check()
+        assert page.locator('#f_points').is_disabled()
+        page.locator('#finish_sketch').click();ready()
+        sketch_id=page.evaluate('selected')
+        page.locator('[data-feature="extrude"]').click()
+        page.locator('#f_distance').fill('5');apply()
+        assert abs(volume()-12000)<.02
+        page.get_by_text('Projection base',exact=True).dblclick()
+        page.locator('#f_w').fill('60');apply()
+        assert abs(volume()-18000)<.02
+        page.evaluate("(id)=>edit(model.features.find(f=>f.id===id))",sketch_id)
+        page.locator('#projection_break').click()
+        page.wait_for_function("document.querySelector('#status').textContent.startsWith('Link broken in draft')")
+        assert page.locator('#f_points').is_enabled()
+        page.locator('#finish_sketch').click();ready()
+        page.get_by_text('Projection base',exact=True).dblclick()
+        page.locator('#f_w').fill('80');apply()
+        assert abs(volume()-22000)<.02
         assert not errors,errors
         print('PASS: new sketch, plane offset, unconstrained extrusion, drag regeneration, soft snap and closure')
 finally:

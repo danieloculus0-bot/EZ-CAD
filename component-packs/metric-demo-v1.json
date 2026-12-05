@@ -1,0 +1,65 @@
+{
+  "catalog_id": "metric-demo-v1",
+  "schema": 1,
+  "basis": "nominal_beta_demo_not_certified",
+  "entries": [
+    {
+      "system": "metric",
+      "designation": "M10",
+      "thread_label": "M10x1.5",
+      "diameter_mm": 10,
+      "pitch_mm": 1.5,
+      "head_flats_mm": 16,
+      "head_height_mm": 6.4,
+      "nut_flats_mm": 16,
+      "nut_height_mm": 8,
+      "washer_bore_mm": 10.5,
+      "washer_od_mm": 20,
+      "washer_thickness_mm": 2,
+      "lengths_mm": [
+        16,
+        20,
+        25,
+        30,
+        35,
+        40,
+        45,
+        50,
+        60,
+        70,
+        80,
+        90,
+        100
+      ]
+    },
+    {
+      "system": "metric",
+      "designation": "M12",
+      "thread_label": "M12x1.75",
+      "diameter_mm": 12,
+      "pitch_mm": 1.75,
+      "head_flats_mm": 18,
+      "head_height_mm": 7.5,
+      "nut_flats_mm": 18,
+      "nut_height_mm": 10,
+      "washer_bore_mm": 13,
+      "washer_od_mm": 24,
+      "washer_thickness_mm": 2.5,
+      "lengths_mm": [
+        16,
+        20,
+        25,
+        30,
+        35,
+        40,
+        45,
+        50,
+        60,
+        70,
+        80,
+        90,
+        100
+      ]
+    }
+  ]
+}

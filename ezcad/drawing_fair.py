@@ -5,6 +5,7 @@ normalized title block and actual paper-space annotation geometry. Never infer
 inspection results, tooling, general tolerances or administrative fields.
 """
 from decimal import Decimal
+import math
 import hashlib
 import io
 import json
@@ -44,12 +45,20 @@ def title_metadata(block):
 
 
 def _groups(root, attr):
-    return {g.get(attr): g for g in root.iter(NS+'g') if g.get(attr) is not None}
+    groups={}
+    for g in root.iter(NS+'g'):
+        ident=g.get(attr)
+        if ident is None:continue
+        if ident in groups:raise ValueError('Ambiguous drawing annotation identity: '+ident)
+        groups[ident]=g
+    return groups
 
 
 def _point_rect(x, y, page_size):
     """Small PDF-point rectangle at an actual drawn dimension baseline."""
     w, h = page_size
+    if not all(math.isfinite(v) for v in (x,y,w,h)) or w<=0 or h<=0 or not (0<=x*72<=w and 0<=y*72<=h):
+        raise ValueError('Inspection characteristic anchor is outside the drawing sheet; reposition it')
     return (max(0, x*72-4), max(0, y*72-4), min(w, x*72+4), min(h, y*72+4))
 
 
@@ -60,10 +69,22 @@ def _dimension_rect(group, page_size):
     if label is not None:
         return _point_rect(float(label.get('x')),float(label.get('y')),page_size)
     # The third direct line is the dimension baseline, after its two extensions.
-    baseline = group.findall(NS+'line')[2]
+    lines=group.findall(NS+'line')
+    if len(lines)<3:raise ValueError('Missing drawing dimension baseline; regenerate the sheet')
+    baseline=lines[2]
     x = (float(baseline.get('x1'))+float(baseline.get('x2')))/2
     y = (float(baseline.get('y1'))+float(baseline.get('y2')))/2
     return _point_rect(x, y, page_size)
+
+
+def expanded_hole_requirements(dimensions):
+    for d in dimensions:
+        yield d
+        for a in d.get('additional',[]):
+            yield {**a,'id':d['id']+':'+a['requirement'],'parent_id':d['id'],
+                   'feature_id':d['feature_id'],'role':a['requirement'],'view':d['view'],
+                   'reference':d['view']+' '+d['feature_id']+' '+a['requirement'],
+                   'component_id':None}
 
 
 def native_rows(result):
@@ -74,20 +95,39 @@ def native_rows(result):
     title = title_metadata(result['title_block'])
     rows, excluded = [], []
     def add(kind, ident, reference, nominal, lower, upper, raw, rect, extra, units='in'):
+        if kind in ('LINEAR','DIAMETER','RADIUS','ANGULAR') and (not all(math.isfinite(v) for v in (nominal,lower,upper)) or lower>upper):
+            raise ValueError('Invalid numeric inspection requirement: '+ident)
         rows.append(dict(char_number=len(rows)+1, reference_location=reference,
                          nominal=nominal, lsl=lower, usl=upper, type=kind,
                          page_index=0, rect=rect, raw_text=raw, actual='',
                          tooling='', comments='', metadata={**title, **extra,
                          'native_drawing_id':ident, 'units':units}))
-    for d in result['dimensions']:
+    for d in expanded_hole_requirements(result['dimensions']):
+        if d.get('manufacturing',{}).get('termination')=='through':
+            excluded.append({'id':d['id']+':termination','requirement':'THRU','reason':'categorical hole termination; manual verification required, no numeric limits'})
         if d['notation'] == 'basic' or d['label'].endswith(' (REF)'):
             excluded.append({'id':d['id'], 'requirement':d['label'],
                              'reason':'basic or reference dimension; not independently toleranced'})
             continue
+        if d.get('members'):
+            for i,member in enumerate(d['members'],1):
+                reference=f"{d['view']} {member['feature_id']} {member['role']} (hole {i} of {d['quantity']})"
+                add('DIAMETER',d['id'],reference,float(d['nominal_text']),float(d['lower_text']),
+                    float(d['upper_text']),d['label'],_point_rect(*member['center'],page_size),
+                    {'tolerance_status':'explicit','tolerance_source':'native_drawing',
+                     'notation':d['notation'],'nominal_text':d['nominal_text'],
+                     'lower_text':d['lower_text'],'upper_text':d['upper_text'],
+                     'group_id':d['id'],'member_feature_id':member['feature_id'],
+                     'member_index':i,'group_quantity':d['quantity']})
+            continue
         kind=d.get('kind','LINEAR')
-        if kind.startswith('HOLE_') or kind=='PROJECTED_LINEAR':
+        if d.get('parent_id'):
+            reference=d['reference']+(' (deg)' if kind=='ANGULAR' else '')
+        elif kind.startswith('HOLE_') or kind=='PROJECTED_LINEAR':
             reference=d['reference']
             kind='LINEAR'
+        elif kind == 'PROJECTED_DIAMETER':
+            reference=d['reference'];kind='DIAMETER'
         elif kind == 'ANGULAR':
             reference = d['reference']+' (deg)'
         elif kind in ('DIAMETER','RADIUS'):
@@ -96,12 +136,17 @@ def native_rows(result):
             view = VIEW[d['axis']]
             reference = view+' '+d['axis']+' '+(d['component_id'] or 'ALL')
         add(kind,d['id'],reference,float(d['nominal_text']),float(d['lower_text']),
-            float(d['upper_text']),d['label'],_dimension_rect(dims[d['id']],page_size),
-            {'tolerance_status':'explicit','tolerance_source':'native_drawing',
+            float(d['upper_text']),d['label'],_point_rect(*d['at'],page_size) if d.get('parent_id') else _dimension_rect(dims[d['id']],page_size),
+            {'tolerance_status':'review_required' if d.get('manual_reference') else 'explicit','tolerance_source':'native_drawing',
+             **({'review_required':True,'manual_reference':True} if d.get('manual_reference') else {}),
              'notation':d['notation'],'nominal_text':d['nominal_text'],
              'lower_text':d['lower_text'],'upper_text':d['upper_text']},
             units='deg' if kind=='ANGULAR' else 'in')
     for a in result['annotations']:
+        if a['kind'] in ('note','general_tolerance','surface_finish'):
+            requirement = (f"Ra {a['ra_uin']:g} µin ({a['process']})" if a['kind']=='surface_finish' else a['text'])
+            excluded.append({'id':a['id'],'requirement':requirement,'reason':'manual review required; no automatic characteristic or tolerance assignment','annotation':a})
+            continue
         if a['kind'] != 'frame':
             continue
         value = format(a['tolerance'],'.'+str(a['precision'])+'f')

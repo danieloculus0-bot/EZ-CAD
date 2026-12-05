@@ -210,12 +210,10 @@ def fair(data):
 def cam(data):
     from ezcam.core import Setup, Tool, plan_facing
     from ezcam.post import export_plan_json, review_gcode
-    from .kernel import preview
+    from .fea_handoff import native_properties
+    from .cam_review import summarize
     model = data["model"]
-    result = preview(model)
-    properties = result.get("properties")
-    if not properties or properties["solids"] != 1:
-        raise ValueError("Create one solid CAD part before planning")
+    properties = native_properties(model)
     width, height, depth = properties["bounds"]
     setup = Setup(**data["setup"])
     tool = Tool(**data["tool"])
@@ -223,7 +221,8 @@ def cam(data):
         raise ValueError("Stock must contain the CAD part's XY bounds")
     digest = hashlib.sha256(json.dumps(model, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
     plan = plan_facing(setup, tool, digest)
+    metrics = summarize(plan)
     return {"bounds_mm": [width, height, depth], "model_sha256": digest,
-            "moves": [asdict(m) for m in plan.moves], "passes": plan.passes,
+            **metrics, "passes": plan.passes,
             "review_text": review_gcode(plan), "plan_json": export_plan_json(plan),
             "scope": "Facing preview; no fixture, holder or machine verification"}
