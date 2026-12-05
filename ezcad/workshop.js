@@ -750,7 +750,7 @@ function humanGeneratePanel(){
     if(draft){status('Finish or cancel the active command first',true);return}
     const base=model,p=$('form');
     p.innerHTML='<h3>Local Photo Model Generator (Experimental)</h3><p>Upload photos of the same head or subject. Mark photos showing the same neutral shape for surface construction. Other expressions may contribute stable camera evidence. Full unclipped subject silhouettes and varying camera elevations are needed. Local landmark and foreground models must be provisioned unless observations and masks are supplied through the API.</p>'+
-        '<div class="field"><label for="hg_photos">3–48 photographs</label><input id="hg_photos" type="file" accept="image/png,image/jpeg" multiple></div>'+
+        '<div class="field"><label for="hg_photos">Photographs (1–48; more angles give a better back and sides)</label><input id="hg_photos" type="file" accept="image/png,image/jpeg" multiple></div>'+
         '<div class="field"><label for="hg_masks">Optional matching binary PNG masks (same basenames)</label><input id="hg_masks" type="file" accept="image/png" multiple></div>'+
         '<div id="hg_neutral"></div>'+
         select('Method','hg_method',[['seeded','Neural seed + photo fit (heads; uses local TripoSR)'],['reconstruction','Photo reconstruction only']],'seeded')+
@@ -770,11 +770,12 @@ function humanGeneratePanel(){
         const seeded=$('hg_method').value==='seeded';
         for(const id of ['hg_resolution','hg_dense'])if(!busy)$(id).disabled=seeded;
     }
-    generationCall({operation:'status'}).then(d=>{if(!active())return;seedReady=!!d.photo_engine_configured;
-        const option=$('hg_method').querySelector('option[value="seeded"]');option.disabled=!seedReady;
-        if(!seedReady)$('hg_method').value='reconstruction';
-        $('hg_engine').textContent=seedReady?'Local TripoSR detected: the seed is built from your most face-on photo, then corrected by every selected view. If the seed cannot be fitted, photo reconstruction is used automatically.':'Local TripoSR is not configured; photo reconstruction only.';
-        methodOptions()}).catch(()=>{if(active()){$('hg_method').value='reconstruction';$('hg_engine').textContent='Seed engine status unavailable; photo reconstruction only.';methodOptions()}});
+    // The seeded method always works: a neural seed when local TripoSR is
+    // installed and the photo supports it, otherwise the anatomical base.
+    seedReady=true;
+    generationCall({operation:'status'}).then(d=>{if(!active())return;
+        $('hg_engine').textContent=d.photo_engine_configured?'Local TripoSR detected: the head is seeded from your most face-on photo and fitted to every selected view. Very dark, blurry or tiny photos use the anatomical base instead. One photo works; more angles improve the sides and back.':'Local TripoSR is not installed: the anatomical base is fitted to your photos (hair and head shape are approximate). One photo works; more angles help.';
+        methodOptions()}).catch(()=>{if(active()){$('hg_engine').textContent='Seed engine status unavailable; the anatomical base will be used if needed.';methodOptions()}});
     function reset(){serial++;result=null;$('hg_actions').hidden=true;$('hg_preview').replaceChildren();message.textContent=''}
     $('hg_photos').onchange=()=>{
         reset();const list=$('hg_neutral');list.replaceChildren();
@@ -793,10 +794,11 @@ function humanGeneratePanel(){
         for(const c of $('hg_neutral').querySelectorAll('input'))c.disabled=true;
         try{
             const photos=[...$('hg_photos').files],masks=[...$('hg_masks').files];
-            if(photos.length<3||photos.length>48||[...photos,...masks].reduce((a,f)=>a+f.size,0)>48000000||[...photos,...masks].some(f=>f.size>10000000))throw Error('Choose 3–48 photographs within 48 MB total');
+            const seededChoice=$('hg_method').value==='seeded'&&seedReady,minimum=seededChoice?1:3;
+            if(photos.length<minimum||photos.length>48||[...photos,...masks].reduce((a,f)=>a+f.size,0)>48000000||[...photos,...masks].some(f=>f.size>10000000))throw Error('Choose '+minimum+'–48 photographs within 48 MB total');
             if(!$('hg_accept').checked)throw Error('Confirm static surface views and estimated geometry');
             const neutral=[...$('hg_neutral').querySelectorAll('input:checked')].map(c=>Number(c.value));
-            if(neutral.length<3)throw Error('Select at least three compatible surface views');
+            if(neutral.length<minimum)throw Error(minimum===1?'Select at least one surface view':'Select at least three compatible surface views');
             const labels=$('hg_labels').value.split(',').map(s=>s.trim()).filter(Boolean);
             if(labels.length<12||labels.length>64||new Set(labels).size!==labels.length||labels.some(s=>!/^\d+$/.test(s)||Number(s)>477))throw Error('Choose 12–64 unique landmark IDs between 0 and 477');
             const stem=f=>f.name.replace(/\.[^.]+$/,'').toLowerCase();
@@ -816,7 +818,7 @@ function humanGeneratePanel(){
             const rotate=document.createElement('input');rotate.type='range';rotate.min='0';rotate.max='360';rotate.value='35';rotate.setAttribute('aria-label','Preview rotation in degrees');rotate.oninput=()=>{if(active()&&serial===id)drawGenerationPreview(canvas,preview,Number(rotate.value))};
             $('hg_preview').append(canvas,rotate);result=d;$('hg_actions').hidden=false;
             const r=d.reconstruction,poses=d.quality.triangles.toLocaleString()+' triangles; '+r.accepted_pose_views.length+' accepted camera poses; ';
-            const how=r.method_used==='seeded'?'neural seed fitted to '+r.seed_first.silhouette_views.length+' views (outline agreement '+Math.round(100*r.seed_first.mean_iou)+'%; back and unseen areas are the seed\'s estimate)':
+            const how=r.method_used==='seeded'?(r.seed_first.seed_source==='anatomical_fallback'?'anatomical base (photos too poor for the neural seed or engine unavailable) fitted to ':'neural seed fitted to ')+r.seed_first.silhouette_views.length+' view'+(r.seed_first.silhouette_views.length===1?'':'s')+' (outline agreement '+Math.round(100*r.seed_first.mean_iou)+'%; back and unseen areas are estimated)':
                 (r.seed_failure?'seed unavailable for this capture ('+r.seed_failure+'); used photo reconstruction: ':'')+(r.dense_status==='accepted'?'supported stereo detail accepted':'silhouette-only geometry (dense detail: '+r.dense_status+')');
             message.textContent=poses+how+'. Scale estimated; the print height above is applied when inserting.';
         }catch(e){if(active()&&serial===id)message.textContent=e.message}

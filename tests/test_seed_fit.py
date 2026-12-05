@@ -75,7 +75,9 @@ def test_solidify_closes_open_seed_and_crops():
     open_.visual.vertex_colors = m.visual.vertex_colors
     assert not open_.is_watertight
     solid = seed_fit.solidify(open_, pitch=2.)
-    assert solid.is_watertight and solid.volume > 0
+    # Solid, not a hollow double-walled shell (which is also watertight).
+    assert solid.is_watertight and solid.volume > .85*m.volume
+    assert seed_fit.solidify.last['fill_ratio'] > 2.5
     assert len(solid.visual.vertex_colors) == len(solid.vertices)
     cropped = seed_fit.solidify(open_, pitch=2., keep=lambda p:p[:, 2] > 0)
     assert cropped.is_watertight and cropped.bounds[0, 2] > -3 and cropped.volume < .6*solid.volume
@@ -190,3 +192,36 @@ def test_face_detail_moves_only_the_face_and_stays_closed():
     assert moved[back].max() == 0                        # back of head untouched
     assert r['face_vertices'] > 100 and moved.max() < 8.01
     assert out.is_watertight
+
+
+def test_phone_photo_normalization():
+    import base64, io
+    from PIL import Image
+    from ezcad.human_generate import _normalize, WORK_MAX_SIDE
+    def jpeg(size, orientation=1, focal35=None):
+        im = Image.new('RGB', size, (120, 90, 60)); ex = im.getexif(); ex[274] = orientation
+        if focal35:ex.get_ifd(34665)[41989] = focal35
+        b = io.BytesIO(); im.save(b, 'JPEG', exif=ex.tobytes()); return base64.b64encode(b.getvalue()).decode()
+    plain = jpeg((400, 300))
+    out, changed = _normalize([plain, jpeg((400, 300), 6, 26), jpeg((5000, 4000))])
+    assert out[0] == plain and [c['photo'] for c in changed] == [1, 2]
+    with Image.open(io.BytesIO(base64.b64decode(out[1]))) as im:
+        assert im.size == (300, 400) and im.getexif().get(274, 1) == 1
+        assert im.getexif().get_ifd(34665).get(41989) == 26        # focal prior kept
+    with Image.open(io.BytesIO(base64.b64decode(out[2]))) as im:
+        assert max(im.size) == WORK_MAX_SIDE
+
+
+def test_seed_plausibility_rejects_relief():
+    from ezcad.anatomical_fit import load_base, landmark_points
+    base, corr, _ = load_base()
+    X = landmark_points(np.asarray(base.vertices), np.asarray(base.faces), corr)
+    head, hcorr = seed_fit.anatomical_seed(X)
+    ok, r = seed_fit.plausibility(head, hcorr)
+    assert ok, r
+    up, right, fwd = seed_fit.head_axes(X)
+    v = np.asarray(head.vertices); ear = X[[234, 454]].mean(0)
+    depth = (v-ear)@fwd
+    flat = head.copy(); flat.vertices = v-np.outer(np.where(depth < 0, .85*depth, 0), fwd)   # crush the back
+    ok, r = seed_fit.plausibility(flat, hcorr)
+    assert not ok and r['behind_ear_depth_face_widths'] < .6

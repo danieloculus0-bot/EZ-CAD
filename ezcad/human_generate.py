@@ -17,9 +17,36 @@ def _digest(data):
     return hashlib.sha256(data).hexdigest()
 
 
-def _load(photos, masks):
-    if not isinstance(photos,list) or not 3<=len(photos)<=48:
-        raise ValueError('Choose 3–48 photographs')
+WORK_MAX_SIDE=3072
+
+
+def _normalize(photos):
+    """Phone photos as they come: apply the EXIF rotation, bound the size to
+    WORK_MAX_SIDE, keep the lens EXIF (35 mm focal prior) with orientation
+    reset. Returns (photos, receipt); unchanged photos keep their bytes."""
+    from PIL import ImageOps
+    out=[];changed=[]
+    for i,encoded in enumerate(photos):
+        if not isinstance(encoded,str) or len(encoded)>13_333_336:raise ValueError('Photo exceeds input budget')
+        raw=base64.b64decode(encoded,validate=True)
+        with Image.open(io.BytesIO(raw)) as im:
+            if im.format not in ('PNG','JPEG'):raise ValueError('Use PNG or JPEG photographs')
+            if max(im.size)>12000:raise ValueError('Photo dimensions exceed 12000 px')
+            exif=im.getexif();rot=exif.get(274,1)
+            if rot==1 and max(im.size)<=WORK_MAX_SIDE:out.append(encoded);continue
+            fmt=im.format;fixed=ImageOps.exif_transpose(im)
+            if max(fixed.size)>WORK_MAX_SIDE:
+                k=WORK_MAX_SIDE/max(fixed.size);fixed=fixed.resize((max(64,round(fixed.width*k)),max(64,round(fixed.height*k))),Image.Resampling.LANCZOS)
+            exif[274]=1;buf=io.BytesIO()
+            if fmt=='JPEG':fixed.convert('RGB').save(buf,'JPEG',quality=95,exif=exif.tobytes())
+            else:fixed.save(buf,'PNG')
+            out.append(base64.b64encode(buf.getvalue()).decode());changed.append({'photo':i,'exif_rotation':int(rot),'size':list(fixed.size)})
+    return out,changed
+
+
+def _load(photos, masks, minimum=3):
+    if not isinstance(photos,list) or not minimum<=len(photos)<=48:
+        raise ValueError(f'Choose {minimum}–48 photographs')
     if masks is not None and (not isinstance(masks,list) or len(masks)!=len(photos)):
         raise ValueError('Supply one optional mask entry per photograph')
     rows=[];total=0;pixels=0;seen=set()
@@ -373,14 +400,44 @@ def build_surface(rows,report,neutral_indices,resolution=128,detail=True,fusion=
     return result,stage
 
 
+def _single_view_prior(rows,i,shape,keys):
+    """One photograph: the subject template from that photo's 468 points and
+    monocular depth (canonical-model scale), camera by PnP with the EXIF focal
+    prior or a typical phone lens (~27 mm equivalent)."""
+    from .face_prior import subject_template
+    try:
+        X,info=subject_template([shape])
+        h,w=rows[i]['gray'].shape;f=rows[i]['hint']['focal_px_prior'] or .75*max(w,h)
+        K=np.array([[f,0,w/2],[0,f,h/2],[0,0,1.]])
+        # The template is camera-like (x right, y down, z away): start facing
+        # the camera at the distance its width implies, so the solver cannot
+        # settle on the mirrored solution behind the camera.
+        uv0=shape[:,:2];z0=f*np.ptp(X[:,0])/max(np.ptp(uv0[:,0]),1.)
+        t0=np.r_[(uv0.mean(0)-[w/2,h/2])*z0/f,z0]-X.mean(0)
+        ok,rv,tv=cv2.solvePnP(np.ascontiguousarray(X),np.ascontiguousarray(uv0),K,None,np.zeros((3,1)),t0.reshape(3,1).copy(),
+                              useExtrinsicGuess=True,flags=cv2.SOLVEPNP_ITERATIVE)
+        if not ok:return None
+        R,_=cv2.Rodrigues(rv);P=K@np.c_[R,tv]
+        if ((np.c_[X,np.ones(len(X))]@P[2])<=0).any():return None
+        uv=np.c_[X,np.ones(len(X))]@P.T;rms=float(np.sqrt(np.mean(np.sum((uv[:,:2]/uv[:,2:]-shape[:,:2])**2,1))))
+    except (ValueError,cv2.error,np.linalg.LinAlgError):return None
+    return {'views':[{'view':i,'accepted':True,'projection':P.tolist()}],
+            'camera_estimates':[{'view':i,'accepted':True,'intrinsics':K.tolist(),'focal_px':float(f),
+                                 'focal_method':'exif_prior' if rows[i]['hint']['focal_px_prior'] else 'typical_phone_lens'}],
+            'fixed_anchors':{k:X[int(k)].tolist() for k in keys},'face_prior_points':X,
+            'face_prior':{'views':1,'reprojection_rms_px':rms,'mode':'single_photograph',
+                          'limitations':'Face depth from one photo is a monocular estimate; no cross-view check.'},'landmarks':{}}
+
+
 def _face_prior_report(rows,full,depths,neutral):
     """Report in the auto_bootstrap shape from the face-mesh prior, or None."""
     from .face_prior import N,subject_template,fit
     if full is None or depths is None:return None
     keys=[str(k) for k in range(N)]
     usable=[i for i in neutral if i<len(full) and all(k in full[i] for k in keys) and all(k in depths[i] for k in keys)]
-    if len(usable)<2:return None
+    if not usable:return None
     shapes=[np.c_[np.array([full[i][k] for k in keys],float),np.array([depths[i][k] for k in keys],float)] for i in usable]
+    if len(usable)==1:return _single_view_prior(rows,usable[0],shapes[0],keys)
     try:
         template,info=subject_template(shapes)
         priors=[rows[i]['hint']['focal_px_prior'] for i in usable if rows[i]['hint']['focal_px_prior']]
@@ -447,7 +504,7 @@ def _seeded_surface(rows,photos,report,neutral,options):
     X=np.array([report['fixed_anchors'][str(k)] for k in range(N)],float)
     projections={v['view']:np.asarray(v['projection'],float) for v in report['views'] if v['accepted']}
     ids=[i for i in neutral if i in projections and rows[i]['mask'] is not None]
-    if len(ids)<3:raise ValueError('Seeded reconstruction needs three accepted silhouettes')
+    if not ids:raise ValueError('Seeded reconstruction needs an accepted silhouette')
     detector=render_landmarker()
     if detector is None:raise ValueError('Seeded reconstruction needs the local landmark model')
     _,_,fwd=seed_fit.head_axes(X)
@@ -460,18 +517,25 @@ def _seeded_surface(rows,photos,report,neutral,options):
     with Image.open(io.BytesIO(base64.b64decode(photos[seed_view],validate=True))) as im:rgba=np.asarray(im.convert('RGBA')).copy()
     rgba[:,:,3]=np.where(rows[seed_view]['mask'],255,0)
     buf=io.BytesIO();Image.fromarray(rgba).save(buf,'PNG')
-    import time;t0=time.perf_counter()
-    data,prep=photo_mesh(buf.getvalue(),allow_estimate=True,resolution=256,device=options.get('device','auto'),
-                         return_preparation=True,remove_background=False,geometry_only=False)
-    seed=trimesh.load(io.BytesIO(data),file_type='glb',force='mesh',process=False)
-    t_seed=time.perf_counter()-t0
-    corr,corr_receipt=seed_fit.find_correspondence(seed,detector)
-    t_corr=time.perf_counter()-t0-t_seed
+    import time;t0=time.perf_counter();prep={};seed_source='neural_triposr';seed_check=None;corr_receipt=None
+    try:
+        data,prep=photo_mesh(buf.getvalue(),allow_estimate=True,resolution=256,device=options.get('device','auto'),
+                             return_preparation=True,remove_background=False,geometry_only=False)
+        seed=trimesh.load(io.BytesIO(data),file_type='glb',force='mesh',process=False)
+        corr,corr_receipt=seed_fit.find_correspondence(seed,detector)
+        ok,seed_check=seed_fit.plausibility(seed,corr)
+        if not ok:raise ValueError('neural seed is a relief, not a head')
+    except (ValueError,RuntimeError,OSError) as exc:
+        # Poor photographs or no engine: the anatomical model, warped to the
+        # measured face points, is the base instead.
+        seed,corr=seed_fit.anatomical_seed(X);seed_source='anatomical_fallback'
+        seed_check={**(seed_check or {}),'fallback_reason':str(exc)[:300]}
+    t_seed=time.perf_counter()-t0;t_corr=0.
     views=[{'projection':projections[i],'mask':rows[i]['mask']} for i in ids]
     mesh,receipt=seed_fit.fit(seed,corr,X,views)
     receipt.pop('correspondence',None)
     receipt['timing_s'].update(seed_engine=round(t_seed,2),seed_correspondence=round(t_corr,2))
-    receipt.update(seed_view=seed_view,seed_correspondence=corr_receipt,seed_extraction=prep.get('extraction'),silhouette_views=ids)
+    receipt.update(seed_source=seed_source,seed_check=seed_check,seed_view=seed_view,seed_correspondence=corr_receipt,seed_extraction=prep.get('extraction'),silhouette_views=ids)
     return mesh,{'seed_first':receipt}
 
 
@@ -491,10 +555,14 @@ def execute(req):
     method=req.get('method','reconstruction')
     if method not in ('reconstruction','seeded'):raise ValueError('Choose reconstruction or seeded method')
     if method=='seeded' and req.get('face_prior','auto') is False:raise ValueError('Seeded reconstruction needs the face prior')
-    photos=req.get('images');rows=_load(photos,req.get('masks'))
+    photos=req.get('images')
+    if not isinstance(photos,list):raise ValueError('Choose photographs')
+    photos,normalized=_normalize(photos)
+    minimum=1 if method=='seeded' else 3
+    rows=_load(photos,req.get('masks'),minimum)
     neutral=req.get('neutral_indices')
-    if not isinstance(neutral,list) or len(neutral)<3 or any(type(i) is not int or not 0<=i<len(rows) for i in neutral) or len(set(neutral))!=len(neutral):
-        raise ValueError('Select at least three same-expression, static-shape views')
+    if not isinstance(neutral,list) or len(neutral)<minimum or any(type(i) is not int or not 0<=i<len(rows) for i in neutral) or len(set(neutral))!=len(neutral):
+        raise ValueError('Select at least three same-expression, static-shape views' if minimum==3 else 'Select at least one surface view')
     stable=req.get('stable_labels')
     if not isinstance(stable,list) or not 12<=len(stable)<=64 or any(not isinstance(k,str) or not k for k in stable) or len(set(stable))!=len(stable):
         raise ValueError('Supply 12–64 stable anatomical landmark labels')
@@ -516,11 +584,11 @@ def execute(req):
     if not isinstance(observations,list) or len(observations)!=len(rows) or any(not isinstance(o,dict) for o in observations):
         raise ValueError('Supply one landmark dictionary per image')
     eligible=[i for i,o in enumerate(observations) if len(set(o)&set(stable))>=12]
-    if len(eligible)<3:raise ValueError('Fewer than three views have adequate stable landmark evidence')
+    if len(eligible)<3 and method!='seeded':raise ValueError('Fewer than three views have adequate stable landmark evidence')
     views=[{**rows[i]['hint'],'observations':observations[i]} for i in eligible]
     from .auto_camera import auto_bootstrap
-    report=None;landmark_failure=None
-    if face_prior is not True:
+    report=None;landmark_failure=None if len(eligible)>=3 else 'fewer than three landmark views'
+    if face_prior is not True and len(eligible)>=3:
         try:
             report=auto_bootstrap(views,stable,[j for j,i in enumerate(eligible) if i in neutral],[],req.get('max_error_px',2.))
             for v in report['views']:v['view']=eligible[v['view']]
@@ -555,11 +623,14 @@ def execute(req):
             # engine missing, no accepted silhouettes) still gets a model.
             if req.get('seed_fallback',True) is not True:raise
             seed_failure=str(e);mesh=None
+    if seed_failure is not None and len(neutral)<3:
+        raise ValueError('The seed could not be fitted and photo reconstruction needs three views: '+seed_failure)
     if method!='seeded' or seed_failure is not None:
         mesh,stage=build_surface(rows,report,neutral,req.get('resolution',128),dense,fusion)
         stage['method_used']='reconstruction'
         if seed_failure is not None:stage['seed_failure']=seed_failure
     if feature_receipt is not None:stage['feature_camera_refinement']=feature_receipt
+    if normalized:stage['normalized_photos']=normalized
     if not mesh.is_volume:raise ValueError('No closed positive-volume model generated')
     from .generation import reconstruction_quality
     from .hybrid import MAX_MESH_BYTES

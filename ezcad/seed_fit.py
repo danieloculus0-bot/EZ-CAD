@@ -200,6 +200,25 @@ def _cap(mesh):
     return trimesh.Trimesh(np.vstack(V), np.r_[f, np.array(cap, int).reshape(-1, 3)], process=False)
 
 
+def _surface_voxels(V, F, lo, pitch, shape, batch_points=2_000_000):
+    """Mark every voxel a triangle passes through: a barycentric lattice per
+    triangle at <= half-voxel spacing, in bounded batches (fixed memory)."""
+    G = np.zeros(shape, bool); tri = V[F]
+    edge = np.max(np.linalg.norm(tri-np.roll(tri, 1, axis=1), axis=2), axis=1)
+    k = np.maximum(np.ceil(edge/(.5*pitch)).astype(int), 1)
+    for kk in np.unique(k):
+        i, j = np.meshgrid(np.arange(kk+1), np.arange(kk+1), indexing='ij'); keep = i+j <= kk
+        b = np.column_stack([i[keep], j[keep], kk-i[keep]-j[keep]]).astype(np.float32)/kk
+        group = np.flatnonzero(k == kk); per = max(1, batch_points//len(b))
+        for start in range(0, len(group), per):
+            t = tri[group[start:start+per]].astype(np.float32)          # (m, 3, 3)
+            pts = np.einsum('pc,mcd->mpd', b, t).reshape(-1, 3)
+            ix = np.floor((pts-lo)/pitch).astype(np.int32)
+            ok = ((ix >= 0) & (ix < np.asarray(shape))).all(1)
+            G[tuple(ix[ok].T)] = True
+    return G
+
+
 def solidify(mesh, pitch=2., keep=None, max_voxels=40_000_000, seed=0):
     """Closed, evenly sampled solid from an open or sliver-ridden seed.
 
@@ -209,16 +228,26 @@ def solidify(mesh, pitch=2., keep=None, max_voxels=40_000_000, seed=0):
     capped = _cap(mesh); lo = capped.bounds[0]-3*pitch
     n = np.ceil((capped.bounds[1]+3*pitch-lo)/pitch).astype(int)
     if np.prod(n) > max_voxels:raise ValueError('Solidify grid too large; raise the pitch')
-    count = int(min(8_000_000, max(200_000, 12*capped.area/pitch**2)))
-    pts, _ = trimesh.sample.sample_surface(capped, count, seed=seed)
-    G = np.zeros(n, bool); G[tuple(np.floor((pts-lo)/pitch).astype(int).T)] = True
-    G = ndimage.binary_fill_holes(ndimage.binary_closing(G, iterations=1))
+    # Gap-free surface voxels: subdivide triangles to half a voxel and mark
+    # every vertex (random surface sampling can leave one-voxel gaps, and a
+    # single gap turns the flood fill into a hollow shell).
+    G = _surface_voxels(np.asarray(capped.vertices, float), np.asarray(capped.faces), lo, pitch, n)
+    shell = int(G.sum())
+    for closing in (1, 2, 3):
+        F = ndimage.binary_fill_holes(ndimage.binary_closing(G, iterations=closing))
+        # A closed head encloses many times its shell voxels; a leak barely more.
+        if F.sum() > 2.5*shell:break
+    else:raise ValueError('Seed surface does not enclose a volume')
+    G = F
+    solidify.last = {'shell_voxels': shell, 'filled_voxels': int(G.sum()), 'fill_ratio': float(G.sum()/max(shell, 1)), 'closing': closing}
     if keep is not None:
-        G &= keep(np.indices(G.shape).reshape(3, -1).T*pitch+lo).reshape(G.shape)
+        # Test only filled voxels (a full-grid coordinate array costs GBs).
+        idx = np.nonzero(G); inside = keep(np.column_stack(idx)*pitch+lo)
+        G[tuple(i[~inside] for i in idx)] = False
     lab, k = ndimage.label(G)
     if not k:raise ValueError('Seed has no enclosed volume')
     G = lab == np.argmax(np.bincount(lab.ravel())[1:])+1
-    vv, ff, _, _ = marching_cubes(ndimage.gaussian_filter(G.astype(float), .9), .5)
+    vv, ff, _, _ = marching_cubes(ndimage.gaussian_filter(G.astype(np.float32), .9), .5)
     out = trimesh.Trimesh(vv*pitch+lo, ff[:, ::-1], process=True)
     trimesh.smoothing.filter_taubin(out, iterations=10)
     if out.volume < 0:out.invert()
@@ -279,14 +308,16 @@ def crown_deform(vertices, base, up, right, fwd, params, ramp=40.):
     return v+w[:, None]*((sx-1)*ar[:, None]*right+(depth*af)[:, None]*fwd)+((sv-1)*h*w)[:, None]*up
 
 
-def crown_fit(mesh, X, views, keep=None, ramp=40., steps=(.08, .04, .02, .01), bounds=(.8, 1.5), split_depth=True, proxy=None):
+def crown_fit(mesh, X, views, keep=None, ramp=40., steps=(.08, .04, .02, .01), bounds=(.8, 1.5), split_depth=True, proxy=None, search=None):
     """Coordinate search of crown scales by mean IoU: height, front depth,
     back depth (when split_depth) and breadth. The scales are global, so the
     search may run on a coarse ``proxy`` of the same surface and the result is
     applied to ``mesh``."""
     up, right, fwd = head_axes(X); base = X[list(HAIRLINE)].mean(0)
-    search = mesh if proxy is None else proxy; v0 = np.asarray(search.vertices)
-    def make(p, target=search):
+    names = ('height', 'front_depth', 'back_depth', 'breadth') if split_depth else ('height', 'depth', 'breadth')
+    active = [k for k, nm in enumerate(names) if search is None or nm in search]
+    search_mesh = mesh if proxy is None else proxy
+    def make(p, target=search_mesh):
         return trimesh.Trimesh(crown_deform(np.asarray(target.vertices), base, up, right, fwd, p, ramp), target.faces, process=False)
     def score(p):
         r = np.sort(silhouette_iou(make(p), views, keep)); r = r[~np.isnan(r)]
@@ -298,18 +329,17 @@ def crown_fit(mesh, X, views, keep=None, ramp=40., steps=(.08, .04, .02, .01), b
         improved = True
         while improved:
             improved = False
-            for k in range(len(p)):
+            for k in active:
                 for sgn in (1, -1):
                     q = p.copy(); q[k] += sgn*step
                     if not bounds[0] <= q[k] <= bounds[1]:continue
                     s = score(q); evals += 1
                     if s > best+1e-4:p, best, improved = q, s, True
     out = make(p, mesh)
-    names = ('height', 'front_depth', 'back_depth', 'breadth') if split_depth else ('height', 'depth', 'breadth')
-    return out, {**{k: float(x) for k, x in zip(names, p)},
+    return out, {**{k: float(x) for k, x in zip(names, p)}, 'searched': [names[k] for k in active],
                  'iou_before': start, 'iou_after': best, 'evaluations': evals, 'ramp_mm': ramp,
                  'objective': 'mean IoU without the single worst view (>= 6 views)',
-                 'searched_on': 'proxy' if proxy is not None else 'mesh', 'search_faces': int(len(search.faces))}
+                 'searched_on': 'proxy' if proxy is not None else 'mesh', 'search_faces': int(len(search_mesh.faces))}
 
 
 FACE_OVAL = (10, 338, 297, 332, 284, 251, 389, 356, 454, 323, 361, 288, 397, 365, 379, 378, 400, 377,
@@ -372,6 +402,28 @@ def face_detail(mesh, X, ramp=12., noise_steps=4, broad_steps=60, broad_weight=.
                  'broad_weight': broad_weight, 'note': 'Face fine detail is anatomical, placed by measurements; not photo-measured relief.'}
 
 
+def plausibility(mesh, corr):
+    """Is the neural seed a head, or a relief? Very dark, noisy or blurred
+    photographs make single-image engines output a face on a slab. Measured
+    above the ears in the seed's own landmark frame."""
+    v = np.asarray(mesh.vertices); P = landmark_points(v, np.asarray(mesh.faces), corr)
+    up, right, fwd = head_axes(P); ear = P[[234, 454]].mean(0); top = v[(v-ear)@up > 0]
+    facew = float(np.linalg.norm(P[454]-P[234]))
+    if len(top) < 100 or facew <= 0:return False, {'reason': 'no cranium above the ears'}
+    ratio = float(np.ptp(top@fwd)/max(np.ptp(top@right), 1e-9)); behind = float(-((top-ear)@fwd).min()/facew)
+    ok = ratio >= 1. and behind >= .6
+    return ok, {'depth_to_breadth': ratio, 'behind_ear_depth_face_widths': behind,
+                'accepted': ok, 'rule': 'depth/breadth >= 1.0 and behind-ear depth >= 0.6 face widths'}
+
+
+def anatomical_seed(X):
+    """Fallback seed: the CC0 anatomical base warped onto the measured face
+    points (no neural engine). Returns (mesh, corr)."""
+    from .anatomical_fit import load_base, head_region
+    base, corr, _ = load_base(); warped, _ = coarse_fit(base, corr, X, head_region(base.vertices))
+    return warped, corr
+
+
 def flat_base(mesh, X, height_below_chin):
     """Cut the neck with an exact plane perpendicular to head-up, so the
     print stands on a true flat face. Returns (mesh, receipt)."""
@@ -403,17 +455,23 @@ def fit(seed, seed_corr, X, views, neck_mm=110., pitch=1.4, refine_iterations=8,
     keep_solid = neck_keep(X, neck_mm, neck_radius)
     views = seed_labels([{**v, 'X': X} if 'label' not in v else v for v in views], aligned, neck_keep(X, neck_mm, neck_radius, margin=8.))
     P = landmark_points(np.asarray(aligned.vertices), np.asarray(aligned.faces), seed_corr)
+    if aligned.is_watertight:
+        # Exact plane cut below the neck first: a full-body seed (anatomical
+        # fallback) or a long torso would otherwise need a huge voxel grid.
+        try:aligned, _ = flat_base(aligned, X, neck_mm+20.)
+        except ValueError:pass
     # Native CAD triangle budget: choose the finest voxel pitch that fits
     # (faces scale ~ pitch^-2), never decimate.
     best_solid = None; tried = []
     for _ in range(4):
         solid = solidify(aligned, pitch, keep_solid); tried.append((round(pitch, 3), len(solid.faces)))
         if len(solid.faces) <= face_budget and (best_solid is None or len(solid.faces) > len(best_solid[1].faces)):
-            best_solid = (pitch, solid)
+            best_solid = (pitch, solid, dict(solidify.last))
         if .9*face_budget <= len(solid.faces) <= face_budget:break
         pitch = max(pitch*np.sqrt(len(solid.faces)/(.96*face_budget)), .75)
     if best_solid is None:raise ValueError('Seed solid exceeds the triangle budget')
-    pitch, solid = best_solid
+    pitch, solid = best_solid[:2]
+    fill = best_solid[2]
     lap('solidify')
     corr, transfer_mm = transfer(P, solid)
     region = np.asarray(solid.vertices)@up > chin-(neck_mm-5)
@@ -422,7 +480,10 @@ def fit(seed, seed_corr, X, views, neck_mm=110., pitch=1.4, refine_iterations=8,
     proxy_solid = solidify(aligned, max(3.5, pitch), keep_solid)
     proxy_corr, _ = transfer(P, proxy_solid, samples=500_000)
     proxy, _ = coarse_fit(proxy_solid, proxy_corr, X, np.asarray(proxy_solid.vertices)@up > chin-(neck_mm-5))
-    crowned, r_crown = crown_fit(warped, X, views, keep_eval, ramp, proxy=proxy); lap('crown_fit')
+    # Fewer than three views cannot see crown depth: keep the seed's own depth.
+    few = len(views) < 3
+    crowned, r_crown = crown_fit(warped, X, views, keep_eval, ramp, proxy=proxy,
+                                 search=('height', 'breadth') if few else None); lap('crown_fit')
     # Refine moves only above the neck cut, with displacement smoothing that
     # spans ~20 mm whatever the pitch: outline correction, not new bumps.
     region = np.asarray(crowned.vertices)@up > chin-(neck_mm-25)
@@ -433,7 +494,7 @@ def fit(seed, seed_corr, X, views, neck_mm=110., pitch=1.4, refine_iterations=8,
     final, r_base = flat_base(final, X, neck_mm-8.); lap('flat_base')
     per_view = silhouette_iou(final, views, keep_eval); lap('score')
     return final, {'method': 'seed_first_neural_then_evidence', 'timing_s': timing,
-                   'similarity': r_sim, 'solid': {'pitch_mm': pitch, 'pitch_search': tried, 'vertices': int(len(solid.vertices)),
+                   'similarity': r_sim, 'solid': {'pitch_mm': pitch, 'pitch_search': tried, 'volume_mm3': float(solid.volume), 'fill': fill, 'vertices': int(len(solid.vertices)),
                    'watertight': bool(solid.is_watertight), 'landmark_transfer_max_mm': transfer_mm},
                    'coarse': r_coarse, 'crown': r_crown, 'refine': {**{k: v for k, v in r_ref.items() if k != 'mean_known_pixel_iou'}, 'smooth': smooth},
                    'flat_base': r_base, 'face_detail': r_detail, 'per_view_iou': [None if np.isnan(x) else round(float(x), 4) for x in per_view],

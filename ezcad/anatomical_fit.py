@@ -81,9 +81,24 @@ def _laplacian(mesh, idx):
     A = A[idx][:, idx]; return diags(np.asarray(A.sum(1)).ravel())-A
 
 
-def _render_ids(mesh, P, shape):
-    from .depth_fusion import _id_buffer
-    return _id_buffer(mesh, P, shape)
+def _render_ids(mesh, P, shape, near=1e-3):
+    """Face-id buffer. Faces not wholly in front of the camera are skipped
+    (close, low or wide-angle phone cameras can sit beside the neck or
+    shoulders); ids are indices into the full mesh."""
+    import cv2
+    h, w = shape; v = np.asarray(mesh.vertices); f = np.asarray(mesh.faces)
+    q = v@P[:, :3].T+P[:, 3]
+    infront = (q[f, 2] > near).all(1)
+    if not infront.any():raise ValueError('Surface behind the camera')
+    z = np.where(q[:, 2] > near, q[:, 2], 1.); uv = q[:, :2]/z[:, None]; depth = q[f, 2].mean(1)
+    C = -np.linalg.solve(P[:, :3], P[:, 3])
+    front = np.flatnonzero(infront & (np.einsum('ij,ij->i', mesh.face_normals, C-mesh.triangles_center) > 0))
+    order = front[np.argsort(-depth[front])]
+    ids = np.full((h, w), -1, np.int32)
+    fixed = np.round(np.clip(uv, -1e5, 1e5)*16).astype(np.int32)
+    for k in order:
+        cv2.fillConvexPoly(ids, fixed[f[k]], (int(k),), lineType=cv2.LINE_8, shift=4)
+    return ids
 
 
 def _contour_terms(mesh, P, label, sdt, region):
