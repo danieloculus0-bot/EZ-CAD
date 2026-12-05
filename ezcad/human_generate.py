@@ -62,6 +62,24 @@ def _load(photos, masks):
     return rows
 
 
+def _u2net_masks(weights,photos):
+    """u2net foreground masks with onnxruntime only (rembg's preprocessing:
+    320x320 LANCZOS, divide by max, ImageNet mean/std; first output map,
+    min-max normalised, resized back, threshold 128)."""
+    import onnxruntime as ort
+    session=ort.InferenceSession(str(weights),providers=['CPUExecutionProvider'])
+    name=session.get_inputs()[0].name;mean=np.array([.485,.456,.406]);std=np.array([.229,.224,.225]);out=[]
+    for raw in photos:
+        with Image.open(io.BytesIO(base64.b64decode(raw,validate=True))) as image:
+            image=image.convert('RGB');size=image.size
+            a=np.asarray(image.resize((320,320),Image.Resampling.LANCZOS),float);a=a/max(a.max(),1e-12)
+        x=((a-mean)/std).transpose(2,0,1)[None].astype(np.float32)
+        pred=session.run(None,{name:x})[0][0,0];pred=(pred-pred.min())/max(pred.max()-pred.min(),1e-12)
+        mask=Image.fromarray((pred*255).astype(np.uint8),'L').resize(size,Image.Resampling.LANCZOS)
+        out.append(np.asarray(mask)>=128)
+    return out
+
+
 def _segment(rows,photos,needed):
     missing=[i for i in needed if rows[i]['mask'] is None]
     if not missing:return
@@ -76,8 +94,15 @@ def _segment(rows,photos,needed):
         if hashlib.file_digest(h,lambda:hashlib.md5(usedforsecurity=False)).hexdigest()!='60024c5c889badc19c04ad937298a77b':
             raise ValueError('Local foreground model checksum mismatch')
     # rembg is optional in the current interpreter; do not install on demand.
+    # Without it, run the same verified u2net weights through onnxruntime.
     try:from rembg import new_session,remove
-    except ImportError as exc:raise ValueError('Local foreground runtime unavailable; supply masks or transparent PNGs') from exc
+    except ImportError:
+        try:masks=_u2net_masks(weights,[photos[i] for i in missing])
+        except ImportError as exc:raise ValueError('Local foreground runtime unavailable; supply masks or transparent PNGs') from exc
+        for i,fg in zip(missing,masks):
+            if fg.shape!=rows[i]['gray'].shape or not fg.any() or fg.all():raise ValueError('Foreground segmentation failed')
+            rows[i].update(mask=fg,mask_source='local_u2net_onnxruntime')
+        return
     old=os.environ.get('U2NET_HOME')
     os.environ['U2NET_HOME']=str(weights.parent)
     try:
@@ -446,6 +471,17 @@ def _seeded_surface(rows,photos,report,neutral,options):
     return mesh,{'seed_first':receipt}
 
 
+def _upright(report):
+    """Rotation from the evidence frame to upright (+Z up, face toward -Y),
+    when the face prior supplied chin, forehead, cheek and nose points."""
+    a=report.get('fixed_anchors',{})
+    if 'face_prior' not in report or not all(str(k) in a for k in (1,10,67,109,152,234,297,338,454)):return None
+    from .seed_fit import head_axes
+    up,_,fwd=head_axes(np.array([a.get(str(k),[0.,0.,0.]) for k in range(468)],float))
+    R=np.stack([np.cross(up,fwd),-fwd,up])
+    return R if np.isclose(np.linalg.det(R),1,atol=1e-6) else None
+
+
 def execute(req):
     if req.get('allow_estimate') is not True:raise ValueError('Confirm estimated reconstruction')
     method=req.get('method','reconstruction')
@@ -473,7 +509,6 @@ def execute(req):
         observations=[{k:p for k,p in o.items() if k in stable} for o in observations] if isinstance(observations,list) and all(isinstance(o,dict) for o in observations) else observations
     face_prior=req.get('face_prior','auto')
     if face_prior not in ('auto',True,False):raise ValueError('Invalid face prior option')
-    if method=='seeded':face_prior=True
     if not isinstance(observations,list) or len(observations)!=len(rows) or any(not isinstance(o,dict) for o in observations):
         raise ValueError('Supply one landmark dictionary per image')
     eligible=[i for i,o in enumerate(observations) if len(set(o)&set(stable))>=12]
@@ -490,12 +525,12 @@ def execute(req):
             if face_prior is False:raise
             landmark_failure=str(exc)[:400]
     rejected=report is not None and any(not v['accepted'] for v in report['views'] if v['view'] in neutral)
-    if face_prior is not False and (report is None or rejected):
+    if face_prior is not False and (report is None or rejected or (method=='seeded' and 'face_prior' not in report)):
         # Sparse or uncontrolled captures: fit a subject face shape and
         # cameras from all 468 face-mesh points and monocular depth hints.
         prior=_face_prior_report(rows,full,depths,neutral)
         if prior is not None:
-            if report is not None:prior['face_prior']['replaced_landmark_cameras']='landmark solve rejected a photo'
+            if report is not None:prior['face_prior']['replaced_landmark_cameras']='landmark solve rejected a photo' if rejected else 'seeded method uses face-prior cameras'
             report=prior
         elif report is None:raise ValueError('Landmark camera estimation failed and the face prior is unavailable: '+(landmark_failure or ''))
     if landmark_failure and 'face_prior' in report:report['face_prior']['landmark_failure']=landmark_failure
@@ -506,13 +541,31 @@ def execute(req):
     if type(fusion) is not bool:raise ValueError('Invalid depth fusion option')
     dense=req.get('dense_detail',True)
     if dense not in (True,False,'force'):raise ValueError('Invalid dense detail option')
+    seed_failure=None
     if method=='seeded':
-        mesh,stage=_seeded_surface(rows,photos,report,neutral,{k:req[k] for k in ('seed_view','device') if k in req})
-    else:mesh,stage=build_surface(rows,report,neutral,req.get('resolution',128),dense,fusion)
+        try:
+            mesh,stage=_seeded_surface(rows,photos,report,neutral,{k:req[k] for k in ('seed_view','device') if k in req})
+            stage.update(dense_status='not_applicable',hull_views=stage['seed_first']['silhouette_views'],method_used='seeded')
+        except (ValueError,RuntimeError,OSError) as e:
+            # A capture the seed cannot serve (no face on the seed render,
+            # engine missing, no accepted silhouettes) still gets a model.
+            if req.get('seed_fallback',True) is not True:raise
+            seed_failure=str(e);mesh=None
+    if method!='seeded' or seed_failure is not None:
+        mesh,stage=build_surface(rows,report,neutral,req.get('resolution',128),dense,fusion)
+        stage['method_used']='reconstruction'
+        if seed_failure is not None:stage['seed_failure']=seed_failure
     if feature_receipt is not None:stage['feature_camera_refinement']=feature_receipt
     if not mesh.is_volume:raise ValueError('No closed positive-volume model generated')
     from .generation import reconstruction_quality
     from .hybrid import MAX_MESH_BYTES
+    upright=_upright(report)
+    if upright is not None:
+        # Face-prior captures: head up along +Z and face toward -Y, so the
+        # CAD front view shows the face (rotation only; scale unchanged).
+        T=np.eye(4);T[:3,:3]=upright;mesh.apply_transform(T)
+        report['fixed_anchors']={k:(upright@np.asarray(p,float)).tolist() for k,p in report['fixed_anchors'].items()}
+        stage['output_orientation']={'frame':'upright_face_minus_y','rotation':upright.tolist()}
     extent=float(max(mesh.extents));bounds=mesh.bounds.tolist()
     mesh.visual=trimesh.visual.ColorVisuals(mesh=mesh)
     mesh.apply_transform(trimesh.transformations.rotation_matrix(-np.pi/2,[1,0,0]))
@@ -523,7 +576,7 @@ def execute(req):
     return {'kind':'human_generate','glb':base64.b64encode(data).decode(),'artifact_sha256':_digest(data),
         'source_hashes':[row['sha256'] for row in rows],'source_sha256':_digest(''.join(row['sha256'] for row in rows).encode()),'estimated':True,'native_import':True,'geometry_only':True,
         'scale_calibrated':False,'relative_longest_extent':extent,'relative_bounds':bounds,'quality':quality,
-        'reconstruction':{'method':'local_seed_first_neural_then_evidence' if method=='seeded' else 'local_photo_camera_hull_dense_pipeline','observation_origin':origin,
+        'reconstruction':{'method':'local_seed_first_neural_then_evidence' if stage.get('method_used')=='seeded' else 'local_photo_camera_hull_dense_pipeline','observation_origin':origin,
             'camera_estimates':report['camera_estimates'],'accepted_pose_views':[v['view'] for v in report['views'] if v['accepted']],
             'mask_sources':[row['mask_source'] for row in rows],**stage,
             **({'face_prior':report['face_prior']} if 'face_prior' in report else {}),

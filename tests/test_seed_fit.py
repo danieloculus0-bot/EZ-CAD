@@ -151,3 +151,17 @@ def test_seeded_method_requires_face_prior():
     with pytest.raises(ValueError, match='needs the face prior'):
         execute(_tiny_request(method='seeded', face_prior=False, masks=None,
                               observations=[{str(i): [10+i, 10+i] for i in range(12)}]*3))
+
+
+def test_upright_output_frame():
+    from ezcad.human_generate import _upright
+    head = trimesh.creation.icosphere(subdivisions=4, radius=1.); head.apply_scale([70, 90, 110])
+    X = _face_points(head)
+    # Arbitrary evidence frame (a tilted camera frame).
+    R0 = trimesh.transformations.rotation_matrix(1.1, [.3, .8, .5])[:3, :3]; Xc = X@R0.T
+    R = _upright({'face_prior': {}, 'fixed_anchors': {str(i): p.tolist() for i, p in enumerate(Xc)}})
+    Y = Xc@R.T
+    assert np.isclose(np.linalg.det(R), 1)
+    assert (Y[10]-Y[152])[2] > .95*np.linalg.norm(Y[10]-Y[152])          # forehead above chin
+    assert (Y[1]-Y[[234, 454]].mean(0))[1] < 0                            # face toward -Y
+    assert _upright({'fixed_anchors': {}}) is None                        # no face prior: unchanged

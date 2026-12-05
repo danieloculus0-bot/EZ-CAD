@@ -753,6 +753,8 @@ function humanGeneratePanel(){
         '<div class="field"><label for="hg_photos">3–48 photographs</label><input id="hg_photos" type="file" accept="image/png,image/jpeg" multiple></div>'+
         '<div class="field"><label for="hg_masks">Optional matching binary PNG masks (same basenames)</label><input id="hg_masks" type="file" accept="image/png" multiple></div>'+
         '<div id="hg_neutral"></div>'+
+        select('Method','hg_method',[['seeded','Neural seed + photo fit (heads; uses local TripoSR)'],['reconstruction','Photo reconstruction only']],'seeded')+
+        '<p id="hg_engine">Checking local seed engine…</p>'+
         select('Geometry resolution','hg_resolution',[['64','64 · Draft'],['128','128 · Detail']],'128')+
         '<label><input type="checkbox" id="hg_dense" checked> Recover supported stereo detail</label>'+
         '<details><summary>Advanced landmark selection</summary><p>Candidate nose and mid-face landmarks are an experimental geometric heuristic, not verified visibility or neutral-expression labels.</p><input id="hg_labels" type="text" value="1,4,5,6,19,94,168,197,195,98,327,2,97,326,64,294,129,358,49,279,122,351,196,419"></details>'+
@@ -760,7 +762,18 @@ function humanGeneratePanel(){
         '<div class="actions"><button id="hg_run" class="primary">Generate Model</button><button id="hg_back">Back</button></div><p id="hg_status" role="status"></p><div id="hg_preview"></div><div class="actions" id="hg_actions" hidden><button id="hg_insert">Insert Mesh Body</button><button id="hg_export">Export GLB</button></div>';
     const message=$('hg_status');let busy=false,result=null,serial=0;
     const active=()=>model===base&&$('hg_status')===message&&!draft;
-    const controls=['hg_photos','hg_masks','hg_resolution','hg_dense','hg_labels','hg_accept','hg_run','hg_back'];
+    const controls=['hg_photos','hg_masks','hg_method','hg_resolution','hg_dense','hg_labels','hg_accept','hg_run','hg_back'];
+    let seedReady=false;
+    function methodOptions(){
+        // Resolution and stereo detail apply only to photo reconstruction.
+        const seeded=$('hg_method').value==='seeded';
+        for(const id of ['hg_resolution','hg_dense'])if(!busy)$(id).disabled=seeded;
+    }
+    generationCall({operation:'status'}).then(d=>{if(!active())return;seedReady=!!d.photo_engine_configured;
+        const option=$('hg_method').querySelector('option[value="seeded"]');option.disabled=!seedReady;
+        if(!seedReady)$('hg_method').value='reconstruction';
+        $('hg_engine').textContent=seedReady?'Local TripoSR detected: the seed is built from your most face-on photo, then corrected by every selected view. If the seed cannot be fitted, photo reconstruction is used automatically.':'Local TripoSR is not configured; photo reconstruction only.';
+        methodOptions()}).catch(()=>{if(active()){$('hg_method').value='reconstruction';$('hg_engine').textContent='Seed engine status unavailable; photo reconstruction only.';methodOptions()}});
     function reset(){serial++;result=null;$('hg_actions').hidden=true;$('hg_preview').replaceChildren();message.textContent=''}
     $('hg_photos').onchange=()=>{
         reset();const list=$('hg_neutral');list.replaceChildren();
@@ -770,7 +783,8 @@ function humanGeneratePanel(){
             label.append(check,document.createTextNode(' Surface view: '+file.name));list.append(label)
         }
     };
-    for(const id of controls.slice(1,6))$(id).onchange=reset;
+    for(const id of controls.slice(1,7))$(id).onchange=reset;
+    $('hg_method').onchange=()=>{reset();methodOptions()};
     $('hg_back').onclick=()=>{serial++;multiViewPanel()};
     $('hg_run').onclick=async()=>{
         if(!active()||busy)return;reset();const id=serial;busy=true;
@@ -787,10 +801,11 @@ function humanGeneratePanel(){
             const stem=f=>f.name.replace(/\.[^.]+$/,'').toLowerCase();
             const byName=new Map(masks.map(f=>[stem(f),f]));
             if(byName.size!==masks.length||new Set(photos.map(stem)).size!==photos.length||masks.some(f=>!photos.some(p=>stem(p)===stem(f))))throw Error('Photo and optional mask basenames must match uniquely');
-            const body={operation:'human_generate',allow_estimate:true,images:[],masks:[],neutral_indices:neutral,stable_labels:labels,resolution:Number($('hg_resolution').value),dense_detail:$('hg_dense').checked};
+            const method=$('hg_method').value==='seeded'&&seedReady?'seeded':'reconstruction';
+            const body={operation:'human_generate',allow_estimate:true,method,images:[],masks:[],neutral_indices:neutral,stable_labels:labels,resolution:Number($('hg_resolution').value),dense_detail:$('hg_dense').checked};
             for(const f of photos){body.images.push(await multiRead(f));body.masks.push(byName.has(stem(f))?await multiRead(byName.get(stem(f))):null)}
             if(!active()||serial!==id)return;
-            message.textContent='Estimating cameras, reconstructing geometry and checking surface detail locally…';
+            message.textContent=method==='seeded'?'Estimating cameras, building the neural seed and fitting it to every view locally (a few minutes on CPU)…':'Estimating cameras, reconstructing geometry and checking surface detail locally…';
             const d=await multiCall(body);if(!active()||serial!==id)return;
             if(!d.native_import||!d.quality?.watertight||!d.geometry_only||!d.glb)throw Error('No valid CAD mesh returned');
             const preview=await build({version:1,units:'in',features:[{id:'human-preview',type:'mesh_body',name:'Generated geometry',source:d.glb,format:'glb',source_sha256:d.artifact_sha256,size_mm:100,tx:0,ty:0,tz:0,rx:0,ry:0,rz:0,mesh_operation:'separate'}]});
@@ -799,9 +814,12 @@ function humanGeneratePanel(){
             const canvas=document.createElement('canvas');canvas.width=320;canvas.height=240;canvas.style.cssText='display:block;width:100%;max-width:320px;background:#101719';drawGenerationPreview(canvas,preview);
             const rotate=document.createElement('input');rotate.type='range';rotate.min='0';rotate.max='360';rotate.value='35';rotate.setAttribute('aria-label','Preview rotation in degrees');rotate.oninput=()=>{if(active()&&serial===id)drawGenerationPreview(canvas,preview,Number(rotate.value))};
             $('hg_preview').append(canvas,rotate);result=d;$('hg_actions').hidden=false;
-            message.textContent=d.quality.triangles.toLocaleString()+' triangles; '+d.reconstruction.accepted_pose_views.length+' accepted camera poses; '+(d.reconstruction.dense_status==='accepted'?'supported stereo detail accepted':'silhouette-only geometry (dense detail: '+d.reconstruction.dense_status+')')+'. Scale estimated; preview uses 100 mm longest extent. Set desired size when inserting.';
+            const r=d.reconstruction,poses=d.quality.triangles.toLocaleString()+' triangles; '+r.accepted_pose_views.length+' accepted camera poses; ';
+            const how=r.method_used==='seeded'?'neural seed fitted to '+r.seed_first.silhouette_views.length+' views (outline agreement '+Math.round(100*r.seed_first.mean_iou)+'%; back and unseen areas are the seed\'s estimate)':
+                (r.seed_failure?'seed unavailable for this capture ('+r.seed_failure+'); used photo reconstruction: ':'')+(r.dense_status==='accepted'?'supported stereo detail accepted':'silhouette-only geometry (dense detail: '+r.dense_status+')');
+            message.textContent=poses+how+'. Scale estimated; preview uses 100 mm longest extent. Set desired size when inserting.';
         }catch(e){if(active()&&serial===id)message.textContent=e.message}
-        finally{busy=false;if(active()){for(const c of controls)$(c).disabled=false;for(const c of $('hg_neutral').querySelectorAll('input'))c.disabled=false}}
+        finally{busy=false;if(active()){for(const c of controls)$(c).disabled=false;for(const c of $('hg_neutral').querySelectorAll('input'))c.disabled=false;methodOptions()}}
     };
     $('hg_export').onclick=()=>{if(result&&active())download(new Blob([Uint8Array.from(atob(result.glb),c=>c.charCodeAt(0))],{type:'model/gltf-binary'}),'generated-model.glb')};
     $('hg_insert').onclick=async()=>{if(!result||!active())return;const d=result;await insertMeshData(d.glb,'glb','Generated Photo Model',d.artifact_sha256,d.source_sha256);if(draft?.type==='mesh_body'&&draft.source_sha256===d.artifact_sha256){const {glb,...receipt}=d;draft.reconstruction=receipt}};

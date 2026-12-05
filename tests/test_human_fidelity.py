@@ -209,6 +209,24 @@ class SyntheticHeadFidelity(unittest.TestCase):
         self.assertLess(abs(s['volume_ratio']-1), .12)
         self.assertGreater(s['regions']['eye_socket_l']['mean_signed_mm'], 1.5)
 
+    def test_seeded_method_falls_back_to_reconstruction(self):
+        # No neural seed engine or 468-point face model in the test
+        # environment: the seeded request must still return a printable model
+        # from photo reconstruction and say why the seed was not used.
+        from ezcad.human_generate import execute
+        from tools.synthetic_head import png, STABLE
+        reference, truth, views = self.prepared
+        result = execute({'operation': 'human_generate', 'allow_estimate': True, 'method': 'seeded',
+                          'images': [png(v['mask'], i) for i, v in enumerate(views)],
+                          'observations': [v['observations'] for v in views],
+                          'neutral_indices': list(range(len(views))), 'stable_labels': list(STABLE),
+                          'resolution': 64, 'dense_detail': False})
+        rec = result['reconstruction']
+        self.assertEqual(rec['method_used'], 'reconstruction')
+        self.assertIn('seed_failure', rec)
+        self.assertEqual(rec['method'], 'local_photo_camera_hull_dense_pipeline')
+        self.assertTrue(result['quality']['watertight'])
+
 
 if __name__ == '__main__':
     unittest.main()
