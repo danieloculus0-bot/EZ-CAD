@@ -1008,9 +1008,40 @@ function openEditor(){
   bar.append(undoBtn,redoBtn,select,scaleSelect,modeSelect,btn('Reset view positions',()=>moveViews({})),btn('Reset BOM balloons',()=>moveBalloon(null,null)),sectionBtn,removeSection,detailBtn,removeDetail,breakBtn,removeBreak,btn('Add section (multi)',()=>beginAuxiliary('section',true)),btn('Add detail (multi)',()=>beginAuxiliary('detail',true)),btn('Clear auxiliary views',()=>changeAuxiliary([])),toggle,btn('Add dimension',()=>dimensionDialog()),btn('Point dimension',()=>pointDialog()),btn('Angular dimension',()=>pointDialog(null,'angular')),btn('Hole diameter',()=>holeDialog()),btn('Grouped hole callout',()=>beginHoleGroup()),btn('Manufacturing hole callout',()=>beginSnap('manufacturing')),btn('Hole radius',()=>beginSnap('radius')),btn('Hole location / spacing',()=>locationDialog()),btn('GD&T frame',()=>gdtDialog('frame')),btn('Datum',()=>gdtDialog('datum')),btn('Manufacturing note',()=>gdtDialog('note')),btn('General tolerances',()=>gdtDialog('general_tolerance')),btn('Surface finish',()=>gdtDialog('surface_finish')),btn('Save template',saveTemplate),btn('Save drawing setup',saveSetup),btn('Load template / setup',()=>loadInput.click()),btn('Export SVG',()=>exportFile('ANSI_'+sheet+'_SVG')),btn('Export PDF',()=>exportFile('ANSI_'+sheet+'_PDF')),btn('Export DXF',()=>exportFile('ANSI_'+sheet+'_DXF')),btn('Export BOM CSV',()=>exportFile('BOM_CSV')),btn('Export inspection CSV',()=>exportFile('INSPECTION_CSV')),btn('Export native FAI',()=>exportFile('FAIR_NATIVE_ZIP')),btn('Close',close));
   const sketchToolbar=document.createElement('div');sketchToolbar.dataset.drawingSketchToolbar='true';sketchToolbar.setAttribute('role','toolbar');sketchToolbar.setAttribute('aria-label','Drawing sketch');sketchToolbar.style.cssText='display:flex;align-items:center;gap:6px';
   sketchToolbar.append('Drawing sketch',btn('Sketch point',()=>beginDrawingSketch('point')),btn('Construction line',()=>beginDrawingSketch('line')),btn('Virtual sharp',()=>beginDrawingSketch('virtual_sharp')),btn('Centerline',()=>beginDrawingSketch('centerline')),btn('Bolt circle',()=>beginDrawingSketch('bolt_circle')),btn('Construction circle',()=>beginDrawingSketch('construction_circle')),btn('Circle diameter',()=>pointDialog(null,'circle_diameter')),constructionButton);bar.append(sketchToolbar);
+  groupToolbar(bar,sketchToolbar);
   bar.append(savedState);overlay.append(bar,paper,note,logoInput,loadInput,menu);overlay.addEventListener('click',e=>{if(!menu.contains(e.target))closeMenu();});
   overlay.addEventListener('keydown',e=>{e.stopPropagation();if(e.key==='Escape'){if(menu.style.display!=='none')closeMenu();else close();return;}if((e.ctrlKey||e.metaKey)&&!e.altKey&&!e.target.closest('input,textarea,select,[contenteditable=true],form')&&!snapSession){const key=e.key.toLowerCase();if(key==='z'||key==='y'){e.preventDefault();if(key==='y'||e.shiftKey)restoreHistory(redoHistory,undoHistory);else restoreHistory(undoHistory,redoHistory);}}});
   document.body.append(overlay);window.addEventListener('beforeunload',guardUnload);syncHistory();refresh();
+}
+
+// Arrange the drawing commands into labelled groups (Sheet, Views,
+// Dimension, Annotate, File) with compact controls so the sheet, not a wall
+// of buttons, fills the editor. Controls are moved, never recreated, so
+// every handler and state reference stays intact.
+function groupToolbar(bar,sketchToolbar){
+  const GROUPS=[['Sheet',/^(Undo drawing|Redo drawing|Reset view positions|Reset BOM balloons|Suppress title block|Show title block)$/],
+    ['Views',/^(Section A-A|Remove section|Detail B|Remove detail|Break view|Remove break|Add section \(multi\)|Add detail \(multi\)|Clear auxiliary views)$/],
+    ['Dimension',/^(Add dimension|Point dimension|Angular dimension|Hole diameter|Grouped hole callout|Manufacturing hole callout|Hole radius|Hole location \/ spacing)$/],
+    ['Annotate',/^(GD&T frame|Datum|Manufacturing note|General tolerances|Surface finish)$/],
+    ['File',/^(Save template|Save drawing setup|Load template \/ setup|Export .*|Close)$/]];
+  const style=document.createElement('style');style.textContent=`
+   [data-drawing-toolbar]{display:flex!important;flex-wrap:wrap;gap:4px 10px!important;align-items:stretch!important}
+   [data-drawing-toolbar] [data-drawing-group]{display:flex;flex-wrap:wrap;align-items:center;gap:3px;padding:2px 6px 2px 0;border-right:1px solid #36434d}
+   [data-drawing-toolbar] [data-drawing-group]>small{font-size:9px;letter-spacing:.08em;text-transform:uppercase;color:#8da0a9;margin-right:3px}
+   [data-drawing-toolbar] button,[data-drawing-toolbar] select{font-size:11.5px!important;padding:3px 7px!important;min-height:24px;line-height:16px}
+   [data-drawing-toolbar] [data-drawing-sketch-toolbar]{gap:3px!important;font-size:9px;letter-spacing:.08em;text-transform:uppercase;color:#8da0a9}`;
+  document.head.append(style);bar.dataset.drawingToolbar='true';
+  const made={};
+  const group=name=>made[name]||(made[name]=Object.assign(document.createElement('div'),{role:'group'}),made[name].dataset.drawingGroup=name,made[name].setAttribute('aria-label',name),made[name].append(Object.assign(document.createElement('small'),{textContent:name})),made[name]);
+  const sheet=group('Sheet');
+  for(const el of [...bar.children]){
+    if(el===sketchToolbar)continue;
+    if(el.tagName==='SELECT'){sheet.append(el);continue}
+    if(el.tagName!=='BUTTON')continue;
+    const text=(el.getAttribute('aria-label')||el.textContent).trim();
+    const hit=GROUPS.find(([,re])=>re.test(text));group(hit?hit[0]:'Annotate').append(el);
+  }
+  for(const [name] of GROUPS)if(made[name])bar.insertBefore(made[name],sketchToolbar);
 }
 const nav=document.querySelector('.cad-nav')||document.querySelector('header');
 if(nav)nav.append(btn('Drawing sheet editor',openEditor));

@@ -69,5 +69,22 @@ class CoincidentHidden(unittest.TestCase):
             self.assertGreater(len(set(pts)), 1, pts)
 
 
+    def test_center_marks_on_end_view_holes_only(self):
+        from xml.etree import ElementTree as ET
+        from ezcad.drawing_sheet import render_sheet
+        model = block({'id': 'h', 'type': 'hole', 'x': .5*IN, 'y': 0, 'offset': .5*IN, 'diameter': .25*IN, 'depth': .3*IN,
+                       'hole_kind': 'counterbore', 'head_diameter': .44*IN, 'head_depth': .1*IN})
+        result = render_sheet(model, {'part': rebuild(model)}, scale=1)
+        root = ET.fromstring(result['svg'] if isinstance(result, dict) else result)
+        marks = [e for e in root.iter() if e.get('data-auto-center-mark')]
+        # One concentric counterbore = one mark (cross + four extensions) in TOP only.
+        self.assertEqual({e.get('data-auto-center-mark') for e in marks}, {'TOP'})
+        self.assertEqual(len(marks), 6)
+        xs = [float(e.get(k)) for e in marks for k in ('x1', 'x2')]
+        span = max(xs) - min(xs)
+        # Extensions reach 1/16 in past the 0.44 in head at 1:1.
+        self.assertAlmostEqual(span, .44 + 2*.0625, places=6)
+
+
 if __name__ == '__main__':
     unittest.main()

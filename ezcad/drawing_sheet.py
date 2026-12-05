@@ -31,6 +31,64 @@ def project(point, basis):
     return tuple(sum(a*b for a,b in zip(point, axis)) for axis in basis)
 
 
+
+def circle_centers(shapes, basis, tol=1e-6):
+    """Projected centres of full circles whose axis is along the view
+    direction, one per centre (largest radius), in model millimetres."""
+    x, y = basis
+    n = (x[1]*y[2]-x[2]*y[1], x[2]*y[0]-x[0]*y[2], x[0]*y[1]-x[1]*y[0])
+    found = []
+    for shape in shapes:
+        for edge in shape.Edges():
+            if edge.geomType() != 'CIRCLE' or not edge.IsClosed():
+                continue
+            axis = edge.normal().toTuple()
+            if abs(sum(a*b for a, b in zip(axis, n))) < 1-1e-9:
+                continue
+            c = edge.arcCenter().toTuple()
+            u, v = project(c, basis)
+            r = edge.radius()
+            for item in found:
+                if abs(item[0]-u) <= tol and abs(item[1]-v) <= tol:
+                    item[2] = max(item[2], r)
+                    break
+            else:
+                found.append([u, v, r])
+    return [tuple(f) for f in found]
+
+
+def center_mark(el, center, radius_in, view, size=.0625, gap=.03, overrun=.0625):
+    """ASME Y14.2 style center mark: a small cross at the centre and broken
+    extension lines just past the circle, in thin lines."""
+    cx, cy = center
+    reach = radius_in + overrun
+    def line(x1, y1, x2, y2):
+        el('line', x1=f'{x1:.6f}', y1=f'{y1:.6f}', x2=f'{x2:.6f}', y2=f'{y2:.6f}', stroke='black',
+           stroke_width=.006, data_auto_center_mark=view, data_mark_center=f'{cx:.6f},{cy:.6f}')
+    for dx, dy in ((1, 0), (0, 1)):
+        line(cx-dx*size, cy-dy*size, cx+dx*size, cy+dy*size)
+        if reach > size+gap+.01:
+            for sgn in (-1, 1):
+                a, b = size+gap, reach
+                line(cx+sgn*dx*a, cy+sgn*dy*a, cx+sgn*dx*b, cy+sgn*dy*b)
+
+
+def drop_covered_auto_marks(root, tol=.01):
+    """Hole callouts and location dimensions draw their own center marks;
+    remove automatic marks at those centres so no mark is drawn twice."""
+    explicit = [((float(e.get('x1'))+float(e.get('x2')))/2, (float(e.get('y1'))+float(e.get('y2')))/2)
+                for e in root.iter() if e.get('data-center-mark') and e.tag.endswith('line')]
+    if not explicit:
+        return
+    for parent in list(root.iter()):
+        for child in list(parent):
+            centre = child.get('data-mark-center')
+            if child.get('data-auto-center-mark') and centre:
+                cx, cy = map(float, centre.split(','))
+                if any(abs(cx-px) <= tol and abs(cy-py) <= tol for px, py in explicit):
+                    parent.remove(child)
+
+
 def normalize_view_offsets(offsets):
     if offsets is None:
         return {}
@@ -200,6 +258,10 @@ def render_sheet(model, posed_shapes, prior_items=None, scale=None, title='Assem
                 el('polyline',points=' '.join(f'{a:.6f},{b:.6f}' for a,b in map(xy,curve)),
                    fill='none',stroke='black',stroke_width=.008 if kind == 'hidden' else .012,
                    data_view=name,data_edge=kind,**style)
+        if name in ('TOP','FRONT','RIGHT') and display_mode != 'wireframe':
+            for cx2,cy2,r_mm in circle_centers(posed_shapes.values(), views[name]):
+                c0 = xy((cx2,cy2))
+                center_mark(el, c0, r_mm*scale/25.4, name)
         if name not in ('ISO', 'SECTION A-A'):
             text(x,y+h+.12,f'{(hi[0]-lo[0])/25.4:.3f} x {(hi[1]-lo[1])/25.4:.3f} in (REF)')
         elif name == 'ISO' and scale != sheet_scale:
@@ -306,6 +368,7 @@ def render_sheet(model, posed_shapes, prior_items=None, scale=None, title='Assem
     block = render_title_block(root, title_block if title_block is not None else
                                default_block(title,revision,scale,sheet),sw-.5,sh-.25,scale=scale,sheet=sheet)
     gdt = render_annotations(root, annotations if annotations is not None else [], sw, sh)
+    drop_covered_auto_marks(root)
     return {'svg':ET.tostring(root,encoding='unicode'), 'csv':bom_csv(bom['rows']),
             'item_ledger':bom['item_ledger'], 'scale':scale, 'sheet':sheet, 'title_block':block,
             'snap_targets':snap_targets(model,posed_shapes,projected,transforms,scale,display_mode),
