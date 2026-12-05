@@ -231,7 +231,7 @@ def build(design, P):
     cover_doc, _ = pb.build()
     design.component('tank_cover', 'Tank cover', cover_doc, 'removable slip-fit cover', parent='tank',
                      print_hint={'orientation': 'flip (plate on bed)'}, requirement_ids=['R-cover', 'R-height'])
-    design.fit('tank_cover', 'tank', 'slip', cc, 'locating lip inside tank opening',
+    design.fit('tank_cover', 'tank', 'slip', cc, 'locating lip inside tank opening', parameter='cover_clearance',
                region=[-1e3, -1e3, tank_top - 3.5, 1e3, 1e3, tank_top - 0.5])
     P.done()
 
@@ -258,7 +258,7 @@ def build(design, P):
     seat_joint = {'kind': 'revolute', 'axis': [-1, 0, 0], 'pivot': [0, pivot_y, pivot_z], 'min': hinge_lo, 'max': 110.0, 'value': 0.0}
     design.component('seat', 'Seat', seat_doc, 'articulating seat', parent='base', joint=seat_joint,
                      print_hint={'orientation': 'auto'}, requirement_ids=['R-seat'])
-    design.fit('seat', 'hinge_pin', 'clearance', clr, 'seat knuckle on pin')
+    design.fit('seat', 'hinge_pin', 'clearance', clr, 'seat knuckle on pin', parameter='hinge_clearance')
     P.done()
 
     P.reading('lid')
@@ -280,7 +280,7 @@ def build(design, P):
     lid_joint = {'kind': 'revolute', 'axis': [-1, 0, 0], 'pivot': [0, pivot_y, pivot_z], 'min': hinge_lo, 'max': 110.0, 'value': 0.0}
     design.component('lid', 'Lid', lid_doc, 'articulating lid', parent='base', joint=lid_joint,
                      print_hint={'orientation': 'auto'}, requirement_ids=['R-lid'])
-    design.fit('lid', 'hinge_pin', 'clearance', clr, 'lid knuckle on pin')
+    design.fit('lid', 'hinge_pin', 'clearance', clr, 'lid knuckle on pin', parameter='hinge_clearance')
     P.done()
 
     # ------------------------------------------------------------------ hinge pin

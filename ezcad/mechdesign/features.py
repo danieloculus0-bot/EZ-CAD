@@ -115,3 +115,24 @@ def lead_screw_record(major, pitch, clearance, length):
     return {'type': 'trapezoidal lead screw (modeled helix)', 'major_diameter_mm': major, 'pitch_mm': pitch,
             'lead_mm_per_rev': pitch, 'nut_radial_clearance_mm': clearance, 'thread_length_mm': length,
             'note': 'Real swept helix; thread form is Acme-like trapezoid, not a certified standard.'}
+
+
+def hinge_stop_tail(pb, axis_y, axis_z, x0, x1, r_knuckle, wall_offset, stop_deg, half_t):
+    """Tail on a hinge knuckle that lands on the mating wall at ``stop_deg``.
+
+    Rotation is about −X (opening lifts the front). The tail starts behind the
+    axis; its leading lower corner (r, −half_t) reaches the wall plane located
+    ``wall_offset`` in front of the axis when
+    r·cosθ − half_t·sinθ = −wall_offset.
+    """
+    th = math.radians(stop_deg)
+    if math.cos(th) >= 0:
+        raise ValueError('A rear stop tail needs a stop angle beyond 90°')
+    r = (-wall_offset + half_t * math.sin(th)) / math.cos(th)
+    if r <= r_knuckle - 0.5 + 0.8:
+        r = r_knuckle + 0.8
+    pts = [(axis_y + r_knuckle - 0.5, axis_z - half_t), (axis_y + r, axis_z - half_t),
+           (axis_y + r, axis_z + half_t), (axis_y + r_knuckle - 0.5, axis_z + half_t)]
+    pb.prism(pts, axis='X', start_offset=x0, length=x1 - x0, name='Hinge stop tail')
+    return {'type': 'hinge stop tail', 'tail_radius_mm': round(r, 3), 'design_stop_deg': stop_deg,
+            'note': 'Contact angle solved analytically; verified by motion scan and stop probe'}

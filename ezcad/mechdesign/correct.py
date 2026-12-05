@@ -64,9 +64,11 @@ def correct_parameters(design, report, regenerate):
             if comp in design.dependencies and 'wall' in design.dependencies[comp]:
                 bump['wall'] = max(design.parameters['wall']['value'], row['required_mm']) + 0.2
         if row['id'].startswith('fit:') and row.get('overlap_mm3', 0) > V.VOL_TOL:
-            for name in ('hinge_clearance', 'cover_clearance'):
-                if name in design.parameters:
-                    bump[name] = design.parameters[name]['value'] + 0.05
+            _, a, b = row['id'].split(':')
+            fit = next((f for f in design.fits if {f['a'], f['b']} == {a, b}), None)
+            name = fit.get('parameter') if fit else None
+            if name in design.parameters:
+                bump[name] = design.parameters[name]['value'] + 0.05
     for name, value in bump.items():
         p = design.parameters[name]
         if p['source'] == 'explicit':

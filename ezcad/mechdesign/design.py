@@ -89,8 +89,10 @@ class Design:
     def get(self, cid):
         return next(c for c in self.components if c['id'] == cid)
 
-    def fit(self, a, b, kind, nominal_mm, note='', region=None):
+    def fit(self, a, b, kind, nominal_mm, note='', region=None, parameter=None):
         row = {'a': a, 'b': b, 'kind': kind, 'nominal_radial_mm': nominal_mm, 'note': note}
+        if parameter:
+            row['parameter'] = parameter      # design parameter that controls this fit
         if region:
             row['measure_region_mm'] = list(region)     # restrict to the fitted feature (exclude seating faces)
         self.fits.append(row)

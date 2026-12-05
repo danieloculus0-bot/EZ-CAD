@@ -20,6 +20,7 @@ from .native import digest
 
 PASS, FAIL, UNVERIFIED, NA = 'PASS', 'FAIL', 'UNVERIFIED', 'NOT APPLICABLE'
 VOL_TOL = 1e-3          # mm^3: touching faces are not interference
+CONTACT_MM = 0.005      # lumps thinner than this in every direction are face contact
 
 
 class ShapeCache:
@@ -138,6 +139,15 @@ def pair_overlap(a, b):
     v = inter.Volume()
     if not math.isfinite(v):
         raise ValueError('Invalid intersection volume')
+    if v > VOL_TOL:
+        # Seated faces (lid on rim) produce zero-thickness lumps: contact, not interference.
+        import cadquery as cq
+        lumps = [s for s in inter.Solids() if min(s.BoundingBox().xlen, s.BoundingBox().ylen, s.BoundingBox().zlen) > CONTACT_MM]
+        if not lumps:
+            return 0.0, None
+        if len(lumps) != len(inter.Solids()):
+            inter = cq.Compound.makeCompound(lumps)
+            v = sum(s.Volume() for s in lumps)
     return max(v, 0.0), (inter if v > VOL_TOL else None)
 
 
@@ -151,11 +161,30 @@ def _intent(design, a, b):
     return None, None
 
 
-def classify(design, a, b, volume, inter):
+def _inside(bb, region, tol=0.05):
+    x0, y0, z0, x1, y1, z1 = region
+    return (bb.xmin >= x0 - tol and bb.ymin >= y0 - tol and bb.zmin >= z0 - tol and
+            bb.xmax <= x1 + tol and bb.ymax <= y1 + tol and bb.zmax <= z1 + tol)
+
+
+def classify(design, a, b, volume, inter, posed_parent=None):
     kind, rec = _intent(design, a, b)
     if kind == 'press':
         return 'intended press fit'
     if kind == 'compliant':
+        regions = rec.get('regions')
+        if not regions or inter is None:
+            return 'intended elastic contact'
+        # Every overlapping lump must lie inside a declared flexure region
+        # (regions are in the frame of component ``frame`` at the current pose).
+        lumps = inter.Solids() or [inter]
+        frame = rec.get('frame_offset')
+        for lump in lumps:
+            bb = lump.BoundingBox()
+            if frame:
+                bb = lump.translate(tuple(-v for v in frame)).BoundingBox()
+            if not any(_inside(bb, r) for r in regions):
+                return 'unintended interference'
         return 'intended elastic contact'
     return 'unintended interference'
 
@@ -196,6 +225,11 @@ def resolve_hold(design, hold):
 
 def interference_at(design, asm, overrides, moving=None):
     posed = asm.pose(overrides)
+    for c in design.compliant:
+        if c.get('regions') and c.get('frame'):
+            rest = _rest_center(design, asm, c['frame'])
+            cur = posed[c['frame']].Center()
+            c['frame_offset'] = (cur.x - rest[0], cur.y - rest[1], cur.z - rest[2])
     hits = []
     ids = list(posed)
     for i, a in enumerate(ids):
@@ -206,10 +240,21 @@ def interference_at(design, asm, overrides, moving=None):
             if v > VOL_TOL:
                 row = {'a': a, 'b': b, 'volume_mm3': round(v, 4), 'class': classify(design, a, b, v, inter)}
                 if inter is not None and row['class'] == 'intended elastic contact':
-                    bb = inter.BoundingBox()
-                    row['overlap_extent_mm'] = [round(bb.xlen, 3), round(bb.ylen, 3), round(bb.zlen, 3)]
+                    # Penetration depth per lump: its smallest bounding extent.
+                    depths = [min(l.BoundingBox().xlen, l.BoundingBox().ylen, l.BoundingBox().zlen) for l in (inter.Solids() or [inter])]
+                    row['overlap_extent_mm'] = [round(max(depths), 3)]
                 hits.append(row)
     return hits, posed
+
+
+_REST = {}
+
+
+def _rest_center(design, asm, cid):
+    key = (id(asm), cid)
+    if key not in _REST:
+        _REST[key] = asm.pose()[cid].Center().toTuple()
+    return _REST[key]
 
 
 def press_expectation(design, a, b, posed):
@@ -267,7 +312,13 @@ def scan_motion(design, cache, motion, samples=None):
                 compliant_depth = max(compliant_depth, min(h['overlap_extent_mm']))
         frames.append({'value': round(q, 4), 'interferences': hits})
         unintended += [dict(h, value=q) for h in bad]
-    status = PASS if not unintended else FAIL
+    limits = [c.get('design_deflection_mm') for c in design.compliant
+              if c.get('design_deflection_mm') and (c['a'] in moving or c['b'] in moving)]
+    over = bool(limits) and compliant_depth > max(limits) + 0.1
+    status = PASS if not unintended and not over else FAIL
+    if over:
+        unintended.append({'note': 'elastic overlap deeper than the designed flexure deflection',
+                           'measured_mm': compliant_depth, 'designed_mm': max(limits)})
     return check(f'motion:{motion["name"]}', f'Motion envelope: {motion["name"]}', status, driver=driver,
                  range=[start, end], samples=n, hold=hold, unintended=unintended[:6],
                  max_compliant_overlap_mm=round(compliant_depth, 3), frames=frames,
@@ -432,11 +483,17 @@ def verify(design, motion=True, roundtrips=True, walls=True, progress=None):
     if motion:
         for m in design.motions:
             rows.append(scan_motion(design, cache, m))
-            rows.append(stop_check(design, cache, m['driver'], hold=m['hold']))
+            if m.get('expect_stop_beyond', True):
+                rows.append(stop_check(design, cache, m['driver'], hold=m['hold']))
+            else:
+                rows.append(check(f"stop:{m['driver']}", f"Mechanical stop beyond {m['driver']} limit", NA,
+                                  note='Open-ended travel by design (e.g. lift-off lid)'))
     else:
         rows.append(check('motion', 'Motion envelope', UNVERIFIED, note='motion scan skipped by caller'))
     # Calculations.
     for c in design.calcs:
+        if 'root_strain' not in c and 'strain' not in c:
+            continue   # informational record (e.g. boss sizing), not a flexure calculation
         rows.append(check(f"calc:{c['id']}", f"Flexure calculation: {c['id']}", PASS if c.get('passed') else FAIL,
                           basis='CALCULATED', strain=round(c.get('root_strain', c.get('strain', 0)), 5),
                           allowable=c.get('allowable_strain'), detail={k: v for k, v in c.items() if k not in ('id',)}))

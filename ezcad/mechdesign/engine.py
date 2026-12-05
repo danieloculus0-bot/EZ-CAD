@@ -111,8 +111,12 @@ def run(design, max_passes=3, motion=True, progress=None):
         for c in changes:
             if c['type'] == 'joint_limit_from_geometry':
                 design.joint_overrides[c['component']] = ('max', c['after'])
+        before = report['counts']['FAIL']
         report = verify(design, motion=motion, progress=progress)
         passes.append({'revision': design.revision, 'counts': report['counts'], 'changes': changes})
+        if report['counts']['FAIL'] >= before and not any(c['type'] == 'joint_limit_from_geometry' for c in changes):
+            passes[-1]['note'] = 'Correction did not reduce failures; stopping (remaining failures reported)'
+            break
     report['passes'] = passes
     report['total_seconds'] = round(time.time() - t0, 1)
     return report

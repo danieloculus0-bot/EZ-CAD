@@ -6,9 +6,9 @@ requirement vocabulary, (3) explicit/inferred parameter defaults, and (4) a
 contain mesh data or opaque geometry; everything they emit is native,
 editable feature history.
 """
-from . import toilet
+from . import toilet, enclosure
 
-REGISTRY = {'toilet': toilet}
+REGISTRY = {'toilet': toilet, 'enclosure': enclosure}
 
 
 def register(name, module):
