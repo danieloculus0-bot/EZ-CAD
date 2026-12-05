@@ -580,6 +580,9 @@ for(const g of Object.values(groups))g.hidden=!commands.some(c=>c.g===g&&!c.b.hi
   const statusCss=document.createElement('style');
   statusCss.textContent='footer.status .cad-guidance.in-status{border:0;border-left:1px solid #2f3d44;background:none;min-height:0;padding:0 0 0 12px;margin-left:12px;min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}footer.status .cad-guidance.in-status #cad_tip{overflow:hidden;text-overflow:ellipsis}footer.status .cad-guidance.in-status button{padding:1px 8px;font-size:11px}.cad-ribbon .tool{min-width:50px;padding:2px 4px}';
   document.head.append(statusCss);
+  // Assembly: Inventor terms in workflow order.
+  for(const [s,label] of [['#assembly_mates','Constrain'],['#assembly_constraints','Mate Manager'],['#loop_constraints','Mechanism Loop']]){const c=sel(s),t=c?.b.querySelector('.cad-title');if(t){t.textContent=label;c.title=label}}
+  if(groups['Assemble'])order(groups['Assemble'],['#add_component','#assembly_mates','#assembly_constraints','#drive_joint','#hardware_place','#component_library','#loop_constraints']);
   // Group order across the ribbon.
   const first=['Draw','Create','Modify','Pattern','Construct','Design','Inspect'];
   const rest=[...ribbon.children].filter(g=>!first.some(n=>groups[n]===g));
@@ -2428,4 +2431,32 @@ $('add_component').parentElement.append(componentPatternButton);
     }
     return baseApply(f,...rest);
   };
+})();
+
+
+/* Component commands on the component form: Open Part, Replace, Update Assembly. */
+(function componentCommands(){
+  const base=renderForm;
+  renderForm=function(){
+    base();
+    const f=!draft&&model.features.find(x=>x.id===selected&&x.type==='component');
+    const actions=document.querySelector('#form .actions');
+    if(f&&actions&&window.EZComponents){
+      const open=document.createElement('button');open.id='component_open';open.textContent='Open Part';open.title='Edit this part in its own tab; Update Assembly applies the change.';
+      open.onclick=()=>window.EZComponents.open(f.id);
+      const replace=document.createElement('button');replace.id='component_replace';replace.textContent='Replace…';replace.title='Replace the part document; placement, joint and mates are kept.';
+      replace.onclick=()=>{const input=document.createElement('input');input.type='file';input.accept='.ezpt,.ezcad,.json';input.id='component_replace_file';input.hidden=true;document.body.append(input);
+        input.onchange=async()=>{try{const file=input.files[0];if(!file)return;const doc=JSON.parse(await file.text());if(!doc||doc.version!==1||!Array.isArray(doc.features)||doc.features.some(x=>x.type==='component'))throw Error('Choose a native part document');
+          const next=copy(model),c=next.features.find(x=>x.id===f.id);c.document=doc;c.name=file.name;
+          if(!await commit(next,f.id))status('Replacement did not regenerate; the previous component is kept',true);else status('Component replaced; placement and relationships kept')}catch(e){status(e.message,true)}finally{input.remove()}};
+        input.click()};
+      actions.prepend(open,replace);
+    }
+    if(!draft&&window.EZComponents?.linked()){
+      const p=$('form');const b=document.createElement('button');b.className='primary';b.id='component_update';b.textContent='Update Assembly';
+      b.title='Apply this part to its assembly component, keeping placement and relationships.';b.onclick=()=>window.EZComponents.update();
+      p.prepend(b);
+    }
+  };
+  renderForm();
 })();

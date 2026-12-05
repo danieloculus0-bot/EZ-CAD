@@ -32,7 +32,7 @@ try:
         page.locator('#export').click()
         with page.expect_download() as d:page.locator('[data-out="STEP"]').click()
         assert d.value.suggested_filename=='part.step'
-        page.on('dialog',lambda dialog:dialog.accept())
+        page.on('dialog',lambda dialog:dialog.accept(dialog.default_value))  # Enter keeps the suggested name
         page.locator('#new').click();ready();page.evaluate("model.units='mm'")
         page.locator('[data-tool="circle"]').click()
         page.locator('#f_r').fill('2');page.locator('#apply').click();ready()

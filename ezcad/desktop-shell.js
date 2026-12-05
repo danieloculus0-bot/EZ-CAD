@@ -166,8 +166,10 @@ function nativeName(name){
 function saveDocument(as=false){
     if(blocked())return false;
     try{
-        let name=documentName==='Untitled part'?nativeName('part'):nativeName(documentName);
-        if(as){
+        const untitled=/^Untitled (part|assembly)$/.test(documentName);
+        let name=untitled?nativeName(model.features.some(f=>f.type==='component')?'assembly':'part'):nativeName(documentName);
+        // As in Inventor, the first save of an untitled document asks for a name.
+        if(as||untitled){
             const value=prompt('Save native CAD document as',name);
             if(value===null)return false;name=nativeName(value);
         }
@@ -274,6 +276,33 @@ new MutationObserver(refresh).observe($('form'),{childList:true});
 window.addEventListener('beforeunload',e=>{
     if(draft||pending||documents.some(doc=>dirty(doc))){e.preventDefault();e.returnValue=''}
 });
+// Component editing: open an embedded part in its own tab, then push it back.
+// The component keeps its ID, placement, joint and mates, so assembly
+// relationships survive part-level design changes (Inventor open/edit/update).
+async function openComponent(componentId){
+    const owner=active,f=model.features.find(x=>x.id===componentId&&x.type==='component');
+    if(!f){status('Select a component to open',true);return false}
+    snapshot();
+    const name=String(f.name||'Component').replace(/\.(ezcad|json|ezpt|ezasm)$/i,'')+'.ezpt';
+    const ok=await openTab(copy(f.document),name);
+    if(ok){active.link={owner:owner.id,component:componentId};renderForm();status('Editing component '+name+'. Use Update Assembly to apply changes to the assembly.');refresh()}
+    return ok;
+}
+async function updateAssembly(){
+    const link=active.link;if(!link){status('This document is not linked to an assembly component',true);return false}
+    const owner=documents.find(d=>d.id===link.owner);if(!owner){status('The source assembly tab was closed',true);return false}
+    const part=copy(model);
+    if(part.features.some(f=>f.type==='component')){status('A component part cannot contain components',true);return false}
+    snapshot();const source=active;install(owner);
+    const next=copy(model),f=next.features.find(x=>x.id===link.component&&x.type==='component');
+    if(!f){status('The linked component no longer exists in the assembly',true);install(source);return false}
+    f.document=part;
+    const ok=await commit(next,f.id);
+    if(!ok){status('Assembly could not regenerate with the edited part; the previous assembly is kept. Check mates on changed faces.',true);snapshot();install(source);return false}
+    source.saved=fingerprint(part);
+    status('Assembly updated from edited component');refresh();return true;
+}
+window.EZComponents={open:openComponent,update:updateAssembly,linked:()=>!!active.link};
 // Inventor-style quick access toolbar in the title bar: icon buttons with
 // tooltips, so the viewport keeps the row the toolbar used to occupy.
 {

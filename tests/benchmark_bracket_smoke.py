@@ -61,8 +61,9 @@ def run():
         assert abs(vol()-expected5)<1e-3,(vol(),expected5)
         page.screenshot(path=str(SHOTS/'4_edited.png'))
         # 6. Save, start new, reopen.
+        page.once('dialog',lambda x:x.accept('bracket'))  # first save asks for a name
         with page.expect_download() as d: page.locator('#save').click()
-        assert d.value.suggested_filename.endswith('.ezpt')
+        assert d.value.suggested_filename=='bracket.ezpt',d.value.suggested_filename
         saved=Path(tempfile.mkdtemp())/d.value.suggested_filename; d.value.save_as(saved)
         before=page.evaluate('JSON.stringify(model)')
         page.once('dialog',lambda x:x.accept()); page.locator('#new').click(); page.wait_for_timeout(800)
