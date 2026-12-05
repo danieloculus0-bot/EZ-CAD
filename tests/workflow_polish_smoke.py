@@ -91,6 +91,24 @@ try:
         page.locator('#new_sketch').click()
         page.wait_for_function("() => mode === 'sketch' && draft?.face_source && draft.sketch_face?.kind === 'PLANE'")
         page.locator('#cancel_sketch').click()
+        page.wait_for_function("() => mode === 'model' && !draft")
+
+        # Select the top face at a point, then Hole: drilled normal to that
+        # face, centred where it was clicked (rounded to 0.001 in).
+        xy = page.evaluate("""() => { const r = c.getBoundingClientRect(), b = basis();
+            const p = project([12.7, 6.35, 19.05], b); return [r.left + p[0], r.top + p[1]] }""")
+        page.mouse.click(*xy)
+        page.locator('[data-work="hole"]').click()
+        page.wait_for_function("() => draft?.type === 'hole' && draft.plane === 'XY' && draft.start === 'surface'")
+        hole = page.evaluate('({x: draft.x / 25.4, y: draft.y / 25.4, d: draft.diameter / 25.4})')
+        assert abs(hole['x'] - .5) < .03 and abs(hole['y'] - .25) < .03 and hole['d'] == .25, hole
+        assert abs(round(hole['x'], 3) - hole['x']) < 1e-9
+        before = page.evaluate('mesh.properties.volume')
+        page.locator('#apply').click()
+        page.wait_for_function("() => model.features.at(-1).type === 'hole'")
+        page.wait_for_function(idle)
+        removed = before - page.evaluate('mesh.properties.volume')
+        assert abs(removed - 3.141592653589793 * (IN / 8) ** 2 * (IN / 2)) < 1e-3, removed
 
         # Panels collapse, give the viewport the space, and come back.
         before = page.locator('#canvas').bounding_box()['width']
@@ -109,7 +127,7 @@ try:
             with page.expect_download() as event:
                 page.locator(f'[data-out="{fmt}"]').click()
             download = event.value
-            assert download.suggested_filename == f'Bracket rev A.{fmt.lower()}', download.suggested_filename
+            assert download.suggested_filename == f'Bracket_rev_A.{fmt.lower()}', download.suggested_filename
         loaded = trimesh.load(download.path(), file_type='3mf', force='mesh')
         assert abs(loaded.extents.max() - 2.5 * IN) < 1e-3, loaded.extents
         assert not errors, errors

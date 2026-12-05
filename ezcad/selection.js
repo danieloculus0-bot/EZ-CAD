@@ -24,7 +24,11 @@
       }
     }
     if(idx>=0)return {kind:'edge',ref:data.edge_refs[idx],index:idx};
-    if(front.hit?.ref)return {kind:'face',ref:front.hit.ref,face:front.hit};
+    if(front.hit?.ref){
+      const u=(x-W()/2-view.px)/view.zoom,v=(H()/2+view.py-y)/view.zoom;
+      const point=view.center.map((c0,i)=>c0+u*b[0][i]+v*b[1][i]+front.z*b[2][i]);
+      return {kind:'face',ref:front.hit.ref,face:front.hit,point};
+    }
     return null;
   }
   const key=p=>p&&p.kind+':'+JSON.stringify(p.ref);
@@ -32,7 +36,7 @@
     const e=picks.filter(p=>p.kind==='edge').length,f=picks.filter(p=>p.kind==='face');
     if(!picks.length)return '';
     const parts=[];if(e)parts.push(e+' edge'+(e>1?'s':''));if(f.length)parts.push(f.length+' face'+(f.length>1?'s':''));
-    const next=e&&!f.length?'Fillet or Chamfer uses them':f.length===1&&!e&&f[0].ref.kind==='PLANE'?'Start 2D Sketch sketches on it; Shell opens it':'';
+    const next=e&&!f.length?'Fillet or Chamfer uses them':f.length===1&&!e&&f[0].ref.kind==='PLANE'?'Sketch, Hole and Shell use it':'';
     return 'Selected '+parts.join(', ')+(next?' · '+next:'')+' · Esc clears';
   }
   function announce(){const t=describe();if(t)status(t);else if(document.getElementById('status')?.textContent.startsWith('Selected '))status('Ready')}
@@ -80,6 +84,17 @@
     let used=false;
     if((f.type==='fillet'||f.type==='chamfer')&&edges.length){f.edge_refs=edges;used=true}
     else if(f.type==='shell'&&faces.length===1&&!edges.length){f.face_ref=copy(faces[0].ref);used=true}
+    else if(f.type==='hole'&&faces.length===1&&!edges.length&&faces[0].ref.kind==='PLANE'){
+      // Drill normal to the picked face, centred where it was clicked.
+      const n=faces[0].face.plane_frame?.normal,pt=faces[0].point;
+      const frames={XY:[[1,0,0],[0,1,0],[0,0,1]],XZ:[[1,0,0],[0,0,1],[0,-1,0]],YZ:[[0,1,0],[0,0,1],[1,0,0]]};
+      const hit=n&&Object.entries(frames).find(([,fr])=>fr[2][0]*n[0]+fr[2][1]*n[1]+fr[2][2]*n[2]>1-1e-9);
+      // A screen pick is approximate: round the centre to 0.001 in / 0.01 mm.
+      const tidy=v=>{const q=lengthUnit()==='in'?.0254:.01;return Math.round(v/q)*q};
+      if(hit&&pt){const [name,fr]=hit;f.plane=name;f.x=tidy(fr[0].reduce((s0,a,i)=>s0+a*pt[i],0));f.y=tidy(fr[1].reduce((s0,a,i)=>s0+a*pt[i],0));
+        f.offset=fr[2].reduce((s0,a,i)=>s0+a*pt[i],0);f.start='surface';used=true}
+      else status('Holes drill into faces that face +X, -Y or +Z; pick such a face or enter the centre',true);
+    }
     else if(f.type==='sketch_setup'&&faces.length===1&&!edges.length&&faces[0].ref.kind==='PLANE'&&mesh.projection_source){
       chooseSketchPlane('XY');draft.face_source=mesh.projection_source;draft.sketch_face=copy(faces[0].ref);used=true;
     }
