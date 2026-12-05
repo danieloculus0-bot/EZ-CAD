@@ -5,7 +5,7 @@ from skimage.measure import marching_cubes
 import trimesh
 
 
-def reconstruct(masks, cameras, bounds, resolution=128):
+def reconstruct(masks, cameras, bounds, resolution=128, envelope=None):
     """Intersect silhouette constraints in physical coordinates. Not a learned model.
 
     Cameras are 2x4 orthographic or 3x4 pinhole projection matrices mapping world mm to pixel centers.
@@ -32,6 +32,9 @@ def reconstruct(masks, cameras, bounds, resolution=128):
         values=np.full(len(pts),np.inf,dtype=np.float32)
         for view in prepared:
             np.minimum(values,sample_view(view,pts,bounds),out=values)
+        if envelope is not None:
+            # Optional inferred bound (e.g. anatomical) where no view constrains.
+            np.minimum(values,envelope(pts),out=values)
         field[start:start+len(ids)]=values
     field=field.reshape((resolution,)*3)
     if field.max()<=0:raise ValueError('Silhouettes have no common volume')

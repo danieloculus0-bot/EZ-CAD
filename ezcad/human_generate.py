@@ -179,14 +179,27 @@ def build_surface(rows,report,neutral_indices,resolution=128,detail=True,fusion=
     result=None
     # Infer working volume from sparse subject anchors, expanding only if a
     # silhouette intersection actually reaches a boundary.
+    envelope_receipt=None
     for multiplier in (1.6,2.4,3.5,5.0):
         bounds=np.array([center-multiplier*radius,center+multiplier*radius])
         try:
             result,hull=reconstruct(masks,matrices,bounds,resolution)
             break
         except ValueError as exc:
-            if 'touches bounds' not in str(exc):raise
+            if 'touches bounds' not in str(exc) and 'in front of every camera' not in str(exc):raise
+            if multiplier==2.4:
+                # Front-hemisphere captures never close the cones behind the
+                # head. Bound only that unobserved region anatomically.
+                from .cranial_prior import envelope
+                field,envelope_receipt=envelope(report['fixed_anchors'])
+                if field is not None:
+                    try:
+                        result,hull=reconstruct(masks,matrices,bounds,resolution,field);break
+                    except ValueError as inner:
+                        envelope_receipt={**envelope_receipt,'status':'failed','reason':str(inner)[:200]}
+            if 'in front of every camera' in str(exc):break
     if result is None:raise ValueError('Could not bound the full subject from silhouettes')
+    if envelope_receipt is not None:hull['anatomical_envelope']=envelope_receipt
     stage={'hull':hull,'hull_views':selected,'hull_view_selection':selection,'dense_pairs':[],'dense_status':'disabled' if not detail else 'insufficient_evidence'}
     # Preserve the original hull as a valid, explicitly labeled lower-detail
     # result if the supplied capture cannot support dense stereo.
