@@ -328,6 +328,12 @@ def rebuild(model, projection_receipts=None, holes=None):
                 solid = gear_solid(f)
                 shape = combine(shape, solid, 'join')
                 tools[fid] = (solid, 'join')
+            elif t == 'thread':
+                from .threads import thread_solid
+                solid, op = thread_solid(f)
+                shape = apply_tool(shape, solid, op, f.get('body_target'))
+                tools[fid] = (solid, op)
+                targets[fid] = f.get('body_target')
             elif t == 'hole':
                 from .hole_extent import hole_solid
                 resolved_hole, solid = hole_solid(f, shape)
