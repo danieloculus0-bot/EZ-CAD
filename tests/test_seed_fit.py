@@ -174,3 +174,19 @@ def test_flat_base_is_planar_and_closed():
     h = out.vertices@up; plane = X[seed_fit.CHIN]@up-20.
     assert out.is_watertight and out.volume > 0
     assert abs(h.min()-plane) < 1e-3 and r['base_area_mm2'] > 1000
+
+
+def test_face_detail_moves_only_the_face_and_stays_closed():
+    head = trimesh.creation.icosphere(subdivisions=5, radius=1.); head.apply_scale([70, 90, 110])
+    from ezcad.anatomical_fit import load_base, landmark_points
+    base, corr, _ = load_base()
+    X = landmark_points(np.asarray(base.vertices), np.asarray(base.faces), corr)   # a plausible 468-point face
+    # Place a smooth "seed" head around those points.
+    c = X.mean(0); head.apply_translation(c-head.vertices.mean(0))
+    out, r = seed_fit.face_detail(head, X, samples=400_000)
+    moved = np.linalg.norm(out.vertices-head.vertices, axis=1)
+    up, right, fwd = seed_fit.head_axes(X)
+    back = (head.vertices-X[[234, 454]].mean(0))@fwd < 0
+    assert moved[back].max() == 0                        # back of head untouched
+    assert r['face_vertices'] > 100 and moved.max() < 8.01
+    assert out.is_watertight

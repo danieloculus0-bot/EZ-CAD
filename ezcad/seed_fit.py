@@ -312,6 +312,66 @@ def crown_fit(mesh, X, views, keep=None, ramp=40., steps=(.08, .04, .02, .01), b
                  'searched_on': 'proxy' if proxy is not None else 'mesh', 'search_faces': int(len(search.faces))}
 
 
+FACE_OVAL = (10, 338, 297, 332, 284, 251, 389, 356, 454, 323, 361, 288, 397, 365, 379, 378, 400, 377,
+             152, 148, 176, 149, 150, 136, 172, 58, 132, 93, 234, 127, 162, 21, 54, 103, 67, 109)
+
+
+def face_detail(mesh, X, ramp=12., noise_steps=4, broad_steps=60, broad_weight=.5, eye_setback=3., samples=3_000_000):
+    """Anatomical face detail on the seed, geometry only.
+
+    The CC0 anatomical base (with landmark-placed eyeballs) is warped onto the
+    same measured face points as the seed; inside the face oval the seed moves
+    along its normals toward that surface: all of the fine detail (eyelids,
+    lip edges, nostrils) and ``broad_weight`` of the broader shape difference,
+    so the person's measured cheeks and jaw from the seed survive. Falls off to
+    zero over ``ramp`` mm at the oval. Returns (mesh, receipt)."""
+    import scipy.sparse as sps
+    import manifold3d as mf
+    from matplotlib.path import Path as MPath
+    from .anatomical_fit import load_base, head_region
+    from .accessory_fit import eyeballs
+    from .cranial_prior import frame
+    base, bcorr, _ = load_base(); B, _ = coarse_fit(base, bcorr, X, head_region(base.vertices))
+    fr = frame({str(i): X[i] for i in range(len(X))}); balls, _ = eyeballs(X, fr)
+    def man(m):return mf.Manifold(mf.Mesh(np.asarray(m.vertices, np.float32), np.asarray(m.faces, np.uint32)))
+    src = man(B)
+    for b in balls:b.apply_translation(-np.asarray(fr['z'])*eye_setback); src = src+man(b)
+    o = src.to_mesh(); S = trimesh.Trimesh(np.asarray(o.vert_properties)[:, :3], np.asarray(o.tri_verts), process=False)
+    up, right, fwd = head_axes(X); ears = X[[234, 454]].mean(0)
+    plane = lambda p:np.c_[p@right, p@up]
+    outline = plane(X[list(FACE_OVAL)]); oval = MPath(outline)
+    v = np.asarray(mesh.vertices); n = mesh.vertex_normals
+    inside = oval.contains_points(plane(v)) & ((v-ears)@fwd > 0)
+    edge = np.vstack([np.linspace(outline[i], outline[(i+1) % len(outline)], 20) for i in range(len(outline))])
+    s_ = np.clip(cKDTree(edge).query(plane(v))[0]/ramp, 0, 1); w = np.where(inside, s_*s_*(3-2*s_), 0.)
+    sp, fi = trimesh.sample.sample_surface(S, samples, seed=0); sn = S.face_normals[fi]
+    near = ((sp-ears)@fwd > -10) & oval.contains_points(plane(sp), radius=-30)
+    sp, sn = sp[near], sn[near]; idx = np.flatnonzero(w > 0)
+    dd, j = cKDTree(sp).query(v[idx]); q, nq = sp[j], sn[j]
+    den = np.einsum('ij,ij->i', n[idx], nq)
+    off = np.einsum('ij,ij->i', q-v[idx], nq)/np.where(np.abs(den) > .3, den, np.inf)
+    ok = (dd < 10) & np.isfinite(off) & (np.abs(off) < 8)
+    disp = np.zeros(len(v)); disp[idx[ok]] = off[ok]; wv = np.zeros(len(v)); wv[idx[ok]] = w[idx][ok]
+    e = mesh.edges_unique
+    A = sps.coo_matrix((np.ones(2*len(e)), (np.r_[e[:, 0], e[:, 1]], np.r_[e[:, 1], e[:, 0]])), shape=(len(v),)*2).tocsr()
+    Wm = sps.diags(1/np.maximum(np.asarray(A.sum(1)).ravel(), 1))@A
+    def smooth(x, k):
+        for _ in range(k):x = .5*x+.5*(Wm@x)
+        return x
+    disp = smooth(disp, noise_steps); low = smooth(disp, broad_steps)
+    final = broad_weight*low+(disp-low)
+    out = trimesh.Trimesh(v+(wv*final)[:, None]*n, mesh.faces, process=False)
+    flips = int((np.einsum('ij,ij->i', out.face_normals, mesh.face_normals) <= 0).sum())
+    if flips:   # hold back any folded neighbourhood
+        bad = np.unique(mesh.faces[np.einsum('ij,ij->i', out.face_normals, mesh.face_normals) <= 0])
+        vv = np.asarray(out.vertices).copy(); vv[bad] = v[bad]; out = trimesh.Trimesh(vv, mesh.faces, process=False)
+    moved = np.abs(wv*final)[wv > 0]
+    return out, {'source': 'CC0 anatomical base + landmark eyeballs, warped to the measured face points',
+                 'face_vertices': int((w > 0).sum()), 'moved_mm_p50': float(np.percentile(moved, 50)) if len(moved) else 0.,
+                 'moved_mm_p95': float(np.percentile(moved, 95)) if len(moved) else 0., 'folds_held': flips,
+                 'broad_weight': broad_weight, 'note': 'Face fine detail is anatomical, placed by measurements; not photo-measured relief.'}
+
+
 def flat_base(mesh, X, height_below_chin):
     """Cut the neck with an exact plane perpendicular to head-up, so the
     print stands on a true flat face. Returns (mesh, receipt)."""
@@ -327,7 +387,7 @@ def flat_base(mesh, X, height_below_chin):
                  'watertight': bool(res.is_watertight)}
 
 
-def fit(seed, seed_corr, X, views, neck_mm=110., pitch=1.4, refine_iterations=8, ramp=40., face_budget=240_000, neck_radius=72., refine_smooth=None):
+def fit(seed, seed_corr, X, views, neck_mm=110., pitch=1.4, refine_iterations=8, ramp=40., face_budget=240_000, neck_radius=72., refine_smooth=None, detail=True):
     """Full seed-first modification. seed: neural mesh in its own frame;
     seed_corr: landmark correspondence on it; X: evidence face points (mm);
     views: [{'projection', 'label'}] or [{'projection', 'mask'}] (labels
@@ -368,13 +428,15 @@ def fit(seed, seed_corr, X, views, neck_mm=110., pitch=1.4, refine_iterations=8,
     region = np.asarray(crowned.vertices)@up > chin-(neck_mm-25)
     smooth = (20./pitch)**2 if refine_smooth is None else refine_smooth
     final, r_ref = refine(crowned, corr, X, views, region, iterations=refine_iterations, step=1., smooth=smooth); lap('refine')
+    r_detail = None
+    if detail:final, r_detail = face_detail(final, X); lap('face_detail')
     final, r_base = flat_base(final, X, neck_mm-8.); lap('flat_base')
     per_view = silhouette_iou(final, views, keep_eval); lap('score')
     return final, {'method': 'seed_first_neural_then_evidence', 'timing_s': timing,
                    'similarity': r_sim, 'solid': {'pitch_mm': pitch, 'pitch_search': tried, 'vertices': int(len(solid.vertices)),
                    'watertight': bool(solid.is_watertight), 'landmark_transfer_max_mm': transfer_mm},
                    'coarse': r_coarse, 'crown': r_crown, 'refine': {**{k: v for k, v in r_ref.items() if k != 'mean_known_pixel_iou'}, 'smooth': smooth},
-                   'flat_base': r_base, 'per_view_iou': [None if np.isnan(x) else round(float(x), 4) for x in per_view],
+                   'flat_base': r_base, 'face_detail': r_detail, 'per_view_iou': [None if np.isnan(x) else round(float(x), 4) for x in per_view],
                    'mean_iou': float(np.nanmean(per_view)), 'watertight': bool(final.is_watertight),
                    'correspondence': corr,
                    'limitations': 'Unseen regions come from the single-image seed and are not measured. '
