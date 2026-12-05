@@ -2312,7 +2312,7 @@ style.textContent=`
  body.ez-workspace-open>.cad-nav,body.ez-workspace-open>.cad-ribbon,body.ez-workspace-open>.cad-guidance,body.ez-workspace-open>.main,body.ez-workspace-open>footer.status{display:none!important}
  .ez-workspace{position:relative;flex:1 1 0;min-height:0;display:flex;flex-direction:column;overflow:hidden;background:var(--bg)}
  .ez-workspace>.main{flex:1;min-height:0;grid-template-columns:minmax(155px,22%) minmax(0,1fr) minmax(185px,24%)}
- .ez-workspace .cad-ribbon .tool::before{content:attr(data-glyph);display:block;font-size:22px;line-height:22px;color:var(--accent);font-weight:500}
+ .ez-workspace .cad-ribbon .tool::before{content:'';display:block;width:22px;height:22px;flex:none;background:var(--accent);mask:var(--workspace-icon) center/contain no-repeat;-webkit-mask:var(--workspace-icon) center/contain no-repeat}
  .ez-workspace .cad-ribbon .tool{font-weight:600;min-width:64px;white-space:nowrap}
  .ez-workspace .cad-ribbon .group{position:relative}
  .ez-workspace .panelhead{min-height:30px;padding:8px 10px}
@@ -2340,6 +2340,40 @@ style.textContent=`
  @media(max-width:1100px){.ez-workspace>.main{grid-template-columns:150px minmax(0,1fr) 185px}}
  @media(max-width:760px){.ez-workspace>.main{grid-template-columns:110px minmax(0,1fr) 150px}.ez-workspace .panel .form{padding:6px}}
  `;document.head.append(css);
+
+ const paths={
+ '◇':'M12 2 22 12 12 22 2 12Z M7 12h10',
+ '◫':'M3 4h18v16H3Z M12 4v16 M3 8h9 M3 12h9 M3 16h9',
+ '◉':'M12 3a9 9 0 1 0 0 18 9 9 0 1 0 0-18 M12 8a4 4 0 1 0 0 8 4 4 0 1 0 0-8',
+ '≋':'M3 5h18v14H3Z M10 5l3 4-3 3 3 4-3 3',
+ '×':'M5 5l14 14 M19 5 5 19',
+ '↺':'M4 11a8 8 0 1 1 2 7 M4 11V4 M4 11h7',
+ '↔':'M4 6v12 M20 6v12 M4 12h16 M9 9l-5 3 5 3 M15 9l5 3-5 3',
+ '∠':'M3 21 20 21 M3 21 17 4 M10 21a7 7 0 0 0-3-5',
+ '⌀':'M12 4a8 8 0 1 0 0 16 8 8 0 1 0 0-16 M3 21 21 3',
+ '◎':'M12 3a9 9 0 1 0 0 18 9 9 0 1 0 0-18 M12 8a4 4 0 1 0 0 8 4 4 0 1 0 0-8 M12 1v22 M1 12h22',
+ '⌴':'M4 4v16h16V4 M8 4v7h8V4',
+ 'R':'M3 19a16 16 0 0 1 16-16 M3 19 14 8 M10 8h4v4',
+ '⊕':'M12 3a9 9 0 1 0 0 18 9 9 0 1 0 0-18 M12 7v10 M7 12h10',
+ '⊖':'M12 3a9 9 0 1 0 0 18 9 9 0 1 0 0-18 M7 12h10',
+ '⌖':'M12 4a8 8 0 1 0 0 16 8 8 0 1 0 0-16 M12 1v22 M1 12h22',
+ '▣':'M3 4h18v16H3Z M3 10h18 M9 10v10',
+ '≡':'M4 5h16 M4 10h16 M4 15h12 M4 20h14',
+ '±':'M12 3v12 M6 9h12 M6 19h12',
+ '⌯':'M2 10l6 10 8-16 M13 10h9',
+ '·':'M12 9a3 3 0 1 0 0 6 3 3 0 1 0 0-6 M12 2v4 M12 18v4 M2 12h4 M18 12h4',
+ '╱':'M4 20 20 4 M3 17v4h4 M17 3h4v4',
+ '┄':'M2 12h7 M11 12h2 M15 12h7',
+ '◌':'M12 3a9 9 0 1 0 0 18 9 9 0 1 0 0-18 M12 2v20 M2 12h20',
+ '▤':'M4 3h16v18H4Z M4 15h16 M12 15v6 M7 7h10 M7 10h8',
+ '⛶':'M3 9V3h6 M15 3h6v6 M21 15v6h-6 M9 21H3v-6',
+ '↶':'M9 5 3 11l6 6 M3 11h12a5 5 0 0 1 0 10',
+ '↷':'M15 5l6 6-6 6 M21 11H9a5 5 0 0 0 0 10',
+ '▱':'M3 7h8l2 3h8l-2 10H3Z M3 7V4h8l3 3h7',
+ '⇩':'M12 2v14 M6 10l6 6 6-6 M4 18v4h16v-4',
+ '⌁':'M2 6h20 M2 18h20 M4 12h4l2-4 4 8 2-4h4'
+ };
+ const icon=g=>'url("data:image/svg+xml,'+encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path fill="none" stroke="black" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" d="'+(paths[g]||paths['◇'])+'"/></svg>')+'")';
  const api={active:null};
  api.create=(id,title,browserTitle='Document browser')=>{
   const root=make('section','ez-workspace');root.id=id;root.tabIndex=-1;root.setAttribute('aria-label',title+' workspace');
@@ -2354,7 +2388,7 @@ style.textContent=`
   w.group=(name,commands,glyphs=[],existing=null)=>{
    const group=existing||make('div','group');group.classList.add('group');
    const tab=make('button','',name);tab.type='button';tab.setAttribute('aria-selected',String(!nav.children.length));
-   for(let i=0;i<commands.length;i++){const b=commands[i];b.classList.add('tool');b.dataset.glyph=glyphs[i]||'◇';if(!b.title)b.title=b.textContent;group.append(b)}
+   for(let i=0;i<commands.length;i++){const b=commands[i];b.classList.add('tool');b.style.setProperty('--workspace-icon',icon(glyphs[i]||'◇'));if(!b.title)b.title=b.textContent;group.append(b)}
    group.append(make('small','',name));ribbon.append(group);nav.append(tab);
    tab.onclick=()=>{for(const t of nav.querySelectorAll('button'))t.setAttribute('aria-selected',String(t===tab));ribbon.scrollLeft=group.offsetLeft-ribbon.offsetLeft;};
    return group;
