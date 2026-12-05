@@ -73,6 +73,12 @@ class Handler(BaseHTTPRequestHandler):
             self.send(200, HTML.with_name('polish.js').read_bytes(), 'application/javascript; charset=utf-8')
         elif self.path == '/desktop-shell.js':
             self.send(200, HTML.with_name('desktop-shell.js').read_bytes(), 'application/javascript; charset=utf-8')
+        elif self.path == '/feature-preview.js':
+            self.send(200, HTML.with_name('feature-preview.js').read_bytes(), 'application/javascript; charset=utf-8')
+        elif self.path == '/selection.js':
+            self.send(200, HTML.with_name('selection.js').read_bytes(), 'application/javascript; charset=utf-8')
+        elif self.path == '/panels.js':
+            self.send(200, HTML.with_name('panels.js').read_bytes(), 'application/javascript; charset=utf-8')
         elif self.path == '/assembly-mates.js':
             self.send(200, HTML.with_name('assembly-mates.js').read_bytes(), 'application/javascript; charset=utf-8')
         elif self.path == '/workshop.js':
