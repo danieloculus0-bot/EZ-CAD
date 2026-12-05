@@ -404,7 +404,7 @@ function loopMotionPanel(){
 
 // Task-oriented ribbon. Move existing buttons, preserving their original handlers and IDs.
 (()=>{
-const genGroup=document.createElement('div');genGroup.className='group';genGroup.innerHTML='<button class="tool" id="mesh_import">Import Mesh</button><button class="tool" id="mesh_base">Add Base</button><button class="tool" id="mesh_combine">Combine Mesh</button><button class="tool" id="insert_image">Insert Image</button><button class="tool" id="auto_sketch">Auto Sketch</button><button class="tool" id="pdf_to_cad">PDF to CAD</button><button class="tool" id="image_to_mesh">Image to Mesh</button><button class="tool" id="human_reconstruction">Human Reconstruction</button><button class="tool" id="multi_view">Multi-View Reconstruction</button><button class="tool" id="text_to_cad">Text to CAD</button>';document.querySelector('.ribbon').append(genGroup);$('mesh_import').onclick=importMeshPanel;$('mesh_base').onclick=addMeshBase;$('mesh_combine').onclick=combineMeshPanel;$('insert_image').onclick=insertSketchImage;$('auto_sketch').onclick=()=>generationPanel('trace');$('pdf_to_cad').onclick=()=>generationPanel('pdf');$('image_to_mesh').onclick=()=>generationPanel('photo');$('human_reconstruction').onclick=humanGeneratePanel;$('multi_view').onclick=multiViewPanel;$('text_to_cad').onclick=textGenerationPanel;
+const genGroup=document.createElement('div');genGroup.className='group';genGroup.innerHTML='<button class="tool" id="mesh_import">Import Mesh</button><button class="tool" id="mesh_base">Add Base</button><button class="tool" id="mesh_combine">Combine Mesh</button><button class="tool" id="insert_image">Insert Image</button><button class="tool" id="auto_sketch">Auto Sketch</button><button class="tool" id="pdf_to_cad">PDF to CAD</button><button class="tool" id="image_to_mesh">Image to Mesh</button><button class="tool" id="human_reconstruction">Human Reconstruction</button><button class="tool" id="multi_view">Multi-View Reconstruction</button><button class="tool" id="text_to_cad">Text to CAD</button><button class="tool" id="mech_design">Mechanical Design</button>';document.querySelector('.ribbon').append(genGroup);$('mesh_import').onclick=importMeshPanel;$('mesh_base').onclick=addMeshBase;$('mesh_combine').onclick=combineMeshPanel;$('insert_image').onclick=insertSketchImage;$('auto_sketch').onclick=()=>generationPanel('trace');$('pdf_to_cad').onclick=()=>generationPanel('pdf');$('image_to_mesh').onclick=()=>generationPanel('photo');$('human_reconstruction').onclick=humanGeneratePanel;$('multi_view').onclick=multiViewPanel;$('text_to_cad').onclick=textGenerationPanel;$('mech_design').onclick=mechanicalDesignPanel;
 const smGroup=document.createElement('div');smGroup.className='group';smGroup.innerHTML='<button class="tool" id="sm_face">Face</button><button class="tool" id="sm_flange">Flange</button><button class="tool" id="sm_tab">Tab</button><button class="tool" id="sm_slot">Slot</button><button class="tool" id="sm_hole">Hole</button><button class="tool" id="sm_cut">Cut</button><button class="tool" id="sm_unfold">Unfold</button><button class="tool" id="sm_refold">Refold</button><button class="tool" id="sm_flat">Flat Pattern</button>';document.querySelector('.ribbon').append(smGroup);for(const key of ['face','flange','tab','slot','hole','cut'])$('sm_'+key).onclick=()=>startSheetFeature(key);$('sm_unfold').onclick=()=>sheetView(true);$('sm_refold').onclick=()=>sheetView(false);$('sm_flat').onclick=sheetPatternPanel;
 const wbGroup=document.createElement('div');wbGroup.className='group';wbGroup.innerHTML='<button class="tool" id="wb_fair">FAI Report</button><button class="tool" id="wb_cam">Facing Preview</button><button class="tool" id="wb_fea">Structural Analysis</button><button class="tool" id="wb_parameters">Parameters</button>';document.querySelector('.ribbon').append(wbGroup);$('wb_fair').onclick=()=>window.EZWorkbenches?.fair();$('wb_cam').onclick=()=>window.EZWorkbenches?.cam();$('wb_fea').onclick=()=>window.EZWorkbenches?.fea();$('wb_parameters').onclick=()=>window.EZWorkbenches?.parameters();
 const surfaceCommands=[['surface_patch','Patch'],['surface_extrude','Surface Extrude'],['surface_revolve','Surface Revolve'],['surface_sweep','Surface Sweep'],['surface_loft','Surface Loft'],['surface_trim','Trim'],['surface_extend','Extend'],['surface_stitch','Stitch'],['surface_thicken','Thicken']];
@@ -464,6 +464,7 @@ const specs=[
 ['#auto_sketch','Auto Sketch','Contour trace','generation','Generation','Place an image on a sketch plane and trace closed contours.','sketch'],
 ['#pdf_to_cad','PDF to CAD','Vector drawing','generation','Generation','Generate editable sketches and extrusion from selected PDF vector profiles.','sheet'],
 ['#text_to_cad','Text to CAD','Offline dimensional prompt','generation','Generation','Review a native sketch and extrusion from explicit dimensions.','sketch'],
+['#mech_design','Mechanical Design','Text to verified assembly','generation','Generation','Turn an engineering description into native, editable parts and a jointed assembly, then verify geometry, motion and printability.','sketch'],
 ['#human_reconstruction','Human Reconstruction','3–48 photos','generation','Generation','Create a geometry-only head or subject model using local landmarks, neutral silhouettes and supported stereo detail.','multiview'],
 ['#multi_view','Multi-View Reconstruction','Photo set or video','generation','Generation','Reconstruct a shared 3D surface from overlapping photos or frames of a static subject.','multiview'],
 ['#image_to_mesh','Image to Mesh','Local reconstruction','generation','Generation','Export an exact photo reference or reconstruct an estimated mesh locally.','loft'],
@@ -599,6 +600,57 @@ function textGenerationPanel(){
         }catch(e){if(active())marker.textContent=e.message}
         finally{applying=false;if(active()){review.disabled=false;input.disabled=false;close.disabled=false;if(target)target.disabled=false}}
     };
+}
+
+/* Mechanical design engine: text -> requirements -> native EZpt parts + EZasm assembly -> verification.
+   Server values are rendered with textContent only. Generation never replaces a document without Open. */
+async function mechCall(command){const r=await fetch('/api/mechdesign',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({session:'gui',command})});const d=await r.json();if(!r.ok)throw Error(d.error||'Mechanical design request failed');return d}
+function mechanicalDesignPanel(){
+    if(draft){status('Finish or cancel the active command first',true);return}
+    const p=$('form');
+    p.innerHTML='<h3>Mechanical Design</h3><p>Describe the part or mechanism, its functions, size, material and process. Inches are the default; dimensions stated in mm make a metric design. Every part is ordinary native feature history (EZpt) in a jointed EZasm assembly, checked for B-rep validity, interference across motion, fits, wall thickness and printability. Results show PASS, FAIL, UNVERIFIED or NOT APPLICABLE.</p>'+
+        '<label for="mech_prompt">Engineering request</label><textarea id="mech_prompt" rows="5" maxlength="2000" autocomplete="off" style="width:100%;background:#101719;color:inherit;border:1px solid var(--border)"></textarea>'+
+        '<label for="mech_printer">Printer profile</label><select id="mech_printer"><option value="">From request (default Bambu Lab P1S)</option><option value="bambu_p1s">Bambu Lab P1S</option><option value="bambu_x1c">Bambu Lab X1 Carbon</option><option value="bambu_a1_mini">Bambu Lab A1 mini</option><option value="prusa_mk4">Prusa MK4</option><option value="ender3">Creality Ender-3</option></select>'+
+        '<div class="actions"><button class="primary" id="mech_go">Generate and Verify</button><button id="mech_open" disabled>Open Assembly</button><button id="mech_export" disabled>Export Package</button><button id="mech_close">Close</button></div>'+
+        '<p id="mech_status" role="status"></p><div id="mech_out"></div>';
+    const prompt=$('mech_prompt'),go=$('mech_go'),open=$('mech_open'),exp=$('mech_export'),out=$('mech_out'),st=$('mech_status');
+    let name='Mechanical design',busy=false;
+    const el=(tag,text,cls)=>{const e=document.createElement(tag);if(text!==undefined)e.textContent=String(text);if(cls)e.className=cls;return e};
+    function table(head,rows){const t=el('table');t.style.width='100%';t.style.fontSize='12px';const h=el('tr');for(const c of head)h.append(el('th',c));t.append(h);for(const r of rows){const tr=el('tr');for(const c of r)tr.append(c instanceof Node?(()=>{const td=el('td');td.append(c);return td})():el('td',c));t.append(tr)}return t}
+    async function show(receipt){
+        out.replaceChildren();
+        if(receipt.validation){const v=receipt.validation;out.append(el('p','Verification: PASS '+v.PASS+' · FAIL '+v.FAIL+' · UNVERIFIED '+v.UNVERIFIED+' · NOT APPLICABLE '+v['NOT APPLICABLE']))}
+        for(const w of (receipt.warnings||[]).slice(0,12))out.append(el('p',w,'warn'));
+        const s=(await mechCall({operation:'design.summary'})).result;name=s.name;
+        out.append(el('h4','Requirements'));
+        out.append(table(['ID','Kind','Requirement'],s.requirements.map(r=>[r.id,r.kind,r.text])));
+        out.append(el('h4','Design parameters (edit to regenerate only dependent parts)'));
+        out.append(table(['Name','Value','Unit','Source','Rationale',''],Object.entries(s.parameters).map(([k,r])=>{
+            const inp=el('input');inp.type='number';inp.step='any';inp.value=r.value;inp.style.width='80px';
+            const b=el('button','Apply');b.onclick=async()=>{if(busy)return;busy=true;st.textContent='Regenerating '+k+'…';try{const x=await mechCall({operation:'design.set_parameter',parameters:{name:k,value:Number(inp.value)}});if(!x.ok)throw Error(x.errors.join('; '));st.textContent='Regenerated '+(x.modified||[]).join(', ')+'; unchanged '+(x.unchanged||[]).join(', ');await show(x)}catch(e){st.textContent=e.message}finally{busy=false}};
+            return [k,inp,r.unit,r.source,r.rationale,b]})));
+        out.append(el('h4','Components'));
+        out.append(table(['ID','Name','Parent','Joint'],s.components.map(c=>[c.id,c.name,c.parent||'—',c.joint.kind+(c.joint.kind==='fixed'?'':(' '+c.joint.min+'…'+c.joint.max))])));
+        if(s.history.length){out.append(el('h4','Change history'));for(const h of s.history)out.append(el('p',JSON.stringify(h)))}
+    }
+    go.onclick=async()=>{
+        const text=prompt.value.trim();if(!text||busy)return;busy=true;go.disabled=true;open.disabled=true;exp.disabled=true;
+        st.textContent='Interpreting, generating native geometry and verifying (motion scans can take a few minutes)…';
+        try{const opts={};if($('mech_printer').value)opts.printer=$('mech_printer').value;
+            const r=await mechCall({operation:'design.generate',parameters:{text,options:opts}});
+            if(!r.ok)throw Error(r.errors.join('; '));
+            st.textContent='Generated '+r.result.components+' native parts ('+r.result.archetype+', '+r.result.units+').';
+            await show(r);open.disabled=false;exp.disabled=false}
+        catch(e){st.textContent=e.message}finally{busy=false;go.disabled=false}};
+    open.onclick=async()=>{
+        if(busy)return;if(model.features.length&&!confirm('Replace the current document with the generated assembly? Save first if needed.'))return;
+        busy=true;try{const d=(await mechCall({operation:'design.document'})).result;const ok=await commit(d,d.features[0]?.id??null,true,name+'.ezasm');st.textContent=ok?'Opened as a native EZasm assembly: edit parts, joints and parameters with the normal tools.':'Assembly was not opened.'}
+        catch(e){st.textContent=e.message}finally{busy=false}};
+    exp.onclick=async()=>{
+        if(busy)return;busy=true;st.textContent='Writing EZpt/EZasm, STEP, STL, 3MF plates, BOM, instructions, reports and views…';
+        try{const r=await mechCall({operation:'design.export'});if(!r.ok)throw Error(r.errors.join('; '));st.textContent='Package written: '+r.result.manifest+(r.result.zip?(' and '+r.result.zip):'')}
+        catch(e){st.textContent=e.message}finally{busy=false}};
+    $('mech_close').onclick=()=>{if(busy)return;renderForm();draw()};
 }
 
 const generationRefs=new Map(),generationImages=new Map();

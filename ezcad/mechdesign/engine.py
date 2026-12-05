@@ -16,7 +16,8 @@ from .verify import ShapeCache, verify
 
 def context_for(spec):
     mat_key, mat = mfg.material(spec['material'])
-    ctx = {'process': spec['process'], 'material': mat_key, 'material_data': mat}
+    ctx = {'process': spec['process'], 'material': mat_key, 'material_data': mat,
+           'material_explicit': any(k == 'material' for k, _, _ in spec['explicit'])}
     if spec['process'] == 'fdm':
         prn = mfg.printer(spec.get('printer'), spec.get('custom_printer'))
         ctx['printer'] = prn
@@ -60,16 +61,19 @@ def build_components(design):
     scratch.requirements = design.requirements
     P = Params(design.parameters)
     composer.build(scratch, P)
-    for cid, (key, value) in getattr(design, 'joint_overrides', {}).items():
+    for cid, fields in getattr(design, 'joint_overrides', {}).items():
         for c in scratch.components:
             if c['id'] == cid:
-                c['joint'][key] = value
+                c['joint'].update(dict([fields]) if isinstance(fields, tuple) else fields)
     return scratch, {k: set(v) for k, v in P.reads.items()}
 
 
 def regenerate(design, changed=None):
     """Rebuild components. With ``changed`` parameter names, only components
-    that read one of them are replaced; the rest keep their exact documents."""
+    whose native documents actually change are replaced; every other
+    component keeps its exact, byte-identical document. Changes reached via
+    a shared intermediate value (not a direct parameter read) are reported
+    as ``untracked_changes``."""
     scratch, reads = build_components(design)
     report = {'regenerated': [], 'unchanged': [], 'untracked_changes': []}
     if changed is None or not design.components:
@@ -79,21 +83,27 @@ def regenerate(design, changed=None):
         old = {c['id']: c for c in design.components}
         new = []
         for c in scratch.components:
-            affected = bool(reads.get(c['id'], set()) & set(changed))
-            if affected or c['id'] not in old:
+            tracked = bool(reads.get(c['id'], set()) & set(changed))
+            keep = old.get(c['id'])
+            if keep is None or (tracked and keep['sha256'] != c['sha256']):
                 new.append(c)
                 report['regenerated'].append(c['id'])
+            elif keep['sha256'] != c['sha256']:
+                # Depends on the edit through a shared intermediate value: replace it, and say so.
+                new.append(c)
+                report['regenerated'].append(c['id'])
+                report['untracked_changes'].append(c['id'])
             else:
-                keep = old[c['id']]
-                if keep['sha256'] != c['sha256']:
-                    report['untracked_changes'].append(c['id'])
-                new.append(keep)
+                new.append(keep)                 # byte-identical document: untouched
                 report['unchanged'].append(c['id'])
         design.components = new
     for attr in ('fits', 'calcs', 'compliant', 'motions', 'probes', 'dimension_checks'):
         setattr(design, attr, getattr(scratch, attr))
     design.dependencies = {k: sorted(v) for k, v in reads.items()}
     design.dependencies.update({k: v for k, v in scratch.dependencies.items() if k not in reads})
+    composer = REGISTRY[design.archetype]
+    if hasattr(composer, 'settle'):
+        report['settled'] = composer.settle(design, ShapeCache())
     return report
 
 
@@ -108,9 +118,6 @@ def run(design, max_passes=3, motion=True, progress=None):
         changes = correct(design, report, regen, cache)
         if not changes:
             break
-        for c in changes:
-            if c['type'] == 'joint_limit_from_geometry':
-                design.joint_overrides[c['component']] = ('max', c['after'])
         before = report['counts']['FAIL']
         report = verify(design, motion=motion, progress=progress)
         passes.append({'revision': design.revision, 'counts': report['counts'], 'changes': changes})

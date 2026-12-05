@@ -32,23 +32,28 @@ def correct_motion(design, report, cache):
         if not row['id'].startswith('motion:') or row['status'] != V.FAIL:
             continue
         driver = row['driver']
-        motion = next(m for m in design.motions if m['driver'] == driver)
+        motion = next(m for m in design.motions if f"motion:{m['name']}" == row['id'])
         first = row['frames'][0]
         if any(h['class'] == 'unintended interference' for h in first['interferences']):
             continue  # collides at rest: not a travel-limit problem
         if _explicit_limit(design, driver):
             continue
         j = design.get(driver)['joint']
-        q, hits = V.find_first_collision(design, cache, driver, row['range'][0], row['range'][1], motion['hold'])
+        lo_end, hi_end = row['range']
+        q, hits = V.find_first_collision(design, cache, driver, lo_end, hi_end, motion['hold'])
         if q is None:
             continue
-        new_max = round(max(j['min'], q - STOP_MARGIN_DEG), 2)
-        changes.append({'type': 'joint_limit_from_geometry', 'component': driver, 'field': 'joint.max',
-                        'before': j['max'], 'after': new_max, 'first_contact_deg': round(q, 2),
+        upward = hi_end >= lo_end
+        field = 'max' if upward else 'min'
+        new = round(q - STOP_MARGIN_DEG, 2) if upward else round(q + STOP_MARGIN_DEG, 2)
+        changes.append({'type': 'joint_limit_from_geometry', 'component': driver, 'field': 'joint.' + field,
+                        'before': j[field], 'after': new, 'first_contact_deg': round(q, 2),
                         'contact_with': sorted({h['a'] if h['b'] == driver else h['b'] for h in hits}),
                         'reason': 'Unintended collision part-way through travel is the physical stop; limit set '
-                                  f'{STOP_MARGIN_DEG}° before first contact (bisection to 0.25°).'})
-        j['max'] = new_max
+                                  f'{STOP_MARGIN_DEG}° short of first contact (bisection to 0.25°).'})
+        j[field] = new
+        design.joint_overrides = getattr(design, 'joint_overrides', {})
+        design.joint_overrides.setdefault(driver, {})[field] = new   # survives later regeneration
     return changes
 
 

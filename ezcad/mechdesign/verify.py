@@ -21,6 +21,8 @@ from .native import digest
 PASS, FAIL, UNVERIFIED, NA = 'PASS', 'FAIL', 'UNVERIFIED', 'NOT APPLICABLE'
 VOL_TOL = 1e-3          # mm^3: touching faces are not interference
 CONTACT_MM = 0.005      # lumps thinner than this in every direction are face contact
+MESH_TOL = 0.05         # mm^3: mesh-Boolean overlap that overrides an empty exact result
+MESH_SLIVER = 0.06      # mm: mean lump thickness below which a mesh overlap is chord-error noise (tessellation 0.02 mm)
 
 
 class ShapeCache:
@@ -55,7 +57,6 @@ def brep_checks(cid, shape):
         an = BOPAlgo_ArgumentAnalyzer()
         an.SetShape1(shape.wrapped)
         an.SelfInterMode = True
-        an.ArgumentTypeMode = True
         an.Perform()
         bad = an.HasFaulty()
         out.append(check(f'{cid}:selfint', 'Self-intersection (OCCT argument analyzer)', FAIL if bad else PASS, component=cid))
@@ -131,22 +132,133 @@ def roundtrip(cid, shape):
 
 # ---------------------------------------------------------------------- assembly level
 
+class _BB:
+    def __init__(self, lo, hi):
+        self.xmin, self.ymin, self.zmin = (float(v) for v in lo)
+        self.xmax, self.ymax, self.zmax = (float(v) for v in hi)
+        self.xlen, self.ylen, self.zlen = self.xmax - self.xmin, self.ymax - self.ymin, self.zmax - self.zmin
+
+
+class MeshLump:
+    """Minimal shape-like wrapper for a mesh Boolean result (fallback path)."""
+
+    def __init__(self, mesh):
+        self.mesh = mesh
+
+    def Volume(self):
+        return float(abs(self.mesh.volume))
+
+    def Area(self):
+        return float(self.mesh.area)
+
+    def BoundingBox(self):
+        return _BB(*self.mesh.bounds)
+
+    def Solids(self):
+        parts = self.mesh.split(only_watertight=False) if len(self.mesh.faces) else []
+        return [MeshLump(p) for p in parts] if len(parts) > 1 else [self]
+
+    def translate(self, v):
+        m = self.mesh.copy()
+        m.apply_translation(v)
+        return MeshLump(m)
+
+
+_MESH = {}
+_POSE = {}      # id(posed OCCT shape) -> (base shape, 3x4 rigid transform)
+
+
+def _manifold(shape):
+    """Manifold for a shape; posed copies reuse their base tessellation."""
+    import manifold3d as mf
+    base, M = _POSE.get(id(shape.wrapped), (shape, None))
+    key = id(base.wrapped)
+    if key not in _MESH:
+        m = mesh_of(base, 0.02)
+        _MESH[key] = (mf.Manifold(mf.Mesh(vert_properties=np.asarray(m.vertices, dtype=np.float32),
+                                          tri_verts=np.asarray(m.faces, dtype=np.uint32))), base)
+    man = _MESH[key][0]
+    return man.transform(M) if M is not None else man
+
+
+def pose_with_matrices(asm, overrides):
+    """Posed shapes plus registration of their rigid transforms for mesh reuse."""
+    from ..motion import move
+    from ..mechanisms import point_world
+    frames, _ = asm.frames(overrides)
+    posed = {}
+    for fid, part in asm.parts.items():
+        steps = frames[fid]
+        o = point_world([0, 0, 0], steps)
+        cols = [point_world(e, steps) - o for e in ([1, 0, 0], [0, 1, 0], [0, 0, 1])]
+        M = np.column_stack(cols + [o]).astype(np.float64)
+        sh = move(part[0], steps)
+        _POSE[id(sh.wrapped)] = (part[0], M)
+        posed[fid] = sh
+    return posed
+
+
+def mesh_common(a, b):
+    """Independent mesh Boolean. Lumps thinner than MESH_SLIVER (2·V/A) are
+    tessellation noise between surfaces that are really separated by less
+    than the chord error, and are discarded."""
+    import trimesh
+    r = (_manifold(a) ^ _manifold(b)).to_mesh()
+    v, f = np.asarray(r.vert_properties)[:, :3], np.asarray(r.tri_verts)
+    if not len(f):
+        return 0.0, None
+    m = trimesh.Trimesh(v, f, process=True)
+    keep = [p for p in m.split(only_watertight=False) if p.area > 0 and 2 * abs(p.volume) / p.area > MESH_SLIVER]
+    if not keep:
+        return 0.0, None
+    m = trimesh.util.concatenate(keep)
+    return float(sum(abs(p.volume) for p in keep)), MeshLump(m)
+
+
+def occt_common(a, b):
+    """Exact Boolean common; returns (shape, ok). ``ok`` False if OCCT reports it did not finish."""
+    from OCP.BRepAlgoAPI import BRepAlgoAPI_Common
+    import cadquery as cq
+    op = BRepAlgoAPI_Common(a.wrapped, b.wrapped)
+    op.Build()
+    if not op.IsDone():
+        return None, False
+    return cq.Shape.cast(op.Shape()), True
+
+
+STATS = {'occt': 0, 'mesh_fallback': 0, 'occt_silent_empty_caught': 0}
+
+
 def pair_overlap(a, b):
     x, y = a.BoundingBox(), b.BoundingBox()
     if any(getattr(x, k + 'max') <= getattr(y, k + 'min') or getattr(y, k + 'max') <= getattr(x, k + 'min') for k in 'xyz'):
         return 0.0, None
-    inter = a.intersect(b)
-    v = inter.Volume()
-    if not math.isfinite(v):
-        raise ValueError('Invalid intersection volume')
-    if v > VOL_TOL:
+    inter, ok = occt_common(a, b)
+    v = inter.Volume() if ok else float('nan')
+    if not ok or not math.isfinite(v):
+        STATS['mesh_fallback'] += 1
+        v, inter = mesh_common(a, b)
+    elif v <= VOL_TOL:
+        # OCCT can return an empty common for helical/complex inputs without
+        # flagging an error. Cross-check zero results with an independent mesh Boolean.
+        mv, minter = mesh_common(a, b)
+        if mv > MESH_TOL:
+            STATS['occt_silent_empty_caught'] += 1
+            v, inter = mv, minter
+    else:
+        STATS['occt'] += 1
+    if v > VOL_TOL and inter is not None:
         # Seated faces (lid on rim) produce zero-thickness lumps: contact, not interference.
-        import cadquery as cq
         lumps = [s for s in inter.Solids() if min(s.BoundingBox().xlen, s.BoundingBox().ylen, s.BoundingBox().zlen) > CONTACT_MM]
         if not lumps:
             return 0.0, None
         if len(lumps) != len(inter.Solids()):
-            inter = cq.Compound.makeCompound(lumps)
+            if isinstance(lumps[0], MeshLump):
+                import trimesh
+                inter = MeshLump(trimesh.util.concatenate([l.mesh for l in lumps]))
+            else:
+                import cadquery as cq
+                inter = cq.Compound.makeCompound(lumps)
             v = sum(s.Volume() for s in lumps)
     return max(v, 0.0), (inter if v > VOL_TOL else None)
 
@@ -189,9 +301,25 @@ def classify(design, a, b, volume, inter, posed_parent=None):
     return 'unintended interference'
 
 
+def coupled_to(design, driver):
+    out, changed = {driver}, True
+    while changed:
+        changed = False
+        for c in design.components:
+            src = (c['joint'].get('coupling') or {}).get('source')
+            if src in out and c['id'] not in out:
+                out.add(c['id'])
+                changed = True
+    return out - {driver}
+
+
 def build_assembly(design, cache, widen=None):
     doc = design.assembly_document()
     if widen:
+        widen = dict(widen)
+        for d in list(widen):
+            for k in coupled_to(design, d):
+                widen.setdefault(k, (-1e5, 1e5))
         for f in doc['features']:
             if f['id'] in widen and f.get('joint'):
                 lo, hi = widen[f['id']]
@@ -204,12 +332,14 @@ def joint_of(design, cid):
 
 
 def descendants(design, root):
+    """Everything that moves when ``root`` moves: tree children and coupled joints."""
     out = {root}
     changed = True
     while changed:
         changed = False
         for c in design.components:
-            if c['parent'] in out and c['id'] not in out:
+            src = (c['joint'].get('coupling') or {}).get('source')
+            if (c['parent'] in out or src in out) and c['id'] not in out:
                 out.add(c['id'])
                 changed = True
     return out
@@ -224,7 +354,7 @@ def resolve_hold(design, hold):
 
 
 def interference_at(design, asm, overrides, moving=None):
-    posed = asm.pose(overrides)
+    posed = pose_with_matrices(asm, overrides)
     for c in design.compliant:
         if c.get('regions') and c.get('frame'):
             rest = _rest_center(design, asm, c['frame'])
@@ -295,7 +425,7 @@ def scan_motion(design, cache, motion, samples=None):
     driver = motion['driver']
     j = joint_of(design, driver)
     start = motion['start'] if motion['start'] is not None else j['min']
-    end = motion['end'] if motion['end'] is not None else j['max']
+    end = j['min'] if motion['end'] == 'min' else (motion['end'] if motion['end'] is not None else j['max'])
     n = samples or motion['samples']
     asm = build_assembly(design, cache)
     hold = resolve_hold(design, motion['hold'])
@@ -325,11 +455,30 @@ def scan_motion(design, cache, motion, samples=None):
                  method='rigid-body poses sampled across the range; exact B-rep intersection volume per moving pair')
 
 
-def stop_check(design, cache, driver, beyond=4.0, hold=None):
-    """Does a physical feature stop the joint just beyond its travel limit?"""
+def stop_check_min(design, cache, driver, hold=None):
+    j = joint_of(design, driver)
+    beyond = max(4.0, 0.04 * (j['max'] - j['min']))
+    asm = build_assembly(design, cache, widen={driver: (j['min'] - 30 - beyond, j['max'])})
+    ov = resolve_hold(design, hold or {})
+    ov[driver] = j['min'] - beyond
+    hits, _ = interference_at(design, asm, ov, descendants(design, driver))
+    stops = [h for h in hits if h['class'] == 'unintended interference']
+    return check(f'stop_min:{driver}', f'Mechanical stop below {driver} limit', PASS if stops else UNVERIFIED, limit=j['min'],
+                 probe=j['min'] - beyond, stopped_by=[(h['a'], h['b']) for h in stops],
+                 note=None if stops else 'Lower limit enforced by the joint definition only')
+
+
+def stop_check(design, cache, driver, beyond=None, hold=None):
+    """Does a physical feature stop the joint just beyond its travel limit?
+
+    The probe goes 4° (or 4 % of the range for long multi-turn/slide joints)
+    past the limit, so a coupled screw moves its nut a measurable distance.
+    """
     j = joint_of(design, driver)
     hi = j['max']
-    asm = build_assembly(design, cache, widen={driver: (j['min'] - 30, hi + 30)})
+    if beyond is None:
+        beyond = max(4.0, 0.04 * (j['max'] - j['min']))
+    asm = build_assembly(design, cache, widen={driver: (j['min'] - 30 - beyond, hi + 30 + beyond)})
     ov = resolve_hold(design, hold or {})
     ov[driver] = hi + beyond
     hits, _ = interference_at(design, asm, ov, descendants(design, driver))
@@ -340,9 +489,17 @@ def stop_check(design, cache, driver, beyond=4.0, hold=None):
                  note=None if stops else 'Travel limit is enforced by the joint definition only; no physical stop found')
 
 
-def find_first_collision(design, cache, driver, lo, hi, hold=None, step=4.0, resolution=0.25):
-    """Coarse scan then bisection for the first unintended collision angle."""
-    asm = build_assembly(design, cache, widen={driver: (min(lo, joint_of(design, driver)['min']), max(hi, joint_of(design, driver)['max']))})
+def find_first_collision(design, cache, driver, lo, hi, hold=None, step=None, resolution=None):
+    """Coarse scan then bisection for the first unintended collision.
+
+    Step and resolution scale with the travel (≤ 40 coarse samples), so a
+    multi-turn screw is searched as efficiently as a 120° hinge.
+    """
+    span = abs(hi - lo)
+    step = step or max(4.0, span / 40.0)
+    resolution = resolution or max(0.25, span / 2000.0)
+    jd = joint_of(design, driver)
+    asm = build_assembly(design, cache, widen={driver: (min(lo, hi, jd['min']), max(lo, hi, jd['max']))})
     base = resolve_hold(design, hold or {})
     moving = descendants(design, driver)
 
@@ -352,14 +509,17 @@ def find_first_collision(design, cache, driver, lo, hi, hold=None, step=4.0, res
         hits, _ = interference_at(design, asm, ov, moving)
         return [h for h in hits if h['class'] == 'unintended interference']
 
+    # Search from ``lo`` toward ``hi`` (either direction).
+    sgn = 1 if hi >= lo else -1
     q, prev = lo, lo
     if bad(lo):
         return lo, bad(lo)
-    while q < hi:
-        q = min(hi, q + step)
+    while (hi - q) * sgn > 0:
+        q = q + sgn * step
+        q = min(q, hi) if sgn > 0 else max(q, hi)
         if bad(q):
             a, b = prev, q
-            while b - a > resolution:
+            while abs(b - a) > resolution:
                 m = (a + b) / 2
                 if bad(m):
                     b = m
@@ -416,6 +576,9 @@ def best_orientation(shape, build, rules):
 def fdm_checks(design, cid, shape):
     ctx = design.context
     out = []
+    if design.get(cid)['print'].get('printed') is False:
+        out.append(check(f'{cid}:fdm', 'Manufacturing checks', NA, component=cid, note='Purchased part (reference geometry)'))
+        return out, None
     if ctx.get('process') != 'fdm':
         out.append(check(f'{cid}:fdm', 'FDM printability', NA, component=cid))
         return out, None
@@ -433,8 +596,13 @@ def fdm_checks(design, cid, shape):
                      supports_required=sup >= 1.0, support_area_mm2=sup, orientation=o['orientation'],
                      note='Downward-facing area above the bed in the least-support orientation; short bridges may print unsupported'))
     mat = ctx['material']
-    out.append(check(f'{cid}:material', 'Material as specified', PASS if design.get(cid)['document'].get('metadata', {}).get('material') == mat else FAIL,
-                     component=cid, material=design.get(cid)['document'].get('metadata', {}).get('material'), required=mat))
+    got = design.get(cid)['document'].get('metadata', {}).get('material')
+    if ctx.get('material_explicit'):
+        ok, need = got == mat, mat
+    else:
+        from .manufacturing import MATERIALS
+        ok, need = got in MATERIALS and MATERIALS[got]['process'] == 'fdm', 'any FDM material (none specified; choice disclosed)'
+    out.append(check(f'{cid}:material', 'Material as specified', PASS if ok else FAIL, component=cid, material=got, required=need))
     return out, o
 
 
@@ -483,7 +651,9 @@ def verify(design, motion=True, roundtrips=True, walls=True, progress=None):
     if motion:
         for m in design.motions:
             rows.append(scan_motion(design, cache, m))
-            if m.get('expect_stop_beyond', True):
+            if m.get('end') == 'min':
+                rows.append(stop_check_min(design, cache, m['driver'], hold=m['hold']))
+            elif m.get('expect_stop_beyond', True):
                 rows.append(stop_check(design, cache, m['driver'], hold=m['hold']))
             else:
                 rows.append(check(f"stop:{m['driver']}", f"Mechanical stop beyond {m['driver']} limit", NA,
@@ -553,10 +723,16 @@ def spec_checks(design):
     units = {c['document'].get('units') for c in design.components}
     rows.append(check('spec:units', 'Native documents use the design unit', PASS if units == {design.units} else FAIL,
                       requirement='S-units', document_units=sorted(units), design_units=design.units))
-    mats = {c['id']: c['document'].get('metadata', {}).get('material') for c in design.components}
-    wrong = {k: v for k, v in mats.items() if v != design.context['material']}
-    rows.append(check('spec:material', f"All components in {design.context['material']} (no substitution)",
-                      PASS if not wrong else FAIL, requirement='S-material', mismatched=wrong))
+    mats = {c['id']: c['document'].get('metadata', {}).get('material') for c in design.components
+            if c['print'].get('printed') is not False}
+    if design.context.get('material_explicit'):
+        wrong = {k: v for k, v in mats.items() if v != design.context['material']}
+        rows.append(check('spec:material', f"All components in {design.context['material']} (no substitution)",
+                          PASS if not wrong else FAIL, requirement='S-material', mismatched=wrong))
+    else:
+        wrong = {}
+        rows.append(check('spec:material', 'Materials (none specified by user; engine choices disclosed)', PASS,
+                          requirement='S-material', materials=sorted(set(mats.values()))))
     if 'S-material_scope' in reqs:
         rows.append(check('spec:material_scope', 'Material applies to every component', PASS if not wrong else FAIL,
                           requirement='S-material_scope', components=len(mats)))

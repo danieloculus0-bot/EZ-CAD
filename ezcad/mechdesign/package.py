@@ -165,6 +165,8 @@ def export_package(design, report, out_dir, views=True, zip_name=None):
     footprints, oriented = {}, {}
     if design.context.get('process') == 'fdm':
         for c in design.components:
+            if c['print'].get('printed') is False:
+                continue
             o = orients.get(c['id'])
             rot = tuple(o['rotation_deg']) if o else (0, 0, 0)
             s = orient(cache(c['document']), rot)
@@ -199,7 +201,9 @@ def export_package(design, report, out_dir, views=True, zip_name=None):
         cid = r['component_ids'][0]
         c = design.get(cid)
         vol = cache(c['document']).Volume()
-        rows.append({**r, 'part_number': f"{_safe(design.name)[:8].upper()}-{r['item']:03d}", 'material': design.context['material'],
+        purchased = c['document'].get('metadata', {}).get('purchased')
+        rows.append({**r, 'part_number': f"{_safe(design.name)[:8].upper()}-{r['item']:03d}",
+                     'material': ('PURCHASED: ' + purchased) if purchased else design.context['material'],
                      'volume_mm3': round(vol, 1), 'mass_g': round(vol / 1000 * design.context['material_data']['density'], 2)})
     p = out / 'reports' / 'bom.csv'
     with open(p, 'w', newline='') as fh:
@@ -218,9 +222,19 @@ def export_package(design, report, out_dir, views=True, zip_name=None):
     p = out / 'reports' / 'inspection.json'
     p.write_text(json.dumps(slim, indent=1, default=str))
     add(p, 'Inspection report (machine-readable)')
+    from .realism import analyse
+    realism = analyse(design, getattr(design, 'references', None), cache, str(out / 'images'))
+    p = out / 'reports' / 'realism.json'
+    p.write_text(json.dumps(realism, indent=1, default=str))
+    add(p, 'Comparative realism analysis')
     p = out / 'reports' / 'inspection.md'
-    p.write_text(report_markdown(design, report))
+    md = report_markdown(design, report) + '\n## Comparative realism (rule-based, measured on geometry)\n\n| Status | Check | Evidence |\n|---|---|---|\n'
+    for r in realism:
+        ev = {k: v for k, v in r.items() if k not in ('id', 'check', 'status')}
+        md += f"| {r['status']} | {r['check']} | `{json.dumps(ev, default=str)[:200]}` |\n"
+    p.write_text(md)
     add(p, 'Inspection report')
+    manifest['realism'] = {k: sum(1 for r in realism if r['status'] == k) for k in ('PASS', 'FAIL', 'UNVERIFIED', 'NOT APPLICABLE')}
     # Views from geometry.
     if views:
         for name, path in render_views(design, cache, out / 'images').items():
@@ -243,14 +257,15 @@ def render_views(design, cache, folder):
     out = {}
     rest = asm.pose()
     out['closed'] = R.render(rest, str(folder / 'closed.png'), f'{design.name}: assembled (rest position)')
-    opened = {c['id']: c['joint']['max'] for c in design.components if c['joint'].get('kind') in ('revolute', 'slider')}
+    opened = {c['id']: c['joint']['max'] for c in design.components
+              if c['joint'].get('kind') in ('revolute', 'slider') and not c['joint'].get('coupling')}
     if opened:
         out['open'] = R.render(asm.pose(opened), str(folder / 'open.png'), f'{design.name}: joints at travel limit', azim=-55)
     out['exploded'] = R.render(R.exploded(rest, None, 0.7), str(folder / 'exploded.png'), f'{design.name}: exploded view', azim=-30, elev=25)
     import cadquery as cq
     for c in design.components:
         j = c['joint']
-        if j.get('kind') != 'revolute':
+        if j.get('kind') != 'revolute' or j.get('coupling'):
             continue
         pose = asm.pose({c['id']: j['max']})
         pivot = np.array(j['pivot'], float)

@@ -148,6 +148,27 @@ class Handler(BaseHTTPRequestHandler):
                 # observes completion, including when sending a large mesh.
                 self.send(200,body,'application/json')
                 return
+            if self.path=='/api/mechdesign':
+                # Natural-language mechanical design: transactional commands with receipts.
+                from .mechdesign.commands import session
+                cmd=data.get('command')
+                if not isinstance(cmd,dict) or set(data)-{'command','session'}:
+                    raise ValueError('Expected {"command": {...}, "session"?: string}')
+                if cmd.get('operation')=='design.export':
+                    # The local server chooses the folder; requests cannot name arbitrary paths.
+                    import time as _t
+                    from pathlib import Path as _P
+                    name=str(_t.strftime('%Y%m%d-%H%M%S'))
+                    cmd={'operation':'design.export','parameters':{'output_dir':str(_P.home()/'EZ-CAD Designs'/name),'zip':True}}
+                heavy=cmd.get('operation') in ('design.generate','design.verify','design.set_parameter','design.export')
+                if heavy and not GENERATION_SLOT.acquire(blocking=False):
+                    self.busy();return
+                try:
+                    receipt=session(str(data.get('session','default'))[:64]).execute(cmd)
+                finally:
+                    if heavy:
+                        GENERATION_SLOT.release()
+                self.send(200,json.dumps(receipt,default=str).encode(),'application/json');return
             if self.path=='/api/component-library':
                 from .component_library import install,remove
                 from .hardware import available_catalog
