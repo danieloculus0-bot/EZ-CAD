@@ -21,6 +21,7 @@ FIELDS = {
     "component": {"tx", "ty", "tz"},
     "move_copy": {"tx", "ty", "tz"},
     "linear_pattern": {"spacing"},
+    "thread": {"x", "y", "z", "major_diameter", "pitch", "length", "depth", "clearance"},
     "mirror": {"offset"},
 }
 OPS = {ast.Add: operator.add, ast.Sub: operator.sub, ast.Mult: operator.mul,

@@ -35,6 +35,23 @@ def execute(req, output_dir=None):
         if op=='spatial_inspect' and (not isinstance(args,dict) or set(args)!={'capture_id'}):raise ValueError('Only an owner-staged capture ID is accepted')
         return {'version':VERSION,'operation':op,**(status() if op=='spatial_status' else read_capture(args['capture_id']))}
 
+    if op=='mechdesign':
+        # Natural-language mechanical design for BEAN and local clients: a list
+        # of transactional commands, executed in order in a fresh session.
+        from .mechdesign.commands import Session
+        cmds=req.get('commands')
+        if not isinstance(cmds,list) or not 1<=len(cmds)<=50 or set(req)-{'version','operation','commands'}:
+            raise ValueError('mechdesign requires 1-50 commands')
+        s=Session(); receipts=[]
+        for c in cmds:
+            if not isinstance(c,dict): raise ValueError('Each command must be an object')
+            if c.get('operation')=='design.export':
+                if output_dir is None: raise ValueError('design.export requires --output-dir')
+                c={'operation':'design.export','parameters':{**c.get('parameters',{}),'output_dir':str(Path(output_dir)/'design-package')}}
+            receipts.append(s.execute(c))
+            if not receipts[-1]['ok']: break
+        receipts=json.loads(json.dumps(receipts,default=str))
+        return {'version':VERSION,'operation':op,'receipts':receipts,'passed':all(r['ok'] for r in receipts)}
     if op=='fourbar': return {'version':VERSION,'operation':op,**fourbar(**req['parameters'])}
     if op=='gear_dimensions': return {'version':VERSION,'operation':op,**gear_dimensions(req['gear'])}
     if op=='gear_pair': return {'version':VERSION,'operation':op,**gear_pair(req['gear'],req['mate'])}
