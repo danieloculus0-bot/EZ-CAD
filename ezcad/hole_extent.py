@@ -96,11 +96,5 @@ def hole_solid(feature, shape):
     """Resolve ``feature`` against ``shape`` and build its cutting tool."""
     from .modeling import hole_tool
     resolved = resolve_hole(feature, shape)
-    tool = hole_tool(resolved)
-    lead = resolved.get('shaft_lead')
-    if lead:
-        plane = cq.Plane.named(resolved.get('plane', 'XY'))
-        origin = plane.toWorldCoords((float(resolved['x']), float(resolved['y']), float(resolved['offset'])))
-        shaft = cq.Solid.makeCylinder(float(resolved['diameter']) / 2, lead, origin, plane.zDir)
-        tool = tool.fuse(shaft).clean()
+    tool = hole_tool(resolved, resolved.get('shaft_lead') or 0.)
     return resolved, tool

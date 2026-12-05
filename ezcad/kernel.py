@@ -255,6 +255,8 @@ def rebuild(model, projection_receipts=None, holes=None):
                     if angle > 360:
                         raise ValueError('Revolution angle cannot exceed 360°')
                     s = sketches[f['sketch']]
+                    from .modeling import revolve_axis_check
+                    revolve_axis_check(s)
                     if s['kind'] in ('rectangle', 'circle', 'ellipse', 'slot'):
                         wp = wp.center(-number(s['x']), -number(s['y']))
                     solid = wp.revolve(angle, (0, 0), (0, 1), combine=False).val()
@@ -338,6 +340,11 @@ def rebuild(model, projection_receipts=None, holes=None):
                 targets[fid] = f.get('body_target')
             elif t in ('linear_pattern','circular_pattern','mirror'):
                 tool, op = dependency(tools, f.get('source'), 'Pattern or mirror source')
+                if t=='circular_pattern' and 'axis' not in f:
+                    from .modeling import default_pattern_axis
+                    source=next((x for x in features[:i] if x.get('id')==f.get('source')),{})
+                    src=sketches.get(source.get('sketch'),source)
+                    f={**f,'axis':default_pattern_axis(src)}
                 for solid in copies(f, tool):
                     shape = apply_tool(shape,solid,op,f.get('body_target') or targets.get(f.get('source')))
             elif t == 'sheet_metal':
@@ -361,6 +368,15 @@ def rebuild(model, projection_receipts=None, holes=None):
                     raise ValueError('Unknown scale pivot')
                 center = shape.Center() if pivot == 'center' else cq.Vector(0, 0, 0)
                 shape = shape.translate(-center).scale(factor).translate(center)
+            elif t == 'draft':
+                from .modeling import draft_faces
+                if shape is None:
+                    raise ValueError('Draft requires a solid')
+                picked=None
+                if f.get('face_refs'):
+                    context = prism_context(features[:i], shape)
+                    picked=[resolve_persistent(shape.Faces(),r,context) for r in f['face_refs']]
+                shape = draft_faces(shape, f, picked)
             elif t in ('fillet', 'chamfer', 'shell'):
                 if shape is None:
                     raise ValueError('Feature requires a solid')
