@@ -39,6 +39,8 @@ jobs:
 
       - run: python tests/benchmark_bracket_smoke.py
 
+      - run: python tests/benchmark_recovery_smoke.py
+
       - run: python tests/multi_entity_smoke.py
 
       - run: python tests/polish_smoke.py

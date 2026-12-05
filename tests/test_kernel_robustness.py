@@ -235,3 +235,19 @@ class StaleHoleProvenance(unittest.TestCase):
         shape = rebuild(thick)
         self.assertAlmostEqual(shape.Volume(), 80 * 40 * 20 - math.pi * 9 * 20 - cone, places=4)
         self.assertFalse(shape.isInside(cq.Vector(3.5, 0, 19.8)))
+
+
+class DesignerMessages(unittest.TestCase):
+    def test_crossing_sketch_reports_location_in_document_units(self):
+        model = doc(dict(id='s', type='sketch', kind='polygon', plane='XY', points=[[0, 0], [20, 20], [20, 0], [0, 20]]))
+        with self.assertRaisesRegex(ValueError, r'Sketch outline crosses itself near \(0\.3937 in, 0\.3937 in\)'):
+            rebuild(model)
+
+    def test_empty_dimension_is_not_an_interpreter_error(self):
+        import copy
+        model = copy.deepcopy(doc(*PLATE))
+        model['features'][1]['distance'] = None
+        with self.assertRaises(ValueError) as caught:
+            rebuild(model)
+        self.assertIn('empty or not a number', str(caught.exception))
+        self.assertNotIn('float()', str(caught.exception))

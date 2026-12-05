@@ -2410,3 +2410,22 @@ $('add_component').parentElement.append(componentPatternButton);
     $('cancel').onclick=cancel;
   };
 })();
+
+/* Name the field instead of sending NaN (JSON null) to the kernel. */
+(function guardNumericFields(){
+  const baseApply=apply;
+  apply=function(f,...rest){
+    if(f&&typeof f==='object'){
+      for(const [k,v] of Object.entries(f)){
+        const input=document.getElementById('f_'+k);
+        if((typeof v==='number'&&!Number.isFinite(v))||(v===null&&input&&(input.type==='number'||input.dataset.length==='1'))){
+          const label=document.querySelector('label[for="f_'+k+'"]')?.textContent?.replace(/\s*\([^)]*\)\s*$/,'')||k;
+          status('Enter a valid number or expression for '+label,true);
+          input?.focus();
+          return;
+        }
+      }
+    }
+    return baseApply(f,...rest);
+  };
+})();
