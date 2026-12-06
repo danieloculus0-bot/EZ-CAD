@@ -218,6 +218,7 @@ def _analytic(face):
             pass
     if len(_ANALYTIC) > 50_000:
         _ANALYTIC.clear()
+    _AREA.clear()
     _ANALYTIC[key] = (face.wrapped, res)
     return res
 
@@ -348,12 +349,27 @@ def _tangent_across(edge, fa, fb):
     return True
 
 
+_AREA = {}
+
+
 def _area(face):
-    """Face area with adaptive integration (exact enough for B-spline faces)."""
+    """Face area: Gauss integration for analytic faces, adaptive (1e-10)
+    integration for B-spline-encoded faces where Gauss points are not exact."""
+    key = face.wrapped.__hash__()
+    hit = _AREA.get(key)
+    if hit is not None and hit[0].IsSame(face.wrapped):
+        return hit[1]
     from OCP.GProp import GProp_GProps
     from OCP.BRepGProp import BRepGProp
+    from OCP.GeomAbs import GeomAbs_Plane, GeomAbs_Cylinder, GeomAbs_Cone
     g = GProp_GProps()
-    BRepGProp.SurfaceProperties_s(face.wrapped, g, 1e-10)
+    if _cached_adaptor(face).GetType() in (GeomAbs_Plane, GeomAbs_Cylinder, GeomAbs_Cone):
+        BRepGProp.SurfaceProperties_s(face.wrapped, g)
+    else:
+        BRepGProp.SurfaceProperties_s(face.wrapped, g, 1e-10)
+    if len(_AREA) > 50_000:
+        _AREA.clear()
+    _AREA[key] = (face.wrapped, g.Mass())
     return g.Mass()
 
 
@@ -497,7 +513,7 @@ def _tapered_holes(faces, edges, skin, b_side, kinds, t):
             for f in side:
                 k = _surface_kind(faces[f])
                 if k == 'plane':
-                    nf = _interior_samples(faces[f], 1)[0][1]
+                    nf = _v(_analytic(faces[f])[1].Axis().Direction().XYZ().Coord())
                     straight &= abs(_dot(nf, n)) < 1e-7
                 elif k == 'cylinder':
                     straight &= abs(abs(_dot(_cyl(faces[f])[1], n)) - 1) < 1e-7
