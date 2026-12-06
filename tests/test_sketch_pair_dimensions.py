@@ -142,6 +142,40 @@ class SketchPairDimensionTests(unittest.TestCase):
         self.assertEqual(receipt['direction']['mm'], 270)
         self.assertEqual(resolved['features'][0]['region_constraints'][1]['value'], 270)
 
+    def test_dimensioned_construction_reference_and_live_centerline(self):
+        from ezcad.entity_constraints import solve_sketch_entities
+        from ezcad.parameters import resolve
+        axes=[[[0,0],[0,20]]]
+        entities=[{'circle':[10,5,2]}]
+        rows=[
+            {'type':'construction_length','axis_index':0,'value':40,'parameter_id':'axis_len'},
+            {'type':'construction_angle','axis_index':0,'value':0,'parameter_id':'axis_angle'},
+            {'type':'centerline_diameter','a':0,'point_a':'center','axis_index':0,
+             'axis':axes[0],'value':12,'side':1,'parameter_id':'dia'}]
+        result, construction, report=solve_sketch_entities(entities,rows,axes)
+        self.assertEqual(construction,[[[0,0],[40,0]]])
+        self.assertAlmostEqual(result[0]['circle'][1],6,places=5)
+        self.assertEqual(len(result),1)
+        self.assertEqual(report['degrees_of_freedom'],2)
+        self.assertEqual(axes,[[[0,0],[0,20]]])
+        doc={'version':1,'units':'in','features':[
+             {'id':'s','type':'sketch','kind':'regions','region_entities':entities,
+              'region_construction':axes,'region_constraints':rows}],
+             'parameters':{'axis_size':{'feature':'s','field':'constraint/axis_len/value','expression':'=2'},
+                           'axis_direction':{'feature':'s','field':'constraint/axis_angle/value','expression':'=90'}}}
+        resolved, receipt=resolve(doc)
+        self.assertAlmostEqual(receipt['axis_size']['mm'],50.8)
+        self.assertEqual(receipt['axis_direction']['mm'],90)
+        sketch=resolved['features'][0]
+        result, construction, _=solve_sketch_entities(entities,sketch['region_constraints'],axes)
+        self.assertAlmostEqual(construction[0][1][0],0,places=6)
+        self.assertAlmostEqual(construction[0][1][1],50.8,places=6)
+        self.assertAlmostEqual(result[0]['circle'][0],-6,places=5)
+        with self.assertRaises(ValueError):
+            solve_sketch_entities(entities,rows+[rows[0]],axes)
+        with self.assertRaises(ValueError):
+            solve_sketch_entities(entities,rows,[])
+
     def test_angle_both_orientations(self):
         for sign in (-1, 1):
             e = [[[0, 0], [10, 0]], [[20, 0], [25, sign*5]]]
