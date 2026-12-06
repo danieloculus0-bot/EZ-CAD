@@ -53,7 +53,10 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         if not self.require_local_origin():
             return
-        if self.path == '/api/component-library':
+        if self.path == '/api/spacemouse':
+            from .spacemouse import reader
+            self.send(200,json.dumps(reader.snapshot()).encode(),'application/json')
+        elif self.path == '/api/component-library':
             from .component_library import status
             from .hardware import available_catalog
             self.send(200,json.dumps({**status(),'catalog':available_catalog()},allow_nan=False).encode(),'application/json')
@@ -83,6 +86,8 @@ class Handler(BaseHTTPRequestHandler):
             self.send(200, HTML.read_bytes(), 'text/html; charset=utf-8')
         else:
             self.send(404, b'Not found', 'text/plain')
+    def log_request(self, code='-', size='-'):
+        if self.path != '/api/spacemouse': super().log_request(code,size)
     def busy(self):
         self.close_connection = True
         self.send(429, b'{"error":"Local workspace is busy; retry after the current request finishes"}',
@@ -121,6 +126,11 @@ class Handler(BaseHTTPRequestHandler):
                 raise ValueError('Incomplete request body')
             data = json.loads(raw)
             del raw
+            if self.path == '/api/spacemouse':
+                from .spacemouse import reader
+                if data.get('operation') not in ('connect','disconnect'): raise ValueError('Unknown SpaceMouse operation')
+                result=reader.start() if data['operation']=='connect' else reader.stop()
+                self.send(200,json.dumps(result).encode(),'application/json');return
             if self.path in GENERATION_ROUTES:
                 op = data.get('operation')
                 # Classify after bounded JSON admission: a long inference must

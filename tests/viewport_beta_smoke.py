@@ -59,6 +59,19 @@ with sync_playwright() as p:
     page.mouse.up(button='middle')
     page.keyboard.up('Shift')
     assert page.evaluate('view.yaw')<yaw, 'Right orbit still uses old direction'
+    page.evaluate("view.pitch=0;lastMiddle=0")
+    page.mouse.move(x,y)
+    page.keyboard.down('Shift')
+    page.mouse.down(button='middle')
+    page.mouse.move(x,y+30,steps=3)
+    page.mouse.up(button='middle')
+    page.keyboard.up('Shift')
+    assert page.evaluate('view.pitch')>0, 'Downward orbit still inverted'
+    assert page.evaluate("""() => {
+      view.pitch=0;view.yaw=0;view.roll=0;view.px=0;view.py=0;view.zoom=1;
+      ezcadApplySpaceMouseMotion([100,100,100,100,100,100],1);
+      return view.px>0&&view.py>0&&view.zoom<1&&view.pitch>0&&view.yaw<0&&view.roll>0;
+    }"""), 'Six-axis simultaneous viewport mapping failed'
     assert page.evaluate("""() => {
       const a=new DataView(new ArrayBuffer(12)),b=new DataView(new ArrayBuffer(6));
       for(let i=0;i<6;i++)a.setInt16(i*2,i-3,true);

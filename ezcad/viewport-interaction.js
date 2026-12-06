@@ -69,53 +69,76 @@
   for(const event of ['input','change','click'])host.addEventListener(event,e=>{
     if(activeExtrusion()&&(event!=='click'||e.target.closest('svg')))schedule();
   });
-  /* 3Dconnexion direct HID support. Chromium loopback is a secure context.
-     Separate translation/rotation reports and combined 6-axis packets. */
-  const axes=[0,0,0,0,0,0],stamp=[0,0];let device=null,last=performance.now(),raf=0;
+  /* Native local HID reader, independent of browser input simulation. */
   function decode(id,data){
     if(id===1&&data.byteLength>=12)return {offset:0,values:Array.from({length:6},(_,i)=>data.getInt16(i*2,true))};
     if((id===1||id===2)&&data.byteLength>=6)return {offset:id===1?0:3,values:Array.from({length:3},(_,i)=>data.getInt16(i*2,true))};
     return null;
   }
-  function input(e){
-    const report=decode(e.reportId,e.data);if(!report)return;
-    report.values.forEach((v,i)=>{axes[report.offset+i]=v;stamp[Math.floor((report.offset+i)/3)]=performance.now()});
-  }
-  function update(t){
-    if(!device)return;
-    const dt=Math.min(50,t-last)/16.67;last=t;
-    if(t-stamp[0]>150)axes.fill(0,0,3);if(t-stamp[1]>150)axes.fill(0,3,6);
-    const v=axes.map(x=>Math.abs(x)<8?0:Math.max(-1,Math.min(1,x/350)));
-    if(!document.hidden&&document.hasFocus()&&v.some(Boolean)){
-      view.px+=v[0]*8*dt;view.py+=v[1]*8*dt;
-      view.zoom=Math.max(.02,Math.min(500,view.zoom*Math.exp(-v[2]*.035*dt)));
-      if(mode==='model'){view.pitch=Math.max(-Math.PI/2,Math.min(Math.PI/2,view.pitch-v[3]*.025*dt));view.yaw-=v[4]*.025*dt;view.roll=(view.roll||0)+v[5]*.025*dt}
-      draw();
+  const defaults={sensitivity:1,deadzone:8,invert:[false,false,false,false,false,false]};
+  let config=defaults;
+  try{const saved=JSON.parse(localStorage.getItem('ezcad-spacemouse')||'null');if(saved&&Array.isArray(saved.invert)&&saved.invert.length===6)config={...defaults,...saved}}catch{}
+  function applyMotion(raw,dt){
+    const v=raw.map((x,i)=>(Math.abs(x)<config.deadzone?0:Math.max(-1,Math.min(1,x/350)))*(config.invert[i]?-1:1)*config.sensitivity);
+    if(!v.some(Boolean))return;
+    // 3Dconnexion raw axes: translate screen X/Y, dolly Z; rotate pitch/yaw/roll.
+    view.px+=v[0]*8*dt;view.py+=v[1]*8*dt;
+    view.zoom=Math.max(.02,Math.min(500,view.zoom*Math.exp(-v[2]*.035*dt)));
+    if(mode==='model'){
+      view.pitch=Math.max(-Math.PI/2,Math.min(Math.PI/2,view.pitch+v[3]*.025*dt));
+      view.yaw-=v[4]*.025*dt;view.roll=(view.roll||0)+v[5]*.025*dt;
     }
-    raf=requestAnimationFrame(update);
+    draw();
   }
-  async function disconnect(){
-    const old=device;device=null;cancelAnimationFrame(raf);axes.fill(0);
-    if(old){old.removeEventListener('inputreport',input);if(old.opened)await old.close()}
-    control.textContent='Connect SpaceMouse';
-  }
+  let connected=false,timer=0,epoch=0,last=0,raw=[0,0,0,0,0,0];
   const control=document.createElement('button');control.id='ez_spacemouse';control.textContent='Connect SpaceMouse';
-  control.title='Connect a six-axis 3Dconnexion controller';document.querySelector('.viewcontrols').append(control);control.style.gridColumn='span 2';
-  control.onclick=async()=>{
+  const parent=document.querySelector('.viewcontrols');parent.append(control);control.style.gridColumn='span 2';
+  const settings=document.createElement('details');settings.style.gridColumn='span 2';
+  settings.innerHTML='<summary>SpaceMouse settings</summary><label>Sensitivity <input type="range" min="0.2" max="3" step="0.1" id="ez_sm_sens"></label><label>Deadzone <input type="number" min="0" max="150" id="ez_sm_dead"></label><div id="ez_sm_axes"></div><small id="ez_sm_readout">X Y Z | Pitch Yaw Roll</small>';
+  parent.append(settings);
+  const persist=()=>localStorage.setItem('ezcad-spacemouse',JSON.stringify(config));
+  const sens=settings.querySelector('#ez_sm_sens'),dead=settings.querySelector('#ez_sm_dead');
+  sens.value=config.sensitivity;dead.value=config.deadzone;
+  sens.oninput=()=>{config.sensitivity=Number(sens.value);persist()};
+  dead.onchange=()=>{config.deadzone=Math.max(0,Math.min(150,Number(dead.value)||0));persist()};
+  ['X','Y','Z','Pitch','Yaw','Roll'].forEach((name,i)=>{
+    const label=document.createElement('label'),input=document.createElement('input');input.type='checkbox';input.checked=config.invert[i];
+    input.onchange=()=>{config.invert[i]=input.checked;persist()};
+    label.append(input,'Invert '+name);settings.querySelector('#ez_sm_axes').append(label);
+  });
+  async function command(operation){
+    const response=await fetch('/api/spacemouse',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({operation})});
+    if(!response.ok)throw Error('Local SpaceMouse service unavailable');
+    return response.json();
+  }
+  function reset(){
+    connected=false;epoch++;clearTimeout(timer);raw.fill(0);control.textContent='Connect SpaceMouse';
+  }
+  async function poll(serial){
+    if(!connected||serial!==epoch)return;
     try{
-      if(device){await disconnect();return}
-      if(!navigator.hid)throw Error('Direct SpaceMouse HID requires a supported Chromium browser');
-      const choices=await navigator.hid.requestDevice({filters:[{vendorId:0x256f,usagePage:1,usage:8},{vendorId:0x046d,usagePage:1,usage:8}]});
-      if(!choices.length)return;
-      const candidate=choices[0];await candidate.open();device=candidate;axes.fill(0);stamp.fill(0);
-      device.addEventListener('inputreport',input);last=performance.now();raf=requestAnimationFrame(update);control.textContent='SpaceMouse connected';
-      status('SpaceMouse direct HID connected');
-    }catch(e){status('SpaceMouse: '+e.message,true)}
+      const response=await fetch('/api/spacemouse',{cache:'no-store',signal:AbortSignal.timeout(1200)});
+      if(!response.ok)throw Error('Local SpaceMouse service unavailable');
+      const data=await response.json();if(!connected||serial!==epoch)return;
+      if(data.state==='error'||data.state==='disconnected'){reset();status('SpaceMouse: '+(data.message||data.state),true);return}
+      raw=Array.isArray(data.axes)&&data.axes.length===6?data.axes.map(x=>Number.isFinite(x)?x:0):[0,0,0,0,0,0];
+      const now=performance.now(),dt=Math.min(50,now-last)/16.67;last=now;
+      if(!document.hidden&&document.hasFocus()&&document.activeElement?.tagName!=='INPUT'&&document.activeElement?.tagName!=='TEXTAREA')applyMotion(raw,dt);
+      control.textContent=data.state==='connected'?'Disconnect '+data.name:'Connecting SpaceMouse…';
+      if(settings.open)settings.querySelector('#ez_sm_readout').textContent=raw.join(' | ');
+      timer=setTimeout(()=>poll(serial),25);
+    }catch(e){if(serial===epoch){reset();status('SpaceMouse: '+e.message,true)}}
+  }
+  control.onclick=async()=>{
+    control.disabled=true;
+    try{
+      if(connected){reset();await command('disconnect');return}
+      await command('connect');connected=true;last=performance.now();poll(++epoch);
+    }catch(e){reset();status('SpaceMouse: '+e.message,true)}
+    finally{control.disabled=false}
   };
-  navigator.hid?.addEventListener('disconnect',e=>{if(e.device===device)disconnect().catch(()=>{})});
-  window.addEventListener('blur',()=>axes.fill(0));
-  window.addEventListener('pagehide',()=>{if(device)disconnect().catch(()=>{})});
-  // Pure decoder exposed only for regression tests; does not access devices.
+  window.addEventListener('pagehide',()=>{if(connected){reset();fetch('/api/spacemouse',{method:'POST',headers:{'Content-Type':'application/json'},body:'{"operation":"disconnect"}',keepalive:true}).catch(()=>{})}});
   window.ezcadDecodeSpaceMouseReport=decode;
+  window.ezcadApplySpaceMouseMotion=applyMotion;
   renderForm();draw();
 })();

@@ -26,7 +26,7 @@ function Get-PinnedSource($name,$revision){
 $fairLock=Get-Content -Raw ezcad/fair-source-lock.json | ConvertFrom-Json
 $fair=Get-PinnedSource 'EZ-FAIR' $fairLock.revision
 $cam=Get-PinnedSource 'EZ-CAM' 'e7fa46bfc0028a76fc5a4fb36cc64bcb785e66b8'
-python -m pip install --only-binary=:all: --target $site -r requirements.txt -r (Join-Path $fair 'requirements.txt') 'onnxruntime==1.23.2' 'absl-py' 'certifi' 'flatbuffers' 'matplotlib' 'sounddevice'
+python -m pip install --only-binary=:all: --target $site -r requirements.txt -r (Join-Path $fair 'requirements.txt') 'onnxruntime==1.23.2' 'absl-py' 'certifi' 'flatbuffers' 'matplotlib' 'sounddevice' 'hidapi==0.15.0'
 if($LASTEXITCODE){throw 'Combined dependency wheel installation failed'}
 # MediaPipe declares opencv-contrib-python; face tasks use the already bundled
 # headless cv2 namespace. Avoid installing competing cv2 wheels into one target.
@@ -47,7 +47,7 @@ python -m pip install 'Pillow==13.0.0'
 if($LASTEXITCODE){throw 'Icon dependency failed'}
 python installer/make_icon.py
 if($LASTEXITCODE){throw 'Icon generation failed'}
-& "$runtime\python.exe" -c "import cadquery, cv2, pdfplumber, ezcad.kernel, mediapipe, onnxruntime; assert hasattr(mediapipe.tasks.vision,'FaceLandmarker'); from ezcad.workbenches import status; assert all(v['available'] for v in status().values()), status(); print('Bundled runtime import OK')"
+& "$runtime\python.exe" -c "import cadquery, cv2, pdfplumber, ezcad.kernel, mediapipe, onnxruntime, hid; assert hasattr(mediapipe.tasks.vision,'FaceLandmarker'); from ezcad.workbenches import status; assert all(v['available'] for v in status().values()), status(); print('Bundled runtime import OK')"
 if($LASTEXITCODE){throw 'Bundled runtime smoke failed'}
 # Keep the embedded runtime authoritative; append the checkout solely for
 # source-only verification helpers (e.g. tools.feature_fidelity).
