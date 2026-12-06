@@ -75,6 +75,8 @@ class Handler(BaseHTTPRequestHandler):
             self.send(200, HTML.with_name('desktop-shell.js').read_bytes(), 'application/javascript; charset=utf-8')
         elif self.path == '/assembly-mates.js':
             self.send(200, HTML.with_name('assembly-mates.js').read_bytes(), 'application/javascript; charset=utf-8')
+        elif self.path == '/sheet-unfold-ui.js':
+            self.send(200, HTML.with_name('sheet-unfold-ui.js').read_bytes(), 'application/javascript; charset=utf-8')
         elif self.path == '/workshop.js':
             self.send(200, HTML.with_name('workshop.js').read_bytes(), 'application/javascript; charset=utf-8')
         elif self.path == '/':
