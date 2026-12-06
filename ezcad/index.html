@@ -1088,7 +1088,7 @@ function expandSketchPatterns(entities,patterns){
     else input.setRangeText(name,start,end,"end");
     input.focus();status("Inserted parameter "+name);return true;
   }
-  const previousModelDraw=draw;draw=function(){if(!active()){$("sketch_dof").hidden=true;closeLineEntry()}previousModelDraw()};
+  const previousModelDraw=draw;draw=function(){if(!active()){$("sketch_dof").hidden=true;closeLineEntry();closeSketchMenu()}previousModelDraw()};
   const previousDraw=drawSketch;
   drawSketch=function(){
     previousDraw();if(!active()){closeDimEditor();dimPending=null;dimGesture=null;updateDofDisplay();return}updateDofDisplay();
@@ -1373,6 +1373,7 @@ function expandSketchPatterns(entities,patterns){
     const line=source[index];if(!Array.isArray(line))throw Error("Only straight lines can be converted by this command");
     // Do not silently orphan named equations, attached geometry or downstream indexed references.
     // Unreferenced lines are safe to move; remaining indices must be remapped.
+    if(model.features.some(f=>f.type==="revolve"&&f.sketch===s.feature.id&&f.axis_ref?.kind===(toConstruction?"entity":"construction")&&f.axis_ref.index>=index))throw Error("This conversion would invalidate a downstream revolve axis; reselect it first");
     if(toConstruction){
       if(s.constraints.some(row=>row.a===index||row.b===index)||s.patterns.some(row=>row.indices.includes(index)))throw Error("Remove relations or patterns on this line before converting it");
     }else if(s.constraints.some(row=>row.axis_index===index))throw Error("Remove dimensions referencing this construction line before converting it");
@@ -1390,6 +1391,45 @@ function expandSketchPatterns(entities,patterns){
     s.selectedEntity=null;s.topologyChanged=true;clearChain();syncEntities();
     status(toConstruction?"Line converted to reference construction geometry":"Construction line converted to profile geometry");
   }
+  // A context action operates on the actual selected entity, not a guessed row.
+  let sketchMenu=null;
+  function closeSketchMenu(){sketchMenu?.remove();sketchMenu=null}
+  function deleteSketchEntity(index,construction){
+    const s=session;if(!active()||s.busy)return;
+    const rows=construction?s.construction:s.entities;
+    if(!rows[index])throw Error("Sketch entity is missing");
+    const attached=s.constraints.filter(row=>construction?row.axis_index===index:row.a===index||row.b===index);
+    if(attached.some(row=>dimensionRow("constraint/"+row.parameter_id+"/value")))throw Error("Remove the named dimension bindings before deleting the geometry");
+    if(!construction&&s.patterns.some(row=>row.indices.includes(index)))throw Error("Remove the sketch pattern before deleting a seed");
+    if(model.features.some(f=>f.type==="revolve"&&f.sketch===s.feature.id&&f.axis_ref?.kind===(construction?"construction":"entity")&&f.axis_ref.index>=index))throw Error("This edit would invalidate a downstream revolve axis; reselect the axis first");
+    saveUndo();rows.splice(index,1);
+    const removed=new Set(attached.map(row=>row.parameter_id));
+    s.constraints=s.constraints.filter(row=>!removed.has(row.parameter_id));
+    for(const id of removed)delete dimOffsets()[id];
+    for(const row of s.constraints)for(const key of construction?["axis_index"]:["a","b"])if(Number.isInteger(row[key])&&row[key]>index)row[key]--;
+    if(!construction)for(const row of s.patterns)row.indices=row.indices.map(i=>i>index?i-1:i);
+    s.mirrorAxis="Y";s.selectedEntity=null;s.topologyChanged=true;clearChain();syncEntities();renderForm();draw();status("Sketch geometry deleted");
+  }
+  window.addEventListener("contextmenu",e=>{
+    if(!active()||session.busy||e.target!==c)return;
+    consume(e);closeSketchMenu();
+    const p=sketchUnproject(...loc(e)),s=session;
+    let entity=null,construction=null;
+    try{entity=pick(p)}catch{}
+    try{construction=pickCenterline(p,true)}catch{}
+    if(entity!==null&&construction!==null){status("Ambiguous selection; click away from the intersection",true);return}
+    const menu=document.createElement("div");menu.id="sketch_context_menu";menu.setAttribute("role","menu");menu.style.cssText="position:fixed;z-index:10002;display:grid;gap:3px;padding:5px;min-width:150px;background:#172021;border:1px solid #637c86;border-radius:5px";
+    const command=(label,fn)=>{const b=document.createElement("button");b.type="button";b.textContent=label;b.setAttribute("role","menuitem");b.onclick=()=>{closeSketchMenu();if(!active()||session!==s||s.busy)return;try{fn();renderForm();draw()}catch(err){status(err.message,true)}};menu.append(b)};
+    if(entity!==null||construction!==null){
+      command("Delete geometry",()=>deleteSketchEntity(entity??construction,construction!==null));
+      if(construction!==null||Array.isArray(s.entities[entity]))command(construction!==null?"Make profile":"Make construction",()=>convertSketchLine(p,construction===null));
+    }
+    command("End chain",()=>clearChain());
+    command("General Dimension",()=>selectTool("dimension"));
+    command("Finish sketch",()=>$("apply")?.click());
+    document.body.append(menu);sketchMenu=menu;menu.style.left=Math.max(4,Math.min(innerWidth-menu.offsetWidth-4,e.clientX))+"px";menu.style.top=Math.max(4,Math.min(innerHeight-menu.offsetHeight-4,e.clientY))+"px";
+  },true);
+  window.addEventListener("pointerdown",e=>{if(sketchMenu&&!sketchMenu.contains(e.target))closeSketchMenu()},true);
   function complete(p,dragged,fromAnchor,allowAuto=true){
     const s=session,a=s.anchor;
     if(s.tool==="to_construction"||s.tool==="to_profile"){convertSketchLine(p,s.tool==="to_construction");return}
@@ -1502,7 +1542,7 @@ function expandSketchPatterns(entities,patterns){
     if(!active()||session.busy||["INPUT","TEXTAREA","SELECT"].includes(e.target.tagName))return;
     if(lineEntry?.s===session&&!e.ctrlKey&&!e.altKey&&!e.metaKey&&(e.key==="Tab"||e.key==="Enter"||/^[0-9.=+-]$/.test(e.key))){consume(e);const entry=lineEntry;if(e.key==="Enter"){commitLineEntry(entry,entry.cursor);return}const field=e.shiftKey?entry.angle:entry.length;field.focus();field.select();if(e.key!=="Tab"){field.value=e.key;entry.dirty.length=!e.shiftKey;entry.dirty.angle=!!e.shiftKey;updateLinePreview(entry);draw()}return}
     if(e.key.toLowerCase()==="d"&&!e.ctrlKey&&!e.altKey&&!e.metaKey){consume(e);selectTool("dimension");if(e.shiftKey){dimMode="angle";renderForm()}status(e.shiftKey?"Select two lines":"Select geometry or two points to dimension");return}
-    if(e.key==="Escape"){consume(e);dimPending=null;dimFirst=null;closeDimEditor();clearChain();draw();status("Chain ended · choose next start point")}
+    if(e.key==="Escape"){consume(e);if(sketchMenu){closeSketchMenu();return}dimPending=null;dimFirst=null;closeDimEditor();clearChain();draw();status("Chain ended · choose next start point")}
   },true);
 })();
 
