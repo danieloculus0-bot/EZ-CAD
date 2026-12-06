@@ -2070,7 +2070,12 @@ window.addEventListener('click',e=>{
         f.termination_face=copy(face.ref);extentFacePick=null;$('termination_note').textContent='Termination face selected';
         $('termination_note').dispatchEvent(new Event('input',{bubbles:true}));
     }
-    else{f.chamfer_face=copy(face.ref);$('chamfer_face_note').textContent='Reference face selected'}
+    else{
+        const data=selectionGeometry(),idx=f.edge_refs?.length===1?data.edge_refs.findIndex(r=>same(r,f.edge_refs[0])):-1;
+        if(idx<0||!face.edge_indices?.includes(idx)){status('Select a planar face adjacent to the selected edge',true);return}
+        f.chamfer_face=copy(face.ref);$('chamfer_face_note').textContent='Reference face selected';
+        $('chamfer_face_note').dispatchEvent(new Event('input',{bubbles:true}));
+    }
     status('Planar face selected');draw();
 },true);
 renderForm();draw();
@@ -2733,9 +2738,10 @@ style.textContent=`
         const data=selectionGeometry(),idx=f.edge_refs?.length===1?data.edge_refs?.findIndex(r=>same(r,f.edge_refs[0])):-1;
         const adjacent=(data.face_meshes||[]).filter(row=>row.ref.kind==='PLANE'&&row.edge_indices?.includes(idx));
         adjacent.forEach((row,i)=>{
-          const b=document.createElement('button');b.type='button';b.textContent='Reference face '+(i+1);
+          const b=document.createElement('button');b.type='button';b.textContent='Reference face '+(i+1)+' · '+row.ref.center.map(v=>Number((v/lengthScale()).toPrecision(4))).join(', ');
           b.setAttribute('aria-pressed',String(same(row.ref,f.chamfer_face)));
-          b.onclick=()=>{f.chamfer_face=copy(row.ref);$('chamfer_face_note').textContent='Reference face selected';refresh();notify();draw()};
+          b.onpointerenter=b.onfocus=()=>{hover={face:row};draw()};b.onpointerleave=b.onblur=()=>{hover=null;draw()};
+          b.onclick=()=>{f.chamfer_face=copy(row.ref);hover=null;$('chamfer_face_note').textContent='Reference face selected';refresh();notify();draw()};
           faceBox.append(b);
         });
         if(adjacent.length!==2)faceBox.append(document.createTextNode(' Select one edge with two planar adjacent faces.'));
@@ -2785,6 +2791,7 @@ style.textContent=`
     }
     const clear=$('clear_refs');if(clear){const old=clear.onclick;clear.onclick=()=>{delete f.edge_radii;delete f.chamfer_face;old()}}
     const oldApply=$('apply').onclick;$('apply').onclick=()=>{
+      if(f.type!=='shell'&&Array.isArray(f.edge_refs)&&!f.edge_refs.length){status('Select an edge or Clear picked geometry to restore the default selector',true);return}
       if(f.type==='shell'&&Array.isArray(f.face_refs)&&!f.face_refs.length){status('Select an opening face or Clear picked geometry to use default',true);return}
       if(f.type==='fillet'&&f.fillet_mode==='individual'&&(!f.edge_refs?.length||f.edge_radii?.some(v=>!Number.isFinite(v)||v<=0))){status('Select edges and enter positive individual radii',true);return}
       oldApply();
@@ -2821,7 +2828,10 @@ style.textContent=`
     if(hits.length===1)toggleEdge(hits[0]);else if(hits.length>1)showMenu(e,hits);
   },true);
   const priorDraw=draw;draw=function(){
-    priorDraw();if(!active()||!hover)return;
+    priorDraw();if(!active())return;
+    const face=hover?.face||(draft.type==='chamfer'&&draft.chamfer_mode==='two_distance'?(selectionGeometry().face_meshes||[]).find(row=>same(row.ref,draft.chamfer_face)):null);
+    if(face){ctx.save();try{ctx.fillStyle='#69c4ed55';for(const t of face.triangles){ctx.beginPath();t.forEach((i,j)=>{const p=project(face.vertices[i]);j?ctx.lineTo(p[0],p[1]):ctx.moveTo(p[0],p[1])});ctx.closePath();ctx.fill()}}finally{ctx.restore()}}
+    if(!hover||hover.face)return;
     const path=selectionGeometry().edges?.[hover.i];if(!path)return;
     ctx.save();try{
       ctx.strokeStyle=hover.hidden?'#ffc76b':'#ffffff';ctx.lineWidth=3;
