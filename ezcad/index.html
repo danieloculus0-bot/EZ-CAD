@@ -1706,7 +1706,7 @@ function moveMixedHandle(loop,handle,p){
   }
   function switchMethod(f,method){
     const prior=earlierFeatures(f).find(x=>x.id===selected&&x.type==='datum_plane');
-    invalidate();f.datum_method=method;f.face_sources=[];f.point_sources=[];f.edge_sources=[];delete f.curve_source;delete f.tangent_face_source;f.curve_fraction=.5;delete f.edge_source;delete f.plane_source;delete f.point_source;f.angle=45;f.datum_ref='';f.point_ref='';f.axis_ref='';f.tilt_x=0;f.tilt_y=0;f.plane='XY';
+    invalidate();++selectionLoadSerial;f.datum_method=method;f.face_sources=[];f.point_sources=[];f.edge_sources=[];delete f.curve_source;delete f.tangent_face_source;f.curve_fraction=.5;delete f.edge_source;delete f.plane_source;delete f.point_source;f.angle=45;f.datum_ref='';f.point_ref='';f.axis_ref='';f.tilt_x=0;f.tilt_y=0;f.plane='XY';
     f.offset=['face_offset','plane_offset'].includes(method)?(Number.isFinite(f.offset)?f.offset:25.4):0;
     if(!model.features.some(x=>x.id===f.id))f.name=({midplane:'Midplane ',face_offset:'Face Offset Plane ',three_point:'Three Point Plane ',edge_angle:'Angle Plane ',plane_offset:'Offset Plane ',parallel_point:'Parallel Plane ',coplanar_edges:'Two Edge Plane ',curve_normal:'Normal Plane ',face_tangent:'Tangent Plane '})[method]+(model.features.filter(x=>x.type==='datum_plane').length+1);
     if(prior&&['plane_offset','parallel_point'].includes(method))f.plane_source={datum_ref:prior.id};
@@ -1724,13 +1724,31 @@ function moveMixedHandle(loop,handle,p){
     else return false;
     renderForm();draw();return true;
   };
-  function pick(f){
+  const editingDatum=f=>model.features.some(x=>x.id===f.id);
+  const inputShown=f=>selectionInput?.draft===f&&selectionInput?.model===model;
+  async function showDatumInput(f){
+    if(!editingDatum(f)||inputShown(f))return true;
+    const ok=await loadSelectionInput(f,{history:true,button:$('datum_history_input')});
+    if(ok&&draft===f&&$('datum_history_note')){
+      $('datum_history_note').textContent='Showing geometry before this work plane. Apply or Cancel restores the finished model.';
+      $('datum_history_input').disabled=true;
+    }
+    return ok;
+  }
+  async function pick(f){
     const method=f.datum_method;
+    const base=model;
+    if(editingDatum(f)&&!inputShown(f)){
+      if(!await showDatumInput(f)||draft!==f||model!==base||f.datum_method!==method)return;
+    }
     const data=selectionGeometry(),i=model.features.findIndex(x=>x.id===f.id),source=model.features.findIndex(x=>x.id===data.projection_source);
     if(method==='parallel_point'&&f.plane_source){
       window.ezcadPickDatumGeometry('datum_point',(item,data)=>{
         if(draft!==f||!active())return;
-        if(item.point_ref)f.point_source={point_ref:item.point_ref};
+        if(item.point_ref){
+          if(!earlierFeatures(f).some(x=>x.id===item.point_ref&&x.type==='datum_point')){status('Choose an earlier construction point',true);return}
+          f.point_source={point_ref:item.point_ref};
+        }
         else{
           if(source<0||(i>=0&&source>=i)){status('Select an endpoint on earlier solid history',true);return}
           f.point_source={source:data.projection_source,ref:copy(data.edge_refs[item.i]),endpoint:item.endpoint};
@@ -1755,7 +1773,10 @@ function moveMixedHandle(loop,handle,p){
       window.ezcadPickDatumGeometry('datum_point',(item,data)=>{
         if(draft!==f||!active())return;
         let row;
-        if(item.point_ref)row={point_ref:item.point_ref};
+        if(item.point_ref){
+          if(!earlierFeatures(f).some(x=>x.id===item.point_ref&&x.type==='datum_point')){status('Choose an earlier construction point',true);return}
+          row={point_ref:item.point_ref};
+        }
         else{
           if(source<0||(i>=0&&source>=i)){status('Select an endpoint on earlier solid history',true);return}
           row={source:data.projection_source,ref:copy(data.edge_refs[item.i]),endpoint:item.endpoint};
@@ -1831,9 +1852,10 @@ function moveMixedHandle(loop,handle,p){
     const instruction=({midplane:'Select two distinct parallel faces.',face_offset:'Select a planar face and enter a signed offset.',three_point:'Select three distinct noncollinear endpoints or construction points.',edge_angle:'Select a planar face, then a straight edge on that face and enter a signed angle.',plane_offset:'Select an origin plane, earlier work plane or planar face and enter an offset.',parallel_point:'Select a reference plane and a construction point or native endpoint.',coplanar_edges:'Select two distinct coplanar straight edges. Parallel or intersecting edges are valid.',curve_normal:'Click a position on a native edge. The plane is perpendicular to the exact local tangent.',face_tangent:'Select a curved face, then a position on one of its boundary edges.'})[method];
     const pickLabel=curve?(tangent&&!f.tangent_face_source?'curved face':'curve position'):edges?'straight edge '+Math.min(f.edge_sources.length+1,2):plane?(parallel&&f.plane_source?'point':typeof window.ezcadBeginPlaneReferencePick==='function'?'reference plane':'reference face'):three?'point '+(Math.min(f.point_sources.length+1,3)):angle&&f.face_sources.length?'straight edge':mid&&f.face_sources.length===1?'second face':'reference face';
     const earlier=earlierFeatures(f).filter(x=>x.type==='datum_plane');
+    const historyControls=editingDatum(f)?'<button id="datum_history_input" '+(inputShown(f)?'disabled':'')+'>Show input geometry</button><p id="datum_history_note">'+(inputShown(f)?'Showing geometry before this work plane. Apply or Cancel restores the finished model.':'Picking references automatically shows earlier geometry.')+'</p>':'';
     const reference=f.plane_source?.datum_ref?'datum:'+f.plane_source.datum_ref:f.plane_source?.origin_plane?'origin:'+f.plane_source.origin_plane:'';
     const planeOptions=plane?select('Reference plane','datum_graph_plane_ref',[['','Pick face in viewport'],['origin:XY','Top (XY)'],['origin:XZ','Front (XZ)'],['origin:YZ','Right (YZ)'],...earlier.map(x=>['datum:'+x.id,x.name])],reference):'';
-    host.innerHTML='<h3>'+escape(f.name)+'</h3><p>'+instruction+'</p>'+methodButtons+planeOptions+
+    host.innerHTML='<h3>'+escape(f.name)+'</h3><p>'+instruction+'</p>'+methodButtons+historyControls+planeOptions+
       (plane&&f.plane_source?'<button id="datum_graph_repick_plane">Change reference plane</button>':'')+
       '<button id="datum_graph_pick">Pick '+pickLabel+'</button>'+
       '<button id="datum_graph_clear">Clear references</button>'+
@@ -1842,6 +1864,7 @@ function moveMixedHandle(loop,handle,p){
       '<p id="datum_graph_status" aria-live="polite"></p><div class="actions"><button class="primary" id="apply" disabled>Apply</button><button id="cancel">Cancel</button></div>';
     bindMethods(f);
     $('datum_graph_pick').onclick=()=>pick(f);
+    if($('datum_history_input'))$('datum_history_input').onclick=()=>showDatumInput(f);
     if(plane){
       $('datum_graph_plane_ref').onchange=()=>{const value=$('datum_graph_plane_ref').value;if(value.startsWith('datum:'))f.plane_source={datum_ref:value.slice(6)};else if(value.startsWith('origin:'))f.plane_source={origin_plane:value.slice(7)};else delete f.plane_source;renderForm();draw()};
       if($('datum_graph_repick_plane'))$('datum_graph_repick_plane').onclick=()=>{delete f.plane_source;renderForm();pick(f)};
