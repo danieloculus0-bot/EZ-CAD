@@ -2383,19 +2383,26 @@ def main(argv=None):
     ap.add_argument('--rip', type=int, action='append', default=[])
     ap.add_argument('--tangent-lines', action='store_true')
     ap.add_argument('--contours', action='store_true', help='write closed LWPOLYLINE contours (CAM-ready)')
+    ap.add_argument('--bend-table', default=None, help='CSV bend table (BA, BD or K rows; output units)')
+    ap.add_argument('--sharp-radius', type=float, default=None, help='develop sharp (R=0) corners with this radius')
+    ap.add_argument('--forming', choices=['refuse', 'footprint'], default='refuse')
+    ap.add_argument('--body', type=int, default=None)
     ap.add_argument('--document', default=None, help='also write native .ezflat document')
     ap.add_argument('--all-bodies', action='store_true', help='develop every body; write a zip of DXFs')
     a = ap.parse_args(argv)
     raw = Path(a.step).read_bytes()
     if a.all_bodies:
-        batch = run_all(raw, {'k_factor': a.k_factor, 'output_units': a.units})
+        batch = run_all(raw, {'k_factor': a.k_factor, 'output_units': a.units, 'sharp_bend_radius': a.sharp_radius,
+                              'forming': a.forming,
+                              'bend_table_csv': Path(a.bend_table).read_text(encoding='utf-8-sig') if a.bend_table else None})
         out = a.output or str(Path(a.step).with_suffix('.flat.zip'))
         Path(out).write_bytes(dxf_zip(batch, Path(a.step).stem, closed_contours=True))
         print(json.dumps({'zip': out, 'bodies': batch['bodies'], 'developed': batch['developed'],
                           'refused': [{'body': p['body'], 'error': p['error']} for p in batch['parts'] if 'error' in p]}, indent=1))
         return 0
     st = {'k_factor': a.k_factor, 'fixed_face': a.fixed_face if a.fixed_face == 'auto' else int(a.fixed_face),
-          'output_units': a.units, 'rips': a.rip}
+          'output_units': a.units, 'rips': a.rip, 'sharp_bend_radius': a.sharp_radius, 'forming': a.forming, 'body': a.body,
+          'bend_table_csv': Path(a.bend_table).read_text(encoding='utf-8-sig') if a.bend_table else None}
     try:
         res = run(raw, st)
     except SheetMetalError as exc:
