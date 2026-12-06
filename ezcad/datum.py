@@ -60,7 +60,42 @@ def edge_angle_plane(p,a,b,angle):
     normal=n.multiply(math.cos(rad))+axis.cross(n).multiply(math.sin(rad))
     return cq.Plane(a,xDir=axis,normal=normal.normalized())
 
-def materialize(features, resolve_face=None, resolve_edge=None):
+def curve_contact(edge, fraction):
+    t=float(fraction)
+    if not math.isfinite(t) or not 0<=t<=1:
+        raise ValueError('Curve position must lie between 0 and 100 percent')
+    curve=edge._geomAdaptor()
+    first,last=curve.FirstParameter(),curve.LastParameter()
+    if not math.isfinite(first) or not math.isfinite(last) or last<=first:
+        raise ValueError('Curve requires a finite parameter interval')
+    param=first+t*(last-first)
+    return edge.positionAt(param,mode='parameter'),edge.tangentAt(param,mode='parameter')
+
+def plane_with_normal(origin, normal, preferred=None):
+    n=normal.normalized()
+    x=preferred if preferred is not None else cq.Vector(1,0,0)
+    x=x-n.multiply(x.dot(n))
+    if x.Length<1e-7:
+        x=min((cq.Vector(1,0,0),cq.Vector(0,1,0),cq.Vector(0,0,1)),key=lambda a:abs(a.dot(n)))
+        x=x-n.multiply(x.dot(n))
+    return cq.Plane(origin,xDir=x.normalized(),normal=n)
+
+def normal_curve_plane(edge,fraction):
+    p,t=curve_contact(edge,fraction)
+    return plane_with_normal(p,t)
+
+def tangent_face_plane(face,edge,fraction):
+    if face.geomType()=='PLANE':
+        raise ValueError('Select a curved face for a tangent plane')
+    if not any(edge.isSame(e) for e in face.Edges()):
+        raise ValueError('Select a boundary edge of the selected curved face')
+    p,t=curve_contact(edge,fraction)
+    if face.distance(cq.Vertex.makeVertex(*p.toTuple()))>1e-6:
+        raise ValueError('Curve contact must lie on the selected face')
+    n=face.normalAt(p)
+    return plane_with_normal(p,n,t)
+
+def materialize(features, resolve_face=None, resolve_edge=None, resolve_native_face=None, resolve_native_edge=None):
     planes, sketches, out = {}, {}, []
     points,axes={},{}
     def earlier(mapping,key,label):
@@ -109,7 +144,7 @@ def materialize(features, resolve_face=None, resolve_edge=None):
             offset=length(f.get('offset',0))
             method=f.get('datum_method')
             if method:
-                if method not in ('face_offset','midplane','three_point','edge_angle','plane_offset','parallel_point','coplanar_edges'):
+                if method not in ('face_offset','midplane','three_point','edge_angle','plane_offset','parallel_point','coplanar_edges','curve_normal','face_tangent'):
                     raise ValueError('Unknown graphical work plane method')
                 if any(f.get(key) for key in ('datum_ref','point_ref','axis_ref','tilt_x','tilt_y')):
                     raise ValueError('Choose a single work plane definition')
@@ -121,6 +156,21 @@ def materialize(features, resolve_face=None, resolve_edge=None):
                         p=cq.Plane(point_source(f.get('point_source'),index),xDir=p.xDir,normal=p.zDir)
                     else:
                         p=offset_plane(p,offset)
+                    planes[f['id']]=(base,0,p)
+                    out.append(f)
+                    continue
+                if method in ('curve_normal','face_tangent'):
+                    if abs(offset)>1e-9 or resolve_native_edge is None:
+                        raise ValueError('Select a native curve with no additional offset')
+                    edge=resolve_native_edge(f.get('curve_source'),index)
+                    fraction=f.get('curve_fraction',0.5)
+                    if method=='face_tangent':
+                        if resolve_native_face is None:
+                            raise ValueError('Select a curved face')
+                        face=resolve_native_face(f.get('tangent_face_source'),index)
+                        p=tangent_face_plane(face,edge,fraction)
+                    else:
+                        p=normal_curve_plane(edge,fraction)
                     planes[f['id']]=(base,0,p)
                     out.append(f)
                     continue
