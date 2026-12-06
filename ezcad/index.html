@@ -385,7 +385,24 @@ function parseRegionRows(raw, parseLoop) {
         box.replaceChildren();
         const s=model.features.find(x=>x.id===selectSketch.value&&x.kind==="regions");
         if(!s)return;
+        // A single closed cell is unambiguous. Preserve explicit selections,
+        // including an intentionally cleared or stale selection, on rerender.
+        if(!Array.isArray(f.region_ids)){
+          const existing=model.features.find(x=>x.id===f.id&&x.sketch===s.id);
+          f.region_ids=(s.regions.length===1||existing)?s.regions.map(r=>r.id):[];
+        }
         const heading=document.createElement("p");heading.textContent="Select closed extrusion regions:";box.append(heading);
+        const summary=document.createElement("p");summary.id="extrude_region_summary";summary.setAttribute("aria-live","polite");box.append(summary);
+        const refreshSummary=()=>{
+          const missing=f.region_ids.some(id=>!s.regions.some(r=>r.id===id));
+          summary.textContent=missing?"A selected region no longer exists; reselect profiles":f.region_ids.length+" of "+s.regions.length+" profiles selected";
+        };
+        function syncSelection(){
+          f.region_ids=[...box.querySelectorAll("input:checked")].map(x=>x.value);
+          refreshSummary();
+          // Notify the integrated exact-preview listener even for SVG clicks.
+          box.dispatchEvent(new Event("input",{bubbles:true}));
+        }
         const ns="http://www.w3.org/2000/svg", svg=document.createElementNS(ns,"svg");
         const vertices=s.regions.flatMap(r=>[r.outer,...(r.holes||[])].flatMap(sampledRegionLoop));
         const xs=vertices.map(p=>p[0]),ys=vertices.map(p=>-p[1]),loX=Math.min(...xs),loY=Math.min(...ys),w=Math.max(...xs)-loX,h=Math.max(...ys)-loY,pad=Math.max(w,h,1)*.08;
@@ -394,17 +411,22 @@ function parseRegionRows(raw, parseLoop) {
         box.append(svg);
         for(const r of s.regions){
           const label=document.createElement("label"),check=document.createElement("input"),path=document.createElementNS(ns,"path");
-          check.type="checkbox";check.value=r.id;check.checked=(f.region_ids||[]).includes(r.id);label.style.display="block";label.append(check,document.createTextNode(" "+r.id));box.append(label);
+          check.type="checkbox";check.value=r.id;check.checked=f.region_ids.includes(r.id);label.style.display="block";label.append(check,document.createTextNode(" "+r.id));box.append(label);
           path.setAttribute("d",[r.outer,...(r.holes||[])].map(sampledRegionLoop).map(loop=>loop.map((p,i)=>(i?"L":"M")+p[0]+" "+(-p[1])).join(" ")+" Z").join(" "));
           path.setAttribute("fill-rule","evenodd");path.setAttribute("stroke","#bcf36b");path.setAttribute("stroke-width","1.5");path.setAttribute("vector-effect","non-scaling-stroke");path.style.cursor="pointer";
           const paint=()=>path.setAttribute("fill",check.checked?"#bcf36b99":"#82959b44");
-          check.addEventListener("change",paint);path.addEventListener("click",()=>{check.checked=!check.checked;paint()});paint();svg.append(path);
+          const update=()=>{paint();syncSelection()};
+          check.addEventListener("input",update);
+          path.dataset.regionId=r.id;
+          path.addEventListener("click",()=>{check.checked=!check.checked;update()});
+          paint();svg.append(path);
         }
+        refreshSummary();
       }
-      selectSketch.addEventListener("change",()=>{delete f.region_ids;choices()});choices();
+      selectSketch.addEventListener("change",()=>{delete f.region_ids;choices();box.dispatchEvent(new Event("input",{bubbles:true}))});choices();
       const old=$("apply").onclick;$("apply").onclick=()=>{
         const s=model.features.find(x=>x.id===selectSketch.value&&x.kind==="regions");
-        try{if(s)f.region_ids=regionSelection(s.regions,[...box.querySelectorAll("input:checked")].map(x=>x.value));else delete f.region_ids;old()}
+        try{if(s)f.region_ids=regionSelection(s.regions,f.region_ids);else delete f.region_ids;old()}
         catch(e){status(e.message,true)}
       };
     }
