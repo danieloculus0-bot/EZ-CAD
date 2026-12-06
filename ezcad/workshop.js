@@ -602,7 +602,6 @@ const familySpecs=[
  ['pattern','Pattern',[ '[data-work="linear_pattern"]','[data-work="circular_pattern"]','[data-work="mirror"]' ]],
  ['work-feature','Work features',[ '#offset_datum','#datum_axis_cmd','#datum_point_cmd' ]],
  ['inspection','Inspect / Parameters',[ '#inspect_native_cmd','#wb_parameters' ]],
- ['history','View / History',[ '#fit','#undo','#redo' ]],
  ['surface-create','Surface creation',[ '#surface_extrude_cmd','#surface_revolve_cmd','#surface_sweep_cmd','#surface_loft_cmd','#surface_patch_cmd' ]],
  ['surface-edit','Surface modification',[ '#surface_trim_cmd','#surface_extend_cmd','#surface_stitch_cmd','#surface_thicken_cmd' ]],
  ['sheet-flange','Flange',[ '#sm_flange','[data-work="sheet_metal"]' ]],
@@ -628,7 +627,7 @@ const order=[
  ['Assemble',['#add_component','#assembly_mates','#assembly_constraints','#loop_constraints','#hardware_place','#component_library','#drive_joint','#constrained_motion','#motion_sequence_editor','#mechanism_tools']],
  ['Flat Pattern',['#sm_flat','#sm_unfold','#sm_refold','#flat_export']],
  ['Insert',['#insert_image','#auto_sketch']],
- ['View & history',['#fit','#undo','#redo']]
+ ['View & history',['#undo','#redo','#fit']]
 ];
 function ensureGroup(name){if(groups[name])return groups[name];const g=document.createElement('div');g.className='group';const small=document.createElement('small');small.textContent=name;g.append(small);groups[name]=g;ribbon.append(g);return g}
 const bySel=new Map(commands.map(c=>[c.sel,c]));
