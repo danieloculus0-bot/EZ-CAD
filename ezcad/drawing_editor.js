@@ -158,7 +158,7 @@ async function openEditor(initial=null){
   let dragging=false;
   const undoBtn=btn('Undo drawing',()=>restoreHistory(undoHistory,redoHistory));
   const redoBtn=btn('Redo drawing',()=>restoreHistory(redoHistory,undoHistory));
-  function syncHistory(){undoBtn.disabled=busy||dragging||!undoHistory.length;redoBtn.disabled=busy||dragging||!redoHistory.length;repairSource.disabled=busy||dragging||!pointDimensions.length;repairHoles.disabled=busy||dragging||!(holeDimensions.length||holeLocations.length);repairAux.disabled=busy||dragging||!auxiliaryViews.some(a=>a.kind==='inclined');repairAll.disabled=busy||dragging||!(pointDimensions.length||holeDimensions.length||holeLocations.length||auxiliaryViews.some(a=>a.kind==='inclined'));for(const b of [...dimensionTools,...annotationTools,baseViewBtn,projectedViewBtn,projectionBtn,flexibleBtn,isoViewBtn,sectionBtn,detailBtn,breakBtn,multiSection,multiDetail,inclinedView,removeSection,removeDetail,removeBreak,clearAux,resetViews,resetBalloons,toggle,template]){if(recoveryOnly)b.disabled=true;else if(b!==removeSection&&b!==removeDetail&&b!==removeBreak)b.disabled=false;}if(!recoveryOnly){removeSection.disabled=!section;removeDetail.disabled=!detail;removeBreak.disabled=!breakView;}if(window.EZWorkspace.active===workspace)workspace.changed();}
+  function syncHistory(){undoBtn.disabled=busy||dragging||!undoHistory.length;redoBtn.disabled=busy||dragging||!redoHistory.length;repairSource.disabled=busy||dragging||!pointDimensions.length;repairHoles.disabled=busy||dragging||!(holeDimensions.length||holeLocations.length);repairAux.disabled=busy||dragging||!auxiliaryViews.some(a=>a.kind==='inclined');repairAll.disabled=busy||dragging||!(pointDimensions.length||holeDimensions.length||holeLocations.length||auxiliaryViews.some(a=>a.kind==='inclined'));select.disabled=scaleSelect.disabled=modeSelect.disabled=recoveryOnly;for(const b of [...dimensionTools,...annotationTools,baseViewBtn,projectedViewBtn,projectionBtn,flexibleBtn,isoViewBtn,sectionBtn,detailBtn,breakBtn,multiSection,multiDetail,inclinedView,removeSection,removeDetail,removeBreak,clearAux,resetViews,resetBalloons,toggle,template]){if(recoveryOnly)b.disabled=true;else if(b!==removeSection&&b!==removeDetail&&b!==removeBreak)b.disabled=false;}if(!recoveryOnly){removeSection.disabled=!section;removeDetail.disabled=!detail;removeBreak.disabled=!breakView;}if(window.EZWorkspace.active===workspace)workspace.changed();}
   function remember(stack,state){stack.push(state);while(stack.length>24)stack.shift();}
   function resetHistory(){undoHistory.length=redoHistory.length=0;syncHistory();}
   async function restoreHistory(from,to){
@@ -608,6 +608,7 @@ async function openEditor(initial=null){
     refresh(block,sheet,dimensions,ledger,annotations,scale,displayMode,section,detail,breakView,holeDimensions,holeLocations,pointDimensions,true,viewOffsets,balloonPositions,auxiliaryViews,next);
   }
   function beginDrawingSketch(kind){
+    if(recoveryOnly)return;
     if(!last||busy||closed||dragging)return;
     if(displayMode==='wireframe'){note.textContent='Choose visible or hidden edges before drawing sketching';return;}
     cancelSnap();closeMenu();
@@ -1612,7 +1613,7 @@ async function openEditor(initial=null){
     // The caller has already checked the persistent document identity and
     // confirmed that the source fingerprint changed. Retain the exact authored
     // setup, never infer dimensions from a diagnostic preview.
-    recoveryOnly=true;sourceStale=true;drawingId=t.drawing_id;
+    busy=true;recoveryOnly=true;sourceStale=true;drawingId=t.drawing_id;
     sheet=t.sheet;scale=t.scale??null;displayMode=t.display_mode??'wireframe';
     block=clone(t.title_block);ledger=clone(t.item_ledger);
     dimensions=clone(t.dimensions);annotations=clone(t.annotations||[]);
@@ -1667,7 +1668,7 @@ async function openEditor(initial=null){
       if(t.kind==='drawing-setup'||t.kind==='native-drawing'){
         const native=t.kind==='native-drawing';
         if(!Array.isArray(t.dimensions)||!t.item_ledger||typeof t.item_ledger!=='object'||Array.isArray(t.item_ledger))throw Error('Invalid drawing setup');
-        for(const name of ['annotations','hole_dimensions','hole_locations','point_dimensions']){
+        for(const name of ['annotations','hole_dimensions','hole_locations','point_dimensions','drawing_sketch','auxiliary_views']){
           if(t[name]!==undefined&&!Array.isArray(t[name]))throw Error('Invalid '+name);
         }
         if(t.scale!=null&&(!Number.isFinite(t.scale)||t.scale<=0||![10,5,2,1,.5,.25,.2,.1,.05,.02,.01,.005].includes(t.scale)))throw Error('Invalid drawing scale');
