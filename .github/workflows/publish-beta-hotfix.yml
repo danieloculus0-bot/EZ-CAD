@@ -8,20 +8,20 @@ permissions:
   contents: read
   actions: read
 concurrency:
-  group: beta-hotfix-8a8531c5391b
+  group: beta-hotfix-b7345a9f8bc1
   cancel-in-progress: false
 jobs:
   publish:
-    if: ${{ github.event_name == 'workflow_dispatch' || (github.event.workflow_run.id == 47605001742 && github.event.workflow_run.conclusion == 'success') }}
+    if: ${{ github.event_name == 'workflow_dispatch' || (github.event.workflow_run.id == 47608006422 && github.event.workflow_run.conclusion == 'success') }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     env:
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
-      SOURCE: 8a8531c5391bc599bb01a1aa065aca9d93a63238
-      BUILT: 893aadde252441cc80dd566c48dab17646c7c024
-      RUN_ID: '47605001742'
-      TAG: windows-beta-8a8531c5391b
+      SOURCE: b7345a9f8bc1db981b115c3af29e111b4f0974f4
+      BUILT: 5df89fd0d34c8c37758ea0d81b59767a978e6713
+      RUN_ID: '47608006422'
+      TAG: windows-beta-b7345a9f8bc1
     steps:
       - name: Verify exact installed hotfix qualification
         run: |
@@ -72,7 +72,7 @@ jobs:
           - Corrected drag-orbit direction; direct six-axis SpaceMouse HID connection for compatible Chromium browsers. Physical device mapping is not independently qualified.
           - Existing local browser-based workspace remains; native desktop webview is not included.
           - Unsigned executable; optional AI model weights remain separate. This is a public usability beta, not full production qualification. See the original bundled test receipt for the exact results and any acknowledged experimental reconstruction failure.
-          Verified installer and actual viewport regression: https://github.com/danieloculus0-bot/EZ-CAD/actions/runs/47605001742
-          Source: 8a8531c5391bc599bb01a1aa065aca9d93a63238. Tested merge: 893aadde252441cc80dd566c48dab17646c7c024; only the Pages site file differs.
+          Verified installer and actual viewport regression: https://github.com/danieloculus0-bot/EZ-CAD/actions/runs/47608006422
+          Source: b7345a9f8bc1db981b115c3af29e111b4f0974f4. Tested merge: 5df89fd0d34c8c37758ea0d81b59767a978e6713; only the Pages site file differs.
           EOF
           gh release create "$TAG" dist/EZ-CAD-Setup-x64.exe dist/EZ-CAD-Setup-x64.exe.sha256 dist/bundled-test-receipt.json --repo "$GH_REPO" --target "$SOURCE" --title "EZ-CAD 0.4.0 BETA - launcher and viewport hotfix" --prerelease --latest=false --notes-file /tmp/ezcad-hotfix.md
