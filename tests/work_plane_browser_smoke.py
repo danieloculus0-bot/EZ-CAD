@@ -73,12 +73,20 @@ try:
         frame=page.evaluate("(id)=>mesh.datums.find(d=>d.id===id)",angle_id)
         assert abs(frame['normal'][1]+.5)<1e-6
         assert abs(frame['normal'][2]-math.cos(math.pi/6))<1e-6
+        # Visibility is a persistent display property, not suppression.
+        page.locator('#datum_visibility').click();ready()
+        assert page.evaluate("(id)=>model.features.find(f=>f.id===id).datum_visible===false",angle_id)
+        assert page.locator('#datum_visibility').inner_text()=='Show work plane'
+        page.locator('#datum_visibility').click();ready()
+        assert page.evaluate("(id)=>model.features.find(f=>f.id===id).datum_visible===true",angle_id)
+        assert page.evaluate("(id)=>mesh.datums.some(d=>d.id===id)",angle_id)
         import tempfile
         with tempfile.TemporaryDirectory() as tmp:
             with page.expect_download() as result:page.locator('#save').click()
             path=Path(tmp)/'datum.ezcad';result.value.save_as(path)
             page.locator('#file').set_input_files(str(path));ready()
             assert abs(page.evaluate("(id)=>mesh.datums.find(d=>d.id===id).origin[2]",mid_id)-12.7)<1e-7
+            assert page.evaluate("(id)=>model.features.find(f=>f.id===id).datum_visible===true",angle_id)
         assert not errors,errors
         browser.close()
     print('PASS: graphical face offset and midplane, exact preview, upstream regeneration and native reopen')

@@ -77,3 +77,19 @@ class GraphicalWorkPlanes(unittest.TestCase):
         bad['features'][3]['edge_source']=b
         with self.assertRaisesRegex(ValueError,'lie in the reference plane'):
             preview(bad)
+
+    def test_rib_on_associative_midplane(self):
+        doc=base();r=refs(doc)
+        doc['features'] += [
+            datum('mid','midplane',[r['mid','mid','max'],r['mid','mid','min']]),
+            {'id':'rib','type':'rib','datum_ref':'mid','plane':'XY','offset':0,
+             'segments':[[[-10,0],[30,0]]],'thickness':2,'distance':15}]
+        shape=rebuild(doc)
+        self.assertEqual(len(shape.Solids()),1)
+        self.assertAlmostEqual(shape.Volume(),8900,places=5)
+        self.assertAlmostEqual(shape.BoundingBox().zmax,20,places=5)
+        doc=json.loads(json.dumps(doc));doc['features'][1]['distance']=20
+        shape=rebuild(doc)
+        self.assertEqual(len(shape.Solids()),1)
+        self.assertAlmostEqual(shape.Volume(),16600,places=5)
+        self.assertAlmostEqual(shape.BoundingBox().zmax,25,places=5)

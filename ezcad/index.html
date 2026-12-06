@@ -1608,6 +1608,16 @@ function moveMixedHandle(loop,handle,p){
   renderForm=function(){
     if(!active()){
       oldRender();
+      if(!draft){
+        const f=model.features.find(x=>x.id===selected&&x.type==='datum_plane'&&!x.suppressed);
+        if(f){
+          const visible=f.datum_visible!==false;
+          $('form').insertAdjacentHTML('beforeend','<button id="datum_visibility" aria-pressed="'+visible+'">'+(visible?'Hide work plane':'Show work plane')+'</button>');
+          $('datum_visibility').onclick=()=>{
+            const next=copy(model),row=next.features.find(x=>x.id===f.id);row.datum_visible=!visible;commit(next,f.id);
+          };
+        }
+      }
       if(draft?.type==='datum_plane'){
         const f=draft;
         $('form').insertAdjacentHTML('afterbegin',methodButtons);

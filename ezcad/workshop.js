@@ -1514,12 +1514,17 @@ const reliabilityDraw=draw;
 draw=function(){
     reliabilityDraw();
     if(mode!=='model')return;
-    const d=mesh.datums?.find(x=>x.id===selected);if(!d)return;
-    const radius=Math.max(25.4,...(mesh.properties?.bounds||[50.8]))*.6;
-    const world=(u,v)=>d.origin.map((o,i)=>o+radius*(u*d.x_dir[i]+v*d.y_dir[i]));
-    const ps=[[-1,-1],[1,-1],[1,1],[-1,1]].map(([u,v])=>project(world(u,v)));
-    ctx.save();ctx.beginPath();ps.forEach((p,i)=>i?ctx.lineTo(p[0],p[1]):ctx.moveTo(p[0],p[1]));ctx.closePath();
-    ctx.fillStyle='#f3bf7322';ctx.fill();ctx.strokeStyle='#f3bf73';ctx.setLineDash([5,4]);ctx.stroke();ctx.restore();
+    for(const d of mesh.datums||[]){
+        const f=model.features.find(x=>x.id===d.id);
+        if(!f||f.suppressed||f.datum_visible===false||(!f.datum_visible&&d.id!==selected))continue;
+        const radius=Math.max(25.4,...(mesh.properties?.bounds||[50.8]))*.6;
+        const world=(u,v)=>d.origin.map((o,i)=>o+radius*(u*d.x_dir[i]+v*d.y_dir[i]));
+        const ps=[[-1,-1],[1,-1],[1,1],[-1,1]].map(([u,v])=>project(world(u,v)));
+        const active=d.id===selected;
+        ctx.save();ctx.beginPath();ps.forEach((p,i)=>i?ctx.lineTo(p[0],p[1]):ctx.moveTo(p[0],p[1]));ctx.closePath();
+        ctx.fillStyle=active?'#f3bf7322':'#c5a0ff18';ctx.fill();ctx.strokeStyle=active?'#f3bf73':'#c5a0ff';ctx.setLineDash([5,4]);ctx.stroke();
+        const p=project(d.origin);ctx.fillStyle=ctx.strokeStyle;ctx.font='12px Segoe UI';ctx.fillText(f.name||'Work plane',p[0]+8,p[1]-8);ctx.restore();
+    }
 };
 renderForm();draw();
 
