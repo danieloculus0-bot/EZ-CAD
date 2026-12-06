@@ -144,6 +144,49 @@ try:
             page.locator('#apply').click()
             page.wait_for_function("!draft && Math.abs(model.features[1].distance-19.05)<1e-8",timeout=20000)
             assert abs(page.evaluate('mesh.properties.volume')-area*19.05)<.02
+        # Intersect from the normal Extrude command, with prebuilt unrelated sketches.
+        page.evaluate("""async()=>await commit({version:1,units:'in',features:[
+            {id:'base',name:'Base profile',type:'sketch',kind:'rectangle',plane:'XY',x:0,y:0,w:100,h:80},
+            {id:'base-ex',name:'Base extrusion',type:'extrude',sketch:'base',distance:10},
+            {id:'clip-sk',name:'Clip profile',type:'sketch',kind:'rectangle',plane:'XY',x:40,y:0,w:40,h:20}
+        ]},'clip-sk')""")
+        page.locator('[data-feature="extrude"]').click()
+        page.locator('#f_operation').select_option('intersect')
+        page.locator('#f_distance').fill('5 mm')
+        page.locator('#apply').click()
+        page.wait_for_function("!draft && model.features.length===4",timeout=20000)
+        assert abs(page.evaluate('mesh.properties.volume')-3000)<.02
+        # Choose multiple source features through ordinary controls, then
+        # exercise both pattern directions and circular pattern independently.
+        for kind in ('linear_pattern','circular_pattern'):
+            page.evaluate("""async()=>await commit({version:1,units:'in',features:[
+                {id:'base',name:'Base profile',type:'sketch',kind:'rectangle',plane:'XY',x:0,y:0,w:100,h:80},
+                {id:'base-ex',name:'Base extrusion',type:'extrude',sketch:'base',distance:10},
+                {id:'boss-sk',name:'Boss profile',type:'sketch',kind:'rectangle',plane:'XY',offset:10,x:15,y:0,w:8,h:8},
+                {id:'boss',name:'Boss extrusion',type:'extrude',sketch:'boss-sk',distance:4},
+                {id:'bore-sk',name:'Bore profile',type:'sketch',kind:'circle',plane:'XY',offset:14,x:15,y:0,r:2},
+                {id:'bore',name:'Bore cut',type:'extrude',sketch:'bore-sk',distance:-4,operation:'cut'}
+            ]},'bore')""")
+            page.locator('[data-work="'+kind+'"]').click()
+            page.locator('#f_source').select_option('bore')
+            page.locator('#pattern_additional_sources input[value=boss]').check()
+            assert page.locator('#pattern_source_count').inner_text().startswith('2 source')
+            if kind=='linear_pattern':
+                page.locator('#f_axis').select_option('X')
+                page.locator('#f_count').fill('2')
+                page.locator('#f_spacing').fill('20 mm')
+                page.locator('#pattern_second_direction').check()
+                page.locator('#pattern_second_axis').select_option('Y')
+                page.locator('#pattern_second_count').fill('2')
+                page.locator('#pattern_second_spacing').fill('20 mm')
+            else:
+                page.locator('#f_axis').select_option('Z')
+                page.locator('#f_count').fill('4')
+                page.locator('#f_angle').fill('360')
+            page.locator('#apply').click()
+            page.wait_for_function("!draft && model.features.length===7",timeout=20000)
+            assert page.evaluate('model.features.at(-1).additional_sources')==['boss']
+            assert abs(page.evaluate('mesh.properties.volume')-(80000+4*(256-16*math.pi)))<.02
         print('PASS graphical line, tangent drag, closed region and extrusion')
 finally:
     server.terminate();server.wait(timeout=10)
