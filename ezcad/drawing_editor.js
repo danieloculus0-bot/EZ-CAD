@@ -85,6 +85,7 @@ async function openEditor(initial=null){
   let scale=null, sheet='A', displayMode='visible', section=null, detail=null, breakView=null, block=null, ledger=null, last=null, request=0, closed=false, busy=false, dimensions=[], annotations=[], holeDimensions=[], holeLocations=[], pointDimensions=[], snapSession=null;
 
   const workspace=window.EZWorkspace.create('ez-drawing-editor',sourceTitle+' · Drawing','Drawing browser');
+  workspace.root.classList.add('drawing-workspace');
   const overlay=workspace.root,bar=workspace.ribbon,note=workspace.note;
   const paper=document.createElement('div');paper.className='workspace-paper';paper.tabIndex=0;paper.setAttribute('aria-label','Drawing sheet viewport');
   workspace.center.append(paper);
@@ -1974,13 +1975,76 @@ async function openEditor(initial=null){
   const editSource=btn('Edit source model',suspend),retrySource=btn('Regenerate drawing',()=>{if(!busy&&!closed)refresh();}),repairSource=btn('Repair dimension references',()=>repairPointReferences()),repairHoles=btn('Repair hole references',()=>repairHoleReferences()),repairAux=btn('Repair auxiliary source',()=>repairAuxiliarySource()),repairAll=btn('Repair all drawing references',()=>repairAllReferences());
   const outputs=[btn('Export SVG',()=>exportFile('ANSI_'+sheet+'_SVG')),btn('Export PDF',()=>exportFile('ANSI_'+sheet+'_PDF')),btn('Export DXF',()=>exportFile('ANSI_'+sheet+'_DXF')),btn('Export BOM CSV',()=>exportFile('BOM_CSV')),btn('Export inspection CSV',()=>exportFile('INSPECTION_CSV')),btn('Export native FAI',()=>exportFile('FAIR_NATIVE_ZIP'))];
   const fitButton=btn('Fit sheet',fitSheet),zoomIn=btn('Zoom in',()=>{const r=paper.getBoundingClientRect();zoomAt(1.25,r.x+r.width/2,r.y+r.height/2)}),zoomOut=btn('Zoom out',()=>{const r=paper.getBoundingClientRect();zoomAt(.8,r.x+r.width/2,r.y+r.height/2)});
-  workspace.group('Place Views',[baseViewBtn,projectedViewBtn,projectionBtn,flexibleBtn,isoViewBtn,sectionBtn,detailBtn,breakBtn,multiSection,multiDetail,inclinedView,removeSection,removeDetail,removeBreak,clearAux,resetViews],['◫','◫','◫','▤','◫','◫','◉','≋','◫','◉','◫','×','×','×','×','↺']);
-  workspace.group('Dimension',dimensionTools,['↔','↔','∠','⌀','◎','⌴','R','⊕']);
-  workspace.group('Annotate',annotationTools,['⌖','▣','≡','±','⌯']);
+  // Actual tabbed drawing ribbon, retaining every existing command handler.
+  const art={
+    base:'M3 3h18v18H3z M7 8h10v8H7z',
+    projected:'M2 13h8v8H2z M14 13h8v8h-8z M2 2h8v7H2z M6 9v4M10 17h4',
+    iso:'M12 2 22 7v10l-10 5-10-5V7z M2 7l10 5 10-5 M12 12v10',
+    section:'M3 4h18v16H3z M12 2v20 M8 5h4M8 19h4 M14 8l5 5m-5 0 5 5m-5-15 5 5',
+    detail:'M3 3h12v12H3z M8 9a4 4 0 1 0 8 0 4 4 0 1 0-8 0 M15 13l7 8 M17 17h5v5',
+    auxiliary:'M2 20 8 3 21 7 15 23z M10 11l7-5 M13 5l4 1-1 4',
+    break:'M3 5h18v14H3z M9 5l3 4-3 3 3 4-3 3 M15 5l3 4-3 3 3 4-3 3',
+    dimension:'M3 3v19 M21 3v19 M3 15h18 M7 12l-4 3 4 3 M17 12l4 3-4 3 M9 9h6',
+    pointdim:'M4 5h1v1H4z M20 19h1v1h-1z M5 6l15 13 M3 12l4-2-1 4 M17 14l4-1-1 4',
+    center:'M12 2v20 M2 12h20 M12 8a4 4 0 1 0 0 8 4 4 0 1 0 0-8',
+    datum:'M3 17h18 M12 17l-3 4h6z M12 14v-4 M7 2h10v8H7z M10 8l2-4 2 4',
+    frame:'M1 7h22v10H1z M8 7v10 M16 7v10 M4 9v6 M2 12h4 M10 10h4 M10 14h4 M19 10v4',
+    note:'M4 3h16v18H4z M7 7h10 M7 11h10 M7 15h7',
+    tolerance:'M12 3v10 M7 8h10 M7 17h10 M7 21h10',
+    finish:'M3 9l5 10 7-16 M8 19h13 M15 7h6',
+    projection:'M2 6h10l3 12H2z M19 7a5 5 0 1 0 0 10 5 5 0 1 0 0-10',
+    sheet:'M3 2h18v20H3z M5 4h14v16H5z M11 15h8v5h-8z',
+    balloon:'M5 3a5 5 0 1 0 10 0 5 5 0 1 0-10 0 M10 8l10 12 M20 20l-4-1',
+    save:'M4 3h14l3 3v15H3V3z M7 3v6h10V3 M7 21v-7h10v7',
+    export:'M3 3h12v18H3z M12 12h10 M18 8l4 4-4 4',
+    repair:'M3 19l10-10 M12 2l3 5 6-2-2 7-6 1 M3 19l2 2 3-3',
+    table:'M3 3h18v18H3z M3 9h18 M3 15h18 M10 3v18',
+    layout:'M2 2h20v20H2z M5 5h6v6H5z M5 14h6v5H5z M14 14h5v5h-5z',
+    diameter:'M12 3a9 9 0 1 0 0 18 9 9 0 1 0 0-18 M3 21 21 3',
+    hole:'M3 3h18v18H3z M12 7a5 5 0 1 0 0 10 5 5 0 1 0 0-10 M2 12h20',
+    angular:'M3 21h19 M3 21 17 4 M10 21a7 7 0 0 0-3-5',
+    radius:'M3 21a18 18 0 0 1 18-18 M3 21 15 9 M11 9h4v4'
+  };
+  const setArt=(b,key)=>{if(!art[key])return;const svg='<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path fill="none" stroke="black" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round" d="'+art[key]+'"/></svg>';b.style.setProperty('--workspace-icon','url("data:image/svg+xml,'+encodeURIComponent(svg)+'")')};
+  const tabGroups=[];
+  function addGroup(tab,name,buttons,glyphs,keys=[],existing=null){
+    const group=workspace.group(name,buttons,glyphs,existing);
+    workspace.nav.lastElementChild.remove();
+    group.dataset.drawingTab=tab;tabGroups.push(group);
+    buttons.forEach((b,i)=>{setArt(b,keys[i]);if(!b.title)b.title=b.textContent;});
+    return group;
+  }
+  addGroup('Place Views','Create',[baseViewBtn,projectedViewBtn,inclinedView,sectionBtn,detailBtn,isoViewBtn],['◫','◫','◫','◫','◉','◫'],['base','projected','auxiliary','section','detail','iso']);
+  addGroup('Place Views','Modify',[breakBtn,multiSection,multiDetail,removeSection,removeDetail,removeBreak,clearAux,resetViews],['≋','◫','◉','×','×','×','×','↺'],['break','section','detail']);
+  addGroup('Place Views','Layout',[autoLayout,projectionBtn,flexibleBtn],['▤','◫','▤'],['layout','projection','sheet']);
+  addGroup('Annotate','Dimension',dimensionTools,['↔','↔','↔','∠','⌀','◎','⌴','R','⊕'],['dimension','dimension','pointdim','angular','diameter','hole','hole','radius','pointdim']);
+  addGroup('Annotate','Symbols',annotationTools,['⌖','▣','≡','±','⌯'],['frame','datum','note','tolerance','finish']);
   const sketchToolbar=document.createElement('div');sketchToolbar.dataset.drawingSketchToolbar='true';sketchToolbar.setAttribute('role','toolbar');sketchToolbar.setAttribute('aria-label','Drawing sketch');
-  workspace.group('Sketch',[btn('Sketch point',()=>beginDrawingSketch('point')),btn('Construction line',()=>beginDrawingSketch('line')),btn('Virtual sharp',()=>beginDrawingSketch('virtual_sharp')),btn('Centerline',()=>beginDrawingSketch('centerline')),btn('Bolt circle',()=>beginDrawingSketch('bolt_circle')),btn('Construction circle',()=>beginDrawingSketch('construction_circle')),btn('Circle diameter',()=>pointDialog(null,'circle_diameter')),constructionButton],['·','╱','∠','┄','◎','◌','⌀','◉'],sketchToolbar);
-  workspace.group('Sheet & View',[toggle,resetBalloons,fitButton,zoomIn,zoomOut,undoBtn,redoBtn,editSource,retrySource,repairSource,repairHoles,repairAux,repairAll],['▤','↺','⛶','⊕','⊖','↶','↷','▱','↺','⌖','⌖','⌖','⌖']);
-  workspace.group('File & Export',[nativeSave,save,load,template,...outputs,closeButton],['▣','▣','▱','▤','⇩','⇩','⇩','⇩','⇩','⇩','×']);
+  addGroup('Sketch','Sketch',[btn('Sketch point',()=>beginDrawingSketch('point')),btn('Construction line',()=>beginDrawingSketch('line')),btn('Virtual sharp',()=>beginDrawingSketch('virtual_sharp')),btn('Centerline',()=>beginDrawingSketch('centerline')),btn('Bolt circle',()=>beginDrawingSketch('bolt_circle')),btn('Construction circle',()=>beginDrawingSketch('construction_circle')),btn('Circle diameter',()=>pointDialog(null,'circle_diameter')),constructionButton],['·','╱','∠','┄','◎','◌','⌀','◉'],['','','','center','','','diameter'],sketchToolbar);
+  addGroup('Manage','Sheet',[toggle,resetBalloons,editSource,retrySource],['▤','↺','▱','↺'],['sheet','balloon']);
+  addGroup('Manage','References',[repairSource,repairHoles,repairAux,repairAll],['⌖','⌖','⌖','⌖'],['repair','repair','repair','repair']);
+  addGroup('View','View',[fitButton,zoomIn,zoomOut,undoBtn,redoBtn],['⛶','⊕','⊖','↶','↷']);
+  addGroup('File','Document',[nativeSave,save,load,template,closeButton],['▣','▣','▱','▤','×'],['save','save','','sheet']);
+  addGroup('File','Export',outputs,['⇩','⇩','⇩','⇩','⇩','⇩'],['export','export','export','table','table','balloon']);
+  // Keep overflow tools reachable without a second ribbon row.
+  let activeTab='Place Views';
+  const tabButtons=new Map();
+  function chooseTab(tab){activeTab=tab;for(const [name,b] of tabButtons)b.setAttribute('aria-selected',String(name===tab));for(const g of tabGroups)g.hidden=tab!=='All Tools'&&g.dataset.drawingTab!==tab;bar.scrollLeft=0}
+  for(const tab of ['Place Views','Annotate','Sketch','Manage','View','File','All Tools']){const b=btn(tab,()=>chooseTab(tab));b.dataset.drawingTabButton=tab;b.setAttribute('aria-selected','false');tabButtons.set(tab,b);workspace.nav.append(b)}
+  chooseTab(activeTab);
+  const sheetCSS=document.createElement('style');sheetCSS.textContent=`
+  .drawing-workspace>.main{grid-template-columns:minmax(150px,14%) minmax(0,1fr) minmax(185px,17%)}
+  .drawing-workspace .workspace-paper{background:#38434b}
+  .drawing-workspace .workspace-stage{padding:12px}
+  .drawing-workspace .cad-ribbon .tool{min-width:58px;max-width:128px;white-space:normal;height:43px}
+  .drawing-workspace .cad-ribbon .group[hidden]{display:none!important}
+  .drawing-workspace .cad-ribbon .group{flex:none}
+  .drawing-workspace .drawing-tree-hint{padding:0 8px;color:var(--muted);font-size:12px}
+  .drawing-workspace .workspace-command:empty{display:none}
+  .drawing-workspace .workspace-command:not(:empty){background:#26312c;border:1px solid #506746;padding:8px;border-radius:5px}
+  .drawing-workspace .workspace-paper svg .drawing-view-hit{fill:none;stroke:transparent;stroke-width:.08;pointer-events:stroke;cursor:move}
+  .drawing-workspace .workspace-paper svg .drawing-view-hit:hover{stroke:#147fbc;stroke-dasharray:.06 .035}
+  `;overlay.append(sheetCSS);
   const item=(b,key='')=>[b.textContent,key,()=>b.click(),b.disabled];
   workspace.menus={
     File:()=>[item(load,'Ctrl+O'),item(nativeSave,'Ctrl+S'),item(save),item(template),null,...outputs.map(b=>item(b)),null,item(closeButton,'Ctrl+W')],
@@ -1994,11 +2058,12 @@ async function openEditor(initial=null){
   workspace.close=close;
   workspace.footer.append(savedState);
   overlay.append(logoInput,loadInput,menu);overlay.addEventListener('click',e=>{if(!menu.contains(e.target))closeMenu();});
-  overlay.addEventListener('keydown',e=>{e.stopPropagation();if(e.key.toLowerCase()==='d'&&!e.ctrlKey&&!e.altKey&&!e.metaKey&&!e.target.closest('input,textarea,select,[contenteditable=true],form')){e.preventDefault();smartDimension.click();return;}if(e.key==='Escape'){if(overlay.querySelector('[data-reference-repair]'))return;if(menu.style.display!=='none')closeMenu();else if(snapSession)cancelSnap();else {selectedNode=null;renderBrowser(last||{});note.textContent='Ready'}return;}if((e.ctrlKey||e.metaKey)&&!e.altKey&&!e.target.closest('input,textarea,select,[contenteditable=true],form')&&!snapSession){const key=e.key.toLowerCase();if(key==='z'||key==='y'){e.preventDefault();if(key==='y'||e.shiftKey)restoreHistory(redoHistory,undoHistory);else restoreHistory(undoHistory,redoHistory);}}});
+  overlay.addEventListener('keydown',e=>{e.stopPropagation();if(e.key.toLowerCase()==='d'&&!e.ctrlKey&&!e.altKey&&!e.metaKey&&!e.target.closest('input,textarea,select,[contenteditable=true],form')){e.preventDefault();chooseTab('Annotate');smartDimension.click();return;}if(e.key==='Escape'){if(overlay.querySelector('[data-reference-repair]'))return;if(menu.style.display!=='none')closeMenu();else if(snapSession)cancelSnap();else {selectedNode=null;renderBrowser(last||{});note.textContent='Ready'}return;}if((e.ctrlKey||e.metaKey)&&!e.altKey&&!e.target.closest('input,textarea,select,[contenteditable=true],form')&&!snapSession){const key=e.key.toLowerCase();if(key==='z'||key==='y'){e.preventDefault();if(key==='y'||e.shiftKey)restoreHistory(redoHistory,undoHistory);else restoreHistory(undoHistory,redoHistory);}}});
   if(!workspace.mount()){observer.disconnect();return;}sessions.set(owner.id,{resume,dispose});window.addEventListener('beforeunload',guardUnload);syncHistory();
   if(initial){if(!await applySetup(initial,true)){const error=note.textContent;dispose();status('Drawing not opened: '+error,true);}}
   else await refresh();
 }
 const nav=document.querySelector('.cad-nav')||document.querySelector('header');
-if(nav)nav.append(btn('Drawing sheet editor',()=>openEditor()));
+if(nav){const entry=btn('Drawing sheet editor',()=>openEditor());entry.title='Create or resume a native engineering drawing';nav.append(entry)}
+const drawingButton=document.getElementById('drawing');if(drawingButton){drawingButton.onclick=()=>openEditor();drawingButton.title='Create or resume a native drawing';drawingButton.setAttribute('aria-label','New Drawing');const title=drawingButton.querySelector('.cad-title');if(title)title.textContent='New Drawing'}
 })();
