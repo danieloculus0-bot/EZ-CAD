@@ -342,3 +342,68 @@ class GraphicalWorkPlanes(unittest.TestCase):
             from cadquery import Vector
             self.assertAlmostEqual(Vector(*c['u']).cross(Vector(*c['v'])).Length,
                                    radius**2*math.cos(math.radians(30)),places=6)
+
+    def test_driving_spatial_length_and_direction_regenerate(self):
+        import math
+        doc={'version':1,'units':'in','features':[
+            {'id':'upper','type':'datum_plane','plane':'XY','offset':12},
+            {'id':'path','type':'path','path_space':'world','path_sources':[
+                {'id':'a','origin_plane':'XY','position':[0,0,0]},
+                {'id':'b','datum_ref':'upper','position':[3,4,0],
+                 'segment_constraint':{'from':'a','length':13,'direction':'free'}},
+                {'id':'c','datum_ref':'upper','position':[10,10,0],
+                 'segment_constraint':{'from':'b','length':7,'direction':'+U'}}]}]}
+        for height in (12,5):
+            doc=json.loads(json.dumps(doc));doc['features'][0]['offset']=height
+            before=json.dumps(doc,sort_keys=True)
+            path=preview(doc)['spatial_paths'][0]
+            a,b,c=path['points']
+            self.assertEqual(path['vertex_ids'],['a','b','c'])
+            self.assertAlmostEqual(math.dist(a,b),13)
+            self.assertAlmostEqual(b[2],height)
+            self.assertAlmostEqual(b[0]/b[1],.75)
+            self.assertAlmostEqual(c[0]-b[0],7)
+            self.assertAlmostEqual(c[1],b[1])
+            self.assertAlmostEqual(c[2],height)
+            self.assertEqual(json.dumps(doc,sort_keys=True),before)
+        doc['features'][1]['path_sources'][1]['segment_constraint']={'from':'a','direction':'+Z'}
+        b=preview(doc)['spatial_paths'][0]['points'][1]
+        self.assertEqual(b,[0,0,5])
+
+    def test_driving_spatial_constraints_reject_conflicting_or_fixed_endpoints(self):
+        doc={'version':1,'units':'in','features':[
+            {'id':'upper','type':'datum_plane','plane':'XY','offset':12},
+            {'id':'path','type':'path','path_space':'world','path_sources':[
+                {'id':'a','origin_plane':'XY','position':[0,0,0]},
+                {'id':'b','datum_ref':'upper','position':[3,4,0]}]}]}
+        for constraint,message in [
+            ({'from':'a','length':11},'cannot reach'),
+            ({'from':'a','direction':'+X'},'parallel'),
+            ({'from':'a','direction':'-Z'},'chosen sign'),
+            ({'from':'a','direction':'+Z','length':13},'conflict'),
+            ({'from':'missing','length':13},'start vertex changed')]:
+            with self.subTest(constraint=constraint):
+                bad=json.loads(json.dumps(doc))
+                bad['features'][1]['path_sources'][1]['segment_constraint']=constraint
+                with self.assertRaisesRegex(ValueError,message):
+                    preview(bad)
+        bad=json.loads(json.dumps(doc))
+        bad['features'].insert(1,{'id':'fixed','type':'datum_point','position':[3,4,12]})
+        bad['features'][2]['path_sources'][1]={'id':'b','point_ref':'fixed',
+            'segment_constraint':{'from':'a','length':13}}
+        with self.assertRaisesRegex(ValueError,'free endpoint'):
+            preview(bad)
+
+    def test_spatial_direction_in_inclined_datum_frame(self):
+        import math
+        doc={'version':1,'units':'mm','features':[
+            {'id':'inclined','type':'datum_plane','plane':'XY','offset':0,'tilt_x':30},
+            {'id':'path','type':'path','path_space':'world','path_sources':[
+                {'id':'a','origin_plane':'XY','position':[0,0,0]},
+                {'id':'b','datum_ref':'inclined','position':[5,5,0],
+                 'segment_constraint':{'from':'a','direction':'+V','length':10}}]}]}
+        data=preview(doc);p=data['spatial_paths'][0]['points'][1]
+        frame=data['datums'][0]
+        self.assertAlmostEqual(math.hypot(*p),10)
+        for actual,expected in zip(p,[10*x for x in frame['y_dir']]):
+            self.assertAlmostEqual(actual,expected)
