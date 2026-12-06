@@ -41,7 +41,7 @@ function renderTree(){
     const icon=document.createElement('span');icon.className='sym';icon.textContent=alias?'↪':symbols[f.type]||'◇';const label=document.createElement('span');label.textContent=f.name||f.type;n.append(icon,label);
     if(active||shared(f)){const b=document.createElement('small');b.textContent=active?'Editing':alias?'Linked':'Shared';n.append(b)}
     if(alias)n.title='Linked to the original sketch; editing updates every consumer';
-    n.onclick=()=>{if(draft){status('Finish or cancel the active command first',true);return}selected=f.id;points=[];mode='model';renderTree();renderForm();draw()};
+    n.onclick=()=>{if(draft){status('Finish or cancel the active command first',true);return}selected=f.id;points=[];mode='model';for(const item of t.children)item.classList.toggle('selected',item.dataset.featureId===selected);renderForm();draw()};
     n.ondblclick=()=>{if(!draft)edit(f)};
     t.append(n);
     if(parent!==null&&browserCollapsed.has(parent)&&!active)n.hidden=true;
