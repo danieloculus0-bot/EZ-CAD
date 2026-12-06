@@ -1441,7 +1441,6 @@ function moveMixedHandle(loop,handle,p){
       if(Number.isFinite(z))faces.push(faceCandidate(f,i,z));
     }
     faces.sort((a,b)=>b.z-a.z);
-    const surface=faces[0]?.z??-Infinity;
     if(kind==='zoom'){
       for(const [i,path] of (data.edges||[]).entries()){
         const p=path.map(v=>project(v));let best=null;

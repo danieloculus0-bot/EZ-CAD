@@ -128,17 +128,8 @@ try:
         # hidden candidates. No injected camera success or synthetic selection.
         page.locator('[data-view=top]').click()
         page.locator('#nav_zoom_selected').click()
-        pt=page.evaluate("""()=>{
-            for(const f of mesh.face_meshes){
-                if(f.plane_frame?.normal?.[2]<.999)continue;
-                for(const tri of f.triangles){
-                    const vs=tri.map(i=>f.vertices[i]),p=vs[0].map((_,j)=>vs.reduce((s,v)=>s+v[j]/3,0));
-                    const q=project(p);
-                    if(frontFace(q[0],q[1],mesh).hit===f)return q.slice(0,2);
-                }
-            }return null;
-        }""")
-        assert pt is not None
+        pt=page.evaluate('project([25,0,12]).slice(0,2)')
+        assert page.evaluate("p=>frontFace(...p,mesh).hit?.plane_frame?.normal?.[2]>.99",pt)
         page.mouse.click(box['x']+pt[0],box['y']+pt[1])
         assert page.locator('#status').inner_text()=='Selected geometry fitted'
         assert abs(camera()['px'])<1e-9 and abs(camera()['py'])<1e-9
