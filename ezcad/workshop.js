@@ -2848,7 +2848,7 @@ let selectVisibleSketchAt=()=>false;
 // in one undoable transaction. No duplicated sketch or inferred world coordinates.
 const linkedHoleBatches=new WeakMap();
 function linkedHoleDocument(base,f){
- const batch=linkedHoleBatches.get(draft);if(!batch?.selected.length)return null;
+ const batch=linkedHoleBatches.get(draft);if(!batch)return null;if(!batch.selected.length)throw Error('Select at least one sketch center');
  const next=copy(base),rows=batch.selected.map((index,i)=>({...copy(f),id:i?batch.ids.get(index):f.id,name:i?f.name+' · '+(i+1):f.name,center_ref:{sketch:batch.sketch,index},start:'surface'}));
  for(const row of rows){const at=next.features.findIndex(x=>x.id===row.id);if(at<0)next.features.push(row);else next.features[at]=row}
  directEquations(next,rows[0]);
@@ -2872,7 +2872,7 @@ function linkedHoleDocument(base,f){
  }
  const render=renderForm;renderForm=function(){
   render();if(!active()){pick=null;return}const f=draft;
-  if(model.features.some(x=>x.id===f.id)){if(f.center_ref){const note=document.createElement('p');note.textContent='Center follows linked sketch '+(model.features.find(x=>x.id===f.center_ref.sketch)?.name||f.center_ref.sketch);$('form').prepend(note);for(const k of ['x','y','offset','plane','start'])if($('f_'+k))$('f_'+k).disabled=true}return}
+  if(model.features.some(x=>x.id===f.id)){if(f.center_ref){const note=document.createElement('p');note.textContent='Center follows linked sketch '+(model.features.find(x=>x.id===f.center_ref.sketch)?.name||f.center_ref.sketch);$('form').prepend(note);if($('hole_pick_center'))$('hole_pick_center').disabled=true;for(const k of ['x','y','offset','plane','start'])if($('f_'+k))$('f_'+k).disabled=true}return}
   const sketches=model.features.filter(s=>s.type==='sketch'&&!s.suppressed&&candidates(s).length);
   if(!sketches.length)return;
   const wrap=document.createElement('div'),sel=document.createElement('select');sel.id='hole_center_sketch';
