@@ -120,6 +120,15 @@ def solve_entities(entities,constraints,drag=None,projected=None):
                 if not math.isfinite(value) or not TOL<value<=1e6 or side not in (-1,1):
                     raise ValueError('Invalid centerline diameter')
                 out.append(_cross(_unit(end-start),point(x,i,ra)-start)-side*value/2)
+            elif t=='parallel_distance':
+                j=idx(c,'b')
+                if i==j or kinds[i]!='line' or kinds[j]!='line':
+                    raise ValueError('Parallel spacing requires two distinct lines')
+                value=float(c.get('value'));side=c.get('side',1)
+                if not math.isfinite(value) or not 0<=value<=1e6 or side not in (-1,1):
+                    raise ValueError('Invalid parallel spacing')
+                u,w=direction(x,i,'start'),direction(x,j,'start')
+                out.extend([_cross(u,w),_cross(u,row(x,j)[:2]-q[:2])-side*value])
             elif t=='point_line_distance':
                 j=idx(c,'b')
                 if i==j or kinds[j]!='line':raise ValueError('Select a point and a separate straight line')
