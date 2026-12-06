@@ -1436,6 +1436,7 @@ function expandSketchPatterns(entities,patterns){
     // Do not silently orphan named equations, attached geometry or downstream indexed references.
     // Unreferenced lines are safe to move; remaining indices must be remapped.
     if(model.features.some(f=>f.type==="revolve"&&f.sketch===s.feature.id&&f.axis_ref?.kind===(toConstruction?"entity":"construction")&&f.axis_ref.index>=index))throw Error("This conversion would invalidate a downstream revolve axis; reselect it first");
+    if(toConstruction&&model.features.some(f=>f.type==="hole"&&f.center_ref?.sketch===s.feature.id&&f.center_ref.index>=index))throw Error("Conversion would invalidate a linked hole center; remove or relink the dependent hole first");
     if(toConstruction){
       if(s.constraints.some(row=>row.a===index||row.b===index)||s.patterns.some(row=>row.indices.includes(index)))throw Error("Remove relations or patterns on this line before converting it");
     }else if(s.constraints.some(row=>row.axis_index===index))throw Error("Remove dimensions referencing this construction line before converting it");
@@ -1464,6 +1465,7 @@ function expandSketchPatterns(entities,patterns){
     if(attached.some(row=>dimensionRow("constraint/"+row.parameter_id+"/value")))throw Error("Remove the named dimension bindings before deleting the geometry");
     if(!construction&&s.patterns.some(row=>row.indices.includes(index)))throw Error("Remove the sketch pattern before deleting a seed");
     if(model.features.some(f=>f.type==="revolve"&&f.sketch===s.feature.id&&f.axis_ref?.kind===(construction?"construction":"entity")&&f.axis_ref.index>=index))throw Error("This edit would invalidate a downstream revolve axis; reselect the axis first");
+    if(!construction&&model.features.some(f=>f.type==="hole"&&f.center_ref?.sketch===s.feature.id&&f.center_ref.index>=index))throw Error("Deletion would invalidate a linked hole center; remove or relink the dependent hole first");
     saveUndo();rows.splice(index,1);
     const removed=new Set(attached.map(row=>row.parameter_id));
     s.constraints=s.constraints.filter(row=>!removed.has(row.parameter_id));
@@ -1519,7 +1521,7 @@ function expandSketchPatterns(entities,patterns){
   function complete(p,dragged,fromAnchor,allowAuto=true){
     const s=session,a=s.anchor;
     if(s.tool==="direct_relation"){directRelationPick(p).catch(err=>status(err.message,true));return}
-    if(s.tool==="regular_polygon"){if(!a){s.anchor=p;return}const pts=regularPolygon(a,p,s.polygonSides??6,s.polygonFit==="circumscribed"),start=s.entities.length;if(start+pts.length>100)throw Error("Sketch entity limit exceeded");const lines=pts.map((q,i)=>[q,pts[(i+1)%pts.length]]),rows=lines.map((_,i)=>({type:"coincident",a:start+i,b:start+(i+1)%lines.length,point_a:"end",point_b:"start",parameter_id:uid()}));replaceEntities([...s.entities,...lines],rows,true);clearChain();return}
+    if(s.tool==="regular_polygon"){if(!a){s.anchor=p;return}const pts=regularPolygon(a,p,s.polygonSides??6,s.polygonFit==="circumscribed"),start=s.entities.length;if(start+pts.length>100)throw Error("Sketch entity limit exceeded");const lines=pts.map((q,i)=>[q,pts[(i+1)%pts.length]]),rows=lines.map((_,i)=>({type:"coincident",a:start+i,b:start+(i+1)%lines.length,point_a:"end",point_b:"start",parameter_id:uid()}));for(let i=1;i<lines.length;i++){rows.push({type:"equal",a:start,b:start+i,parameter_id:uid()});rows.push({type:"angle",a:start+i-1,b:start+i,value:360/lines.length,side:1,parameter_id:uid()})}if(s.constraints.length+rows.length>200)throw Error("Sketch constraint limit exceeded");replaceEntities([...s.entities,...lines],rows,true);clearChain();return}
     if(s.tool==="to_construction"||s.tool==="to_profile"){convertSketchLine(p,s.tool==="to_construction");return}
     if(s.tool==="construction"){
       if(!a){s.anchor=p;return}
