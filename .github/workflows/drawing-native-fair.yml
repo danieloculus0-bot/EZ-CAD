@@ -3,10 +3,11 @@ on:
   pull_request:
     branches: [main, release/beta-2026-12-04]
   push:
-    branches: [develop/drawings-manufacturing]
+    branches: [develop/drawings-manufacturing, fix/human-manufacturing-drawings]
     paths:
       - 'ezcad/drawing_*.py'
       - 'tests/test_drawing_native_fair.py'
+      - 'tests/test_drawing_rib_benchmark.py'
       - '.github/workflows/drawing-native-fair.yml'
   workflow_dispatch:
 permissions:
