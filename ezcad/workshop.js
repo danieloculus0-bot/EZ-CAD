@@ -1808,6 +1808,22 @@ const extendedPreviewOps=['linear_pattern','circular_pattern','sweep','loft','pa
 const nativePreviewOps=[...faceOps,...extendedPreviewOps];
 let nativePreview=null,previewEpoch=0,previewTimer=null,constructionSnap=true;
 let nativePreviewBusy=false,nativePreviewWaiting=null;
+// Shared single-flight broker. Inline tools in #76 can submit their debounced
+// build/receipt job here without owning another kernel queue. Each job must
+// still validate its command, revision and form snapshot before and after build.
+async function enqueueNativePreviewWork(run,onQueued){
+    if(nativePreviewBusy){nativePreviewWaiting=run;onQueued?.();return}
+    nativePreviewBusy=true;
+    try{await run()}
+    finally{
+        nativePreviewBusy=false;const waiting=nativePreviewWaiting;nativePreviewWaiting=null;
+        if(waiting)void enqueueNativePreviewWork(waiting);
+    }
+}
+window.ezcadFeaturePreviewQueue=Object.freeze({
+    submit:enqueueNativePreviewWork,
+    cancelPending:()=>{nativePreviewWaiting=null}
+});
 function startNativeFaceOperation(type){
     if(draft){status('Finish or cancel the active command first',true);return}
     if(mesh.hybrid||mesh.sheet||mesh.properties?.solids!==1||model.features.some(x=>!x.suppressed&&x.type==='component')){
@@ -1844,10 +1860,6 @@ function requestNativePreview(){
     note.textContent='Preview pending';draw();
     const run=async()=>{
         if(draft!==f||model!==base||requestId!==rev||serial!==previewEpoch||pendingDocumentCommit)return;
-        // All native preview operations share one in-flight build. Keep only
-        // the latest queued request, even when switching commands.
-        if(nativePreviewBusy){nativePreviewWaiting=run;note.textContent='Preview queued behind rebuild';return}
-        nativePreviewBusy=true;
         let snapshot=null;
         const current=()=>serial===previewEpoch&&$('native_preview_note')===note&&
             featurePreviewReceiptIsCurrent(f,base,rev,snapshot);
@@ -1869,11 +1881,9 @@ function requestNativePreview(){
         }catch(e){
             if(snapshot===null)snapshot=featureEditSnapshot(f);
             if(current()){note.textContent=e.message;draw()}
-        }finally{
-            nativePreviewBusy=false;const waiting=nativePreviewWaiting;nativePreviewWaiting=null;if(waiting)waiting()
         }
     };
-    previewTimer=setTimeout(run,faceOps.includes(f.type)?350:240);
+    previewTimer=setTimeout(()=>enqueueNativePreviewWork(run,()=>{note.textContent='Preview queued behind rebuild'}),faceOps.includes(f.type)?350:240);
 }
 const nativeFaceRender=renderForm;
 renderForm=function(){
