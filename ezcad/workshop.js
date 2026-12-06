@@ -2717,6 +2717,8 @@ style.textContent=`
 (()=>{
   let hover=null,press=null,menu=null,menuDraft=null;
   const active=()=>mode==='model'&&['fillet','chamfer','shell'].includes(draft?.type);
+  // Missing entries inherit the default; an explicitly invalid entry must not.
+  const radiusAt=(f,i)=>Object.hasOwn(f.edge_radii||[],i)?f.edge_radii[i]:f.size;
   const canPick=()=>active()&&(!model.features.some(f=>f.id===draft.id)||hasSelectionInput());
   const notify=()=> $('form').dispatchEvent(new Event('input',{bubbles:true}));
   function closeMenu(){menu?.remove();menu=null;menuDraft=null}
@@ -2730,7 +2732,7 @@ style.textContent=`
     const b=basis(),edges=(data.edges||[]).map((path,i)=>{const pts=path.map(p=>project(p,b));return {i,pts,box:bounds(pts)}});
     const faces=(data.face_meshes||[]).map(f=>{
       const pts=f.vertices.map(p=>project(p,b));
-      return {box:bounds(pts),triangles:f.triangles.map(t=>t.map(i=>pts[i]))};
+      return {face:f,box:bounds(pts),triangles:f.triangles.map(t=>t.map(i=>pts[i]))};
     });
     return cache={data,key,edges,faces};
   }
@@ -2741,6 +2743,14 @@ style.textContent=`
       for(const t of face.triangles)z=Math.max(z,bary(...t,x,y));
     }
     return z;
+  }
+  function openingFace(p,data){
+    let z=-Infinity,hit=null;
+    for(const row of projectedIndex(data).faces){
+      if(!contains(row.box,p[0],p[1],.5))continue;
+      for(const t of row.triangles){const d=bary(...t,p[0],p[1]);if(d>z){z=d;hit=row.face}}
+    }
+    return hit;
   }
   function candidates(p,data,through=true){
     const hits=[],index=projectedIndex(data);
@@ -2771,11 +2781,12 @@ style.textContent=`
     if(box){
       box.replaceChildren();box.hidden=f.fillet_mode!=='individual';
       if(!box.hidden){
-        f.edge_radii=(f.edge_refs||[]).map((_,i)=>f.edge_radii?.[i]??f.size);
+        f.edge_radii=(f.edge_refs||[]).map((_,i)=>radiusAt(f,i));
         (f.edge_refs||[]).forEach((r,i)=>{
-          const row=document.createElement('div'),id='individual_radius_'+i;lengthFieldIds.add(id);row.innerHTML=field('Edge '+(i+1)+' radius',id,f.edge_radii[i]);
-          const input=row.querySelector('input');input.dataset.length='1';input.value=displayLength(f.edge_radii[i]);
-          input.oninput=()=>{const v=parseLength(input.value);if(Number.isFinite(v))f.edge_radii[i]=v;else f.edge_radii[i]=null};
+          const row=document.createElement('div'),id='individual_radius_'+i;lengthFieldIds.add(id);row.innerHTML=field('Edge '+(i+1)+' radius',id,f.edge_radii[i]??0);
+          const input=row.querySelector('input');input.dataset.length='1';input.value=f.edge_radii[i]===null?'':displayLength(f.edge_radii[i]);
+          input.oninput=()=>{const v=input.value.trim()?parseLength(input.value):NaN;f.edge_radii[i]=Number.isFinite(v)&&v>0?v:null;input.setAttribute('aria-invalid',String(f.edge_radii[i]===null))};
+          input.setAttribute('aria-invalid',String(f.edge_radii[i]===null));
           row.onpointerenter=()=>{const data=selectionGeometry(),idx=data.edge_refs.findIndex(x=>same(x,r));if(idx>=0){hover={i:idx,hidden:false};draw()}};
           row.onpointerleave=()=>{hover=null;draw()};box.append(row);
         });
@@ -2800,7 +2811,7 @@ style.textContent=`
   }
   function toggleEdge(hit){
     const f=draft,data=selectionGeometry();if(hit.data!==data){closeMenu();hover=null;draw();return}const r=data.edge_refs[hit.i];if(!r)return;
-    const refs=f.edge_refs||[],radii=refs.map((_,i)=>f.edge_radii?.[i]??f.size),i=refs.findIndex(x=>same(x,r));
+    const refs=f.edge_refs||[],radii=refs.map((_,i)=>radiusAt(f,i)),i=refs.findIndex(x=>same(x,r));
     if(i>=0){refs.splice(i,1);radii.splice(i,1)}else{refs.push(copy(r));radii.push(f.size)}
     f.edge_refs=refs;f.edge_radii=radii;
     if(f.type==='chamfer')delete f.chamfer_face;
@@ -2850,17 +2861,26 @@ style.textContent=`
     const oldApply=$('apply').onclick;$('apply').onclick=()=>{
       if(f.type!=='shell'&&Array.isArray(f.edge_refs)&&!f.edge_refs.length){status('Select an edge or Clear picked geometry to restore the default selector',true);return}
       if(f.type==='shell'&&Array.isArray(f.face_refs)&&!f.face_refs.length){status('Select an opening face or Clear picked geometry to use default',true);return}
-      if(f.type==='fillet'&&f.fillet_mode==='individual'&&(!f.edge_refs?.length||f.edge_radii?.some(v=>!Number.isFinite(v)||v<=0))){status('Select edges and enter positive individual radii',true);return}
+      if(f.type==='fillet'&&f.fillet_mode==='individual'&&(!f.edge_refs?.length||f.edge_radii?.length!==f.edge_refs.length||f.edge_radii.some(v=>!Number.isFinite(v)||v<=0))){status('Select edges and enter positive individual radii',true);return}
       oldApply();
     };
     refresh();
+  };
+  const priorLoadSelection=loadSelectionInput;loadSelectionInput=async function(f){
+    await priorLoadSelection(f);
+    if(active()&&draft===f){hover=null;refresh();draw()}
   };
   window.addEventListener('pointerdown',e=>{
     if(menu&&!menu.contains(e.target)){closeMenu();hover=null;draw()}
     press=canPick()&&e.target===c&&e.button===0&&!keyMode&&!e.shiftKey&&!e.ctrlKey&&!e.altKey&&!e.metaKey?loc(e):null;
   },true);
   window.addEventListener('pointermove',e=>{
-    if(!canPick()||e.target!==c||e.buttons||keyMode||menu||draft.type==='shell')return;
+    if(!canPick()||e.target!==c||e.buttons||keyMode||menu)return;
+    if(draft.type==='shell'){
+      const face=openingFace(loc(e),selectionGeometry());
+      if(face!==(hover?.face||null)){hover=face?{face}:null;draw()}
+      return;
+    }
     const next=candidates(loc(e),selectionGeometry(),$('edge_select_through')?.checked!==false)[0]||null;
     if(next?.data!==hover?.data||next?.i!==hover?.i||next?.hidden!==hover?.hidden){hover=next;draw()}
   },true);
@@ -2876,7 +2896,7 @@ style.textContent=`
     e.preventDefault();e.stopImmediatePropagation();
     const data=selectionGeometry();
     if(draft.type==='shell'){
-      const hit=frontFace(...q,data).hit;if(!hit)return;
+      const hit=openingFace(q,data);if(!hit)return;
       const refs=draft.face_refs||[...(draft.face_ref?[draft.face_ref]:[])],i=refs.findIndex(r=>same(r,hit.ref));
       if(i>=0)refs.splice(i,1);else refs.push(copy(hit.ref));
       draft.face_refs=refs;delete draft.face_ref;refresh();notify();draw();return;
