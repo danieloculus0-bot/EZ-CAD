@@ -114,7 +114,7 @@ function positionDimensionInput(input,box){
   input.style.top=(rect.top+Math.max(0,Math.min(rect.height-h,box.y+box.h/2-h/2)))+"px";
 }
 function styleDimensionInput(input){
-  input.autocomplete="off";input.spellcheck=false;input.title="Enter a value or equation; Enter accepts, Escape cancels";
+  input.autocomplete="off";input.spellcheck=false;input.title="Enter a value or equation; Enter accepts, Tab advances, Escape cancels";
   input.style.cssText="position:fixed;z-index:10000;padding:3px 6px;background:#172021;color:#e1ffb1;border:1px solid #bcf36b;border-radius:3px;text-align:center;font:600 12px Segoe UI,sans-serif";
 }
 function readNumeric(id){const n=$(id);const key=equationTarget(id);if(key&&n?.value.trim().startsWith('='))return Number.isFinite(draft[key])?draft[key]:0;return n?.dataset.length==='1'?parseLength(n.value):n?.value.trim()?Number(n.value):NaN}
@@ -698,7 +698,7 @@ function expandSketchPatterns(entities,patterns){
     }
   }
   function clearChain(){session.anchor=null;session.tangent=null;session.arcPoints=[];session.press=null;session.preview=null;session.chainSource=null;session.relationPick=null;session.dragPoint=null;session.dragPreview=null;session.cornerPick=null;session.group=[];session.patternEdit=null}
-  function selectTool(tool){if(!active()||session.busy)return;dimPending=null;dimFirst=null;dimMode="single";closeDimEditor();clearChain();session.selectedEntity=null;session.tool=tool;renderForm();draw()}
+  function selectTool(tool){if(!active()||session.busy)return;dimPending=null;dimFirst=null;dimMode="general";closeDimEditor();clearChain();session.selectedEntity=null;session.tool=tool;renderForm();draw()}
   function point(e,orthogonal=false){return sketchSnap(sketchUnproject(...loc(e)),[...session.entities,...session.construction,...session.projected],8/view.zoom,session.anchor,orthogonal&&!e.altKey)}
   function segment(p){return [session.anchor,p]}
   function saveUndo(){const s=session;s.undo.push({parameterRows:copy(draftParameterRows.get(s.feature)||{}),dimensionPositions:copy(s.feature.region_dimension_positions||{}),entities:copy(s.entities),constraints:copy(s.constraints),construction:copy(s.construction),patterns:copy(s.patterns),projected:copy(s.projected),edgeSource:s.feature.region_edge_source||"",edgeMode:s.feature.region_edge_mode||"reference",edgeRefs:copy(s.feature.region_edge_refs||[]),topologyChanged:s.topologyChanged})}
@@ -725,7 +725,7 @@ function expandSketchPatterns(entities,patterns){
     ctx.strokeStyle=color;ctx.lineWidth=1.8;ctx.beginPath();pts.forEach((p,i)=>{const q=sketchProject(p);i?ctx.lineTo(...q):ctx.moveTo(...q)});if(e.circle)ctx.closePath();ctx.stroke();
   }
   // Dimension annotations use the existing transactional constraint solver.
-  let dimEditor=null,dimEditing=null,dimGesture=null,dimPending=null,dimFirst=null,dimMode='single';
+  let dimEditor=null,dimEditing=null,dimGesture=null,dimPending=null,dimFirst=null,dimMode='general';
   function dimRow(i){
     const e=session.entities[i];if(!e)return null;
     const type=Array.isArray(e)?"length":"radius";
@@ -739,9 +739,9 @@ function expandSketchPatterns(entities,patterns){
   const dimensionTypes=["length","radius","distance","distance_x","distance_y","angle"];
   function pointRoles(e){return Array.isArray(e)?[["start",e[0]],["end",e[1]]]:e.circle?[["center",e.circle.slice(0,2)]]:[["start",e.arc[0]],["end",e.arc[2]]]}
   function dimensionPoint(i,role){return pointRoles((session.dragPreview||session.entities)[i]).find(x=>x[0]===role)?.[1]}
-  function pickDimensionPoint(p){
+  function pickDimensionPoint(p,optional=false){
     const hits=session.entities.flatMap((e,a)=>pointRoles(e).map(([role,q])=>({a,role,q,d:Math.hypot(p[0]-q[0],p[1]-q[1])}))).filter(x=>x.d<=10/view.zoom).sort((a,b)=>a.d-b.d);
-    if(!hits.length)throw Error("Click an endpoint or circle center");
+    if(!hits.length&&!optional)throw Error("Click an endpoint or circle center");
     return hits[0];
   }
   function pairDimension(p){
@@ -755,6 +755,25 @@ function expandSketchPatterns(entities,patterns){
     else{row.point_a=first.role;row.point_b=hit.role;const dx=hit.q[0]-first.q[0],dy=hit.q[1]-first.q[1];row.value=dimMode==="distance_x"?Math.abs(dx):dimMode==="distance_y"?Math.abs(dy):Math.hypot(dx,dy);row.side=(dimMode==="distance_x"?dx:dy)<0?-1:1;if(row.value<1e-6)throw Error("Selected points have zero separation in this direction")}
     const old=session.constraints.find(c=>c.type===row.type&&c.a===row.a&&c.b===row.b&&c.point_a===row.point_a&&c.point_b===row.point_b);
     dimFirst=null;dimPending={session,row:old||row,position:p};status("Click to place dimension, then enter a value");draw();
+  }
+  // General Dimension infers line length, radius, point pairs or angle from
+  // geometry selection; explicit modes remain available for ambiguous cases.
+  function generalDimension(p){
+    const pointHit=pickDimensionPoint(p,true);
+    if(dimFirst){if(pointHit){dimMode="distance";pairDimension(p);dimMode="general";return}
+      dimFirst=null;throw Error("Select a second endpoint or circle center")}
+    if(dimPending?.row.type==="length"){
+      const i=pick(p),first=dimPending.row.a;
+      if(i!==first&&Array.isArray(session.entities[i])){
+        dimPending=null;dimFirst={a:first};dimMode="angle";pairDimension(p);dimMode="general";return
+      }
+    }
+    if(!dimPending&&pointHit){dimFirst=pointHit;session.selectedEntity=pointHit.a;status("Select second point");draw();return}
+    if(dimPending){const row=dimPending.row,screen=sketchProject(p);dimPending=null;editDimension(row,screen,p);draw();return}
+    const i=pick(p),row=dimRow(i);if(!row)throw Error("Select sketch geometry");
+    const existing=session.constraints.find(c=>c.parameter_id===row.parameter_id);
+    if(existing){editDimension(row,sketchProject(p));return}
+    dimPending={session,row,position:p};session.selectedEntity=i;status("Click to place dimension, or select a second line for an angle");draw();
   }
   function dimOffsets(){return session.feature.region_dimension_positions??=(Object.create(null))}
   function dimHit(e){const [x,y]=loc(e);return session.annotations.find(v=>v.dimension&&x>=v.x&&x<=v.x+v.w&&y>=v.y&&y<=v.y+v.h)}
@@ -929,8 +948,8 @@ function expandSketchPatterns(entities,patterns){
     $("form").innerHTML='<h3>Draw sketch entities</h3><p>Click successive points for lines. Press and drag from the last endpoint to draw a tangent arc. Continue with a line or another arc. Alt bypasses horizontal/vertical inference and persistent inferred constraints.</p><div class="actions"><button id="entity_line">Line</button><button id="entity_circle">Circle</button><button id="entity_rect">Rectangle</button><button id="entity_arc">3-point Arc</button><button id="entity_trim">Trim</button><button id="entity_extend">Extend</button><button id="entity_dimension">Dimension</button><button id="entity_drag">Move point</button><button id="entity_fillet">Fillet</button><button id="entity_chamfer">Chamfer</button><button id="entity_offset">Offset</button><button id="entity_mirror">Mirror</button><button id="entity_construction">Construction line</button><button id="entity_chain_offset">Offset chain</button><button id="entity_group_mirror">Mirror group</button><button id="entity_rect_pattern">Rectangular pattern</button><button id="entity_circ_pattern">Circular pattern</button></div><div id="entity_pattern_panel" hidden><label>Columns / count <input id="pattern_nx" type="number" min="1" max="100"></label><label>Rows <input id="pattern_ny" type="number" min="1" max="100"></label><label>X spacing <input id="pattern_dx"></label><label>Y spacing <input id="pattern_dy"></label><label>Rotation center X <input id="pattern_cx"></label><label>Rotation center Y <input id="pattern_cy"></label><label>Sweep (degrees) <input id="pattern_angle"></label></div><div id="entity_modify_panel" hidden><label>Size (document units)</label><input id="entity_modify_size" type="text"><select id="entity_modify_side"><option value="1">Left / outward</option><option value="-1">Right / inward</option></select><select id="entity_mirror_axis"><option value="Y">Y axis</option><option value="X">X axis</option></select><p id="entity_modify_hint"></p><button id="entity_group_apply" hidden>Apply selected group</button></div><div id="entity_projection_panel"><label>Project earlier sketch as linked profile</label><select id="entity_projection_source"></select><button id="entity_projection_apply">Project profile</button></div><details id="entity_edge_panel"><summary>Project solid edges</summary><p>Choose an earlier solid state and load its exact line/circular edge references. Purple geometry is linked reference geometry, not material.</p><select id="entity_edge_source"></select><button id="entity_edge_load">Load edges</button><div id="entity_edge_list"></div><select id="entity_edge_mode"><option value="reference">Reference only</option><option value="profile">Linked closed profile</option></select><button id="entity_edge_apply">Project selected edges</button></details><details id="entity_pattern_list"><summary>Driving sketch patterns</summary><div id="pattern_rows"></div></details><p id="entity_count"></p><label><input id="entity_auto" type="checkbox"> Persist inferred constraints</label><details id="constraint_panel"><summary>Geometric constraints</summary><p>Entity numbers are shown on the canvas. Add explicit constraints, then solve. Fixed targets and dimensions use document units.</p><select id="relation_type"></select><select id="relation_a"></select><select id="relation_point_a"></select><button id="relation_pick_a">Pick A on canvas</button><select id="relation_b"></select><select id="relation_point_b"></select><button id="relation_pick_b">Pick B on canvas</button><label>Projected reference <select id="relation_projected"></select></label><label>Projected point <select id="relation_projected_role"><option value="min">Line minimum endpoint (XY order)</option><option value="max">Line maximum endpoint (XY order)</option><option value="center">Curve center</option></select></label><input id="relation_value" placeholder="Length/radius or fixed X,Y"><select id="relation_mode"><option value="external">External / left / Y symmetry</option><option value="internal">Internal / right / X symmetry</option></select><button id="relation_add">Add constraint</button><button id="relation_solve">Solve</button><div id="relation_list"></div><p id="relation_report"></p></details><div id="entity_dim_panel" hidden><label id="entity_dim_label"></label><input id="entity_dim_value" type="text"><button id="entity_dim_apply">Set dimension</button></div><div class="actions"><button id="entity_end">End chain</button><button id="entity_undo">Undo entity</button></div><p>Circle and rectangle: click two points or drag. Arc: click start, point on arc, end.</p><div class="actions"><button id="apply" class="primary">Finish sketch</button><button id="cancel">Cancel</button></div>';
     for(const [id,t] of [["entity_line","line"],["entity_circle","circle"],["entity_rect","rectangle"],["entity_arc","arc"],["entity_trim","trim"],["entity_extend","extend"],["entity_dimension","dimension"],["entity_drag","drag"],["entity_fillet","fillet"],["entity_chamfer","chamfer"],["entity_offset","offset"],["entity_mirror","mirror"],["entity_construction","construction"],["entity_chain_offset","chain_offset"],["entity_group_mirror","group_mirror"],["entity_rect_pattern","rect_pattern"],["entity_circ_pattern","circ_pattern"]]){$(id).classList.toggle("active",s.tool===t);$(id).onclick=()=>selectTool(t);$(id).disabled=s.busy}
     const dimModes=document.createElement("div");dimModes.className="actions";
-    for(const [mode,label] of [["single","Length / Ø / R"],["distance","Point distance"],["distance_x","Horizontal distance"],["distance_y","Vertical distance"],["angle","Angle"]]){
-      const b=document.createElement("button");b.id="dim_mode_"+mode;b.textContent=label;b.classList.toggle("active",s.tool==="dimension"&&dimMode===mode);b.disabled=s.busy;b.onclick=()=>{selectTool("dimension");dimMode=mode;renderForm();status(mode==="angle"?"Select two lines":mode==="single"?"Select a line, circle or arc":"Select two endpoints or circle centers");draw()};dimModes.append(b);
+    for(const [mode,label] of [["general","General Dimension"],["single","Length / Ø / R"],["distance","Point distance"],["distance_x","Horizontal distance"],["distance_y","Vertical distance"],["angle","Angle"]]){
+      const b=document.createElement("button");b.id="dim_mode_"+mode;b.textContent=label;b.classList.toggle("active",s.tool==="dimension"&&dimMode===mode);b.disabled=s.busy;b.onclick=()=>{selectTool("dimension");dimMode=mode;renderForm();status(mode==="angle"?"Select two lines":mode==="single"?"Select a line, circle or arc":mode==="general"?"Select geometry or two points":"Select two endpoints or circle centers");draw()};dimModes.append(b);
     }
     $("entity_dimension").parentElement.after(dimModes);dimModes.hidden=s.tool!=="dimension";
     $("entity_count").textContent=s.entities.length+" entities · "+s.tool+(s.report?" · "+s.report.degrees_of_freedom+" local DOF":"");
@@ -1155,6 +1174,7 @@ function expandSketchPatterns(entities,patterns){
       const hit=dimHit(e);
       if(hit){dimGesture={session,row:session.constraints[hit.i],start:loc(e),moved:false};c.setPointerCapture(e.pointerId);return}
       if(session.tool==="dimension"){
+        if(dimMode==="general"){try{generalDimension(sketchUnproject(...loc(e)))}catch(err){status(err.message,true)}return}
         if(dimPending?.session===session){const row=dimPending.row,screen=loc(e),position=sketchUnproject(...screen);dimPending=null;editDimension(row,screen,position);draw();return}
         try{if(dimMode!=="single"){pairDimension(sketchUnproject(...loc(e)));return}const i=pick(sketchUnproject(...loc(e))),row=dimRow(i);if(!row)throw Error("Select a line, circle or arc");const existing=session.constraints.find(x=>x.parameter_id===row.parameter_id);if(existing){editDimension(row,loc(e));return}dimPending={session,row,position:sketchUnproject(...loc(e))};session.selectedEntity=i;renderForm();status("Click to place dimension, then enter a value");draw()}catch(err){status(err.message,true)}return
       }
@@ -1198,7 +1218,7 @@ function expandSketchPatterns(entities,patterns){
   window.addEventListener("pointercancel",()=>{dimGesture=null;if(active()){session.press=null;session.preview=null;session.dragPoint=null;session.dragPreview=null;draw()}},true);
   window.addEventListener("keydown",e=>{
     if(!active()||session.busy||["INPUT","TEXTAREA","SELECT"].includes(e.target.tagName))return;
-    if(e.key.toLowerCase()==="d"&&!e.ctrlKey&&!e.altKey&&!e.metaKey){consume(e);selectTool("dimension");if(e.shiftKey){dimMode="angle";renderForm()}status(e.shiftKey?"Select two lines":"Select a line, circle or arc to dimension");return}
+    if(e.key.toLowerCase()==="d"&&!e.ctrlKey&&!e.altKey&&!e.metaKey){consume(e);selectTool("dimension");if(e.shiftKey){dimMode="angle";renderForm()}status(e.shiftKey?"Select two lines":"Select geometry or two points to dimension");return}
     if(e.key==="Escape"){consume(e);dimPending=null;dimFirst=null;closeDimEditor();clearChain();draw();status("Chain ended · choose next start point")}
   },true);
 })();
