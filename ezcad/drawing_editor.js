@@ -1339,8 +1339,8 @@ async function openEditor(initial=null){
       }catch(err){note.textContent=err.message;}
     };
     const move=e=>redraw(point(e)),down=e=>e.stopImmediatePropagation(),key=e=>{if(e.key==='Escape'){e.preventDefault();e.stopImmediatePropagation();cancelSnap();note.textContent='Hole group cancelled';}};
-    svg.addEventListener('pointermove',move);svg.addEventListener('pointerdown',down,true);svg.addEventListener('click',click,true);document.addEventListener('keydown',key,true);
-    snapSession={cleanup(){svg.removeEventListener('pointermove',move);svg.removeEventListener('pointerdown',down,true);svg.removeEventListener('click',click,true);document.removeEventListener('keydown',key,true);controls.remove();layer.remove();svg.style.cursor=cursor;}};
+    svg.addEventListener('pointermove',move);svg.addEventListener('pointerdown',down,true);svg.addEventListener('click',click,true);if(kind==='projected')svg.addEventListener('contextmenu',finish,true);document.addEventListener('keydown',key,true);
+    snapSession={cleanup(){svg.removeEventListener('pointermove',move);svg.removeEventListener('pointerdown',down,true);svg.removeEventListener('click',click,true);svg.removeEventListener('contextmenu',finish,true);document.removeEventListener('keydown',key,true);controls.remove();layer.remove();svg.style.cursor=cursor;}};
     if(old?.members)for(const fid of old.members){const r=refs.find(r=>r.feature_id===fid);if(r&&eligible(r))selected.push(r);}
     redraw();note.textContent='Select equal-diameter holes in one view, then Place group callout. First selected hole anchors the leader.';
   }
@@ -1604,7 +1604,21 @@ async function openEditor(initial=null){
     const field=(label,control)=>{const row=document.createElement('label');row.className='field';const caption=document.createElement('span');caption.textContent=label;row.append(caption,control);controls.append(row);return control};
     if(kind==='base'){
       const heading=document.createElement('strong');heading.textContent='Drawing View';controls.append(heading);
-      const sourceName=document.createElement('input');sourceName.readOnly=true;sourceName.value=sourceTitle;sourceName.setAttribute('aria-label','Source model');field('Model',sourceName);
+      const modelChoice=document.createElement('select');modelChoice.setAttribute('aria-label','Source model');
+      const choices=window.ezDrawingModelChoices?.()||[];
+      if(!choices.some(m=>m.id===owner.id))choices.unshift({id:owner.id,name:sourceTitle});
+      for(const m of choices){const option=document.createElement('option');option.value=m.id;option.textContent=m.name;modelChoice.append(option)}
+      modelChoice.value=owner.id;const blank=!Object.keys(last.view_frames||{}).length;modelChoice.disabled=!blank;field('Model',modelChoice);
+      async function switchModel(action){
+        if(!blank||busy||closed)return;
+        if(!dispose())return;
+        if(await action())await openEditor();
+        else await openEditor();
+      }
+      modelChoice.onchange=()=>{const id=modelChoice.value;if(id!==owner.id)switchModel(()=>window.ezDrawingActivateModel(id))};
+      const file=document.createElement('input');file.type='file';file.accept='.EZpt,.EZasm,.ezcad,.json';file.hidden=true;
+      const browse=btn('Browse Model…',()=>file.click());browse.disabled=!blank;controls.append(browse,file);
+      file.onchange=async()=>{const chosen=file.files[0];if(!chosen)return;try{const next=JSON.parse(await chosen.text());if(next?.version!==1||!Array.isArray(next.features)||!next.features.some(f=>!f.suppressed&&f.type!=='sketch'))throw Error('Choose a native part or assembly containing model geometry');await switchModel(()=>window.ezDrawingOpenSource(next,chosen.name,chosen))}catch(err){note.textContent=err.message}};
     }
     field(kind==='projected'?'Parent view':'Orientation',orientation);
     if(kind==='base'){
@@ -1665,7 +1679,7 @@ async function openEditor(initial=null){
       note.textContent=t.fits?'Click to place '+t.view+' at current drawing scale. Esc cancels.':'View overlaps another view or exceeds the usable drawing area; reposition or reduce scale.';
       return t;
     }
-    const move=e=>redraw(pos(e)),down=e=>e.stopImmediatePropagation(),click=e=>{
+    const move=e=>redraw(pos(e)),down=e=>e.stopImmediatePropagation(),finish=e=>{e.preventDefault();e.stopImmediatePropagation();menuAt(e,[['Create',()=>{cancelSnap();note.textContent='Projected views created'}],['Done',()=>cancelSnap()]])},click=e=>{
       if(e.button!==0)return;e.preventDefault();e.stopImmediatePropagation();
       const t=redraw(pos(e));if(!t?.fits)return;
       cancelSnap();moveViews(t.offsets,t.layout).then(ok=>{if(ok&&kind==='projected'&&!closed&&!suspended)beginViewPlacement('projected',orientation.value)});

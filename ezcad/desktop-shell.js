@@ -61,6 +61,8 @@ let active=documents[0], pending=0, changing=false, menuOpen=null;
 const recent=[]; // Only explicitly opened or saved documents, never autosaved drafts.
 // Drawing sessions bind to this tab, not its filename or current selection.
 window.ezDrawingSourceState=()=>({id:active.id,ready:!changing&&!pending&&!draft});
+window.ezDrawingModelChoices=()=>documents.filter(doc=>{const m=doc===active?model:doc.model;return m?.features?.some(f=>!f.suppressed&&f.type!=='sketch')}).map(doc=>({id:doc.id,name:doc===active?documentName:doc.name}));
+window.ezDrawingActivateModel=id=>{if(blocked())return false;const doc=documents.find(d=>d.id===id);if(!doc)return false;if(doc!==active){snapshot();install(doc)}return true};
 function dirty(doc=active){
     return fingerprint(doc===active?model:doc.model)!==doc.saved;
 }
