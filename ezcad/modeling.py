@@ -49,7 +49,16 @@ def copies(f,tool):
     if t=='linear_pattern':
         spacing=val(f['spacing'])
         if spacing==0: raise ValueError('Spacing cannot be zero')
-        return [tool.translate(tuple(v*spacing*i for v in a)) for i in range(1,n)]
+        if not f.get('second_direction'):
+            return [tool.translate(tuple(v*spacing*i for v in a)) for i in range(1,n)]
+        b=axis(f.get('second_axis','Y'))
+        if a==b:raise ValueError('Rectangular pattern directions must be distinct')
+        count2=val(f['second_count']);spacing2=val(f['second_spacing'])
+        if not count2.is_integer() or not 2<=count2<=100 or spacing2==0:
+            raise ValueError('Second direction requires 2–100 instances and nonzero spacing')
+        if n*int(count2)>100:raise ValueError('Maximum 100 rectangular pattern instances')
+        return [tool.translate(tuple(a[k]*spacing*i+b[k]*spacing2*j for k in range(3)))
+                for j in range(int(count2)) for i in range(n) if i or j]
     angle=val(f['angle'])
     if not 0<abs(angle)<=360: raise ValueError('Pattern angle must be within ±360°')
     step=angle/(n if abs(angle)==360 else n-1)
@@ -60,6 +69,12 @@ def combine(shape,tool,operation):
         if shape is None: raise ValueError('Cut requires existing solid')
         result=shape.cut(tool).clean()
         if shape.Volume()-result.Volume()<1e-9: raise ValueError('Cut does not intersect solid')
+        return result
+    if operation=='intersect':
+        if shape is None:raise ValueError('Intersect requires an existing solid')
+        result=shape.intersect(tool).clean()
+        if not result.isValid() or not result.Solids() or result.Volume()<=1e-9:
+            raise ValueError('Intersect requires positive-volume overlap')
         return result
     if operation=='new_body':
         return tool if shape is None else cq.Compound.makeCompound(shape.Solids()+tool.Solids())
