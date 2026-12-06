@@ -1,0 +1,78 @@
+name: Publish owner-approved beta launcher and viewport hotfix
+on:
+  workflow_run:
+    workflows: ["Windows installer"]
+    types: [completed]
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: beta-hotfix-8a8531c5391b
+  cancel-in-progress: false
+jobs:
+  publish:
+    if: ${{ github.event_name == 'workflow_dispatch' || (github.event.workflow_run.id == 47605001742 && github.event.workflow_run.conclusion == 'success') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      SOURCE: 8a8531c5391bc599bb01a1aa065aca9d93a63238
+      BUILT: 893aadde252441cc80dd566c48dab17646c7c024
+      RUN_ID: '47605001742'
+      TAG: windows-beta-8a8531c5391b
+    steps:
+      - name: Verify exact installed hotfix qualification
+        run: |
+          set -euo pipefail
+          test "$GH_REPO" = 'danieloculus0-bot/EZ-CAD'
+          run=$(gh api "repos/$GH_REPO/actions/runs/$RUN_ID")
+          jq -e --arg sha "$SOURCE" '.head_sha==$sha and .head_branch=="co/chatgpt-beta-package-qualification-20261205" and .event=="pull_request" and .status=="completed" and .conclusion=="success" and any(.pull_requests[]; .number==72)' <<< "$run" >/dev/null
+          # The PR merge also carries the already-published Pages-only change.
+          # Compare every non-site blob and mode; never substitute another CAD tree.
+          for sha in "$SOURCE" "$BUILT"; do
+            gh api "repos/$GH_REPO/git/trees/$sha?recursive=1" | jq -e -S 'if .truncated then error("truncated tree") else [.tree[]|select(.type!="tree" and .path!="site/index.html")|{path,mode,type,sha}]|sort_by(.path) end' > "/tmp/tree-$sha.json"
+          done
+          cmp "/tmp/tree-$SOURCE.json" "/tmp/tree-$BUILT.json"
+          jobs=$(gh api "repos/$GH_REPO/actions/runs/$RUN_ID/jobs")
+          job=$(jq -er '[.jobs[] | select(.name=="build" and .conclusion=="success") | select(any(.steps[]; .name=="Install and exercise packaged CAD runtime" and .conclusion=="success"))] | if length==1 then .[0].id else error("qualified job missing") end' <<< "$jobs")
+          gh api "repos/$GH_REPO/actions/jobs/$job/logs" > /tmp/windows-job.log
+          grep -F "$BUILT" /tmp/windows-job.log >/dev/null
+          grep -F 'Launcher smoke passed.' /tmp/windows-job.log >/dev/null
+          grep -F 'PASS: installed sketch visibility, transient preview, exact extrusion, drag orbit, HID packet decoding' /tmp/windows-job.log >/dev/null
+          artifacts=$(gh api "repos/$GH_REPO/actions/runs/$RUN_ID/artifacts")
+          for name in EZ-CAD-INTERNAL-TESTED-Windows-x64 bundled-test-qualification; do
+            jq -e --arg name "$name" --arg sha "$SOURCE" --argjson run "$RUN_ID" '[.artifacts[]|select(.name==$name and .expired==false and .workflow_run.id==$run and .workflow_run.head_sha==$sha)]|length==1' <<< "$artifacts" >/dev/null
+          done
+      - name: Verify exact installer bytes and test receipt
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          gh run download "$RUN_ID" --repo "$GH_REPO" --name EZ-CAD-INTERNAL-TESTED-Windows-x64 --dir dist
+          gh run download "$RUN_ID" --repo "$GH_REPO" --name bundled-test-qualification --dir dist
+          cd dist
+          sed -i 's/\r$//' EZ-CAD-Setup-x64.exe.sha256
+          grep -Eq '^[a-fA-F0-9]{64}  EZ-CAD-Setup-x64\.exe$' EZ-CAD-Setup-x64.exe.sha256
+          test "$(wc -l < EZ-CAD-Setup-x64.exe.sha256)" -eq 1
+          sha256sum --check EZ-CAD-Setup-x64.exe.sha256
+          jq -e '(.errors|length)==0 and (.unexpected_successes|length)==0 and ((.strict_suite_passed==true and (.failures|length)==0) or (.internal_candidate_only==true and .known_experimental_failure_acknowledged==true and (.failures|length)==1 and .failures[0].test=="test_joint_camera.HeadPipeline.test_full_photo_pipeline_geometry_at_detector_noise"))' bundled-test-receipt.json >/dev/null
+      - name: Publish immutable hotfix beta
+        env:
+          GH_TOKEN: ${{ secrets.EZCAD_RELEASE_TOKEN }}
+        run: |
+          set -euo pipefail
+          test -n "$GH_TOKEN"
+          if gh release view "$TAG" --repo "$GH_REPO" >/dev/null 2>&1; then echo 'Release already exists; no assets overwritten.'; exit 0; fi
+          cat > /tmp/ezcad-hotfix.md <<'EOF'
+          ## EZ-CAD 0.4.0 public testing beta - launcher and viewport hotfix
+          Owner-requested repair following first laptop testing. Full Windows x64 installer with bundled runtime.
+          - Hidden console Python with persistent startup logs, actual bound-port discovery and executable readiness qualification.
+          - Committed sketch wire visibility and transient exact extrusion preview.
+          - Corrected drag-orbit direction; direct six-axis SpaceMouse HID connection for compatible Chromium browsers. Physical device mapping is not independently qualified.
+          - Existing local browser-based workspace remains; native desktop webview is not included.
+          - Unsigned executable; optional AI model weights remain separate. This is a public usability beta, not full production qualification. See the original bundled test receipt for the exact results and any acknowledged experimental reconstruction failure.
+          Verified installer and actual viewport regression: https://github.com/danieloculus0-bot/EZ-CAD/actions/runs/47605001742
+          Source: 8a8531c5391bc599bb01a1aa065aca9d93a63238. Tested merge: 893aadde252441cc80dd566c48dab17646c7c024; only the Pages site file differs.
+          EOF
+          gh release create "$TAG" dist/EZ-CAD-Setup-x64.exe dist/EZ-CAD-Setup-x64.exe.sha256 dist/bundled-test-receipt.json --repo "$GH_REPO" --target "$SOURCE" --title "EZ-CAD 0.4.0 BETA - launcher and viewport hotfix" --prerelease --latest=false --notes-file /tmp/ezcad-hotfix.md
