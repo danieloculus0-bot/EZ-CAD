@@ -77,6 +77,8 @@ class Handler(BaseHTTPRequestHandler):
             self.send(200, HTML.with_name('assembly-mates.js').read_bytes(), 'application/javascript; charset=utf-8')
         elif self.path == '/workshop.js':
             self.send(200, HTML.with_name('workshop.js').read_bytes(), 'application/javascript; charset=utf-8')
+        elif self.path == '/sheet-unfold':
+            self.send(200, HTML.with_name('sheet_unfold.html').read_bytes(), 'text/html; charset=utf-8')
         elif self.path == '/':
             self.send(200, HTML.read_bytes(), 'text/html; charset=utf-8')
         else:
@@ -107,7 +109,7 @@ class Handler(BaseHTTPRequestHandler):
                     or self.headers.get_all('Transfer-Encoding', [])):
                 raise ValueError('Invalid request framing')
             n = int(lengths[0])
-            if not 0 < n < (35_000_000 if self.path=='/api/fair' else 90_000_000 if self.path=='/api/multiview' else 14_000_000 if self.path=='/api/generation' else 16_000_000 if self.path in ('/api/rebuild','/api/export','/api/fea') else 4_000_000):
+            if not 0 < n < (35_000_000 if self.path=='/api/fair' else 90_000_000 if self.path=='/api/multiview' else 14_000_000 if self.path=='/api/generation' else 16_000_000 if self.path in ('/api/rebuild','/api/export','/api/fea','/api/sheet-unfold') else 4_000_000):
                 raise ValueError('Invalid request size')
             previous_timeout = self.connection.gettimeout()
             try:
@@ -256,6 +258,9 @@ class Handler(BaseHTTPRequestHandler):
                     if model.get('hardware_mates') or model.get('assembly_mates') or model.get('closed_loop') or model.get('component_patterns'):
                         result['resolved_model']=model
                     self.send(200, json.dumps(result).encode(), 'application/json')
+                elif self.path == '/api/sheet-unfold':
+                    from .sheet_unfold import execute as sheet_unfold
+                    self.send(200, json.dumps(sheet_unfold(data), allow_nan=False).encode(), 'application/json')
                 elif self.path == '/api/gear':
                     from .gears import dimensions, pair
                     result = pair(data['gear'],data['mate']) if 'mate' in data else dimensions(data['gear'])
