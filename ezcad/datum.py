@@ -276,7 +276,7 @@ def materialize(features, resolve_face=None, resolve_edge=None, resolve_native_f
             from .advanced import path_points
             if world:
                 path_points(f)
-            projected=[];used=set()
+            projected=[];used=set();vertices_by_id={row['id']:p for row,p in zip(sources,world)}
             for row in projections:
                 if not isinstance(row,dict) or not isinstance(row.get('id'),str) or not row['id'] or row['id'] in used:
                     raise ValueError('Projected edges require unique persistent IDs')
@@ -290,13 +290,18 @@ def materialize(features, resolve_face=None, resolve_edge=None, resolve_native_f
                 record={'id':row['id'],'kind':curve['kind']}
                 if 'points' in curve:
                     record['points']=[world_point(p) for p in curve['points']]
+                    ids=[row['id']+':0',row['id']+':1']
+                    if any(key in vertices_by_id for key in ids):
+                        raise ValueError('Projected endpoint IDs must be unique')
+                    record['vertex_ids']=ids
+                    vertices_by_id.update({key:vector(p) for key,p in zip(ids,record['points'])})
                 else:
                     record['center']=world_point(curve['center'])
                     record['u']=list((plane.xDir*curve['u'][0]+plane.yDir*curve['u'][1]).toTuple())
                     record['v']=list((plane.xDir*curve['v'][0]+plane.yDir*curve['v'][1]).toTuple())
                 projected.append(record)
             f['_spatial_projected']=projected
-            spatial_paths[f['id']]={row['id']:p for row,p in zip(sources,world)}
+            spatial_paths[f['id']]=vertices_by_id
         elif typ=='sketch':
             ref=f.get('datum_ref')
             if ref:
