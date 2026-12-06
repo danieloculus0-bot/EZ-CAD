@@ -2635,9 +2635,11 @@ style.textContent=`
 
 // Direct-manipulation sketch setup and primitive dimensions.
 (function(){
-  let planes=[],hover=null,hoverFace=null,press=null,labels=[],dimensionEditor=null,editingKey=null,labelDrag=null,primitivePress=null,creationQueue=[];
+  let planes=[],hover=null,hoverFace=null,press=null,labels=[],dimensionEditor=null,editingKey=null,labelDrag=null,primitivePress=null,creationQueue=[],referencePick=null;
   const setup=()=>draft?.type==='sketch_setup'&&mode==='model';
   const primitive=()=>mode==='sketch'&&draft?.type==='sketch'&&['rectangle','circle','ellipse','slot'].includes(draft.kind);
+  const referenceActive=()=>referencePick&&referencePick.draft===draft&&referencePick.model===model;
+  window.ezcadBeginPlaneReferencePick=(callback,options={})=>{if(!draft||typeof callback!=='function')return false;referencePick={draft,model,callback,allowFace:!!options.allowFace};hover=hoverFace=null;draw();status(options.allowFace?'Pick an origin plane, work plane or planar face':'Pick an origin or work plane');return true;};
   const closeEditor=()=>{const old=dimensionEditor;dimensionEditor=null;editingKey=null;old?.remove()};
   const dimensionHistory=new WeakMap();
   function dimensionSnapshot(f){return {values:Object.fromEntries(['x','y','w','h','r'].filter(k=>Object.hasOwn(f,k)).map(k=>[k,f[k]])),rows:copy(draftParameterRows.get(f)||{})}}
@@ -2664,14 +2666,14 @@ style.textContent=`
     }).sort((a,b)=>b.z-a.z);
     return hits[0]?.o;
   }
-  function hitSketchTarget(p){
-    const plane=hitPlane(p),faceHit=frontFace(...p,mesh),face=faceHit.hit;
+  function hitSketchTarget(p,data=mesh){
+    const plane=hitPlane(p),faceHit=frontFace(...p,data),face=faceHit.hit;
     if(plane){
       const label=Math.abs(p[0]-plane.label[0])<=plane.width/2&&Math.abs(p[1]-plane.label[1])<=11;
       const [a,b,c,d]=plane.poly,z=Math.max(bary(a,b,c,...p),bary(a,c,d,...p));
       if(label||z>=faceHit.z-1e-6||!face||face.ref.kind!=='PLANE')return {plane};
     }
-    if(face?.ref.kind==='PLANE'&&mesh.projection_source)return {face};
+    if(face?.ref.kind==='PLANE'&&data.projection_source)return {face};
     return {};
   }
   function path(poly){ctx.beginPath();poly.forEach((p,i)=>i?ctx.lineTo(p[0],p[1]):ctx.moveTo(p[0],p[1]));ctx.closePath()}
@@ -2679,7 +2681,7 @@ style.textContent=`
     planes=[];const size=Math.max(.001,Math.min(W(),H())*.23/view.zoom);
     // Positive/negative quadrants are chosen so the three planes fan out in the isometric view.
     const defs=[['XY','Top','#70bfff',[[0,0,0],[-size,0,0],[-size,-size,0],[0,-size,0]]],['XZ','Front','#f5bb76',[[0,0,0],[size,0,0],[size,0,size],[0,0,size]]],['YZ','Right','#a9d797',[[0,0,0],[0,size,0],[0,size,size],[0,0,size]]]];
-    for(const d of mesh.datums||[]){
+    for(const d of (referenceActive()?selectionGeometry():mesh).datums||[]){
       if(!d.origin||!d.x_dir||!d.y_dir)continue;
       const world=(u,v)=>d.origin.map((o,i)=>o+size*.65*(u*d.x_dir[i]+v*d.y_dir[i]));
       defs.push(['datum:'+d.id,model.features.find(f=>f.id===d.id)?.name||'Work plane','#c5a0ff',[world(-1,-1),world(1,-1),world(1,1),world(-1,1)],d]);
@@ -2744,15 +2746,16 @@ style.textContent=`
   const browserRender=renderForm;let browserKey="";
   renderForm=function(){browserRender();const key=[draft?.id||"",draft?.type||"",model.features.length].join("|");if(key!==browserKey){browserKey=key;renderTree()}};
   const baseEdit=edit;edit=function(f){baseEdit(f);if(draft?.type==='sketch'&&draft.region_entities?.length)$('multi_entity_start')?.click()};
-  const baseDraw=draw;draw=function(){baseDraw();if(setup()){if(hoverFace){ctx.save();ctx.fillStyle='#70bfff55';const vs=hoverFace.vertices.map(p=>project(p));for(const tri of hoverFace.triangles){path(tri.map(i=>vs[i]));ctx.fill()}ctx.restore()}drawPlanes()}else{if(planes.length)c.style.cursor='';planes=[];hover=null;hoverFace=null}if(primitive())drawPrimitiveDimensions();else{labels=[];closeEditor();labelDrag=null;primitivePress=null;creationQueue=[]}};
+  const baseDraw=draw;draw=function(){baseDraw();if(referencePick&&!referenceActive())referencePick=null;if(setup()||referenceActive()){if(hoverFace){ctx.save();ctx.fillStyle='#70bfff55';const vs=hoverFace.vertices.map(p=>project(p));for(const tri of hoverFace.triangles){path(tri.map(i=>vs[i]));ctx.fill()}ctx.restore()}drawPlanes()}else{if(planes.length)c.style.cursor='';planes=[];hover=null;hoverFace=null}if(primitive())drawPrimitiveDimensions();else{labels=[];closeEditor();labelDrag=null;primitivePress=null;creationQueue=[]}};
   function stop(e){e.preventDefault();e.stopImmediatePropagation()}
   window.addEventListener('pointermove',e=>{
     if(e.target!==c||keyMode||drag)return;
-    if(setup()){const t=hitSketchTarget(loc(e)),id=t.plane?.id||null,face=t.face||null;if(id!==hover||face!==hoverFace){hover=id;hoverFace=face;draw()}c.style.cursor=id||face?'pointer':'';return}
+    if(setup()||referenceActive()){const t=referenceActive()?(referencePick.allowFace?hitSketchTarget(loc(e),selectionGeometry()):{plane:hitPlane(loc(e))}):hitSketchTarget(loc(e)),id=t.plane?.id||null,face=t.face||null;if(id!==hover||face!==hoverFace){hover=id;hoverFace=face;draw()}c.style.cursor=id||face?'pointer':'';return}
     if(primitive()&&labelDrag?.feature===draft){stop(e);const xy=loc(e);if(Math.hypot(xy[0]-labelDrag.start[0],xy[1]-labelDrag.start[1])>4){draft.profile_dimension_positions??={};draft.profile_dimension_positions[labelDrag.key]=sketchUnproject(...xy);draw()}}
   },true);
   window.addEventListener('pointerdown',e=>{
     if(e.target!==c||e.button!==0||keyMode)return;
+    if(referenceActive()){stop(e);press={p:loc(e),feature:draft};return}
     if(setup()){press={p:loc(e),feature:draft};return}
     if(primitive()){const o=hitLabel(e);if(o){stop(e);labelDrag={feature:draft,key:o.key,start:loc(e)};c.setPointerCapture(e.pointerId);return}primitivePress={feature:draft,hadAnchor:points.length===1,editing:isEditingProfile}}
   },true);
@@ -2760,12 +2763,14 @@ style.textContent=`
   window.addEventListener('pointercancel',()=>{labelDrag=null;press=null},true);
   window.addEventListener('dblclick',e=>{if(e.target!==c)return;if(primitive()){const o=hitLabel(e);if(o){stop(e);editLabel(o,e)}return}if(draft||mode!=='model'||keyMode||drag)return;if(selectVisibleSketchAt(e,true))return;if(!mesh.projection_source)return;const face=frontFace(...loc(e),mesh).hit;if(face?.ref.kind!=='PLANE')return;stop(e);const source=mesh.projection_source,ref=copy(face.ref);newSketchCommand();chooseSketchPlane('XY');if(draft?.type==='sketch'){draft.face_source=source;draft.sketch_face=ref;renderForm();draw()}},true);
   window.addEventListener('click',e=>{
+    if(e.target===c&&e.button===0&&referenceActive()&&!keyMode){stop(e);const p=loc(e),active=referencePick;if(press?.feature!==draft||Math.hypot(p[0]-press.p[0],p[1]-press.p[1])>5)return;press=null;const data=selectionGeometry(),t=active.allowFace?hitSketchTarget(p,data):{plane:hitPlane(p)};const target=t.plane?(t.plane.datum?{datum_ref:t.plane.datum.id}:{origin_plane:t.plane.id}):t.face?{source:data.projection_source,ref:copy(t.face.ref)}:null;if(!target){status('Select valid reference geometry',true);return}referencePick=null;hover=hoverFace=null;const accepted=active.callback(target);if(accepted===false&&active.draft===draft&&active.model===model){referencePick=active;status('Select an earlier valid reference',true)}draw();return}
     if(e.target!==c||e.button!==0||!setup()||keyMode||draft===faceSketchPick)return;
     const p=loc(e);if(press?.feature!==draft||Math.hypot(p[0]-press.p[0],p[1]-press.p[1])>5)return;press=null;
     const target=hitSketchTarget(p),plane=target.plane,face=target.face;
     if(plane){stop(e);const before=draft;chooseSketchPlane(plane.datum?.plane||plane.id);if(draft===before)return;if(plane.datum)draft.datum_ref=plane.datum.id;c.style.cursor='';renderForm();draw();return}
     if(face){stop(e);const source=mesh.projection_source,before=draft;chooseSketchPlane('XY');if(draft===before)return;draft.face_source=source;draft.sketch_face=copy(face.ref);c.style.cursor='';renderForm();draw()}
   },true);
+  window.addEventListener('keydown',e=>{if(e.key==='Escape'&&referenceActive()){stop(e);referencePick=null;hover=hoverFace=null;press=null;draw();status('Reference selection cancelled')}},true);
   draw();
 })();
 
@@ -2776,23 +2781,28 @@ style.textContent=`
   const host=c.closest('.viewport');
   const enabled=()=>mode==='model'&&draft&&['extrude','revolve','fillet','chamfer','hole'].includes(draft.type);
   const fieldId=()=>({extrude:'f_distance',revolve:'f_angle',fillet:'f_size',chamfer:'f_size',hole:'f_diameter'}[draft?.type]);
-  function remove(){clearTimeout(timer);++epoch;command=null;preview=null;gesture=null;widget?.remove();handle?.remove();widget=editor=note=reverse=handle=null}
+  function remove(){clearTimeout(timer);if(command)window.ezcadFeaturePreviewQueue?.cancelPending();++epoch;command=null;preview=null;gesture=null;widget?.remove();handle?.remove();widget=editor=note=reverse=handle=null}
   function schedule(){
-    clearTimeout(timer);const serial=++epoch,f=draft,base=model,revision=requestId;preview=null;
+    clearTimeout(timer);window.ezcadFeaturePreviewQueue?.cancelPending();const serial=++epoch,f=draft,base=model,revision=requestId;preview=null;
     if(!enabled()||!widget){draw();return}
     note.textContent='Preview pending';draw();
-    timer=setTimeout(async()=>{
-      if(serial!==epoch||draft!==f||model!==base||revision!==requestId)return;
+    const requestedAt=performance.now();
+    const run=async()=>{
+      if(serial!==epoch||draft!==f||model!==base||revision!==requestId||pendingDocumentCommit)return;
+      let snapshot=featureEditSnapshot(f);
+      const current=()=>serial===epoch&&widget&&featurePreviewReceiptIsCurrent(f,base,revision,snapshot);
       try{
         const candidate=copy(f),next=copy(base),i=next.features.findIndex(x=>x.id===candidate.id);
         if(i<0)next.features.push(candidate);else next.features[i]=candidate;
         const linked=candidate.type==='hole'&&typeof linkedHoleDocument==='function'?linkedHoleDocument(base,candidate):null;
         if(!linked)directEquations(next,candidate);
+        snapshot=featureEditSnapshot(f);
         const data=await build(linked?linked.next:next);
-        if(serial!==epoch||draft!==f||model!==base||revision!==requestId)return;
-        preview={f,base,data};note.textContent='Exact preview';draw();
-      }catch(e){if(serial===epoch&&draft===f&&model===base){note.textContent=e.message;draw()}}
-    },240);
+        if(!current())return;
+        preview={f,base,data,revision,snapshot};note.textContent='Exact preview · '+Math.round(performance.now()-requestedAt)+' ms';draw();
+      }catch(e){if(current()){note.textContent=e.message;draw()}}
+    };
+    timer=setTimeout(()=>window.ezcadFeaturePreviewQueue.submit(run,()=>{if(serial===epoch&&note)note.textContent='Preview queued behind rebuild'}),240);
   }
   function extrusionAxis(){
     const f=draft,sk=model.features.find(x=>x.id===f?.sketch),frame=mesh.sketch_frames?.[sk?.id]||(sk&&currentConstructionFrame(sk));
@@ -2897,7 +2907,7 @@ style.textContent=`
   c.addEventListener('click',()=>{if(enabled()&&['fillet','chamfer'].includes(draft.type))queueMicrotask(()=>{if(enabled())schedule()})});
   const originalDraw=draw;
   draw=function(){
-    if(preview&&enabled()&&preview.f===draft&&preview.base===model){
+    if(preview&&enabled()&&featurePreviewReceiptIsCurrent(preview.f,preview.base,preview.revision,preview.snapshot)){
       const saved=mesh;mesh=preview.data;try{originalDraw()}finally{mesh=saved}
     }else originalDraw();
     if(handle&&!handle.hidden&&canDrag()){const a=extrusionAxis(),d=gesture?.current??parseLength($(fieldId()).value);if(a&&a.n>=.0025){const p=[a.a[0]+d*a.dx,a.a[1]+d*a.dy];line(a.a,p,'#bcf36b',1.5)}}
