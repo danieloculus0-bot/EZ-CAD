@@ -554,3 +554,60 @@ class GraphicalWorkPlanes(unittest.TestCase):
         rows[2]['segment_constraint']={'from':'b','direction':'+U'}
         with self.assertRaisesRegex(ValueError,'Local direction'):
             solve_spatial_network(rows,p,[None,Plane.named('XY'),None])
+
+    def test_curve_interior_point_reference_regenerates(self):
+        doc=base()
+        top=next(v for v in preview(doc)['edge_refs'] if v.get('topology',{}).get('role')==['mid','min','max'])
+        doc['features'] += [
+            {'id':'projection','type':'path','path_space':'world','path_sources':[],
+             'projected_sources':[{'id':'edge','source':'e','ref':top,'project_plane':{'origin_plane':'XY'}}]},
+            {'id':'dependent','type':'path','path_space':'world','path_sources':[
+                {'id':'a','path_ref':'projection','path_curve':'edge','fraction':.25},
+                {'id':'b','origin_plane':'XY','position':[0,40,0]}]}]
+        for width in (40,80):
+            doc['features'][0]['w']=width
+            result=preview(doc)['spatial_paths'][1]['points'][0]
+            for actual,expected in zip(result,[-width/4,-10,0]):
+                self.assertAlmostEqual(actual,expected,places=6)
+        doc['features'][-1]['path_sources'][0]['fraction']=1.1
+        with self.assertRaisesRegex(ValueError,'fraction'):
+            preview(doc)
+
+    def test_exact_projected_ellipse_point_and_invalid_reference(self):
+        from ezcad.datum import projected_curve_point
+        import math
+        curve={'kind':'ellipse','center':[1,2,3],'u':[4,0,0],'v':[0,2,2]}
+        for t in (0,.125,.25,.5,1):
+            p=projected_curve_point(curve,t)
+            expected=[1+4*math.cos(2*math.pi*t),2+2*math.sin(2*math.pi*t),3+2*math.sin(2*math.pi*t)]
+            for actual,want in zip(p.toTuple(),expected):self.assertAlmostEqual(actual,want)
+        for t in (-.1,1.1,float('nan'),None):
+            with self.assertRaisesRegex(ValueError,'fraction'):
+                projected_curve_point(curve,t)
+
+    def test_preserved_bend_side_and_explicit_release(self):
+        from ezcad.spatial_closed import solve_spatial_network
+        from cadquery import Vector as V, Plane
+        frames=[None,Plane.named('XY'),None]
+        for sign in (-1,1):
+            seeds=[V(0,0,0),V(3,sign*3,0),V(6,0,0)]
+            for target in (5.,7.,2.,5.):
+                rows=[{'id':'a'},{'id':'b','segment_constraint':{'from':'a','length':5.}},
+                      {'id':'c','segment_constraint':{'from':'b','length':target}}]
+                p,dof=solve_spatial_network(rows,seeds,frames,preserve_branch=True)
+                self.assertGreater(p[1].y*sign,0)
+                self.assertAlmostEqual((p[1]-p[0]).Length,5.,places=6)
+                self.assertAlmostEqual((p[2]-p[1]).Length,target,places=6)
+                self.assertEqual(dof,0)
+                seeds=p
+        rows=[{'id':'a'},{'id':'b','segment_constraint':{'from':'a','length':4.,'direction':'+Y'}},{'id':'c'}]
+        seeds=[V(0,0,0),V(1,-3,0),V(6,0,0)]
+        with self.assertRaisesRegex(ValueError,'preserved bend'):
+            solve_spatial_network(rows,seeds,frames,preserve_branch=True)
+        p,dof=solve_spatial_network(rows,seeds,frames,preserve_branch=False)
+        self.assertAlmostEqual(p[1].x,0,places=6)
+        self.assertAlmostEqual(p[1].y,4,places=6)
+        self.assertEqual(dof,0)
+        p,dof=solve_spatial_network([{'id':'a'},{'id':'b'},{'id':'c'}],seeds,frames,preserve_branch=True)
+        self.assertEqual(dof,2)
+        self.assertLess((p[1]-seeds[1]).Length,1e-9)
