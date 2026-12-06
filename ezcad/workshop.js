@@ -2405,25 +2405,49 @@ style.textContent=`
 
 // Direct-manipulation sketch setup and primitive dimensions.
 (function(){
-  let planes=[],hover=null,press=null,labels=[],dimensionEditor=null,labelDrag=null;
+  let planes=[],hover=null,hoverFace=null,press=null,labels=[],dimensionEditor=null,labelDrag=null;
   const setup=()=>draft?.type==='sketch_setup'&&mode==='model';
   const primitive=()=>mode==='sketch'&&draft?.type==='sketch'&&['rectangle','circle','ellipse','slot'].includes(draft.kind);
   const closeEditor=()=>{dimensionEditor?.remove();dimensionEditor=null};
   function inside(p,poly){let result=false;for(let i=0,j=poly.length-1;i<poly.length;j=i++){const a=poly[i],b=poly[j];if((a[1]>p[1])!==(b[1]>p[1])&&p[0]<(b[0]-a[0])*(p[1]-a[1])/(b[1]-a[1])+a[0])result=!result}return result}
-  function hitPlane(p){return planes.find(o=>Math.abs(p[0]-o.label[0])<=o.width/2&&Math.abs(p[1]-o.label[1])<=11)||[...planes].reverse().find(o=>inside(p,o.poly))}
+  function hitPlane(p){
+    const label=planes.find(o=>Math.abs(p[0]-o.label[0])<=o.width/2&&Math.abs(p[1]-o.label[1])<=11);
+    if(label)return label;
+    const hits=planes.filter(o=>inside(p,o.poly)).map(o=>{
+      const [a,b,c,d]=o.poly,z=Math.max(bary(a,b,c,...p),bary(a,c,d,...p));return {o,z};
+    }).sort((a,b)=>b.z-a.z);
+    return hits[0]?.o;
+  }
+  function hitSketchTarget(p){
+    const plane=hitPlane(p),face=frontFace(...p,mesh).hit;
+    if(plane)return {plane};
+    if(face?.ref.kind==='PLANE'&&mesh.projection_source)return {face};
+    return {};
+  }
   function path(poly){ctx.beginPath();poly.forEach((p,i)=>i?ctx.lineTo(p[0],p[1]):ctx.moveTo(p[0],p[1]));ctx.closePath()}
   function drawPlanes(){
     planes=[];const size=Math.min(120,Math.max(12,Math.min(W(),H())*.23/view.zoom));
     // Positive/negative quadrants are chosen so the three planes fan out in the isometric view.
-    const defs=[['XY','Top','#70bfff',[[0,0,0],[size,0,0],[size,size,0],[0,size,0]]],['XZ','Front','#f5bb76',[[0,0,0],[size,0,0],[size,0,size],[0,0,size]]],['YZ','Right','#a9d797',[[0,0,0],[0,size,0],[0,size,size],[0,0,size]]]];
+    const defs=[['XY','Top','#70bfff',[[0,0,0],[-size,0,0],[-size,-size,0],[0,-size,0]]],['XZ','Front','#f5bb76',[[0,0,0],[size,0,0],[size,0,size],[0,0,size]]],['YZ','Right','#a9d797',[[0,0,0],[0,size,0],[0,size,size],[0,0,size]]]];
+    for(const d of mesh.datums||[]){
+      if(!d.origin||!d.x_dir||!d.y_dir)continue;
+      const world=(u,v)=>d.origin.map((o,i)=>o+size*.65*(u*d.x_dir[i]+v*d.y_dir[i]));
+      defs.push(['datum:'+d.id,model.features.find(f=>f.id===d.id)?.name||'Work plane','#c5a0ff',[world(-1,-1),world(1,-1),world(1,1),world(-1,1)],d]);
+    }
     ctx.save();ctx.font='bold 12px Segoe UI';
-    for(const [id,name,color,corners] of defs){
+    for(const [id,name,color,corners,datum] of defs){
       const poly=corners.map(p=>project(p)),center=poly.reduce((a,p)=>[a[0]+p[0]/4,a[1]+p[1]/4],[0,0]);
-      const label=[Math.max(45,Math.min(W()-45,center[0])),Math.max(20,Math.min(H()-20,center[1]))],width=ctx.measureText(name).width+24;
-      planes.push({id,poly,label,width,color,name});
+      const width=Math.min(W()-12,ctx.measureText(name).width+24);
+      const label=[Math.max(width/2+4,Math.min(W()-width/2-4,center[0])),Math.max(14,Math.min(H()-14,center[1]))];
+      // Keep labels independently clickable even when coincident datum planes overlap.
+      const original=label.slice();
+      for(let k=0;k<Math.floor(H()/24)&&planes.some(o=>Math.abs(o.label[0]-label[0])<(o.width+width)/2+4&&Math.abs(o.label[1]-label[1])<22);k++){
+        label[1]=Math.max(14,Math.min(H()-14,original[1]+(k%2===0?1:-1)*24*(Math.floor(k/2)+1)));
+      }
+      planes.push({id,poly,label,width,color,name,datum,center});
       path(poly);ctx.fillStyle=color;ctx.globalAlpha=hover===id?.45:.22;ctx.fill();ctx.globalAlpha=1;ctx.strokeStyle=color;ctx.lineWidth=hover===id?2.5:1;ctx.stroke();
     }
-    for(const o of planes){const [x,y]=o.label;ctx.fillStyle=hover===o.id?'#36534b':'#172021';ctx.fillRect(x-o.width/2,y-10,o.width,20);ctx.fillStyle=o.color;ctx.textAlign='center';ctx.fillText(o.name,x,y+4)}
+    for(const o of planes){const [x,y]=o.label;line(o.center,o.label,o.color,.8);ctx.fillStyle=hover===o.id?'#36534b':'#172021';ctx.fillRect(x-o.width/2,y-10,o.width,20);ctx.fillStyle=o.color;ctx.textAlign='center';ctx.fillText(o.name,x,y+4)}
     ctx.restore();
   }
   function arrow(a,b){const dx=b[0]-a[0],dy=b[1]-a[1],n=Math.hypot(dx,dy)||1;for(const k of [-1,1])line(a,[a[0]+(dx*7+dy*k*3)/n,a[1]+(dy*7-dx*k*3)/n],'#b9e6f6',1)}
@@ -2460,11 +2484,11 @@ style.textContent=`
     }catch(err){status(err.message,true);input.select()}});
     input.addEventListener('blur',()=>{if(dimensionEditor===input)closeEditor()});
   }
-  const baseDraw=draw;draw=function(){baseDraw();if(setup())drawPlanes();else{planes=[];hover=null}if(primitive())drawPrimitiveDimensions();else{labels=[];closeEditor();labelDrag=null}};
+  const baseDraw=draw;draw=function(){baseDraw();if(setup()){if(hoverFace){ctx.save();ctx.fillStyle='#70bfff55';const vs=hoverFace.vertices.map(p=>project(p));for(const tri of hoverFace.triangles){path(tri.map(i=>vs[i]));ctx.fill()}ctx.restore()}drawPlanes()}else{planes=[];hover=null;hoverFace=null}if(primitive())drawPrimitiveDimensions();else{labels=[];closeEditor();labelDrag=null}};
   function stop(e){e.preventDefault();e.stopImmediatePropagation()}
   window.addEventListener('pointermove',e=>{
     if(e.target!==c||keyMode||drag)return;
-    if(setup()){const id=hitPlane(loc(e))?.id||null;if(id!==hover){hover=id;draw()}return}
+    if(setup()){const t=hitSketchTarget(loc(e)),id=t.plane?.id||null,face=t.face||null;if(id!==hover||face!==hoverFace){hover=id;hoverFace=face;draw()}c.style.cursor=id||face?'pointer':'';return}
     if(primitive()&&labelDrag?.feature===draft){stop(e);const xy=loc(e);if(Math.hypot(xy[0]-labelDrag.start[0],xy[1]-labelDrag.start[1])>4){draft.profile_dimension_positions??={};draft.profile_dimension_positions[labelDrag.key]=sketchUnproject(...xy);draw()}}
   },true);
   window.addEventListener('pointerdown',e=>{
@@ -2478,8 +2502,9 @@ style.textContent=`
   window.addEventListener('click',e=>{
     if(e.target!==c||e.button!==0||!setup()||keyMode||draft===faceSketchPick)return;
     const p=loc(e);if(press?.feature!==draft||Math.hypot(p[0]-press.p[0],p[1]-press.p[1])>5)return;press=null;
-    const plane=hitPlane(p);if(plane){stop(e);chooseSketchPlane(plane.id);return}
-    const face=frontFace(...p,mesh).hit;if(face?.ref.kind==='PLANE'&&mesh.projection_source){stop(e);const source=mesh.projection_source;chooseSketchPlane('XY');draft.face_source=source;draft.sketch_face=copy(face.ref);renderForm();draw()}
+    const target=hitSketchTarget(p),plane=target.plane,face=target.face;
+    if(plane){stop(e);const before=draft;chooseSketchPlane(plane.datum?.plane||plane.id);if(draft===before)return;if(plane.datum)draft.datum_ref=plane.datum.id;c.style.cursor='';renderForm();draw();return}
+    if(face){stop(e);const source=mesh.projection_source,before=draft;chooseSketchPlane('XY');if(draft===before)return;draft.face_source=source;draft.sketch_face=copy(face.ref);c.style.cursor='';renderForm();draw()}
   },true);
   draw();
 })();
