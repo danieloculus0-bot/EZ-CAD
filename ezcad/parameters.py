@@ -46,7 +46,8 @@ def dimension_target(feature, field):
             raise ValueError("Invalid 3D sketch dimension target")
         rows=feature.get("path_sources",[])
         matches=[row for row in rows if isinstance(row,dict) and row.get("id")==parts[1]]
-        if len(matches)!=1 or "position" not in matches[0]:
+        coupled=feature.get("path_closed",False) or feature.get("path_solver")=="coupled"
+        if len(matches)!=1 or ("position" not in matches[0] and not coupled):
             raise ValueError("3D sketch dimension endpoint missing or fixed")
         constraint=matches[0].get("segment_constraint")
         if not isinstance(constraint,dict) or "length" not in constraint:
