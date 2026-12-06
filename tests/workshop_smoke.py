@@ -286,7 +286,75 @@ try:
         assert page.evaluate('model.features[0].grounded') is True
         assert placement(1)==moved
         assert abs(volume()-4)<1e-6
+        # Original plate/pin setup; the tested constraint interaction uses
+        # real browser clicks and keyboard input, not injected constraint rows.
+        plate={'version':1,'units':'in','features':[
+            {'id':'s','type':'sketch','kind':'rectangle','plane':'XY','x':0,'y':0,'w':40,'h':40},
+            {'id':'e','type':'extrude','sketch':'s','distance':12,'operation':'join'},
+            {'id':'h','type':'hole','plane':'XY','x':0,'y':0,'offset':12,
+             'diameter':12,'depth':12,'hole_kind':'plain','start':'surface','extent':'through_all'}]}
+        pin={'version':1,'units':'in','features':[
+            {'id':'s','type':'sketch','kind':'circle','plane':'XY','x':0,'y':0,'r':5},
+            {'id':'e','type':'extrude','sketch':'s','distance':20,'operation':'join'}]}
+        mate_fixture={'version':1,'units':'in','document_kind':'assembly','features':[
+            {'id':'plate','name':'Plate','type':'component','document':plate,'grounded':True},
+            {'id':'pin','name':'Pin','type':'component','document':pin,'grounded':False,'tx':60,'ty':0,'tz':0}]}
+        page.locator('#file').set_input_files({'name':'insert-benchmark.EZasm','mimeType':'application/json','buffer':json.dumps(mate_fixture).encode()})
+        page.wait_for_function("document.querySelector('#docname').textContent==='insert-benchmark.EZasm'")
+        ready()
+        page.locator('[data-cad-tab=all]').click()
+        page.locator('#fit').click()
+        page.locator('#assembly_mates').click()
+        page.wait_for_function("document.querySelector('#mate_result')?.textContent.includes('Pick two faces')")
+        page.locator('#mate_pick_mode').select_option('rim')
+        def rim_point(component):
+            return page.evaluate("""component=>{
+                const s=assemblyMateSession,rect=c.getBoundingClientRect();
+                for(const rim of s.rims.filter(r=>r.component===component)){
+                    for(const p of rim.points){
+                        const [x,y]=project(p);
+                        if(x<20||y<20||x>rect.width-100||y>rect.height-40)continue;
+                        if(pickAssemblyRim(s,x,y)===rim)return [x+rect.left,y+rect.top];
+                    }
+                }
+                throw Error('No visible circular rim for '+component);
+            }""",component)
+        def pick_insert_pair():
+            x,y=rim_point('plate')
+            page.mouse.move(x,y)
+            page.mouse.click(x,y)
+            x,y=rim_point('pin')
+            page.mouse.move(x,y)
+            page.mouse.click(x,y)
+            assert page.locator('#mate_kind').input_value()=='insert'
+        pick_insert_pair()
+        page.locator('#mate_flip').click()
+        assert page.locator('#mate_flip').get_attribute('aria-pressed')=='true'
+        page.locator('#mate_offset').fill('1/8')
+        page.locator('#mate_offset').press('Enter')
+        page.locator('#mate_preview').click()
+        page.wait_for_function("document.querySelector('#mate_result')?.textContent.includes('Remaining DOF: 1')")
+        assert page.evaluate("!model.mechanical_relationships")
+        page.locator('#mate_reset').click()
+        pick_insert_pair()
+        page.locator('#mate_flip').click()
+        page.locator('#mate_offset').fill('1/4')
+        page.locator('#mate_add').click()
+        page.locator('#mate_preview').click()
+        page.wait_for_function("document.querySelector('#mate_result')?.textContent.includes('Conflicting or unresolved')")
+        assert page.locator('#mate_apply').is_disabled()
+        assert page.evaluate("!model.mechanical_relationships")
+        page.locator('#mate_rows button').filter(has_text='Remove').last.click()
+        page.locator('#mate_preview').click()
+        page.wait_for_function("document.querySelector('#mate_result')?.textContent.includes('Remaining DOF: 1')")
+        page.locator('#mate_apply').click()
+        ready()
+        constraint=page.evaluate("model.mechanical_relationships.simultaneous.constraints[0]")
+        assert constraint['kind']=='insert' and constraint['flip'] is True
+        assert abs(constraint['offset_mm']-3.175)<1e-9
+        assert constraint['datum_a']['edge_ref']['kind']=='CIRCLE'
+        assert constraint['datum_b']['edge_ref']['kind']=='CIRCLE'
         assert not errors, errors
-        browser.close();print('PASS: hole, pattern, mirror, drawing, sheet-metal, flat DXF, assembly placement and typed native round trip')
+        browser.close();print('PASS: workshop, typed native round trip and graphical circular Insert')
 finally:
     server.terminate();server.wait(timeout=10)
