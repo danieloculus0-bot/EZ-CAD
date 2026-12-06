@@ -159,6 +159,15 @@ class FormedStepDevelopment(unittest.TestCase):
         self.assertEqual(sorted((b['direction'], round(b['angle_deg'], 6)) for b in r['bends']), [('DOWN', 45.0), ('UP', 120.0)])
         self.assertAlmostEqual(r['blank']['width'], 68 + F.ba(120, 2.5, 1.2, .42) + F.ba(45, 1.2, 1.2, .42), places=6)
 
+    def test_tangent_s_curve_without_flat_between_bends(self):
+        s = F.profile_solid([('line', 25), ('bend', 90, 2.0), ('bend', -90, 3.0), ('line', 20)], 1.5, 40)
+        r = run(s, k_factor=.45)
+        self.assertEqual(sorted(b['direction'] for b in r['bends']), ['DOWN', 'UP'])
+        self.assertAlmostEqual(r['blank']['width'], 45 + F.ba(90, 2, 1.5, .45) + F.ba(90, 3, 1.5, .45), places=6)
+        # opposite-hand reverse curve and a curve ending the part
+        r = run(F.profile_solid([('bend', -60, 4.0), ('bend', 60, 4.0), ('line', 10)], 1.0, 20), k_factor=.5)
+        self.assertAlmostEqual(r['blank']['width'], 10 + 2 * F.ba(60, 4, 1, .5), places=6)
+
     def test_rolled_270_curl(self):
         r = run(F.profile_solid([('line', 40), ('bend', 270, 2.0)], 1.0, 30), k_factor=.5)
         self.assertAlmostEqual(r['bends'][0]['angle_deg'], 270, places=6)

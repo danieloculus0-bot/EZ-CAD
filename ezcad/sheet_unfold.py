@@ -501,11 +501,17 @@ class _Bend:
         return _add(_mul(self.e1, -math.sin(phi)), _mul(self.e2, math.cos(phi)))
 
 
-def _lin2(m):
-    """Linear part of an affine 2D map built by _Plane/_Bend (for directions)."""
+def _lin2(m, at=None):
+    """Linear part of a 2D development map for tangent directions.
+
+    For a plane this is exact for every in-plane vector.  For a bend it is
+    the map of the tangent plane at point ``at`` (used to continue the
+    development across a tangent bend-to-bend transition).
+    """
     if isinstance(m, _Plane):
         return lambda v: (m.d1[0] * _dot(v, m.e1) + m.d2[0] * _dot(v, m.e2), m.d1[1] * _dot(v, m.e1) + m.d2[1] * _dot(v, m.e2))
-    raise TypeError
+    tan = m.tangent(m.phi(at))
+    return lambda v: (m.a2[0] * _dot(v, m.a) + m.u2[0] * _dot(v, tan), m.a2[1] * _dot(v, m.a) + m.u2[1] * _dot(v, tan))
 
 
 def _edge_line(edge):
@@ -553,8 +559,8 @@ def develop(rec, k_factor=0.5, bend_table=None, overrides=None):
             if gi in group_map:               # split cylinder of an existing bend
                 maps[i] = group_map[gi]
                 continue
-            if rec['kinds'][a] != 'plane':
-                raise SheetMetalError('Bend adjoins another bend of different axis; reverse bends without a flat between them are not yet qualified',
+            if rec['kinds'][a] != 'plane' and abs(abs(_dot(rec['cylinders'][i][1], pm.a)) - 1) > 1e-7:
+                raise SheetMetalError('Tangent bends with non-parallel axes (twisted transition) are not developable here',
                                       [{'code': 'bend_to_bend', 'faces': [a, i]}])
             origin, axis, ra = rec['cylinders'][i]
             ra, ri, concave = _bend_radii(faces[i], rec['cylinders'][i], t)
@@ -563,7 +569,7 @@ def develop(rec, k_factor=0.5, bend_table=None, overrides=None):
             g_faces = rec['groups'][gi]
             if _enter_sign(faces[i], edge, axis, r0) < 0:
                 tdir = _mul(tdir, -1)
-            lin = _lin2(pm)
+            lin = _lin2(pm, q)
             a2 = lin(axis)
             u2 = lin(tdir)
             # numerical guard: u2 must be a unit vector perpendicular to a2
