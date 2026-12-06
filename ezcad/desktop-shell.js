@@ -53,6 +53,8 @@ const fingerprint=m=>JSON.stringify(m);
 const documents=[{id:uid(),name:documentName,saved:fingerprint(model),model:null}];
 let active=documents[0], pending=0, changing=false, menuOpen=null;
 const recent=[]; // Only explicitly opened or saved documents, never autosaved drafts.
+// Drawing sessions bind to this tab, not its filename or current selection.
+window.ezDrawingSourceState=()=>({id:active.id,ready:!changing&&!pending&&!draft});
 function dirty(doc=active){
     return fingerprint(doc===active?model:doc.model)!==doc.saved;
 }
@@ -124,6 +126,7 @@ async function readFile(file,name=file.name){
 function closeTab(doc){
     if(blocked())return;
     if(dirty(doc)&&!confirm('Close '+(doc===active?documentName:doc.name)+' without saving its changes?'))return;
+    if(window.ezDrawingBeforeSourceClose?.(doc.id)===false)return;
     if(doc!==active){documents.splice(documents.indexOf(doc),1);refresh();return}
     if(documents.length===1){
         // Keep the last tab intact if an empty document cannot be generated.

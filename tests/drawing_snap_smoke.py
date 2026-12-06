@@ -586,6 +586,38 @@ try:
         expect(editor.locator('[data-point-dimension]')).to_have_count(2)
         assert not answers,answers
         assert not errors,errors
+        # Suspend without discarding unsaved dimensions, edit the source, and resume.
+        editor.get_by_role('button',name='Edit source model',exact=True).click()
+        expect(editor).to_have_count(0)
+        slotted['features'][-2].update(w=34.925,h=9.525,rotation=30)
+        assert page.evaluate('(m)=>commit(m,null)',slotted)
+        with page.expect_response(lambda r:'/api/drawing' in r.url and r.request.method=='POST') as synced:
+            page.get_by_role('button',name='Drawing sheet editor').click()
+        assert synced.value.ok
+        assert synced.value.request.post_data_json['drawing']['point_dimensions']==slot_setup['point_dimensions']
+        assert [d['nominal_text'] for d in synced.value.json()['dimensions']]==['1.375','1.000']
+        expect(editor.get_by_role('button',name='Export PDF',exact=True)).to_be_enabled()
+        expect(state).to_have_text('Unsaved drawing changes')
+        # Stale geometry cannot silently produce a manufacturing export.
+        editor.get_by_role('button',name='Edit source model',exact=True).click()
+        slotted['features'][-1]['suppressed']=True
+        assert page.evaluate('(m)=>commit(m,null)',slotted)
+        with page.expect_response(lambda r:'/api/drawing' in r.url and r.request.method=='POST') as rejected:
+            page.get_by_role('button',name='Drawing sheet editor').click()
+        assert not rejected.value.ok
+        expect(editor.locator('[data-drawing-source-state]')).to_be_visible()
+        expect(editor.get_by_role('button',name='Export PDF',exact=True)).to_be_disabled()
+        expect(editor.get_by_role('button',name='Save drawing setup',exact=True)).to_be_disabled()
+        editor.get_by_role('button',name='Edit source model',exact=True).click()
+        slotted['features'][-1]['suppressed']=False
+        assert page.evaluate('(m)=>commit(m,null)',slotted)
+        with page.expect_response(lambda r:'/api/drawing' in r.url and r.request.method=='POST') as recovered:
+            page.get_by_role('button',name='Drawing sheet editor').click()
+        assert recovered.value.ok
+        expect(editor.locator('[data-drawing-source-state]')).to_be_hidden()
+        expect(editor.get_by_role('button',name='Export PDF',exact=True)).to_be_enabled()
+        assert not answers,answers
+        assert not errors,errors
         browser.close()
         print('PASS: real browser rim, point and angular snapping, edit, Escape, physical labels, explicit setup and SVG export')
 finally:
