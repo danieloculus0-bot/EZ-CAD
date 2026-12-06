@@ -233,3 +233,23 @@ class GraphicalWorkPlanes(unittest.TestCase):
             path_points({'path':[[0,0,0],[1,0,0]]})
         with self.assertRaisesRegex(ValueError,'profile origin'):
             path_wire(cq.Plane.named('YZ'),world)
+
+    def test_associative_projected_point_on_moving_plane(self):
+        doc=base();data=preview(doc);r=refs(doc)
+        top=next(v for v in data['edge_refs'] if v['topology']['role']==['mid','min','max'])
+        doc['features'] += [
+            datum('mid','midplane',[r['mid','mid','max'],r['mid','mid','min']]),
+            {'id':'path','type':'path','path_space':'world','curve':'polyline','path_sources':[
+                {'id':'a','source':'e','ref':top,'endpoint':0,'project_plane':{'datum_ref':'mid'}},
+                {'id':'b','origin_plane':'XY','position':[2,3,0]}]}]
+        for height in (10,20):
+            doc=json.loads(json.dumps(doc));doc['features'][1]['distance']=height
+            p=preview(doc)['spatial_paths'][0]
+            self.assertEqual(p['vertex_ids'],['a','b'])
+            self.assertAlmostEqual(p['points'][0][0],-20)
+            self.assertAlmostEqual(p['points'][0][1],-10)
+            self.assertAlmostEqual(p['points'][0][2],height/2)
+            self.assertEqual(p['points'][1],[2,3,0])
+        doc['features'][-1]['path_sources'][0]['project_plane']={'datum_ref':'missing'}
+        with self.assertRaisesRegex(ValueError,'earlier active'):
+            preview(doc)
