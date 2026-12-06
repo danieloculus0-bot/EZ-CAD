@@ -1402,7 +1402,9 @@ renderForm=function(){
 async function inspectNativeGeometry(){
     if(draft){status('Finish or cancel the active command first',true);return}
     const base=model,rev=requestId,host=$('form');
-    host.innerHTML='<h3>Inspect Geometry</h3><p id="native_inspection_result">Measuring native geometry…</p><button id="back">Back</button>';
+    host.innerHTML='<h3>Inspect Geometry</h3><div class="actions"><button id="inspect_spatial_distance">Point distance</button><button id="inspect_spatial_angle">Three-point angle</button></div><p id="native_inspection_result">Measuring native geometry…</p><button id="back">Back</button>';
+    $('inspect_spatial_distance').onclick=()=>window.ezcadStartSpatialInspect('distance');
+    $('inspect_spatial_angle').onclick=()=>window.ezcadStartSpatialInspect('angle');
     $('back').onclick=renderForm;const result=$('native_inspection_result');
     try{
         const response=await fetch('/api/inspect-native',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({model:base})});
