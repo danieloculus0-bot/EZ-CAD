@@ -55,9 +55,24 @@ try:
             mode.select_option('hidden')
         assert event.value.ok
         editor.locator('polyline[data-edge="hidden"][stroke-dasharray]').first.wait_for()
-        answers = iter(['TOP','0.125'])
-        page.on('dialog', lambda d: d.accept(next(answers)))
+        drawing = event.value.json()
+        frame = drawing['view_frames']['FRONT']
+        targets = [t for t in drawing['point_targets'] if t['view']=='FRONT' and t['kind']=='midpoint']
+        target = min(targets, key=lambda t: abs((frame['origin'][1]-t['point'][1])/frame['scale']-.125))
+        section_offset = round((frame['origin'][1]-target['point'][1])/frame['scale'],6)
+        assert abs(section_offset-.125)<1e-5
         editor.get_by_role('button',name='Section A-A',exact=True).click()
+        editor.get_by_role('combobox',name='Section direction').select_option('TOP')
+        assert editor.get_by_role('checkbox',name='Snap section line to geometry').is_checked()
+        # Click several screen pixels from the exact native midpoint, not a numeric coordinate.
+        x,y = editor.locator('svg[viewBox="0 0 11 8.5"]').evaluate(
+            '(svg,p)=>{const q=new DOMPoint(...p).matrixTransform(svg.getScreenCTM());return [q.x,q.y]}',target['point'])
+        page.mouse.move(x,y+3)
+        editor.locator('[data-auxiliary-overlay=section] circle').wait_for()
+        with page.expect_response(lambda r: '/api/drawing' in r.url and r.request.method=='POST') as snapped:
+            page.mouse.click(x,y+3)
+        assert snapped.value.ok
+        assert snapped.value.json()['section']=={'view':'TOP','offset_in':section_offset}
         editor.locator('[data-section-hatch]').first.wait_for()
         assert editor.locator('[data-cutting-arrowhead]').count() == 2
         add = editor.get_by_role('button',name='Add dimension',exact=True)
