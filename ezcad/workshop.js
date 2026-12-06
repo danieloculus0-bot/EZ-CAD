@@ -64,7 +64,7 @@ startFeature=function(type){if(sketchActive()){status('Finish Sketch before crea
 edit=function(f){isEditingProfile=f.type==='sketch';sessionEdit(f);renderForm();draw()};
 renderForm=function(){const active=sketchActive();$('new_sketch').classList.toggle('active',active);$('finish_sketch').disabled=!(draft?.type==='sketch'&&draft.kind);$('cancel_sketch').disabled=!active;
 if(draft?.type==='sketch_setup'){$('vlabel').textContent='SELECT SKETCH PLANE';$('hint').textContent='Choose an origin plane in Properties';$('form').innerHTML='<h3>Start 2D Sketch</h3><p>Choose an origin plane. Offset creates a parallel construction plane.</p>'+field('Plane offset (mm)','new_plane_offset',draft.offset)+'<div class="plane-choice"><button data-plane="XY"><b>XY</b> Top</button><button data-plane="XZ"><b>XZ</b> Front</button><button data-plane="YZ"><b>YZ</b> Right</button></div><button id="cancel">Cancel</button>';$('form').querySelectorAll('[data-plane]').forEach(b=>b.onclick=()=>chooseSketchPlane(b.dataset.plane));$('cancel').onclick=cancel;return}
-if(draft?.type==='sketch'&&!draft.kind){$('vlabel').textContent='SKETCH SPACE · '+draft.plane;$('hint').textContent='Choose a profile tool from the ribbon or Properties';$('form').innerHTML='<h3>'+escape(draft.name)+'</h3><p>'+escape(draft.plane)+' plane · offset '+fmt(draft.offset)+' mm. Choose the geometry to create.</p><div class="sketch-tool-grid">'+[['rectangle','Rectangle'],['circle','Circle'],['polygon','Polyline'],['ellipse','Ellipse'],['slot','Slot']].map(([k,l])=>'<button data-profile="'+k+'">'+l+'</button>').join('')+'</div><button id="cancel">Cancel Sketch</button>';$('form').querySelectorAll('[data-profile]').forEach(b=>b.onclick=()=>startSketch(b.dataset.profile));$('cancel').onclick=cancel;return}
+if(draft?.type==='sketch'&&!draft.kind){$('vlabel').textContent='SKETCH SPACE · '+draft.plane;$('hint').textContent='Choose a profile tool from the ribbon or Properties';$('form').innerHTML='<h3>'+escape(draft.name)+'</h3><p>'+escape(draft.plane)+' plane · offset '+fmt(draft.offset)+' mm. Choose the geometry to create.</p><div class="sketch-tool-grid">'+[['rectangle','Rectangle'],['circle','Circle'],['polygon','Polyline'],['ellipse','Ellipse'],['slot','Slot'],['open_line','Open line (Rib)']].map(([k,l])=>'<button data-profile="'+k+'">'+l+'</button>').join('')+'</div><button id="cancel">Cancel Sketch</button>';$('form').querySelectorAll('[data-profile]').forEach(b=>b.onclick=()=>startSketch(b.dataset.profile));$('cancel').onclick=cancel;return}
 sessionRender();if($('start'))$('start').onclick=newSketchCommand;if(draft?.type==='sketch'&&draft.kind){$('form').insertAdjacentHTML('afterbegin','<p style="color:var(--accent);margin-top:0">2D SKETCH ACTIVE</p>');$('apply').textContent='Finish Sketch';const a=$('form').querySelector('.actions');const hint=isEditingProfile?'Drag a vertex or resize handle. Explicit polygon constraints remain enforced on regeneration.':'Near-horizontal and vertical polyline segments snap without locking. Closed profiles can extrude without fully constraining them.';a.insertAdjacentHTML('beforebegin','<label style="display:flex;gap:7px;align-items:center;color:var(--muted);margin:10px 0"><input type="checkbox" id="soft_infer" '+(inferSketch?'checked':'')+'> Auto infer H/V and closure</label><p>'+hint+'</p>');$('soft_infer').onchange=e=>{inferSketch=e.target.checked;snapHint='';draw()}}};
 function inferPoint(p,anchor,tolerance){if(!anchor)return {p,kind:''};const dx=Math.abs(p[0]-anchor[0]),dy=Math.abs(p[1]-anchor[1]);if(dy<=tolerance&&dy<=dx)return {p:[p[0],anchor[1]],kind:'Horizontal'};if(dx<=tolerance)return {p:[anchor[0],p[1]],kind:'Vertical'};return {p,kind:''}}
 sketchUnproject=function(x,y){const p=sessionUnproject(x,y);snapHint='';if(!inferSketch||draft?.kind!=='polygon'||isEditingProfile||!points.length)return p;const tolerance=8/view.zoom;const first=points[0];if(points.length>=3&&Math.hypot(p[0]-first[0],p[1]-first[1])<=tolerance){snapHint='Close profile';return first.slice()}const r=inferPoint(p,points.at(-1),tolerance);snapHint=r.kind;return r.p};
@@ -1922,9 +1922,14 @@ renderForm=function(){
             if(['rib','web'].includes(f.type)){
                 f.plane=$('reinforce_plane').value;f.datum_ref=$('reinforce_datum').value;
                 for(const key of ['offset','thickness','distance']){f[key]=readNumeric('f_'+key);if(!Number.isFinite(f[key]))throw Error('Invalid '+key)}
-                const raw=JSON.parse($('reinforce_segments').value);
-                if(!Array.isArray(raw)||!raw.every(s=>Array.isArray(s)&&s.length===2&&s.every(p=>Array.isArray(p)&&p.length===2)))throw Error('Enter two XY endpoints per segment');
-                f.segments=raw.map(s=>s.map(p=>p.map(v=>{const d=parseLength(v);if(!Number.isFinite(d))throw Error('Invalid segment coordinate');return d})));
+                if($('reinforce_sketch')?.value){
+                    f.sketch=$('reinforce_sketch').value;delete f.datum_ref;f.offset=0;
+                }else{
+                    delete f.sketch;
+                    const raw=JSON.parse($('reinforce_segments').value);
+                    if(!Array.isArray(raw)||!raw.every(s=>Array.isArray(s)&&s.length===2&&s.every(p=>Array.isArray(p)&&p.length===2)))throw Error('Enter two XY endpoints per segment');
+                    f.segments=raw.map(s=>s.map(p=>p.map(v=>{const d=parseLength(v);if(!Number.isFinite(d))throw Error('Invalid segment coordinate');return d})));
+                }
             }else if(f.type==='emboss'){f.sketch=$('emboss_sketch').value;f.emboss_mode=$('emboss_mode').value;f.distance=readNumeric('f_distance');if(!Number.isFinite(f.distance))throw Error('Invalid depth')}
             else{f.target=$('fill_target').value;f.tool=$('fill_tool').value;f.seed=[0,1,2].map(i=>{const d=parseLength($('fill_seed_'+i).value);if(!Number.isFinite(d))throw Error('Invalid interior point');return d})}
             apply(copy(f));
@@ -2534,4 +2539,76 @@ style.textContent=`
       ctx.fillStyle=hover?.id===row.id?'#ffffff':'#bcf36b';ctx.beginPath();ctx.arc(x,y,6,0,2*Math.PI);ctx.fill();
     }}finally{ctx.restore()}
   };
+})();
+
+
+// Native open line: use the established sketch plane and transaction, not a closed polygon.
+(()=>{
+    const active=()=>mode==='sketch'&&draft?.type==='sketch'&&draft.kind==='open_line';
+    for(const id of ['open_line_ax','open_line_ay','open_line_bx','open_line_by'])lengthFieldIds.add(id);
+    const original=renderForm;
+    renderForm=function(){
+        original();
+        if(active()){
+            const f=draft,host=$('form'),p=f.points||[];
+            host.innerHTML='<h3>'+escape(f.name)+'</h3><p>Open line for Rib. Click two endpoints; then drag either endpoint or edit its coordinates.</p>'+
+                ['a','b'].map((name,i)=>['x','y'].map((axis,j)=>field('Endpoint '+name.toUpperCase()+' '+axis.toUpperCase(),'open_line_'+name+axis,p[i]?.[j]??0)).join('')).join('')+
+                '<div class="actions"><button class="primary" id="apply">Finish Sketch</button><button id="cancel">Cancel</button></div>';
+            const refresh=()=>{$('finish_sketch').disabled=$('apply').disabled=(f.points?.length!==2||Math.hypot(f.points[0][0]-f.points[1][0],f.points[0][1]-f.points[1][1])<1e-7)};
+            host.querySelectorAll('input').forEach(el=>el.onchange=()=>{
+                const next=['a','b'].map(name=>['x','y'].map(axis=>readNumeric('open_line_'+name+axis)));
+                if(next.flat().every(Number.isFinite)){f.points=next;refresh();draw()}
+            });
+            $('apply').onclick=()=>{if(!$('apply').disabled)apply(copy(f))};$('cancel').onclick=cancel;refresh();return;
+        }
+        if(draft?.type==='rib'){
+            const f=draft,host=$('form'),earlier=earlierFeatures(f).filter(x=>x.type==='sketch'&&x.kind==='open_line');
+            const options=[['','Manual legacy endpoints'],...earlier.map(x=>[x.id,x.name])];
+            if(f.sketch&&!earlier.some(x=>x.id===f.sketch))options.push([f.sketch,'Missing open sketch (reselect)']);
+            const initial=f.sketch??earlier.find(x=>x.id===selected)?.id??earlier.at(-1)?.id??'';
+            host.insertAdjacentHTML('afterbegin',select('Open sketch','reinforce_sketch',options,initial));
+            function sync(){
+                const id=$('reinforce_sketch').value;
+                if(id)f.sketch=id;else delete f.sketch;
+                for(const key of ['reinforce_plane','reinforce_datum','f_offset','reinforce_segments']){
+                    const el=$(key);if(el){el.disabled=!!id;el.closest('.field').hidden=!!id}
+                }
+                draw();
+            }
+            $('reinforce_sketch').oninput=sync;sync();
+        }
+    };
+    const start=startSketch;startSketch=function(kind){
+        if(kind!=='open_line')return start(kind);
+        if(draft?.type!=='sketch'||mode!=='sketch'){status('Select a sketch plane first',true);return}
+        if(draft.kind&&draft.kind!=='open_line'&&!confirm('Replace the current sketch profile?'))return;
+        if(draft.kind==='open_line')return;
+        draft={...draft,kind:'open_line',points:[]};points=[];cursor=null;renderForm();draw();
+    };
+    const old=drawSketch;drawSketch=function(){
+        if(!active())return old();
+        const f=draft;draft=null;try{old()}finally{draft=f}
+        const ps=f.points.map(sketchProject);
+        if(ps.length===2)line(ps[0],ps[1],'#bcf36b',2);
+        for(const p of ps){ctx.fillStyle='#bcf36b';ctx.fillRect(p[0]-4,p[1]-4,8,8)}
+    };
+    let gesture=null;
+    window.addEventListener('pointerdown',e=>{
+        if(!active()||e.target!==c||e.button!==0||keyMode||e.shiftKey||e.ctrlKey||e.metaKey||e.altKey)return;
+        e.preventDefault();e.stopImmediatePropagation();c.focus();
+        const p=loc(e),f=draft;
+        if(f.points.length===2){
+            const index=f.points.findIndex(row=>{const q=sketchProject(row);return Math.hypot(q[0]-p[0],q[1]-p[1])<=10});
+            if(index>=0){gesture={f,index,id:e.pointerId,old:copy(f.points)};c.setPointerCapture(e.pointerId)}
+        }else{f.points.push(sketchUnproject(...p));renderForm();draw()}
+    },true);
+    window.addEventListener('pointermove',e=>{
+        if(!gesture||gesture.f!==draft||gesture.id!==e.pointerId)return;
+        e.stopImmediatePropagation();draft.points[gesture.index]=sketchUnproject(...loc(e));draw()
+    },true);
+    for(const event of ['pointerup','pointercancel'])window.addEventListener(event,e=>{
+        if(!gesture||gesture.id!==e.pointerId)return;
+        e.stopImmediatePropagation();const g=gesture;gesture=null;
+        if(draft===g.f){if(event==='pointercancel')draft.points=g.old;renderForm();draw()}
+    },true);
 })();
