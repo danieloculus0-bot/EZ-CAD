@@ -8,6 +8,7 @@ const askNumber=(label,value)=>{const s=prompt(label,String(value));if(s===null)
 const validDocumentId=id=>typeof id==='string'&&/^[a-f0-9]{32}$/.test(id);
 const newDrawingId=()=>Array.from(crypto.getRandomValues(new Uint8Array(16)),n=>n.toString(16).padStart(2,'0')).join('');
 const sessions=new Map();
+let preferredDrawingTab='Place Views';
 window.ezDrawingBeforeSourceClose=id=>sessions.get(id)?.dispose()??true;
 function canonical(value){
   if(Array.isArray(value))return '['+value.map(canonical).join(',')+']';
@@ -1215,12 +1216,12 @@ async function openEditor(initial=null){
       const scored=refs.filter(r=>selected.every(s=>r.view===s.view&&dist(r.point,s.point)>1e-7)&&(!diameter||!first||r.sketch===first.sketch&&r.t===opposite[first.t])).map(r=>({r,d:dist(r.point,p)})).sort((a,b)=>a.d-b.d);
       return scored[0]?.d<=tolerance?scored[0].r:null;
     }
+    const edgesByKey=new Map();if(automatic)for(const r of refs){if(!r.edge)continue;const k=r.view+':'+canonical(r.edge);let pair=edgesByKey.get(k);if(!pair){pair=[];edgesByKey.set(k,pair)}if(r.kind==='endpoint')pair.push(r)}
     function edgePair(p){
       if(!automatic||first)return null;
       const m=svg.getScreenCTM(),tol=9/Math.max(.001,Math.hypot(m.a,m.b));
       let best=null;
-      for(const r of refs.filter(r=>r.kind==='midpoint'&&r.edge)){
-        const ends=refs.filter(q=>q.view===r.view&&q.edge&&canonical(q.edge)===canonical(r.edge)&&q.kind==='endpoint');
+      for(const ends of edgesByKey.values()){
         if(ends.length!==2)continue;
         const a=ends[0].point,b=ends[1].point,dx=b[0]-a[0],dy=b[1]-a[1],l=dx*dx+dy*dy;
         if(l<1e-12)continue;
@@ -1286,14 +1287,15 @@ async function openEditor(initial=null){
         try{chooseDirection(p);const tol=automatic?{precision:3}:toleranceInput(old,angular);if(!tol){note.textContent='Dimension cancelled';return;}
           const ref=pointReference;
           const d={id:id||(globalThis.crypto?.randomUUID?.()||'point-'+Date.now()),view:first.view,first:ref(first),second:ref(second),direction,at:p,...(first.auxiliary_ref?{auxiliary_ref:clone(first.auxiliary_ref)}:{}),...(angular?{vertex:ref(vertex)}:{}),...tol};
-          refresh(block,sheet,dimensions,ledger,annotations,scale,displayMode,section,detail,breakView,holeDimensions,holeLocations,[...pointDimensions.filter(v=>v.id!==id),d]);
+          refresh(block,sheet,dimensions,ledger,annotations,scale,displayMode,section,detail,breakView,holeDimensions,holeLocations,[...pointDimensions.filter(v=>v.id!==id),d]).then(ok=>{if(ok&&automatic&&!closed&&!suspended&&window.EZWorkspace.active===workspace)pointDialog(null,'auto')});
         }catch(err){note.textContent=err.message;}return;
       }
       redraw(p);
     }
     const move=e=>redraw(point(e)),key=e=>{if(e.key==='Escape'){e.preventDefault();e.stopImmediatePropagation();cancelSnap();note.textContent='Dimension command cancelled';}};
-    svg.addEventListener('pointermove',move);svg.addEventListener('click',click,true);document.addEventListener('keydown',key,true);
-    snapSession={cleanup(){svg.removeEventListener('pointermove',move);svg.removeEventListener('click',click,true);document.removeEventListener('keydown',key,true);layer.remove();svg.style.cursor=cursor;}};
+    const done=e=>{e.preventDefault();e.stopImmediatePropagation();cancelSnap();note.textContent='Dimension command finished'};
+    svg.addEventListener('pointermove',move);svg.addEventListener('click',click,true);if(automatic)svg.addEventListener('contextmenu',done,true);document.addEventListener('keydown',key,true);
+    snapSession={cleanup(){svg.removeEventListener('pointermove',move);svg.removeEventListener('click',click,true);svg.removeEventListener('contextmenu',done,true);document.removeEventListener('keydown',key,true);layer.remove();svg.style.cursor=cursor;}};
     note.textContent=automatic?'Select an edge or two points, then click to place the dimension. Esc ends command.':diameter?'Select opposite points on the same construction or bolt circle. Esc cancels.':angular?'Snap to the angle vertex. Esc cancels.':'Snap: endpoint □, midpoint △, arc center ○, arc apex ◇. Esc cancels.';redraw();
   }
   function beginHoleGroup(id=null){
@@ -1577,11 +1579,11 @@ async function openEditor(initial=null){
     if(busy||closed||sourceStale||!last||dragging)return;
     // Paper-space witness labels and manual annotations cannot be translated
     // safely when the entire orthographic arrangement is rearranged.
-    if(pointDimensions.length||holeDimensions.length||holeLocations.length||annotations.length||drawingSketch.length||Object.keys(balloonPositions).length||section||detail||breakView||auxiliaryViews.length||viewAlignment?.visible||Object.keys(viewOffsets).length){
+    if(pointDimensions.length||holeDimensions.length||holeLocations.length||annotations.length||drawingSketch.length||Object.keys(balloonPositions).length||section||detail||breakView||auxiliaryViews.length||viewAlignment?.visible?.length||Object.keys(viewOffsets).length){
       note.textContent='Choose projection angle before placing drawing annotations, auxiliary views or custom view positions';return;
     }
     const angle=last.projection_angle==='first'?'third':'first';
-    const layout={base:viewAlignment?.base||'FRONT',breaks:[],angle};
+    const layout={base:viewAlignment?.base||'FRONT',breaks:[],angle,...(viewAlignment?.visible?{visible:clone(viewAlignment.visible)}:{})};
     refresh(block,sheet,dimensions,ledger,annotations,scale,displayMode,section,detail,breakView,holeDimensions,holeLocations,pointDimensions,true,{},balloonPositions,auxiliaryViews,drawingSketch,layout);
   }
   function beginViewPlacement(kind){
@@ -1655,14 +1657,16 @@ async function openEditor(initial=null){
     note.textContent='Select orientation, then move cursor to preview and click to place.';
   }
   function attachViewHandles(svg){
-    for(const label of svg.querySelectorAll('[data-view-handle]')){
-      const view=label.dataset.viewHandle;
+    for(const [view,frame] of Object.entries(last.view_frames||{})){if(!orthographic.includes(view)&&view!=='ISO')continue;const hit=document.createElementNS(NS,'rect');const w=(frame.max_in[0]-frame.min_in[0])*frame.scale,h=(frame.max_in[1]-frame.min_in[1])*frame.scale;hit.setAttribute('x',frame.center[0]-w/2-.08);hit.setAttribute('y',frame.center[1]-h/2-.08);hit.setAttribute('width',w+.16);hit.setAttribute('height',h+.16);hit.setAttribute('class','drawing-view-hit');hit.dataset.viewHit=view;svg.append(hit)}
+    for(const label of svg.querySelectorAll('[data-view-handle],[data-view-hit]')){
+      const view=label.dataset.viewHandle||label.dataset.viewHit;
       if(section||detail||breakView)continue;
       label.style.cursor='move';
       label.oncontextmenu=e=>viewMenu(e,view);
       label.setAttribute('aria-label','Move '+view+' drawing view');
       label.onpointerdown=e=>{
         if(e.button!==0||busy||closed||snapSession||dragging)return;
+        selectedNode='view:'+view;renderBrowser(last);selectionInfo.textContent='Selected '+view+' view. Drag to reposition; right-click for view commands.';
         const pointer=e.pointerId;
         const pos=ev=>{const p=new DOMPoint(ev.clientX,ev.clientY).matrixTransform(svg.getScreenCTM().inverse());return [p.x,p.y];};
         const start=pos(e);
@@ -2027,9 +2031,9 @@ async function openEditor(initial=null){
   addGroup('File','Document',[nativeSave,save,load,template,closeButton],['▣','▣','▱','▤','×'],['save','save','','sheet']);
   addGroup('File','Export',outputs,['⇩','⇩','⇩','⇩','⇩','⇩'],['export','export','export','table','table','balloon']);
   // Keep overflow tools reachable without a second ribbon row.
-  let activeTab='Place Views';
+  let activeTab=preferredDrawingTab;
   const tabButtons=new Map();
-  function chooseTab(tab){activeTab=tab;for(const [name,b] of tabButtons)b.setAttribute('aria-selected',String(name===tab));for(const g of tabGroups)g.hidden=tab!=='All Tools'&&g.dataset.drawingTab!==tab;bar.scrollLeft=0}
+  function chooseTab(tab){activeTab=preferredDrawingTab=tab;for(const [name,b] of tabButtons)b.setAttribute('aria-selected',String(name===tab));for(const g of tabGroups)g.hidden=tab!=='All Tools'&&g.dataset.drawingTab!==tab;bar.scrollLeft=0}
   for(const tab of ['Place Views','Annotate','Sketch','Manage','View','File','All Tools']){const b=btn(tab,()=>chooseTab(tab));b.dataset.drawingTabButton=tab;b.setAttribute('aria-selected','false');tabButtons.set(tab,b);workspace.nav.append(b)}
   chooseTab(activeTab);
   const sheetCSS=document.createElement('style');sheetCSS.textContent=`
