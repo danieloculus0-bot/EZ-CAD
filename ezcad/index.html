@@ -90,8 +90,11 @@ async function evaluateSketchDimension(f,field,raw,current,factor=1,angular=fals
   let name=old?.[0];if(!name){let i=1;while(Object.hasOwn(table,"d"+i))i++;name="d"+i}
   raw=raw.trim();const named=raw.match(/^([A-Za-z][A-Za-z0-9_]{0,31})\s*=\s*(.+)$/);if(named){if(table[named[1]]&&named[1]!==name)throw Error('Parameter name already exists');if(old&&old[0]!==named[1])throw Error('Rename existing parameters in Parameters');name=named[1];raw=named[2].trim()}let value=angular?Number(raw.replace(/°$/,"")):parseLength(raw)/factor;
   if(!raw)value=current;
+  const constraintId=field.split("/")[1],constraint=f.region_constraints?.find(c=>c.parameter_id===constraintId);
+  const allowZero=["distance_x","distance_y"].includes(constraint?.type);
+  const valid=v=>Number.isFinite(v)&&(allowZero?v>=0:v>1e-6)&&(angular?v<180:v<=1e6);
   const expression=raw&&!Number.isFinite(value)?(raw.startsWith("=")?raw:"="+raw):"";
-  if(!expression&&(!Number.isFinite(value)||value<=1e-6||(angular?value>=180:value>1e6)))throw Error("Enter a valid positive dimension");
+  if(!expression&&!valid(value))throw Error(allowZero?"Enter a nonnegative positional dimension":"Enter a valid positive dimension");
   const candidate=copy(f);
   const parts=field.split("/"),target=parts.length===3?candidate.region_constraints.find(x=>x.parameter_id===parts[1]):candidate,key=parts.length===3?"value":field;
   if(!target)throw Error("Dimension target is missing");
@@ -103,7 +106,7 @@ async function evaluateSketchDimension(f,field,raw,current,factor=1,angular=fals
   const response=await fetch("/api/parameters",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({model:next})});
   const result=await response.json();if(!response.ok)throw Error(result.error||"Invalid dimension equation");
   value=result[name]?.mm;
-  if(!Number.isFinite(value)||value<=1e-6||(angular?value>=180:value>1e6))throw Error("Equation must evaluate to a valid positive dimension");
+  if(!valid(value))throw Error("Equation must evaluate to a valid "+(allowZero?"nonnegative positional":"positive")+" dimension");
   const updated={};for(const [id,row] of Object.entries(table))if(row.feature===f.id)updated[id]=row;
   return {value,rows:updated,result};
 }
@@ -752,9 +755,9 @@ function expandSketchPatterns(entities,patterns){
     if(first.a===hit.a&&(angle||first.role===hit.role))throw Error("Choose a different "+(angle?"line":"point"));
     const row={type:angle?"angle":dimMode,a:first.a,b:hit.a,parameter_id:uid()};
     if(angle){const a=session.entities[first.a],b=session.entities[hit.a],u=[a[1][0]-a[0][0],a[1][1]-a[0][1]],v=[b[1][0]-b[0][0],b[1][1]-b[0][1]],theta=Math.atan2(u[0]*v[1]-u[1]*v[0],u[0]*v[0]+u[1]*v[1]);row.value=Math.abs(theta)*180/Math.PI;row.side=theta<0?-1:1;if(row.value<.0001||row.value>179.9999)row.value=90}
-    else{row.point_a=first.role;row.point_b=hit.role;const dx=hit.q[0]-first.q[0],dy=hit.q[1]-first.q[1];row.value=dimMode==="distance_x"?Math.abs(dx):dimMode==="distance_y"?Math.abs(dy):Math.hypot(dx,dy);row.side=(dimMode==="distance_x"?dx:dy)<0?-1:1;if(row.value<1e-6)throw Error("Selected points have zero separation in this direction")}
+    else{row.point_a=first.role;row.point_b=hit.role;const dx=hit.q[0]-first.q[0],dy=hit.q[1]-first.q[1];row.value=dimMode==="distance_x"?Math.abs(dx):dimMode==="distance_y"?Math.abs(dy):Math.hypot(dx,dy);row.side=(dimMode==="distance_x"?dx:dy)<0?-1:1;if(row.value<1e-6&&dimMode==="distance")throw Error("Select distinct points, or use horizontal or vertical distance for zero separation")}
     const old=session.constraints.find(c=>c.type===row.type&&c.a===row.a&&c.b===row.b&&c.point_a===row.point_a&&c.point_b===row.point_b);
-    dimFirst=null;dimPending={session,row:old||row,position:p};status("Click to place dimension, then enter a value");draw();
+    dimFirst=null;dimPending={session,row:old||row,position:p,placementOnly:true};status("Click to place dimension, then enter a value");draw();
   }
   // General Dimension infers line length, radius, point pairs or angle from
   // geometry selection; explicit modes remain available for ambiguous cases.
@@ -784,7 +787,7 @@ function expandSketchPatterns(entities,patterns){
     const mid=pair&&pa&&pb?[(pa[0]+pb[0])/2,(pa[1]+pb[1])/2]:Array.isArray(e)?[(e[0][0]+e[1][0])/2,(e[0][1]+e[1][1])/2]:e.circle?[e.circle[0]+e.circle[2],e.circle[1]]:e.arc[1],q=sketchProject(mid);
     const pos=pending?(dimPending?.position||dimEditing?.position):dimOffsets()[row.parameter_id];
     const target=pos?sketchProject(pos):[q[0]+24,q[1]-26];
-    const diameter=row.type==="radius"&&!!e.circle,label=angular?Number(row.value.toPrecision(7))+"°":(diameter?"Ø ":row.type==="radius"?"R ":"")+Number((row.value*(diameter?2:1)/lengthScale()).toPrecision(7))+" "+lengthUnit();
+    const diameter=row.type==="radius"&&!!e.circle,expr=dimensionRow("constraint/"+row.parameter_id+"/value")?.[1]?.expression,label=(expr?"fx ":"")+(angular?Number(row.value.toPrecision(7))+"°":(diameter?"Ø ":row.type==="radius"?"R ":"")+Number((row.value*(diameter?2:1)/lengthScale()).toPrecision(7))+" "+lengthUnit());
     const w=ctx.measureText(label).width+12,h=19;
     if(angular){
       const b=(session.dragPreview||session.entities)[row.b];if(!Array.isArray(e)||!Array.isArray(b))return;
@@ -797,7 +800,7 @@ function expandSketchPatterns(entities,patterns){
       if(pair&&(!pa||!pb))return;
       const a=sketchProject(pair?pa:e[0]),b=sketchProject(pair?pb:e[1]);
       if(row.type==="distance_x"||row.type==="distance_y"){
-        const k=row.type==="distance_x"?0:1,j=1-k,aa=a.slice(),bb=b.slice();aa[j]=bb[j]=target[j];line(a,aa,"#b9e6f6",1);line(b,bb,"#b9e6f6",1);line(aa,bb,"#b9e6f6",1);dimArrow(aa,bb);dimArrow(bb,aa);target[k]=(aa[k]+bb[k])/2;
+        const k=row.type==="distance_x"?0:1,j=1-k,aa=a.slice(),bb=b.slice();aa[j]=bb[j]=target[j];line(a,aa,"#b9e6f6",1);line(b,bb,"#b9e6f6",1);line(aa,bb,"#b9e6f6",1);if(Math.hypot(aa[0]-bb[0],aa[1]-bb[1])<1){const l=aa.slice(),r=aa.slice();l[k]-=12;r[k]+=12;line(l,r,"#b9e6f6",1);dimArrow(aa,l);dimArrow(bb,r)}else{dimArrow(aa,bb);dimArrow(bb,aa)}target[k]=(aa[k]+bb[k])/2;
       }else{
       const dx=b[0]-a[0],dy=b[1]-a[1],n=Math.hypot(dx,dy)||1,normal=[-dy/n,dx/n];
       const d=(target[0]-q[0])*normal[0]+(target[1]-q[1])*normal[1],off=Math.abs(d)<14?(d>0?14:-14):d;
@@ -818,7 +821,7 @@ function expandSketchPatterns(entities,patterns){
     const field="constraint/"+row.parameter_id+"/value";
     input.value=dimensionInputValue(field,row.value,factor,angular);styleDimensionInput(input);
     dimEditing={row,position:position||dimOffsets()[row.parameter_id]};document.body.append(input);dimEditor=input;draw();input.focus();input.select();
-    input.addEventListener("keydown",async ev=>{ev.stopImmediatePropagation();if(ev.key==="Escape"){ev.preventDefault();closeDimEditor();draw();return}if(ev.key!=="Enter")return;ev.preventDefault();if(!active()||session!==s){closeDimEditor();return}
+    input.addEventListener("keydown",async ev=>{ev.stopImmediatePropagation();if(ev.key==="Escape"){ev.preventDefault();closeDimEditor();draw();return}if(ev.key!=="Enter"&&ev.key!=="Tab")return;ev.preventDefault();if(!active()||session!==s){closeDimEditor();return}
       try{if(input.readOnly)return;input.readOnly=true;
         const rows=s.constraints.filter(c=>c.parameter_id!==row.parameter_id&&!(c.type===row.type&&c.a===row.a&&c.b===row.b&&c.point_a===row.point_a&&c.point_b===row.point_b));
         const candidate={...s.feature,region_entities:copy(s.entities),region_constraints:[...rows,row]};
@@ -832,7 +835,7 @@ function expandSketchPatterns(entities,patterns){
         for(let a=0;a<entities.length;a++)for(let b=a+1;b<entities.length;b++)for(const [pa,p] of roles(entities[a]))for(const [pb,q] of roles(entities[b]))if(Math.hypot(p[0]-q[0],p[1]-q[1])<1e-7&&!rows.some(c=>["coincident","tangent"].includes(c.type)&&((c.a===a&&c.b===b&&c.point_a===pa&&c.point_b===pb)||(c.a===b&&c.b===a&&c.point_a===pb&&c.point_b===pa))))rows.push({type:"coincident",a,b,point_a:pa,point_b:pb,parameter_id:uid()});
         const all=[...rows,next];for(const [name,record] of Object.entries(resolved.rows)){const match=all.find(c=>"constraint/"+c.parameter_id+"/value"===record.field);if(match&&Number.isFinite(resolved.result[name]?.mm))match.value=resolved.result[name].mm}
         const accepted=await solveTransaction(all,null,{rows:resolved.rows,parameterId:next.parameter_id,position});
-        if(accepted){closeDimEditor();dimPending=null;draw()}else if(dimEditor===input){input.readOnly=false;input.focus();input.select()}
+        if(accepted){closeDimEditor();dimPending=null;draw();if(ev.key==="Tab"){const candidates=s.constraints.filter(c=>dimensionTypes.includes(c.type)),index=candidates.findIndex(c=>c.parameter_id===row.parameter_id);if(candidates.length>1){const next=candidates[(index+(ev.shiftKey?candidates.length-1:1))%candidates.length];editDimension(next,screen)}}}else if(dimEditor===input){input.readOnly=false;input.focus();input.select()}
       }catch(err){status(err.message,true);if(dimEditor===input){input.readOnly=false;input.select()}}
     });input.addEventListener("blur",()=>{if(dimEditor===input){closeDimEditor();draw()}});
   }
