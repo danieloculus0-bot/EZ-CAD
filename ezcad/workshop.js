@@ -2633,6 +2633,86 @@ style.textContent=`
   };
 })();
 
+// Pattern axes are native construction references; the displayed line is
+// a selection affordance, never a frozen coordinate transform.
+(()=>{
+    let session=null,hover=null,press=null;
+    const pattern=()=>mode==='model'&&['linear_pattern','circular_pattern'].includes(draft?.type);
+    const active=()=>pattern()&&session?.f===draft&&session.base===model;
+    const rows=f=>{
+        const eligible=new Set(earlierFeatures(f).filter(x=>x.type==='datum_axis').map(x=>x.id));
+        return (committedGeometry().construction||[]).filter(x=>x.kind==='axis'&&eligible.has(x.id));
+    };
+    function guides(){
+        if(!active())return [];
+        const data=committedGeometry(),span=Math.max(25.4,...(data.properties?.bounds||[]))*0.75;
+        return rows(draft).map(row=>{
+            const ends=[-span,span].map(t=>project(row.origin.map((v,i)=>v+t*row.direction[i])));
+            return {id:row.id,a:ends[0],b:ends[1]};
+        });
+    }
+    function nearest(p){
+        const hits=[];
+        for(const g of guides()){
+            const dx=g.b[0]-g.a[0],dy=g.b[1]-g.a[1],n=dx*dx+dy*dy;
+            if(n<4)continue;
+            const t=Math.max(0,Math.min(1,((p[0]-g.a[0])*dx+(p[1]-g.a[1])*dy)/n));
+            const d=Math.hypot(p[0]-g.a[0]-t*dx,p[1]-g.a[1]-t*dy);
+            if(d<=9)hits.push({id:g.id,d});
+        }
+        hits.sort((a,b)=>a.d-b.d);
+        return hits.length&&(!hits[1]||hits[1].d-hits[0].d>1)?hits[0].id:null;
+    }
+    const prior=renderForm;renderForm=function(){
+        prior();if(!active())session=hover=press=null;
+        if(!pattern())return;
+        const f=draft,earlier=earlierFeatures(f).filter(x=>x.type==='datum_axis');
+        for(const [key,fieldId] of [['axis','f_axis'],['second_axis','pattern_second_axis']]){
+            const field=$(fieldId);if(!field)continue;
+            const label=field.closest('.field');
+            const panel=document.createElement('div');panel.id='pattern_'+key+'_reference';
+            panel.innerHTML=select(key==='axis'?'Direction / rotation axis':'Second direction reference','pattern_'+key+'_ref',
+                [['','Principal axis'],...earlier.map(row=>[row.id,row.name||row.id])],f[key+'_ref']||'');
+            const ref=panel.querySelector('select');
+            if(f[key+'_ref']&&!earlier.some(row=>row.id===f[key+'_ref']))ref.append(new Option('Missing axis (reselect)',f[key+'_ref']));
+            ref.value=f[key+'_ref']||'';
+            const button=document.createElement('button');button.type='button';button.id='pattern_pick_'+key;button.textContent='Pick construction axis in viewport';panel.append(button);
+            label.after(panel);
+            const sync=()=>{
+                const enabled=key==='axis'||!!$('pattern_second_direction')?.checked;
+                panel.hidden=!enabled;ref.disabled=!enabled;button.disabled=!enabled||!rows(f).length;
+                field.disabled=!enabled||!!ref.value;
+                label.hidden=!enabled||!!ref.value;
+            };
+            ref.oninput=()=>{if(ref.value)f[key+'_ref']=ref.value;else delete f[key+'_ref'];sync();draw()};
+            button.onclick=()=>{session={f,base:model,key,ref};hover=null;status('Click a displayed construction axis');draw()};
+            if(key==='second_axis')$('pattern_second_direction')?.addEventListener('input',()=>{if(!$('pattern_second_direction').checked&&session?.key===key){session=hover=null}sync();draw()});
+            sync();
+        }
+    };
+    window.addEventListener('pointerdown',e=>{
+        press=active()&&e.target===c&&e.button===0&&!keyMode&&!e.shiftKey&&!e.ctrlKey&&!e.altKey&&!e.metaKey?loc(e):null;
+    },true);
+    window.addEventListener('pointermove',e=>{
+        if(!active()||e.target!==c||e.buttons||keyMode)return;
+        const id=nearest(loc(e));if(id!==hover){hover=id;draw()}
+    },true);
+    c.addEventListener('pointerleave',()=>{if(hover){hover=null;draw()}});
+    c.addEventListener('pointercancel',()=>press=null);
+    window.addEventListener('click',e=>{
+        const p=press;press=null;
+        if(!p||!active()||e.target!==c||e.button!==0||keyMode||e.shiftKey||e.ctrlKey||e.altKey||e.metaKey)return;
+        const q=loc(e);if(Math.hypot(q[0]-p[0],q[1]-p[1])>4)return;
+        e.preventDefault();e.stopImmediatePropagation();
+        const id=nearest(q);if(!id){status('Pick an unambiguous construction axis or use the reference list',true);return}
+        const ref=session.ref;session=hover=null;ref.value=id;ref.dispatchEvent(new Event('input',{bubbles:true}));status('Pattern axis selected');draw();
+    },true);
+    const drawBefore=draw;draw=function(){
+        drawBefore();if(!active())return;
+        ctx.save();try{for(const g of guides())line(g.a,g.b,g.id===hover?'#ffffff':'#69c4ed',g.id===hover?3:2)}finally{ctx.restore()}
+    };
+})();
+
 // Pick the actual construction point rather than entering endpoint coordinates.
 (()=>{
   let pick=null,hover=null,press=null;
