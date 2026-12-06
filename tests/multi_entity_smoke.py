@@ -416,6 +416,20 @@ try:
         page.locator('#open_line_by').fill('0 mm');page.locator('#open_line_by').press('Tab')
         page.locator('#finish_sketch').click()
         page.wait_for_function("!draft && Math.abs(mesh.properties.volume-4480)<.05",timeout=20000)
+        # Curved profile selection: a rotated slot is selected on its round end.
+        page.evaluate("""async()=>await commit({version:1,units:'in',features:[
+            {id:'prof',name:'Slot profile',type:'sketch',kind:'slot',plane:'XY',x:0,y:0,w:20,h:8,rotation:90},
+            {id:'guide',name:'Slot guide',type:'path',path:[[0,0,0],[0,0,12]],curve:'polyline'}
+        ]},'prof')""")
+        page.locator('[data-feature=sweep]').click()
+        page.locator('[data-view=top]').click();page.locator('#fit').click()
+        page.locator('#native_pick_f_sketch').click()
+        page.mouse.click(*model_screen([0,10,0]))
+        assert page.locator('#f_sketch').input_value()=='prof'
+        page.locator('#f_path_id').select_option('guide')
+        page.locator('#apply').click()
+        page.wait_for_function("!draft && model.features.length===3",timeout=20000)
+        assert abs(page.evaluate('mesh.properties.volume')-(96+16*math.pi)*12)<.02
         # Pick a visible reusable path, transformed to the offset circle center.
         page.evaluate("""async()=>await commit({version:1,units:'in',features:[
             {id:'prof',name:'Sweep profile',type:'sketch',kind:'circle',plane:'XY',x:7,y:3,r:2,offset:0},
@@ -584,6 +598,19 @@ try:
         assert page.evaluate('!!draft')
         page.locator('#fillet_station_position_0').fill('50')
         page.locator('#fillet_station_radius_0').fill('2 mm')
+        marker=page.locator('#native_fillet_station_0')
+        marker.wait_for(state='visible')
+        axis=page.evaluate("""()=>{
+            const data=selectionGeometry(),i=data.edge_refs.findIndex(r=>same(r,draft.edge_refs[0]));
+            const [a,b]=data.fillet_station_axes[i].map(p=>project(p));
+            return [b[0]-a[0],b[1]-a[1]];
+        }""")
+        box=marker.bounding_box();x=box['x']+box['width']/2;y=box['y']+box['height']/2
+        page.mouse.move(x,y);page.mouse.down()
+        page.mouse.move(x+.15*axis[0],y+.15*axis[1],steps=8);page.mouse.up()
+        assert abs(float(page.locator('#fillet_station_position_0').input_value())-65)<1
+        assert page.evaluate('draft.radius_stations[0].radius')==2
+        page.locator('#fillet_station_position_0').fill('50')
         page.locator('#apply').click()
         page.wait_for_function("!draft && model.features.length===3",timeout=20000)
         assert page.evaluate('model.features.at(-1).radius_stations')==[{'position':.5,'radius':2}]
