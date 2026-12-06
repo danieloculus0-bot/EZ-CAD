@@ -68,6 +68,40 @@ class SketchPairDimensionTests(unittest.TestCase):
         self.assertAlmostEqual(resolved['features'][0]['region_constraints'][0]['value'], 6.35)
         self.assertEqual(doc['features'][0]['region_constraints'][0]['value'], 5)
 
+    def test_centerline_diameter_full_value_side_and_formula(self):
+        from ezcad.parameters import resolve
+        # A wineglass-style radial profile point beside a sloped fixed centerline.
+        axis = [[0, 0], [3, 4]]
+        entities = [[[12, 20], [14, 22]]]
+        row = {'type': 'centerline_diameter', 'a': 0, 'point_a': 'start',
+               'axis': axis, 'axis_index': 0, 'value': 20, 'side': 1,
+               'parameter_id': 'rim'}
+        for side in (1, -1):
+            solved, report = solve_entities(entities, [{**row, 'side': side}])
+            x, y = solved[0][0]
+            self.assertAlmostEqual((3*y-4*x)/5, side*10, places=5)
+            self.assertEqual(report['degrees_of_freedom'], 3)
+        for invalid in [{'axis': [[0, 0], [0, 0]]}, {'value': 0},
+                        {'value': -2}, {'side': 0}]:
+            with self.assertRaises(ValueError):
+                solve_entities(entities, [{**row, **invalid}])
+        with self.assertRaises(ValueError):
+            solve_entities(entities, [row, {**row, 'value': 25}])
+        doc = {'version': 1, 'units': 'in', 'features': [
+            {'id': 's', 'type': 'sketch', 'kind': 'regions',
+             'region_entities': entities, 'region_construction': [axis],
+             'region_constraints': [row]}],
+            'parameters': {'rim_dia': {'feature': 's',
+                'field': 'constraint/rim/value', 'expression': '=1 1/2 in'}}}
+        resolved, receipt = resolve(doc)
+        self.assertAlmostEqual(receipt['rim_dia']['mm'], 38.1)
+        result = resolved['features'][0]['region_constraints'][0]
+        self.assertAlmostEqual(result['value'], 38.1)
+        solved, _ = solve_entities(entities, [result])
+        x, y = solved[0][0]
+        self.assertAlmostEqual((3*y-4*x)/5, 19.05, places=5)
+        self.assertEqual(doc['features'][0]['region_constraints'][0]['value'], 20)
+
     def test_point_line_invalid_and_conflicting_inputs(self):
         e = [[[0, 0], [10, 0]], {'circle': [4, 5, 1]}]
         row = {'type': 'point_line_distance', 'a': 1, 'b': 0,
