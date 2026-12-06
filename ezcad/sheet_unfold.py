@@ -943,13 +943,36 @@ def bend_allowance(theta, r_inside, t, k):
 
 
 def _table_k(table, r, t, angle_deg):
-    """Bend table rows: {'r_over_t': x, 'k_factor': k} (interpolated) or
-    {'radius': r, 'thickness': t, 'angle': deg, 'allowance': BA} (exact)."""
-    exact = [row for row in table if 'allowance' in row]
-    for row in exact:
-        if (abs(float(row['radius']) - r) <= 1e-4 * max(1, r) and abs(float(row['thickness']) - t) <= 1e-4 * max(1, t)
-                and abs(float(row['angle']) - angle_deg) <= 0.05):
+    """Look up a bend in a bend table.  Returns (k_factor, allowance) with at
+    most one of them set, or (None, None) when the table has no answer.
+
+    Row kinds (lengths in mm here; the caller converts from output units):
+      {'thickness', 'radius', 'angle', 'allowance'}  exact bend allowance
+      {'thickness', 'radius', 'angle', 'deduction'}  exact bend deduction,
+            converted with BA = 2 (R + t) tan(theta/2) - BD  (theta < 180)
+      {'thickness', 'radius', 'k_factor'}            K for that gauge/radius
+      {'r_over_t', 'k_factor'}                       K interpolated by R/t
+    Exact rows win over K rows; gauge-specific K wins over R/t interpolation.
+    Rows for another thickness are ignored (R/t rows apply to all).
+    """
+    def near(a, b, rel=1e-4):
+        return abs(float(a) - b) <= rel * max(1.0, abs(b))
+    for row in table:
+        if not ('thickness' in row and 'radius' in row and 'angle' in row):
+            continue
+        if not (near(row['radius'], r) and near(row['thickness'], t) and abs(float(row['angle']) - angle_deg) <= 0.05):
+            continue
+        if 'allowance' in row:
             return None, float(row['allowance'])
+        if 'deduction' in row:
+            th = math.radians(angle_deg)
+            if th >= math.pi - 1e-9:
+                raise SheetMetalError('Bend deduction is undefined at 180 degrees; give an allowance or K for hems')
+            return None, 2 * (r + t) * math.tan(th / 2) - float(row['deduction'])
+    for row in table:
+        if 'k_factor' in row and 'thickness' in row and 'radius' in row and 'angle' not in row:
+            if near(row['radius'], r) and near(row['thickness'], t):
+                return float(row['k_factor']), None
     kr = sorted((float(row['r_over_t']), float(row['k_factor'])) for row in table if 'r_over_t' in row)
     if not kr:
         return None, None
@@ -962,6 +985,63 @@ def _table_k(table, r, t, angle_deg):
         if x0 <= x <= x1:
             return k0 + (k1 - k0) * (x - x0) / (x1 - x0), None
     return None, None
+
+
+_TABLE_ALIASES = {
+    'thickness': ('thickness', 't', 'gauge thickness', 'material thickness', 'thk'),
+    'radius': ('radius', 'r', 'inside radius', 'bend radius', 'ir'),
+    'angle': ('angle', 'bend angle', 'a', 'deg', 'angle (deg)'),
+    'allowance': ('allowance', 'ba', 'bend allowance'),
+    'deduction': ('deduction', 'bd', 'bend deduction'),
+    'k_factor': ('k', 'k_factor', 'k-factor', 'k factor', 'kfactor'),
+    'r_over_t': ('r/t', 'r_over_t', 'r over t'),
+}
+
+
+def parse_bend_table(text):
+    """Bend table rows from CSV (comma, semicolon or tab separated).
+
+    Headers are matched case-insensitively against common names (Thickness,
+    Radius, Angle, BA / Bend Allowance, BD / Bend Deduction, K / K-Factor,
+    R/T).  Blank cells are skipped; every row must be a valid kind.
+    """
+    import csv
+    import io
+    sample = text[:4096]
+    try:
+        dialect = csv.Sniffer().sniff(sample, delimiters=',;\t')
+    except csv.Error:
+        dialect = csv.excel
+    reader = csv.reader(io.StringIO(text), dialect)
+    rows = [r for r in reader if any(c.strip() for c in r)]
+    if len(rows) < 2:
+        raise SheetMetalError('Bend table needs a header row and at least one data row')
+    header = []
+    for h in rows[0]:
+        key = h.strip().lower().replace('\ufeff', '')
+        key = next((k for k, names in _TABLE_ALIASES.items() if key in names), None)
+        header.append(key)
+    if not any(header):
+        raise SheetMetalError('Bend table header not recognised (use Thickness, Radius, Angle, BA/BD/K or R/T)')
+    out = []
+    for n, r in enumerate(rows[1:], start=2):
+        row = {}
+        for key, cell in zip(header, r):
+            if key and cell.strip():
+                try:
+                    row[key] = float(cell.strip())
+                except ValueError as exc:
+                    raise SheetMetalError(f'Bend table row {n}: "{cell}" is not a number') from exc
+        ok = (('allowance' in row or 'deduction' in row) and {'thickness', 'radius', 'angle'} <= set(row)) \
+            or ('k_factor' in row and ({'thickness', 'radius'} <= set(row) or 'r_over_t' in row))
+        if not ok:
+            raise SheetMetalError(f'Bend table row {n} is incomplete')
+        if 'k_factor' in row and not 0 <= row['k_factor'] <= 1:
+            raise SheetMetalError(f'Bend table row {n}: K must be 0-1')
+        if 'k_factor' in row and 'angle' in row and 'allowance' not in row and 'deduction' not in row:
+            row.pop('angle')
+        out.append(row)
+    return out
 
 
 # --------------------------------------------------------------------------
@@ -1514,7 +1594,7 @@ def _develop_joint(rec, a, i, ei, pm, maps, bid, k_factor, bend_table, overrides
     ba_fixed = ov.get('allowance')
     source = 'override' if ('k_factor' in ov or ba_fixed is not None) else 'global'
     if ba_fixed is None and 'k_factor' not in ov and bend_table:
-        tk, tba = _table_k(bend_table, R, t, math.degrees(theta)) if R > 0 else _table_k([r for r in bend_table if 'allowance' in r], R, t, math.degrees(theta))
+        tk, tba = _table_k(bend_table, R, t, math.degrees(theta)) if R > 0 else _table_k([r for r in bend_table if 'allowance' in r or 'deduction' in r], R, t, math.degrees(theta))
         if tba is not None:
             ba_fixed, source = tba, 'table'
         elif tk is not None:
@@ -1828,7 +1908,7 @@ def _r(p, nd=7):
 
 # --------------------------------------------------------------------------
 # public pipeline
-DEFAULTS = {'body': None, 'fixed_face': 'auto', 'k_factor': 0.5, 'bend_table': [], 'overrides': {}, 'rips': [], 'output_units': None,
+DEFAULTS = {'body': None, 'fixed_face': 'auto', 'k_factor': 0.5, 'bend_table': [], 'bend_table_csv': None, 'overrides': {}, 'rips': [], 'output_units': None,
             'sharp_bend_radius': None, 'forming': 'refuse'}
 
 
@@ -1836,9 +1916,12 @@ def _settings_mm(s, out_unit):
     """Length-valued settings are given in the output units; convert to mm."""
     f = UNIT_MM[out_unit]
     table = []
-    for row in s.get('bend_table') or []:
+    rows = list(s.get('bend_table') or [])
+    if s.get('bend_table_csv'):
+        rows += parse_bend_table(s['bend_table_csv'])
+    for row in rows:
         row = dict(row)
-        for k in ('radius', 'thickness', 'allowance'):
+        for k in ('radius', 'thickness', 'allowance', 'deduction'):
             if k in row:
                 row[k] = float(row[k]) * f
         table.append(row)

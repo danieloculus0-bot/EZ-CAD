@@ -258,6 +258,31 @@ class FormedStepDevelopment(unittest.TestCase):
             areas.add(round(r['blank']['area'], 6))
         self.assertEqual(len(areas), 1)
 
+    def test_bend_table_csv_deduction_k_and_rt(self):
+        # inch shop chart: 14 ga (.0747) at R.125 by deduction; R.25 by gauge K;
+        # anything else by R/T interpolation
+        s = F.u_channel(L=(1 * 25.4, 2 * 25.4, 1 * 25.4), R=(.125 * 25.4, .25 * 25.4), t=.0747 * 25.4, W=2 * 25.4)
+        raw = F.step_bytes(s, 'in')
+        csv_text = ('\ufeffThickness;Radius;Angle;BD;K-Factor;R/T\n'
+                    '0.0747;0.125;90;0.1200;;\n'
+                    '0.0747;0.250;;;0.42;\n'
+                    ';;;;0.30;1\n;;;;0.45;5\n')
+        r = U.run(raw, {'k_factor': .5, 'bend_table_csv': csv_text})
+        th = math.pi / 2
+        ba_small = 2 * (.125 + .0747) * math.tan(th / 2) - .12        # from the deduction row
+        ba_large = th * (.25 + .42 * .0747)                            # gauge-specific K
+        self.assertAlmostEqual(r['blank']['width'], 4 + ba_small + ba_large, places=9)
+        self.assertEqual(sorted(b['allowance_source'] for b in r['bends']), ['table', 'table'])
+        # R/T interpolation when the gauge rows do not match
+        r2 = U.run(raw, {'bend_table_csv': 'r/t,k\n1,0.30\n5,0.45\n'})
+        kk = lambda rt: .30 + (.45 - .30) * (rt - 1) / 4
+        self.assertAlmostEqual(r2['blank']['width'],
+                               4 + th * (.125 + kk(.125 / .0747) * .0747) + th * (.25 + kk(.25 / .0747) * .0747), places=9)
+        with self.assertRaises(U.SheetMetalError):
+            U.parse_bend_table('Thickness,Radius,Angle\n0.06,0.06,90\n')       # no BA/BD/K
+        with self.assertRaises(U.SheetMetalError):
+            U.parse_bend_table('R/T,K\n1,1.4\n')                              # K out of range
+
     def test_closed_loop_requires_rip(self):
         raw = F.step_bytes(F.closed_tube(W=40, D=30, R=4, t=1.5, L=50))
         with self.assertRaises(U.SheetMetalError) as cm:

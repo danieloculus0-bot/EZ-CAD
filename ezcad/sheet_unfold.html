@@ -60,6 +60,8 @@ td input{width:64px}
     <label>Output units <select id="units"><option value="">Same as STEP</option><option value="in">inch</option><option value="mm">mm</option></select></label>
     <label>Sharp-corner radius <input type="number" id="sharp" placeholder="off" min="0" step="any"></label>
     <label>Forming features <select id="forming"><option value="refuse">Refuse</option><option value="footprint">Footprint</option></select></label>
+    <label>Bend table (CSV) <span><button id="tblBtn" type="button">Load…</button><input type="file" id="tblFile" accept=".csv,.txt,.tsv"></span></label>
+    <div id="tblInfo" class="hint"></div>
     <label>Rip edges <input type="text" id="rips" placeholder="e.g. 12,40" style="width:110px;background:#151a1f;border:1px solid var(--line);color:var(--text);padding:3px 5px;border-radius:3px"></label>
     <div class="row"><button id="recognize" disabled>Recognize</button><button class="primary" id="develop" disabled>Develop</button></div>
   </section>
@@ -91,6 +93,7 @@ function settings(){
   if($("sharp").value!=="")st.sharp_bend_radius=+$("sharp").value;
   const rips=$("rips").value.split(/[ ,]+/).filter(Boolean).map(Number).filter(Number.isInteger);
   if(rips.length)st.rips=rips;
+  if(S.table)st.bend_table_csv=S.table;
   st.fixed_face=S.fixed===null?"auto":S.fixed;
   if(S.body!==null)st.body=S.body;
   return st;
@@ -118,11 +121,15 @@ $("docFile").onchange=async e=>{
     const re=await api({operation:"regenerate",document:doc});if(re.error)throw Object.assign(new Error(re.error),{issues:re.issues});
     S.doc=re;S.b64=re.source.step_base64||null;S.name=re.source.filename;$("file").textContent=re.source.filename+" (document)";
     const st=re.settings;$("k").value=st.k_factor;$("forming").value=st.forming||"refuse";$("units").value=st.output_units||"";
-    $("sharp").value=st.sharp_bend_radius??"";S.overrides=st.overrides||{};S.fixed=st.fixed_face.index;S.body=st.body??null;$("fixedLbl").textContent="Face "+S.fixed;
+    $("sharp").value=st.sharp_bend_radius??"";S.overrides=st.overrides||{};S.fixed=st.fixed_face.index;S.body=st.body??null;S.table=st.bend_table_csv||null;$("tblInfo").textContent=S.table?"Bend table from document":"";$("fixedLbl").textContent="Face "+S.fixed;
     if(S.b64){S.mesh=await api({operation:"mesh",source_b64:S.b64});fit();draw()}
     $("recognize").disabled=$("develop").disabled=!S.b64;showResult();status("Document regenerated from embedded source");
   }catch(err){status(err.message,true)}
 };
+$("tblBtn").onclick=()=>$("tblFile").click();
+$("tblFile").onchange=async e=>{const f=e.target.files[0];if(!f)return;S.table=await f.text();
+  $("tblInfo").innerHTML=`${esc(f.name)} · ${S.table.trim().split(/\r?\n/).length-1} rows <a href="#" id="tblClear">clear</a>`;
+  $("tblClear").onclick=ev=>{ev.preventDefault();S.table=null;$("tblInfo").textContent=""};status("Bend table loaded; Develop to apply")};
 $("autoFace").onclick=()=>{S.fixed=null;if(S.mesh&&S.mesh.bodies>1){status("Multiple bodies: click a face of the part to develop",true)}$("fixedLbl").textContent="Automatic";draw()};
 $("recognize").onclick=recognize;
 $("develop").onclick=develop;
