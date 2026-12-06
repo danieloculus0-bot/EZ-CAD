@@ -85,6 +85,28 @@ try:
             with page.expect_download() as ev:
                 editor.get_by_role('button',name='Export '+fmt,exact=True).click()
             assert Path(ev.value.path()).stat().st_size>0
+        with page.expect_response(lambda r:'/api/drawing' in r.url and r.request.method=='POST') as unsectioned:
+            editor.get_by_role('button',name='Remove section',exact=True).click()
+        assert unsectioned.value.ok
+        data=unsectioned.value.json()
+        import math
+        target=next(t for t in data['point_targets'] if t['view']=='FRONT' and t['kind']=='midpoint'
+                    and abs(math.dist(*t['edge'])-math.hypot(38.1,25.4))<1e-5)
+        editor.get_by_role('button',name='Inclined auxiliary view',exact=True).click()
+        editor.get_by_label('Inclined view scale').fill('.5')
+        xy=svg.evaluate('(s,p)=>{const q=new DOMPoint(...p).matrixTransform(s.getScreenCTM());return [q.x,q.y]}',target['point'])
+        page.mouse.move(*xy)
+        expect(editor.locator('[data-inclined-overlay] polygon')).to_be_visible()
+        with page.expect_response(lambda r:'/api/drawing' in r.url and r.request.method=='POST') as inclined:
+            page.mouse.click(*xy)
+        assert inclined.value.ok
+        receipt=inclined.value.json()['inclined_view_receipts'][0]
+        assert abs(receipt['selected_edge_length_in']-math.hypot(1.5,1))<1e-6
+        expect(editor.locator('polyline[data-view="AUXILIARY A"][data-edge="visible"]').first).to_be_visible()
+        with page.expect_download() as ev:
+            editor.get_by_role('button',name='Save native drawing',exact=True).click()
+        native=json.loads(Path(ev.value.path()).read_text(encoding='utf-8'))
+        assert native['auxiliary_views'][0]['spec']['edge']==target['edge']
         assert not errors,errors
         browser.close()
         print('PASS: original rib bracket, graphical section, dimensional revision, native save and vector exports')
