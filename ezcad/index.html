@@ -1517,6 +1517,12 @@ function moveMixedHandle(loop,handle,p){
         for(const path of data.spatial_paths||[]){
           if(path.id===draft?.id)continue;
           for(const [i,p] of path.points.entries())add(p,{key:'path:'+path.id+':'+path.vertex_ids[i],label:'3D sketch point '+(i+1),path_ref:path.id,path_vertex:path.vertex_ids[i]});
+          for(const curve of path.projected||[]){
+            for(const [i,p] of (curve.points||[]).entries()){
+              const id=curve.vertex_ids?.[i];if(!id)continue;
+              add(p,{key:'path:'+path.id+':'+id,label:'Projected edge endpoint',path_ref:path.id,path_vertex:id});
+            }
+          }
         }
       }
       if(kind==='spatial_path_point'&&!points.length){
