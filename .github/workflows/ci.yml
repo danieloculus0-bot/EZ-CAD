@@ -45,6 +45,10 @@ jobs:
 
       - run: python tests/benchmark_assembly_smoke.py
 
+      - run: python tests/benchmark_desktop_smoke.py
+
+      - run: python tests/benchmark_enclosure_smoke.py
+
       - run: python tests/multi_entity_smoke.py
 
       - run: python tests/polish_smoke.py

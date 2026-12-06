@@ -1805,7 +1805,7 @@ window.addEventListener('click',e=>{
     e.preventDefault();e.stopImmediatePropagation();
     const face=frontFace(...loc(e),mesh).hit;
     if(face?.ref.kind!=='PLANE'){status('Pick a visible planar face',true);return}
-    const source=mesh.projection_source;faceSketchPick=null;
+    const source=face.source_feature||mesh.projection_source;faceSketchPick=null;
     chooseSketchPlane('XY');draft.face_source=source;draft.sketch_face=copy(face.ref);renderForm();draw();
 },true);
 const constructionDraw=draw;

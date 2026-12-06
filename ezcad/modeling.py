@@ -74,16 +74,58 @@ def copies(f,tool):
     end=tuple(c[k]+a[k] for k in range(3))
     return [tool.rotate(c,end,step*i) for i in range(1,n)]
 
+FUZZY_MM=1e-6
+
+
+def _occt_boolean(kind,shape,tool,fuzzy=FUZZY_MM):
+    """Direct OCCT Boolean with a small fuzzy tolerance."""
+    from OCP.BRepAlgoAPI import BRepAlgoAPI_Cut, BRepAlgoAPI_Fuse
+    from OCP.TopTools import TopTools_ListOfShape
+    op=(BRepAlgoAPI_Fuse if kind=='join' else BRepAlgoAPI_Cut)()
+    a=TopTools_ListOfShape();a.Append(shape.wrapped)
+    b=TopTools_ListOfShape();b.Append(tool.wrapped)
+    op.SetArguments(a);op.SetTools(b);op.SetFuzzyValue(fuzzy);op.Build()
+    if not op.IsDone() or op.Shape().IsNull():
+        return None
+    return cq.Shape.cast(op.Shape()).clean()
+
+
+def _boolean(kind,shape,tool):
+    """Join or cut with a validated fallback.
+
+    CadQuery's Boolean wrapper occasionally returns a null shape for valid
+    touching or coincident inputs (for example a boss whose axis lies in a
+    face plane). Retry once with a direct OCCT Boolean at a 1e-6 mm fuzzy
+    tolerance and accept it only if it is a valid solid whose volume lies
+    within the bounds the operation implies; otherwise explain the failure.
+    """
+    try:
+        result=(shape.fuse(tool) if kind=='join' else shape.cut(tool)).clean()
+        if result.isValid() and result.Solids():
+            return result
+    except (ValueError,RuntimeError,AttributeError):
+        result=None
+    retry=_occt_boolean(kind,shape,tool)
+    if retry is not None and retry.isValid() and retry.Solids():
+        a,b,v=shape.Volume(),tool.Volume(),retry.Volume()
+        eps=1e-6*max(a,b,1.)
+        bounded=(max(a,b)-eps<=v<=a+b+eps) if kind=='join' else (max(0.,a-b)-eps<=v<=a+eps)
+        if bounded:
+            return retry
+    raise ValueError('The geometry kernel could not '+('join' if kind=='join' else 'cut')+' this feature with the part '
+                     '(usually exactly coincident or tangent faces); change a dimension slightly or the feature extent')
+
+
 def combine(shape,tool,operation):
     if operation=='cut':
         if shape is None: raise ValueError('Cut requires existing solid')
-        result=shape.cut(tool).clean()
+        result=_boolean('cut',shape,tool)
         if shape.Volume()-result.Volume()<1e-9: raise ValueError('Cut does not intersect solid')
         return result
     if operation=='new_body':
         return tool if shape is None else cq.Compound.makeCompound(shape.Solids()+tool.Solids())
     if operation!='join': raise ValueError('Invalid operation')
-    return tool if shape is None else shape.fuse(tool).clean()
+    return tool if shape is None else _boolean('join',shape,tool)
 
 def targeted_cut(shape, tool, source):
     """Select a body by exact positive-volume overlap with its additive origin.

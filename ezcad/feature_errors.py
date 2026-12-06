@@ -62,6 +62,6 @@ def readable(message, units='in'):
     m = re.search(r'(Outer|Inner) sketch loop( \d+)? is invalid: (?:Ring )?Self-intersection\[([-0-9.e+]+) ([-0-9.e+]+)\]', message)
     if m:
         where = f'{length(m.group(3), units)}, {length(m.group(4), units)}'
-        loop = 'Sketch outline' if m.group(1) == 'Outer' else f'Inner loop{m.group(2)}'
+        loop = 'Outer sketch loop' if m.group(1) == 'Outer' else f'Inner sketch loop{m.group(2)}'
         return message[:m.start()] + f'{loop} crosses itself near ({where}); move a vertex so no edges cross.'
     return message

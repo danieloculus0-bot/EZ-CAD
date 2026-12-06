@@ -65,6 +65,56 @@ def _simple_context(features, shape):
             'bounds':bounds, 'scheme':scheme}
 
 
+def _shell_context(active, shape):
+    """Name faces and edges of a rectangular prism shelled open at top or bottom.
+
+    Outer boundaries keep rect-extrusion roles relative to the outer bounds
+    (['outer', ...]); inner boundaries get the same roles relative to the
+    cavity bounds (['inner', ...]), which are the outer bounds inset by the
+    wall thickness except on the open side. Roles are recomputed from the
+    current dimensions, so a sketch on the inner floor survives length,
+    width, height and wall edits.
+    """
+    sketch, extrusion, shell = active
+    if (sketch.get('kind') != 'rectangle' or shell.get('face_ref') or shell.get('face_refs')
+            or shell.get('side','top') not in ('top','bottom')
+            or shell.get('shell_direction','inward') != 'inward' or shell.get('shell_join','arc') != 'arc'
+            or sketch.get('plane','XY') != 'XY' or shape is None or len(shape.Solids()) != 1):
+        return None
+    from .kernel import profile
+    try:
+        base = profile(sketch).extrude(float(extrusion['distance']), combine=False).val()
+        t = float(shell['size'])
+    except (KeyError,TypeError,ValueError):
+        return None
+    context = _simple_context(active[:2], base)
+    if context is None or context['scheme'] != 'rect-extrusion-v1' or not math.isfinite(t) or t <= 0:
+        return None
+    lo, hi = context['bounds']
+    inner_lo = [lo[0]+t, lo[1]+t, lo[2]+t]
+    inner_hi = [hi[0]-t, hi[1]-t, hi[2]-t]
+    if shell.get('side','top') == 'top':
+        inner_hi[2] = hi[2]
+    else:
+        inner_lo[2] = lo[2]
+    if any(b-a <= 10*TOL for a,b in zip(inner_lo,inner_hi)):
+        return None
+    lengths = [b-a for a,b in zip(lo,hi)]
+    cavity = math.prod(b-a for a,b in zip(inner_lo,inner_hi))
+    if not math.isclose(shape.Volume(), math.prod(lengths)-cavity, rel_tol=1e-7, abs_tol=TOL):
+        return None
+    return {'source': {**context['source'], 'shell': shell['id'], 'side': shell.get('side','top')},
+            'bounds': [lo, hi], 'inner': [inner_lo, inner_hi], 'scheme': 'rect-shell-v1'}
+
+
+def _shell_role(ref, context):
+    outer = _role(ref, context['bounds'])
+    inner = _role(ref, context.get('inner', []))
+    if (outer is None) == (inner is None):
+        return None
+    return ['outer', *outer] if outer is not None else ['inner', *inner]
+
+
 def _polygon_context(sketch, extrusion, shape):
     """Name straight-sided polygon prism boundaries by sketch edge index.
 
@@ -156,6 +206,8 @@ def prism_context(features, shape):
     active = [f for f in features if not f.get('suppressed')]
     if len(active) <= 2:
         return _simple_context(active, shape)
+    if len(active) == 3 and active[2].get('type') == 'shell':
+        return _shell_context(active, shape)
     if shape is None or len(shape.Solids()) != 1:
         return None
     first, extrusion = active[:2]
@@ -328,6 +380,8 @@ def _context_role(ref,context):
         return _circle_role(ref,context['bounds'],context['source'])
     if context['scheme']=='polygon-extrusion-v1':
         return _polygon_role(ref,context.get('polygon'))
+    if context['scheme']=='rect-shell-v1':
+        return _shell_role(ref,context)
     return None
 
 
@@ -344,7 +398,8 @@ def persistent_reference(obj, context):
         if role is not None:
             ref['topology'] = {'scheme':context['scheme'], 'source':context['source'],
                                'bounds':context['bounds'], 'role':role,
-                               **({'polygon':context['polygon']} if 'polygon' in context else {})}
+                               **({'polygon':context['polygon']} if 'polygon' in context else {}),
+                               **({'inner':context['inner']} if 'inner' in context else {})}
     return ref
 
 
@@ -383,7 +438,7 @@ def resolve_persistent(objects, ref, context):
                 or len(saved['bottom'])!=len(context.get('polygon',{}).get('bottom',[]))):
             raise ValueError(error)
     role = _context_role(ref,{'scheme':topology['scheme'],'source':context['source'],'bounds':topology.get('bounds',[]),
-                              'polygon':topology.get('polygon')})
+                              'polygon':topology.get('polygon'),'inner':topology.get('inner')})
     if role is None or role != topology.get('role'):
         raise ValueError(error)
     matches = [o for o in objects if reference(o)['kind'] == ref['kind']

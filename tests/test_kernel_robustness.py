@@ -240,7 +240,7 @@ class StaleHoleProvenance(unittest.TestCase):
 class DesignerMessages(unittest.TestCase):
     def test_crossing_sketch_reports_location_in_document_units(self):
         model = doc(dict(id='s', type='sketch', kind='polygon', plane='XY', points=[[0, 0], [20, 20], [20, 0], [0, 20]]))
-        with self.assertRaisesRegex(ValueError, r'Sketch outline crosses itself near \(0\.3937 in, 0\.3937 in\)'):
+        with self.assertRaisesRegex(ValueError, r'Outer sketch loop crosses itself near \(0\.3937 in, 0\.3937 in\)'):
             rebuild(model)
 
     def test_empty_dimension_is_not_an_interpreter_error(self):
@@ -251,3 +251,69 @@ class DesignerMessages(unittest.TestCase):
             rebuild(model)
         self.assertIn('empty or not a number', str(caught.exception))
         self.assertNotIn('float()', str(caught.exception))
+
+
+class BooleanFallback(unittest.TestCase):
+    def test_boss_with_axis_in_bottom_face_plane_joins(self):
+        # Captured from the GUI: a boss sketched on a shell wall, centred on
+        # the wall's bottom edge. CadQuery's fuse returned a null shape.
+        import json
+        from pathlib import Path
+        model = json.loads((Path(__file__).parent / 'fixtures' / 'boss_on_wall_edge.json').read_text())
+        shape = rebuild(model)
+        base = rebuild(dict(model, features=model['features'][:3]))
+        self.assertTrue(shape.isValid())
+        self.assertEqual(len(shape.Solids()), 1)
+        self.assertAlmostEqual(shape.Volume() - base.Volume(), math.pi * 3.81**2 * 19.05, places=3)
+
+    def test_fallback_rejects_out_of_bounds_results(self):
+        from ezcad.modeling import _boolean
+        a = cq.Solid.makeBox(10, 10, 10)
+        b = cq.Solid.makeBox(10, 10, 10, cq.Vector(5, 0, 0))
+        self.assertAlmostEqual(_boolean('join', a, b).Volume(), 1500, places=6)
+        self.assertAlmostEqual(_boolean('cut', a, b).Volume(), 500, places=6)
+
+
+class ShellAndStageNaming(unittest.TestCase):
+    BOX = [dict(id='s', type='sketch', kind='rectangle', plane='XY', x=0, y=0, w=101.6, h=76.2),
+           dict(id='e', type='extrude', sketch='s', distance=50.8),
+           dict(id='sh', type='shell', size=2.54, side='top')]
+
+    def test_inner_floor_sketch_survives_box_and_wall_edits(self):
+        import copy, json
+        from ezcad.kernel import preview
+        model = doc(*copy.deepcopy(self.BOX))
+        faces = [r['ref'] for r in preview(model)['face_meshes']]
+        roles = [(r.get('topology') or {}).get('role') for r in faces]
+        self.assertEqual(sum(r is not None for r in roles), 10)  # every face but the open rim
+        floor = next(r for r in faces if (r.get('topology') or {}).get('role') == ['inner', 'mid', 'mid', 'min'])
+        model['features'] += [dict(id='s2', type='sketch', kind='circle', x=-38.1, y=-25.4, r=3.81, plane='XY',
+                                   face_source='sh', sketch_face=floor, offset=0),
+                              dict(id='b', type='extrude', sketch='s2', distance=19.05)]
+        model = json.loads(json.dumps(model))
+        model['features'][0]['w'] = 127; model['features'][1]['distance'] = 63.5; model['features'][2]['size'] = 3.175
+        shape = rebuild(model)
+        boss = math.pi * 3.81**2 * 19.05
+        cavity = (127 - 6.35) * (76.2 - 6.35) * (63.5 - 3.175)
+        self.assertAlmostEqual(shape.Volume(), 127 * 76.2 * 63.5 - cavity + boss, places=3)
+        self.assertTrue(shape.isInside(cq.Vector(-38.1, -25.4, 3.175 + 10)))
+
+    def test_unchanged_wall_is_named_at_its_earliest_stage(self):
+        import copy, json
+        from ezcad.kernel import preview
+        model = doc(*copy.deepcopy(self.BOX),
+                    dict(id='s2', type='sketch', kind='circle', x=-38.1, y=-25.4, r=3.81, plane='XY', offset=2.54),
+                    dict(id='b', type='extrude', sketch='s2', distance=19.05),
+                    dict(id='p', type='linear_pattern', source='b', axis='X', count=2, spacing=76.2))
+        front = [r for r in preview(model)['face_meshes']
+                 if r['ref'].get('kind') == 'PLANE' and abs(r['ref']['center'][1] + 38.1) < 1e-6]
+        self.assertEqual(len(front), 1)
+        self.assertEqual(front[0]['source_feature'], 'e')
+        model['features'] += [dict(id='s3', type='sketch', kind='rectangle', x=0, y=0, w=25.4, h=12.7, plane='XY',
+                                   face_source='e', sketch_face=front[0]['ref'], offset=0),
+                              dict(id='c', type='extrude', sketch='s3', distance=-5.08, operation='cut')]
+        model = json.loads(json.dumps(model))
+        model['features'][0]['h'] = 88.9; model['features'][1]['distance'] = 63.5
+        shape = rebuild(model)
+        self.assertFalse(shape.isInside(cq.Vector(0, -44.45 + 1, 31.75)))
+        self.assertTrue(shape.isInside(cq.Vector(30, -44.45 + 1, 31.75)))
