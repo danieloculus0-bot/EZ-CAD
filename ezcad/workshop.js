@@ -2086,7 +2086,7 @@ document.head.append(style);
 const menu=document.createElement('div');menu.id='ez_model_context';menu.hidden=true;menu.setAttribute('role','menu');menu.setAttribute('aria-label','Feature commands');document.body.append(menu);
 let returnId=null,renaming=false;
 const rows=()=>Array.from(tree.children).filter(n=>n.classList.contains('node'));
-function rowFor(id){return rows().find(n=>n.dataset.featureId===id)||null}
+function rowFor(id){const hits=rows().filter(n=>n.dataset.featureId===id&&!n.hidden);return hits.find(n=>n.dataset.browserRole!=='reference')||hits[0]||null}
 function featureFor(row){return model.features.find(f=>f.id===row.dataset.featureId)||null}
 function decorate(){for(const row of rows()){row.tabIndex=0;row.setAttribute('aria-haspopup','menu')}}
 decorate();new MutationObserver(()=>{decorate();if(!menu.hidden)close()}).observe(tree,{childList:true});
@@ -2119,6 +2119,8 @@ function open(row,x,y){
  command('rename','Rename',()=>rename(f.id));
  command('suppress',f.suppressed?'Unsuppress':'Suppress',()=>$('suppress')?.click());
  if(f.type==='sketch'&&!f.suppressed){
+  const uses=model.features.filter(x=>sketchReferences(x).includes(f.id)).length;
+  if(uses<2)command('share_sketch',f.browser_shared?'Stop sharing sketch':'Share sketch',async()=>{const next=copy(model),sk=next.features.find(x=>x.id===f.id);if(sk.browser_shared)delete sk.browser_shared;else sk.browser_shared=true;await commit(next,f.id)});
   command('extrude','Extrude this sketch',()=>startFeature('extrude'));
   command('revolve','Revolve this sketch',()=>startFeature('revolve'));
   command('sweep','Sweep this sketch',()=>startFeature('sweep'));
