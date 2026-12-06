@@ -78,6 +78,21 @@ try:
         feature=page.locator('#native_feature_value');feature.wait_for();feature.fill('8')
         page.wait_for_function("document.querySelector('#native_feature_inline [role=status]')?.textContent==='Exact preview'")
         assert page.evaluate('model.features.length')==1
+        # Drag the signed native extrusion manipulator. Exact preview remains
+        # transient, and pointer displacement is measured along the projected normal.
+        page.evaluate("setView('iso');draw()")
+        handle=page.locator('#native_extrude_handle');handle.wait_for(state='visible')
+        projected=page.evaluate("""()=>{const f=model.features.find(x=>x.id===draft.sketch);
+            const frame=mesh.sketch_frames?.[f.id]||currentConstructionFrame(f);
+            const a=project(frame.origin),b=project(frame.origin.map((v,i)=>v+frame.normal[i]));
+            return [b[0]-a[0],b[1]-a[1]]}""")
+        rect=handle.bounding_box();cx=rect['x']+rect['width']/2;cy=rect['y']+rect['height']/2
+        page.mouse.move(cx,cy);page.mouse.down()
+        page.mouse.move(cx+4*projected[0],cy+4*projected[1],steps=6);page.mouse.up()
+        page.wait_for_function("Math.abs(parseLength(document.querySelector('#native_feature_value').value)-12)<.4")
+        page.wait_for_function("document.querySelector('#native_feature_inline [role=status]')?.textContent==='Exact preview'")
+        assert page.evaluate('model.features.length')==1
+        feature.fill('8')
         feature.press('Enter');ready();assert abs(volume()-2500)<.02
         assert page.locator('#tree [data-feature-id]').count()==2
         assert page.locator('#tree .browser-expand').count()==1
