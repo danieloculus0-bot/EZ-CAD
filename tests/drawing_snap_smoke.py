@@ -535,6 +535,57 @@ try:
         expect(state).to_have_text('Unsaved drawing changes')
         assert not answers,answers
         assert not errors,errors
+        # Select the actual slot ends with the mouse, then reopen on a rotated revision.
+        answers.append(True)
+        editor.get_by_role('button',name='Close',exact=True).click()
+        expect(editor).to_have_count(0)
+        slotted={'version':1,'units':'in','features':[
+            dict(prism['features'][0],w=50.8,h=38.1),dict(prism['features'][1]),
+            dict(id='slot',type='sketch',kind='slot',plane='XY',offset=6.35,
+                 x=0,y=0,w=25.4,h=6.35,rotation=0),
+            dict(id='slot-cut',type='extrude',sketch='slot',distance=-6.35,operation='cut')]}
+        assert page.evaluate('(m)=>commit(m,null)',slotted)
+        with page.expect_response(lambda r:'/api/drawing' in r.url and r.request.method=='POST') as opened:
+            page.get_by_role('button',name='Drawing sheet editor').click()
+        assert opened.value.ok
+        with page.expect_response(lambda r:'/api/drawing' in r.url and r.request.method=='POST') as scaled:
+            editor.get_by_role('combobox',name='Drawing scale').select_option('1')
+        assert scaled.value.ok
+        refs=scaled.value.json()['point_targets']
+        origin=scaled.value.json()['view_frames']['TOP']['origin']
+        def slot_end(end,kind):
+            return next(r for r in refs if r['view']=='TOP' and r['kind']==kind
+                        and r.get('native_slot',{}).get('end')==end)
+        for kind,offset,nominal in (('arc_apex',.65,'1.000'),('arc_center',-.65,'0.750')):
+            answers.extend(['aligned','3','.005,.002'])
+            editor.get_by_role('button',name='Point dimension',exact=True).click()
+            click(slot_end('start',kind)['point'])
+            click(slot_end('end',kind)['point'])
+            with page.expect_response(lambda r:'/api/drawing' in r.url and r.request.method=='POST') as dim:
+                click([origin[0],origin[1]+offset])
+            assert dim.value.ok
+            spec=dim.value.request.post_data_json['drawing']['point_dimensions'][-1]
+            assert all('native_slot' in spec[k] for k in ('first','second'))
+            assert dim.value.json()['dimensions'][-1]['nominal_text']==nominal
+        expect(editor.locator('[data-point-dimension]')).to_have_count(2)
+        with page.expect_download() as ev:
+            editor.get_by_role('button',name='Save drawing setup',exact=True).click()
+        slot_setup=json.loads(Path(ev.value.path()).read_text(encoding='utf-8'))
+        editor.get_by_role('button',name='Close',exact=True).click()
+        expect(editor).to_have_count(0)
+        slotted['features'][-2].update(w=31.75,h=9.525,rotation=30)
+        assert page.evaluate('(m)=>commit(m,null)',slotted)
+        page.get_by_role('button',name='Drawing sheet editor').click()
+        svg.wait_for()
+        answers.append(True)
+        with page.expect_response(lambda r:'/api/drawing' in r.url and r.request.method=='POST') as revision:
+            load_setup(slot_setup)
+        assert revision.value.ok
+        assert revision.value.request.post_data_json['drawing']['point_dimensions']==slot_setup['point_dimensions']
+        assert [d['nominal_text'] for d in revision.value.json()['dimensions']]==['1.250','0.875']
+        expect(editor.locator('[data-point-dimension]')).to_have_count(2)
+        assert not answers,answers
+        assert not errors,errors
         browser.close()
         print('PASS: real browser rim, point and angular snapping, edit, Escape, physical labels, explicit setup and SVG export')
 finally:

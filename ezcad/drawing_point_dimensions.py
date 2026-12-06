@@ -108,8 +108,9 @@ def native_slot_points(model, pose, projected, mode):
         cx,cy=x+sign*half*ux,y+sign*half*uy
         center=project(cx,cy)
         apex=project(x+sign*length/2*ux,y+sign*length/2*uy)
-        endpoints=sorted((project(cx-radius*uy,cy+radius*ux),
-                          project(cx+radius*uy,cy-radius*ux)))
+        # Sort the same rounded coordinates as ProjectedSemicircle.
+        endpoints=sorted(tuple(round(v,7) for v in q) for q in (
+            project(cx-radius*uy,cy+radius*ux),project(cx+radius*uy,cy-radius*ux)))
         expected=(endpoints[0],apex,endpoints[1])
         eligible=[sig for sig,pts in arcs.items() if len(sig)==3 and 'arc_center' in pts
                   and math.dist(pts['arc_center'],center)<=1e-5

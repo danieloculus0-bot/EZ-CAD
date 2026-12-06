@@ -125,12 +125,12 @@ class PointDimensionsTests(unittest.TestCase):
         self.assertEqual([d['nominal_text'] for d in before['dimensions']],['1.000','0.750'])
         for angle in (30,90,180):
             with self.subTest(angle=angle):
-                part['features'][-2].update(w=31.75,h=12.7,rotation=angle)
+                part['features'][-2].update(w=31.75,h=9.525,rotation=angle)
                 after=execute(dict(request,format='DRAWING_PREVIEW'))
-                self.assertEqual([d['nominal_text'] for d in after['dimensions']],['1.250','0.750'])
+                self.assertEqual([d['nominal_text'] for d in after['dimensions']],['1.250','0.875'])
                 rows,_=native_rows(after)
                 self.assertEqual([(r['nominal'],r['lsl'],r['usl']) for r in rows],
-                                 [(1.25,1.245,1.255),(.75,.748,.752)])
+                                 [(1.25,1.245,1.255),(.875,.873,.877)])
                 self.assertTrue(all('NATIVE SLOT POINT' in r['reference_location'] for r in rows))
         part['features'][-1]['id']='replacement'
         with self.assertRaisesRegex(ValueError,'Stale or ambiguous native slot point'):
