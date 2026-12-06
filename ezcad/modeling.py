@@ -297,7 +297,7 @@ def boundary_fill(shape, source, tool, seed):
     remaining=[s for n,s in enumerate(bodies) if n not in (i,j)]+[result]
     return (remaining[0] if len(remaining)==1 else cq.Compound.makeCompound(remaining)),result
 
-def tangent_edge_groups(shape, edges):
+def tangent_edge_groups(shape, edges, station_axes=None):
     """Native OCCT tangent contours; indices are transient picker receipts."""
     from OCP.BRepFilletAPI import BRepFilletAPI_MakeFillet
     if len(edges)>160 or len(shape.Solids())!=1:return []
@@ -315,6 +315,12 @@ def tangent_edge_groups(shape, edges):
             if i in indices and len(indices)>1:
                 groups.append(indices)
                 visited.update(indices)
+            elif station_axes is not None and indices==[i] and edge.geomType()=='LINE':
+                first,last=maker.FirstVertex(contour),maker.LastVertex(contour)
+                if not first.IsNull() and not last.IsNull():
+                    from OCP.BRep import BRep_Tool
+                    a,b=BRep_Tool.Pnt_s(first),BRep_Tool.Pnt_s(last)
+                    station_axes[i]=[[a.X(),a.Y(),a.Z()],[b.X(),b.Y(),b.Z()]]
         except Exception:
             # Unavailable contour does not prevent ordinary edge selection.
             continue
