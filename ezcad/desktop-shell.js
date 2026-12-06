@@ -184,33 +184,56 @@ function sourceTabs(id){
     return documents.filter(d=>(d===active?model:d.model)?.document_id===id);
 }
 function currentSource(tab){return tab===active?model:tab.model}
-function linkedOccurrences(){return model.features.filter(f=>f.type==='component'&&f.source_link)}
-function linkSource(next,source,name){
-    if(source.version!==1||!Array.isArray(source.features)||!validDocumentId(source.document_id)||source.document_kind!=='part')throw Error('Select a saved native Part with a persistent document identity');
-    let changed=false;
-    for(const f of next.features){
-        if(f.source_link?.document_id!==source.document_id)continue;
-        if(fingerprint(f.document)===fingerprint(source)&&f.source_link.filename===name)continue;
-        f.document=copy(source);f.source_link={document_id:source.document_id,filename:name};changed=true;
+function linkedOccurrences(doc=model){return doc.features.filter(f=>f.type==='component'&&f.source_link)}
+function sourceIdentity(doc){return doc?.version===1&&Array.isArray(doc.features)&&validDocumentId(doc.document_id)&&['part','assembly'].includes(doc.document_kind)}
+// Resolve every open definition through all cached levels, including closed
+// intermediate assemblies. Work on a copy; never mutate source tabs.
+function resolveSourceTree(doc,overrides=new Map(),useTabs=true){
+    let count=0;
+    function visit(input,ancestors,depth){
+        if(depth>12)throw Error('Nested assembly depth exceeds 12');
+        if(input.document_id&&ancestors.has(input.document_id))throw Error('Circular assembly reference');
+        const chain=new Set(ancestors);if(input.document_id)chain.add(input.document_id);
+        const next=copy(input);
+        for(const f of next.features){
+            if(f.type!=='component')continue;
+            if(++count>500)throw Error('Expanded assembly exceeds 500 occurrences');
+            if(!f.document||!Array.isArray(f.document.features))throw Error('Missing component definition');
+            if(f.source_link){
+                const id=f.source_link.document_id;
+                const tabs=useTabs?sourceTabs(id):[];
+                if(!overrides.has(id)&&tabs.length>1)throw Error('Close duplicate source tabs before refreshing '+f.source_link.filename);
+                const t=tabs[0],replacement=overrides.get(id)||(t?{source:currentSource(t),name:t.name}:null);
+                if(replacement){
+                    if(!sourceIdentity(replacement.source)||replacement.source.document_id!==id||replacement.source.document_kind!==f.document.document_kind)throw Error('Wrong linked source document identity or type');
+                    f.document=replacement.source;f.source_link={document_id:id,filename:replacement.name};
+                }
+            }
+            f.document=visit(f.document,chain,depth+1);
+        }
+        return next;
     }
-    return changed;
+    return visit(doc,new Set(),0);
+}
+function occurrenceAt(doc,path){
+    let f;
+    for(const id of path){f=doc.features.find(x=>x.id===id&&x.type==='component');if(!f)return null;doc=f.document}
+    return f;
 }
 async function refreshOpenSources(){
     if(blocked()||model.document_kind!=='assembly')return;
-    const next=copy(model);let changed=false;
-    for(const id of new Set(linkedOccurrences().map(f=>f.source_link.document_id))){
-        const tabs=sourceTabs(id);if(tabs.length!==1)continue;
-        const t=tabs[0],source=currentSource(t);
-        if(source.document_kind==='part')changed=linkSource(next,source,t.name)||changed;
-    }
-    if(changed)await commit(next,selected);
+    try{
+        const next=resolveSourceTree(model);
+        if(fingerprint(next)!==fingerprint(model))await commit(next,selected);
+    }catch(e){status(e.message,true)}
 }
 const relinkInput=document.createElement('input');
-relinkInput.type='file';relinkInput.id='assembly_relink_file';relinkInput.accept='.EZpt,.ezcad,.json';relinkInput.hidden=true;document.body.append(relinkInput);
+relinkInput.type='file';relinkInput.id='assembly_relink_file';relinkInput.accept='.EZpt,.EZasm,.ezcad,.json';relinkInput.hidden=true;document.body.append(relinkInput);
 let relinkRequest=null;
 function requestRelink(id){
     if(blocked())return;
-    relinkRequest={base:model,id};relinkInput.click();
+    const path=Array.isArray(id)?id:[id];
+    relinkRequest={base:model,path};relinkInput.click();
 }
 relinkInput.onchange=async()=>{
     const request=relinkRequest,file=relinkInput.files[0];relinkRequest=null;relinkInput.value='';
@@ -218,12 +241,12 @@ relinkInput.onchange=async()=>{
     try{
         const source=JSON.parse(await file.text());
         if(model!==request.base||blocked())return;
-        const f=model.features.find(x=>x.id===request.id);
-        if(!f?.source_link||source.document_id!==f.source_link.document_id)throw Error('Wrong source document identity; select the original linked part or its revised copy');
+        const f=occurrenceAt(model,request.path);
+        if(!f?.source_link||!sourceIdentity(source)||source.document_id!==f.source_link.document_id||source.document_kind!==f.document.document_kind)throw Error('Wrong source document identity; select the original linked document or its revised copy');
         const open=sourceTabs(source.document_id);
         if(open.length>1||open.length===1&&fingerprint(currentSource(open[0]))!==fingerprint(source))throw Error('Close the different open revision of this part before relinking');
-        const next=copy(model);
-        if(linkSource(next,source,file.name))await commit(next,f.id);
+        const next=resolveSourceTree(model,new Map([[source.document_id,{source,name:file.name}]]));
+        if(fingerprint(next)!==fingerprint(model))await commit(next,request.path[0]);
         else status('Linked source matches cached definition');
     }catch(e){status(e.message,true)}
 };
@@ -236,8 +259,9 @@ $('component_file').onchange=async()=>{
     try{
         let source=JSON.parse(await file.text());
         if(model!==base||blocked())return;
-        if(source.version!==1||!Array.isArray(source.features)||source.document_kind==='assembly'||source.features.some(f=>f.type==='component'))throw Error('Select a native Part; nested assembly placement is not yet supported');
-        const linked=source.document_kind==='part'&&validDocumentId(source.document_id);
+        if(source.version!==1||!Array.isArray(source.features))throw Error('Select a native Part or Assembly');
+        const linked=sourceIdentity(source);
+        if((source.document_kind==='assembly'||source.features.some(f=>f.type==='component'))&&(!linked||source.document_kind!=='assembly'))throw Error('Nested assemblies require a saved native Assembly with persistent identity');
         let sourceName=file.name;
         if(linked){
             const tabs=sourceTabs(source.document_id);
@@ -247,6 +271,10 @@ $('component_file').onchange=async()=>{
             if(previous&&fingerprint(previous.document)!==fingerprint(source))throw Error('Refresh the existing linked occurrences before placing a revised source');
         }
         if(!linked&&!confirm('This legacy part has no persistent identity. Insert an embedded copy instead?'))return;
+        if(linked)source=resolveSourceTree(source);
+        // Validate proposed hierarchy before displaying an insertion draft.
+        const trial=copy(model);trial.features.push({id:'pending-occurrence',type:'component',document:source,...(linked?{source_link:{document_id:source.document_id,filename:sourceName}}:{})});
+        resolveSourceTree(trial,new Map(),false);
         const first=!model.features.some(f=>f.type==='component');
         const occurrence={id:uid(),type:'component',name:file.name,document:source,tx:0,ty:0,tz:0,rx:0,ry:0,rz:0,grounded:first};
         if(linked)occurrence.source_link={document_id:source.document_id,filename:sourceName};
@@ -274,8 +302,21 @@ async function toggleGround(id){
 window.ezAssemblyOccurrenceCommands=(f,command)=>{
     if(f.type!=='component'||model.document_kind!=='assembly')return;
     command('grounded',f.grounded?'✓ Grounded':'Grounded',()=>toggleGround(f.id));
-    if(f.source_link)command('relink','Locate / refresh linked source…',()=>requestRelink(f.id));
+    if(f.source_link){command('open_definition','Open source definition',()=>openDefinition([f.id]));command('relink','Locate / refresh linked source…',()=>requestRelink(f.id));}
 };
+async function openDefinition(path){
+    if(blocked())return;
+    const f=occurrenceAt(model,path);
+    if(!f?.source_link)return;
+    const tabs=sourceTabs(f.source_link.document_id);
+    if(tabs.length>1){status('Close duplicate source tabs before opening definition',true);return}
+    if(tabs.length===1){switchTo(tabs[0]);return}
+    // Opening a cached definition is explicit; no claim of disk resolution.
+    if(await openTab(copy(f.document),f.source_link.filename)){
+        if(model.document_kind==='assembly')await refreshOpenSources();
+        status('Opened cached source definition; save explicitly to update a file');
+    }
+}
 const previousRenderForm=renderForm;
 renderForm=function(){
     previousRenderForm();
@@ -284,7 +325,7 @@ renderForm=function(){
         const form=$('form');
         if(draft.source_link){
             const p=[...form.querySelectorAll('p')].find(p=>p.textContent.includes('Imported part history is embedded'));
-            if(p)p.textContent='Linked native part · cached geometry retained for offline access.';
+            if(p)p.textContent='Linked native '+(draft.document.document_kind==='assembly'?'assembly':'part')+' · cached geometry retained for offline access.';
         }
         if(draft.grounded){
             for(const id of ['f_tx','f_ty','f_tz','f_rx','f_ry','f_rz','joint_parent','joint_kind','joint_axis','joint_pivot','joint_min','joint_max','joint_value']){
