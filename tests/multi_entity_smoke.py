@@ -36,10 +36,43 @@ try:
         page.locator('#apply').click()
         page.wait_for_function("!draft && model.features.length===1",timeout=20000)
         page.locator('[data-feature="extrude"]').click()
-        page.locator('#form input[type=checkbox]').first.check()
+        # Single closed region: no second selection click.
+        assert page.locator('#extrude_region_summary').inner_text()=='1 of 1 profiles selected'
+        assert page.evaluate('draft.region_ids.length')==1
         page.locator('#apply').click()
         page.wait_for_function("!draft && model.features.length===2",timeout=20000)
         assert page.evaluate('mesh.properties.volume')>0
+
+        # Independent Imperial two-region spacer; fixture sets up only the sketch.
+        page.evaluate("""async()=>await commit({version:1,units:'in',features:[
+            {id:'spacer',name:'Spacer profiles',type:'sketch',kind:'regions',plane:'XY',offset:0,
+             regions:[{id:'left',outer:[[0,0],[25.4,0],[25.4,25.4],[0,25.4]],holes:[]},
+                      {id:'right',outer:[[50.8,0],[76.2,0],[76.2,25.4],[50.8,25.4]],holes:[]}]}
+        ]},'spacer')""")
+        page.wait_for_function("!draft && model.features.length===1 && model.features[0].id==='spacer'")
+        page.locator('[data-feature="extrude"]').click()
+        summary=page.locator('#extrude_region_summary')
+        assert summary.inner_text()=='0 of 2 profiles selected'
+        left=page.locator('[data-region-id="left"]')
+        right=page.locator('[data-region-id="right"]')
+        left.click()
+        assert summary.inner_text()=='1 of 2 profiles selected'
+        assert page.evaluate('draft.region_ids')==['left']
+        checkbox=page.locator('#form input[type=checkbox][value=right]')
+        checkbox.focus();checkbox.press('Space')
+        assert summary.inner_text()=='2 of 2 profiles selected'
+        right.click()
+        assert page.evaluate('draft.region_ids')==['left']
+        left.click()
+        assert summary.inner_text()=='0 of 2 profiles selected'
+        page.locator('#apply').click()
+        assert page.evaluate('!!draft && model.features.length===1')
+        left.click();right.click()
+        page.locator('#f_distance').fill('0.5')
+        page.locator('#apply').click()
+        page.wait_for_function("!draft && model.features.length===2",timeout=20000)
+        assert page.evaluate('model.features[1].region_ids')==['left','right']
+        assert abs(page.evaluate('mesh.properties.volume')/25.4**3-1)<1e-6
         assert not errors,errors
         print('PASS graphical line, tangent drag, closed region and extrusion')
 finally:
