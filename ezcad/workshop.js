@@ -24,25 +24,29 @@ function same(a,b){
         && (x.source.extent||'one_side')===(y.source.extent||'one_side')
         && x.role.every((v,i)=>v===y.role[i]);
 }
-let selectionInput=null;
+let selectionInput=null,selectionLoadSerial=0;
 function selectionGeometry(){
     return selectionInput?.draft===draft&&selectionInput?.model===model?selectionInput.data:mesh;
 }
-async function loadSelectionInput(f){
-    const base=model, revision=requestId;
-    const button=$('reselect_input')||$('extent_pick_face');if(button)button.disabled=true;
+async function loadSelectionInput(f,options={}){
+    const base=model, revision=requestId, serial=++selectionLoadSerial;
+    const history=options.history===true;
+    const current=()=>draft===f&&model===base&&requestId===revision&&selectionLoadSerial===serial;
+    const button=options.button||$('reselect_input')||$('extent_pick_face');if(button)button.disabled=true;
     try{
         status('Loading feature input geometry…');
-        const response=await fetch('/api/rebuild',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({model:base,before_feature:f.id})});
+        const response=await fetch('/api/rebuild',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({model:base,[history?'history_before':'before_feature']:f.id})});
         const data=await response.json();
-        if(draft!==f||model!==base||requestId!==revision)return;
+        if(!current())return false;
         if(!response.ok)throw Error(data.error||'Cannot rebuild feature input');
-        if(!data.properties||!data.edge_refs?.length||data.hybrid)throw Error('No native solid input available');
+        if(data.hybrid||(!history&&(!data.properties||!data.edge_refs?.length)))throw Error('No native solid input available');
+        if(history&&(!Array.isArray(data.vertices)||!Array.isArray(data.datums)||!Array.isArray(data.construction)))throw Error('Invalid history preview receipt');
         selectionInput={draft:f,model:base,data};
         draw();status('Feature input displayed; select edges or face');
         if($('reselect_note'))$('reselect_note').textContent='Showing input body only. Apply or Cancel returns to the finished model.';
-    }catch(e){if(draft===f&&model===base&&requestId===revision)status(e.message,true)}
-    finally{if(draft===f&&button)button.disabled=false}
+        return true;
+    }catch(e){if(current())status(e.message,true);return false}
+    finally{if(current()&&button)button.disabled=false}
 }
 c.addEventListener('click',e=>{if(e.button!==0||mode!=='model'||!draft||!['fillet','chamfer','shell'].includes(draft.type))return;if(model.features.some(f=>f.id===draft.id)&&selectionGeometry()===mesh){status('Use Reselect on input body before picking geometry',true);return}const data=selectionGeometry();const [x,y]=loc(e);if(draft.type==='shell'){const f=frontFace(x,y).hit;if(f)draft.face_ref=f.ref}else{let best=12,idx=-1;for(const [i,path] of data.edges.entries()){const pts=path.map(v=>project(v));for(let j=1;j<pts.length;j++){const a=pts[j-1],b=pts[j],dx=b[0]-a[0],dy=b[1]-a[1],t=Math.max(0,Math.min(1,((x-a[0])*dx+(y-a[1])*dy)/(dx*dx+dy*dy||1))),px=a[0]+t*dx,py=a[1]+t*dy,d=Math.hypot(x-px,y-py);if(d<best&&a[2]+t*(b[2]-a[2])>=frontFace(px,py).z-Math.max(.2,1/view.zoom)){best=d;idx=i}}}if(idx>=0){const r=data.edge_refs[idx];draft.edge_refs=draft.edge_refs||[];const i=draft.edge_refs.findIndex(a=>same(a,r));if(i>=0)draft.edge_refs.splice(i,1);else draft.edge_refs.push(r)}}updateSelectionHint();draw()});
 draw=function(){const committedMesh=mesh;mesh=selectionGeometry();try{oldDraw();if(!draft||mode!=='model')return;if(draft.edge_refs)for(const [i,r] of (mesh.edge_refs||[]).entries())if(draft.edge_refs.some(s=>same(s,r))){const p=mesh.edges[i].map(v=>project(v));for(let j=1;j<p.length;j++)line(p[j-1],p[j],'#bcf36b',3)}if(draft.face_ref){const f=(mesh.face_meshes||[]).find(a=>same(a.ref,draft.face_ref));if(f){ctx.fillStyle='#bcf36b55';for(const t of f.triangles){ctx.beginPath();t.forEach((i,j)=>{const p=project(f.vertices[i]);j?ctx.lineTo(p[0],p[1]):ctx.moveTo(p[0],p[1])});ctx.closePath();ctx.fill()}}}}finally{mesh=committedMesh}};
@@ -1402,7 +1406,9 @@ renderForm=function(){
 async function inspectNativeGeometry(){
     if(draft){status('Finish or cancel the active command first',true);return}
     const base=model,rev=requestId,host=$('form');
-    host.innerHTML='<h3>Inspect Geometry</h3><p id="native_inspection_result">Measuring native geometry…</p><button id="back">Back</button>';
+    host.innerHTML='<h3>Inspect Geometry</h3><div class="actions"><button id="inspect_spatial_distance">Point distance</button><button id="inspect_spatial_angle">Three-point angle</button></div><p id="native_inspection_result">Measuring native geometry…</p><button id="back">Back</button>';
+    $('inspect_spatial_distance').onclick=()=>window.ezcadStartSpatialInspect('distance');
+    $('inspect_spatial_angle').onclick=()=>window.ezcadStartSpatialInspect('angle');
     $('back').onclick=renderForm;const result=$('native_inspection_result');
     try{
         const response=await fetch('/api/inspect-native',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({model:base})});
@@ -1514,12 +1520,17 @@ const reliabilityDraw=draw;
 draw=function(){
     reliabilityDraw();
     if(mode!=='model')return;
-    const d=mesh.datums?.find(x=>x.id===selected);if(!d)return;
-    const radius=Math.max(25.4,...(mesh.properties?.bounds||[50.8]))*.6;
-    const world=(u,v)=>d.origin.map((o,i)=>o+radius*(u*d.x_dir[i]+v*d.y_dir[i]));
-    const ps=[[-1,-1],[1,-1],[1,1],[-1,1]].map(([u,v])=>project(world(u,v)));
-    ctx.save();ctx.beginPath();ps.forEach((p,i)=>i?ctx.lineTo(p[0],p[1]):ctx.moveTo(p[0],p[1]));ctx.closePath();
-    ctx.fillStyle='#f3bf7322';ctx.fill();ctx.strokeStyle='#f3bf73';ctx.setLineDash([5,4]);ctx.stroke();ctx.restore();
+    for(const d of mesh.datums||[]){
+        const f=model.features.find(x=>x.id===d.id);
+        if(!f||f.suppressed||f.datum_visible===false||(!f.datum_visible&&d.id!==selected))continue;
+        const radius=Math.max(25.4,...(mesh.properties?.bounds||[50.8]))*.6;
+        const world=(u,v)=>d.origin.map((o,i)=>o+radius*(u*d.x_dir[i]+v*d.y_dir[i]));
+        const ps=[[-1,-1],[1,-1],[1,1],[-1,1]].map(([u,v])=>project(world(u,v)));
+        const active=d.id===selected;
+        ctx.save();ctx.beginPath();ps.forEach((p,i)=>i?ctx.lineTo(p[0],p[1]):ctx.moveTo(p[0],p[1]));ctx.closePath();
+        ctx.fillStyle=active?'#f3bf7322':'#c5a0ff18';ctx.fill();ctx.strokeStyle=active?'#f3bf73':'#c5a0ff';ctx.setLineDash([5,4]);ctx.stroke();
+        const p=project(d.origin);ctx.fillStyle=ctx.strokeStyle;ctx.font='12px Segoe UI';ctx.fillText(f.name||'Work plane',p[0]+8,p[1]-8);ctx.restore();
+    }
 };
 renderForm();draw();
 

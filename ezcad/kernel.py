@@ -102,7 +102,70 @@ def materialize_constrained_regions(sketch):
     rows=retain_line_region_ids(sketch.get('region_materialized_entities',sketch['region_entities']),sketch['regions'],expanded,rows)
     return {**sketch,'region_entities':entities,'region_materialized_entities':expanded,'regions':rows,'region_partition':True}
 
-def rebuild(model, projection_receipts=None, holes=None):
+def materialize_part_datums(model, source_cache=None):
+    """Resolve face-linked datum definitions against earlier native history.
+
+    The full parameter graph has already been evaluated. A cached prefix shape
+    and topology context are shared within this rebuild, never across revisions.
+    """
+    from .datum import materialize, face_frame
+    features=model.get('features',[])
+    cache={} if source_cache is None else source_cache
+
+    def source_shape(row,index):
+        if not isinstance(row,dict) or not isinstance(row.get('source'),str) or not isinstance(row.get('ref'),dict):
+            raise ValueError('Invalid work plane geometry reference; reselect')
+        source=row['source']
+        matches=[i for i,f in enumerate(features[:index]) if f.get('id')==source and not f.get('suppressed')]
+        if len(matches)!=1:
+            raise ValueError('Work plane source must identify an earlier active solid feature; reselect')
+        end=matches[0]+1
+        if features[end-1].get('type') in ('sketch','path','datum_plane','datum_axis','datum_point'):
+            raise ValueError('Work plane source must produce solid geometry')
+        if source not in cache:
+            receipt={}
+            prefix={'version':1,'units':model.get('units','in'),'features':features[:end]}
+            shape=rebuild(prefix, _datum_sources=cache, _datum_receipt=receipt)
+            if shape is None or not shape.Solids():
+                raise ValueError('Work plane source has no solid geometry')
+            cache[source]=(shape,prism_context(receipt['materialized'][0],shape))
+        return cache[source]
+
+    def resolve_native_face(row,index):
+        shape,context=source_shape(row,index)
+        return resolve_persistent(shape.Faces(),row['ref'],context)
+
+    def resolve_native_edge(row,index):
+        shape,context=source_shape(row,index)
+        return resolve_persistent(shape.Edges(),row['ref'],context)
+
+    def resolve_face(row,index):
+        return face_frame(resolve_native_face(row,index))
+
+    def resolve_edge(row,index):
+        edge=resolve_native_edge(row,index)
+        if edge.geomType()!='LINE':
+            raise ValueError('Select a straight native edge')
+        vertices=sorted((v.Center() for v in edge.Vertices()),key=lambda v:tuple(round(x,8) for x in v.toTuple()))
+        if len(vertices)!=2:
+            raise ValueError('Straight edge requires two distinct endpoints')
+        return vertices
+
+    def project_native(row,index,plane):
+        from .projection import project_edges
+        shape,context=source_shape(row,index)
+        result=project_edges(shape,context,[row['ref']],plane)[0]
+        if result['kind'] in ('line','point'):
+            # The same native endpoint order used for datum and 3D sketch
+            # picks, not the incidental orientation of a regenerated edge.
+            vertices=resolve_edge(row,index)
+            local=[plane.toLocalCoords(p) for p in vertices]
+            result['points']=[[p.x,p.y] for p in local]
+        return result
+
+    return materialize(features, resolve_face, resolve_edge, resolve_native_face, resolve_native_edge, project_native)
+
+def rebuild(model, projection_receipts=None, holes=None, *, _datum_sources=None, _datum_receipt=None):
     """Regenerate the model. ``holes``, if a dict, receives each hole
     feature resolved to the concrete entry offset and depth actually cut."""
     from .parameters import resolve as resolve_parameters
@@ -128,8 +191,10 @@ def rebuild(model, projection_receipts=None, holes=None):
     if any(f.get("type")=="component" and not f.get("suppressed") for f in features):
         from .motion import Assembly
         return Assembly(model, rebuild).compound()
-    from .datum import materialize
-    features, datum_planes, _ = materialize(features)
+    materialized = materialize_part_datums(model, _datum_sources)
+    features, datum_planes, _ = materialized
+    if _datum_receipt is not None:
+        _datum_receipt['materialized']=materialized
     sketches = {}
     paths = {}
     projection_sources={}
@@ -212,7 +277,10 @@ def rebuild(model, projection_receipts=None, holes=None):
                 sketches[fid] = f
                 continue
             if t == 'path':
-                path_points(f)
+                if f.get('path_space')!='world' or f.get('path'):
+                    path_points(f)
+                elif not f.get('_spatial_projected'):
+                    raise ValueError('3D sketch has no geometry')
                 paths[fid] = f
                 continue
             if t in ('extrude', 'revolve', 'sweep', 'loft'):
@@ -249,7 +317,7 @@ def rebuild(model, projection_receipts=None, holes=None):
                         solid=extrusion_solid(wp,f,shape,context)
                 elif t == 'sweep':
                     path = dependency(paths, f['path_id'], 'Sweep path') if f.get('path_id') else {}
-                    solid = sweep_profile(wp, {**f, **{k: path[k] for k in ('path', 'curve') if k in path}})
+                    solid = sweep_profile(wp, {**f, **{k: path[k] for k in ('path', 'curve', 'path_space', 'path_closed') if k in path}})
                 else:
                     angle = positive(f['angle'])
                     if angle > 360:
@@ -447,7 +515,8 @@ def preview(model, before_feature=None, history_before=None):
     sheet=sheet_active(model)
     projections={}
     holes = {}
-    shape = rebuild(model, projection_receipts=projections, holes=holes)
+    datum_receipt={}
+    shape = rebuild(model, projection_receipts=projections, holes=holes, _datum_receipt=datum_receipt)
     if model.get('sheet_flat_view'):
         if sheet:shape=sheet_build(model,True)
         elif len([f for f in model['features'] if not f.get('suppressed')])==1 and any(f['type']=='sheet_metal' and not f.get('suppressed') for f in model['features']):
@@ -455,11 +524,11 @@ def preview(model, before_feature=None, history_before=None):
         else:raise ValueError('Flat pattern requires a native sheet metal document')
     from .surfaces import active as surface_active
     surface=surface_active(model)
-    from .datum import materialize
-    resolved_features, planes, sketch_frames = materialize(model.get('features',[])) if not sheet and not surface else ([],{}, {})
+    resolved_features, planes, sketch_frames = (datum_receipt.get('materialized') or materialize_part_datums(model)) if not sheet and not surface else ([],{}, {})
     from .datum import frame
     datums=[{'id':key,'plane':base,'offset':distance,**frame(p)} for key,(base,distance,p) in planes.items()]
     construction=[{'id':f['id'],**f['_construction']} for f in resolved_features if '_construction' in f]
+    spatial_paths=[{'id':f['id'],'points':f['path'],'vertex_ids':[row['id'] for row in f['path_sources']],'projected':f.get('_spatial_projected',[]),'endpoint_dof':f.get('_spatial_endpoint_dof',[]),'closed':f.get('path_closed',False),'network_dof':f.get('_spatial_network_dof'),'seed_positions':f.get('_spatial_seed_positions',{})} for f in resolved_features if f.get('type')=='path' and f.get('path_space')=='world' and not f.get('suppressed')]
     frames={key:{k:f[k] for k in ('plane','offset','kind','x','y','w','h','r','points') if k in f}
             for key,f in sketch_frames.items()}
     for key,receipt in projections.items():
@@ -470,7 +539,7 @@ def preview(model, before_feature=None, history_before=None):
     source_features=[f for f in model.get('features',[]) if not f.get('suppressed') and f.get('type') not in ('sketch','datum_plane','datum_point','datum_axis','path')]
     source_id=source_features[-1]['id'] if source_features and not sheet and not surface else None
     if shape is None:
-        return {'vertices': [], 'triangles': [], 'edges': [], 'properties': None,'construction':construction,'datums':datums,'sketch_frames':frames}
+        return {'vertices': [], 'triangles': [], 'edges': [], 'properties': None,'construction':construction,'datums':datums,'sketch_frames':frames,'spatial_paths':spatial_paths}
     conversions = []
     for f in model.get('features', []):
         if f.get('type') == 'faceted_brep' and not f.get('suppressed'):
@@ -485,6 +554,8 @@ def preview(model, before_feature=None, history_before=None):
     verts, faces = shape.tessellate(0.12, 0.15)
     edges = []
     edge_refs = []
+    edge_endpoints = []
+    edge_curve_samples = []
     face_meshes = []
     for face in shape.Faces():
         v,t = face.tessellate(0.12, 0.15)
@@ -495,8 +566,13 @@ def preview(model, before_feature=None, history_before=None):
         face_meshes.append(record)
     for e in shape.Edges():
         edge_refs.append(persistent_reference(e, context))
-        pts, _ = e.sample(2 if e.geomType() == 'LINE' else 36)
+        edge_endpoints.append(sorted((list(v.Center().toTuple()) for v in e.Vertices()),key=lambda p:tuple(round(x,8) for x in p)) if e.geomType()=='LINE' else [])
+        pts, params = e.sample(2 if e.geomType() == 'LINE' else 36)
         edges.append([list(p.toTuple()) for p in pts])
+        curve=e._geomAdaptor()
+        first,last=curve.FirstParameter(),curve.LastParameter()
+        fractions=[max(0.,min(1.,(p-first)/(last-first))) for p in params] if last>first else []
+        edge_curve_samples.append({'fractions':fractions,'closed':bool(e.IsClosed())})
     callouts = []
     if holes and not model.get('sheet_flat_view') and not surface:
         try:
@@ -504,7 +580,7 @@ def preview(model, before_feature=None, history_before=None):
             callouts = model_callouts(model, shape, holes)
         except Exception:
             callouts = []
-    return {'hole_callouts':callouts,'surface_document':surface,'projected_geometry':projected,'projection_source':source_id,'construction':construction,'datums':datums,'sketch_frames':frames,'conversions':conversions,'sheet':sheet_info(model) if sheet else None,'sheet_flat_view':bool(model.get('sheet_flat_view')), 'vertices': [list(v.toTuple()) for v in verts], 'triangles': [list(t) for t in faces], 'edges': edges, 'edge_refs': edge_refs, 'face_meshes': face_meshes,
+    return {'hole_callouts':callouts,'surface_document':surface,'projected_geometry':projected,'projection_source':source_id,'construction':construction,'datums':datums,'sketch_frames':frames,'spatial_paths':spatial_paths,'conversions':conversions,'sheet':sheet_info(model) if sheet else None,'sheet_flat_view':bool(model.get('sheet_flat_view')), 'vertices': [list(v.toTuple()) for v in verts], 'triangles': [list(t) for t in faces], 'edges': edges, 'edge_refs': edge_refs, 'edge_endpoints': edge_endpoints, 'edge_curve_samples': edge_curve_samples, 'face_meshes': face_meshes,
             'properties': {'volume': sum(s.Volume() for s in shape.Solids()) if surface else shape.Volume(), 'area': shape.Area(), 'solids': len(shape.Solids()),
                            'bounds': [bb.xlen, bb.ylen, bb.zlen], 'center': list(bb.center.toTuple())}}
 
@@ -531,8 +607,7 @@ def export_model(model, path, fmt, sketch_id=None, view='iso', body_id=None):
         exporters.export(sheet_flat(f),str(path),exportType='DXF')
         return
     if fmt == 'DXF':
-        from .datum import materialize
-        _, _, sketches = materialize(model['features'])
+        _, _, sketches = materialize_part_datums(model)
         s = sketches.get(sketch_id)
         if s and (s.get('projection_profile') or s.get('face_source')):
             receipts={}
