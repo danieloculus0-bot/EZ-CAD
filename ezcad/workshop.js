@@ -2712,3 +2712,54 @@ style.textContent=`
   };
   draw();
 })();
+
+// Direct sketch-axis and hole-center selection, using the existing native feature transactions.
+(()=>{
+ let pick=null,hover=null,mark=null;
+ const active=()=>mode==='model'&&['revolve','hole'].includes(draft?.type);
+ const frames=[{plane:'XY',x:[1,0,0],y:[0,1,0],n:[0,0,1]},{plane:'XZ',x:[1,0,0],y:[0,0,1],n:[0,-1,0]},{plane:'YZ',x:[0,1,0],y:[0,0,1],n:[1,0,0]}];
+ function axes(){
+  const s=model.features.find(f=>f.id===draft?.sketch);if(!s)return [];
+  const frame=mesh.sketch_frames?.[s.id]||currentConstructionFrame(s);
+  if(!frame?.origin||!frame.x_dir||!frame.y_dir)return [];
+  const out=[],world=p=>frame.origin.map((v,i)=>v+p[0]*frame.x_dir[i]+p[1]*frame.y_dir[i]);
+  const add=(kind,rows)=>rows.forEach((row,index)=>{if(Array.isArray(row)&&row.length===2&&row.every(p=>Array.isArray(p)&&p.length===2)&&Math.hypot(row[1][0]-row[0][0],row[1][1]-row[0][1])>1e-7)out.push({kind,index,points:row.map(world)})});
+  add('construction',s.region_construction||[]);add('entity',s.region_entities||[]);
+  if(s.kind==='polygon'&&s.points?.length)add('polygon',s.points.map((p,i)=>[p,s.points[(i+1)%s.points.length]]));
+  return out;
+ }
+ function nearest(p){
+  const hits=axes().map(row=>{const [a,b]=row.points.map(v=>project(v)),dx=b[0]-a[0],dy=b[1]-a[1],n=dx*dx+dy*dy,t=n?Math.max(0,Math.min(1,((p[0]-a[0])*dx+(p[1]-a[1])*dy)/n)):0;return {...row,d:Math.hypot(p[0]-a[0]-t*dx,p[1]-a[1]-t*dy)}}).filter(x=>x.d<=9).sort((a,b)=>a.d-b.d);
+  return hits.length&&!(hits[1]&&Math.abs(hits[0].d-hits[1].d)<1)?hits[0]:null;
+ }
+ function holeHit(p){
+  const h=frontFace(...p,selectionGeometry()),face=h.hit;if(!face?.plane_frame||!Number.isFinite(h.z))return null;
+  const frame=frames.find(f=>dot(f.n,face.plane_frame.normal)>1-1e-7);if(!frame)return null;
+  const b=basis(),sx=(p[0]-W()/2-view.px)/view.zoom,sy=(H()/2+view.py-p[1])/view.zoom;
+  return {frame,world:view.center.map((v,i)=>v+sx*b[0][i]+sy*b[1][i]+h.z*b[2][i])};
+ }
+ const start=startFeature;startFeature=function(type){const old=draft,result=start(type);if(type==='revolve'&&active()&&draft!==old){const a=axes().filter(x=>x.kind==='construction');if(a.length===1){draft.axis_ref={kind:a[0].kind,index:a[0].index};renderForm();draw()}}return result};
+ const render=renderForm;renderForm=function(){render();if(!active()){pick=hover=mark=null;return}const f=draft;
+  const btn=document.createElement('button');btn.type='button';btn.id=f.type==='revolve'?'revolve_pick_axis':'hole_pick_center';btn.textContent=f.type==='revolve'?'Pick sketch axis':'Pick hole center on face';
+  btn.onclick=async()=>{if(f.type==='hole'&&model.features.some(x=>x.id===f.id)){await loadSelectionInput(f);if(selectionGeometry()===mesh)return}if(draft!==f)return;pick=f;hover=null;status(f.type==='revolve'?'Click a straight sketch line or construction centerline':'Click a visible positive-normal principal-plane face');draw()};
+  $('form').prepend(btn);
+  if(f.type==='revolve'){
+   const note=document.createElement('p');note.id='revolve_axis_note';note.textContent=f.axis_ref?f.axis_ref.kind+' line '+(f.axis_ref.index+1)+' selected':'Local Y axis (default)';btn.after(note);
+   const reset=document.createElement('button');reset.type='button';reset.textContent='Use local Y';reset.onclick=()=>{delete f.axis_ref;pick=hover=null;renderForm();draw()};note.after(reset);
+   const sk=model.features.find(x=>x.id===f.sketch);
+   if(sk?.kind==='regions'&&sk.regions?.length>1){for(const row of sk.regions){const label=document.createElement('label'),check=document.createElement('input');check.type='checkbox';check.checked=(f.region_ids||[]).includes(row.id);check.onchange=()=>{const ids=new Set(f.region_ids||[]);if(check.checked)ids.add(row.id);else ids.delete(row.id);f.region_ids=[...ids];renderForm();draw()};label.append(check,document.createTextNode(' Region '+row.id));reset.after(label)}}
+   $('f_sketch')?.addEventListener('change',()=>{delete f.axis_ref;delete f.region_ids;pick=hover=null;renderForm();draw()});
+  }
+ };
+ window.addEventListener('pointermove',e=>{if(active()&&pick===draft&&e.target===c&&!drag&&!keyMode){hover=draft.type==='revolve'?nearest(loc(e)):holeHit(loc(e));draw()}},true);
+ window.addEventListener('click',e=>{if(!active()||pick!==draft||e.target!==c||e.button!==0||keyMode)return;e.preventDefault();e.stopImmediatePropagation();
+  const f=draft,h=f.type==='revolve'?nearest(loc(e)):holeHit(loc(e));if(!h){status('Select supported, unambiguous geometry',true);return}
+  if(f.type==='revolve')f.axis_ref={kind:h.kind,index:h.index};
+  else{const {frame,world}=h;f.plane=frame.plane;f.x=dot(world,frame.x);f.y=dot(world,frame.y);f.offset=dot(world,frame.n);f.start='surface';f.extent='through_all';mark={f,world}}
+  pick=hover=null;renderForm();draw();status(f.type==='revolve'?'Revolve axis selected':'Hole center selected; adjust diameter or termination, then Apply');
+ },true);
+ const base=draw;draw=function(){base();if(!active())return;
+  if(draft.type==='revolve'){for(const row of axes()){const chosen=draft.axis_ref?.kind===row.kind&&draft.axis_ref?.index===row.index,over=hover?.kind===row.kind&&hover?.index===row.index;if(!chosen&&pick!==draft)continue;ctx.save();if(row.kind==='construction')ctx.setLineDash([7,4]);line(...row.points.map(v=>project(v)),chosen?'#bcf36b':over?'#ffb85c':'#8eb8ce',chosen||over?3:1.5);ctx.restore()}}
+  else{const h=pick===draft?hover:mark?.f===draft?mark:null;if(!h)return;const p=project(h.world);ctx.save();ctx.strokeStyle='#bcf36b';ctx.lineWidth=1.5;ctx.beginPath();ctx.arc(p[0],p[1],7,0,2*Math.PI);ctx.stroke();line([p[0]-12,p[1]],[p[0]+12,p[1]],'#bcf36b');line([p[0],p[1]-12],[p[0],p[1]+12],'#bcf36b');ctx.restore()}
+ };
+})();
