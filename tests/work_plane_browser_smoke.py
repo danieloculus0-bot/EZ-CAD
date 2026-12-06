@@ -356,6 +356,61 @@ try:
         assert circle['kind']=='circle'
         assert abs(math.hypot(*circle['u'])-25.4)<1e-6
         assert abs(math.hypot(*circle['v'])-25.4)<1e-6
+        # Driving 3D dimensions on two planes, without creating a solid.
+        page.once('dialog',lambda dialog:dialog.accept())
+        page.locator('#new').click();ready()
+        page.locator('#offset_datum').click();page.locator('#datum_graph_plane').click()
+        page.locator('#datum_graph_plane_ref').select_option('origin:XY')
+        page.locator('#f_offset').fill('1 1/2');live();apply()
+        upper_id=page.evaluate('selected')
+        upper_name=page.evaluate('(id)=>model.features.find(f=>f.id===id).name',upper_id)
+        page.locator('[data-feature=path]').click()
+        page.locator('[data-view=top]').click()
+        click_world([0,0,0])
+        page.wait_for_function("document.querySelector('#spatial_sketch_count')?.textContent==='1 vertices'")
+        page.locator('#spatial_u').fill('0');page.locator('#spatial_v').fill('0')
+        page.locator('#spatial_set_point').click()
+        page.locator('#spatial_sketch_plane').select_option('datum:'+upper_id)
+        click_world([9.525,12.7,38.1])
+        page.wait_for_function("document.querySelector('#spatial_sketch_count')?.textContent==='2 vertices'&&!document.querySelector('#apply')?.disabled")
+        page.locator('#spatial_u').fill('3/8');page.locator('#spatial_v').fill('1/2')
+        page.locator('#spatial_set_point').click()
+        page.wait_for_function("!document.querySelector('#apply')?.disabled")
+        page.locator('#spatial_segment_length').fill('1 5/8')
+        page.locator('#spatial_set_segment').click()
+        page.wait_for_function("!document.querySelector('#apply')?.disabled")
+        assert '1.625 in' in page.locator('#spatial_segment_readout').inner_text()
+        apply()
+        driven_id=page.evaluate('selected')
+        driven_name=page.evaluate('(id)=>model.features.find(f=>f.id===id).name',driven_id)
+        def driven_points():return page.evaluate('(id)=>mesh.spatial_paths.find(p=>p.id===id).points',driven_id)
+        a,b=driven_points()
+        assert abs(math.dist(a,b)-41.275)<1e-6
+        page.get_by_text(upper_name,exact=True).dblclick()
+        page.locator('#f_offset').fill('1');live();apply()
+        a,b=driven_points()
+        assert abs(b[2]-25.4)<1e-6 and abs(math.dist(a,b)-41.275)<1e-6
+        committed=page.evaluate('JSON.stringify(model)')
+        page.get_by_text(driven_name,exact=True).dblclick()
+        page.wait_for_function("selectionGeometry()!==mesh&&!document.querySelector('#apply')?.disabled")
+        page.locator('#spatial_segment_direction').select_option('+X')
+        page.locator('#spatial_set_segment').click()
+        page.wait_for_function("document.querySelector('#spatial_sketch_note')?.textContent.includes('conflict')")
+        assert not page.locator('#apply').is_enabled()
+        assert page.evaluate('JSON.stringify(model)')==committed
+        page.locator('#spatial_segment_direction').select_option('+Z')
+        page.locator('#spatial_segment_length').fill('1')
+        page.locator('#spatial_set_segment').click()
+        page.wait_for_function("!document.querySelector('#apply')?.disabled")
+        apply()
+        a,b=driven_points()
+        assert max(abs(v-w) for v,w in zip(b,[0,0,25.4]))<1e-6
+        with tempfile.TemporaryDirectory() as tmp:
+            with page.expect_download() as result:page.locator('#save').click()
+            path=Path(tmp)/'driven-spatial.ezcad';result.value.save_as(path)
+            page.locator('#file').set_input_files(str(path));ready()
+            a,b=driven_points()
+            assert max(abs(v-w) for v,w in zip(b,[0,0,25.4]))<1e-6
         assert not errors,errors
         browser.close()
     print('PASS: graphical face offset and midplane, exact preview, upstream regeneration and native reopen')
