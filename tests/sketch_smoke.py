@@ -60,7 +60,7 @@ try:
         page.locator('#new_sketch').click()
         box=page.locator('#canvas').bounding_box()
         # Click the actual projected Top plane, not the legacy Properties button.
-        x,y=page.evaluate("""()=>{const s=Math.min(120,Math.max(12,Math.min(W(),H())*.23/view.zoom));return project([s/2,s/2,0])}""")[:2]
+        x,y=page.evaluate("""()=>{const s=Math.min(120,Math.max(12,Math.min(W(),H())*.23/view.zoom));return project([-s/2,-s/2,0])}""")[:2]
         page.mouse.move(box['x']+x,box['y']+y);page.mouse.click(box['x']+x,box['y']+y)
         assert page.evaluate("draft.type==='sketch' && draft.plane==='XY'")
         page.locator('[data-profile=rectangle]').click()
@@ -90,6 +90,22 @@ try:
         page.wait_for_function("draft.region_constraints?.some(c=>c.type==='radius' && Math.abs(c.value-12)<1e-6)")
         page.locator('#finish_sketch').click();ready()
         assert page.evaluate("model.features.at(-1).region_constraints.some(c=>c.type==='radius' && Math.abs(c.value-12)<1e-6)")
+        # All three origin planes must be separately clickable from the same isometric view.
+        for expected,world in [('XY',[-.5,-.5,0]),('XZ',[.5,0,.5]),('YZ',[0,.5,.5])]:
+            page.locator('#new_sketch').click()
+            x,y=page.evaluate("""(v)=>{const s=Math.min(120,Math.max(12,Math.min(W(),H())*.23/view.zoom));return project(v.map(n=>n*s))}""",world)[:2]
+            page.mouse.click(box['x']+x,box['y']+y)
+            assert page.evaluate('draft.plane')==expected
+            page.locator('#cancel_sketch').click()
+        # Construction plane picking must retain the real datum reference.
+        page.evaluate("""async()=>await commit({version:1,units:'mm',features:[
+            {id:'wp',type:'datum_plane',name:'Work plane 1',plane:'XY',offset:40}
+        ]},null)""");ready()
+        page.locator('#new_sketch').click()
+        x,y=page.evaluate("project(mesh.datums.find(d=>d.id==='wp').origin)")[:2]
+        page.mouse.click(box['x']+x,box['y']+y)
+        assert page.evaluate("draft.type==='sketch' && draft.datum_ref==='wp'")
+        page.locator('#cancel_sketch').click()
         # Exercise real projection controls, no injected geometry receipts.
         page.evaluate("""async()=>await commit({version:1,units:'mm',features:[
             {id:'ps',type:'sketch',name:'Projection base',kind:'rectangle',plane:'XY',x:0,y:0,w:40,h:20,offset:0},
