@@ -356,6 +356,31 @@ try:
         assert circle['kind']=='circle'
         assert abs(math.hypot(*circle['u'])-25.4)<1e-6
         assert abs(math.hypot(*circle['v'])-25.4)<1e-6
+        # Select a projected circular reference at an interior curve parameter.
+        projected_id=page.evaluate('selected')
+        projected_curve_id=circle['id']
+        page.locator('[data-feature=path]').click()
+        page.locator('[data-view=bottom]').click()
+        click_world([25.4*math.cos(.7),25.4*math.sin(.7),0])
+        page.wait_for_function("document.querySelector('#spatial_sketch_count')?.textContent==='1 vertices'")
+        row=page.evaluate('draft.path_sources[0]')
+        assert row['path_ref']==projected_id and row['path_curve']==projected_curve_id
+        t=row['fraction']
+        assert 0<=t<=1
+        click_world([0,0,0])
+        page.wait_for_function("!document.querySelector('#apply')?.disabled")
+        apply()
+        dependent_id=page.evaluate('selected')
+        def check_curve_snap():
+            p=page.evaluate('([id,curve,t])=>{const c=mesh.spatial_paths.find(p=>p.id===id).projected.find(c=>c.id===curve);return ezcadProjectedCurvePoint(c,t)}',[projected_id,projected_curve_id,t])
+            actual=page.evaluate('(id)=>mesh.spatial_paths.find(p=>p.id===id).points[0]',dependent_id)
+            assert max(abs(v-w) for v,w in zip(p,actual))<1e-6
+        check_curve_snap()
+        with tempfile.TemporaryDirectory() as tmp:
+            with page.expect_download() as result:page.locator('#save').click()
+            path=Path(tmp)/'projected-interior.ezcad';result.value.save_as(path)
+            page.locator('#file').set_input_files(str(path));ready()
+            check_curve_snap()
         # Driving 3D dimensions on two planes, without creating a solid.
         page.once('dialog',lambda dialog:dialog.accept())
         page.locator('#new').click();ready()
@@ -534,6 +559,9 @@ try:
         page.locator('#spatial_close_path').uncheck()
         page.wait_for_function("!document.querySelector('#apply')?.disabled")
         assert page.locator('#spatial_coupled').is_checked()
+        assert page.locator('#spatial_preserve_branch').is_checked()
+        page.locator('#spatial_preserve_branch').uncheck()
+        page.wait_for_function("!document.querySelector('#apply')?.disabled")
         assert not closing_label.is_visible()
         page.locator('#spatial_segment').select_option(second_vertex)
         page.locator('#spatial_segment_length').fill('')
