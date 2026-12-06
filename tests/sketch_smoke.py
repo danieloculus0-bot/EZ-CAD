@@ -159,6 +159,22 @@ try:
             return Math.abs(Math.hypot(b[0]-a[0],b[1]-a[1])-20)<1e-6
                 && Math.abs(Math.atan2(b[1]-a[1],b[0]-a[0])*180/Math.PI-45)<1e-6}""")
         page.wait_for_function("document.querySelector('#sketch_dof').textContent==='2 DOF remaining'")
+        # Hold the real solver response; Escape must invalidate the pending edit.
+        before=page.evaluate("JSON.stringify([draft.region_entities,draft.region_constraints])")
+        page.evaluate("""()=>{const original=window.fetch;window.lineCancel={ready:false,returned:false};
+            window.fetch=async(path,options)=>{const response=await original(path,options);
+                if(path==='/api/sketch-constraints' && JSON.parse(options.body).segments.length===2){
+                    await new Promise(resolve=>{window.lineCancel.release=resolve;window.lineCancel.ready=true});
+                    window.lineCancel.returned=true;window.fetch=original;
+                }return response}}""")
+        length.wait_for();length.fill('10');length.press('Enter')
+        page.wait_for_function("window.lineCancel.ready")
+        length.press('Escape')
+        page.evaluate("window.lineCancel.release()")
+        page.wait_for_function("window.lineCancel.returned")
+        page.evaluate("()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))")
+        assert page.evaluate("JSON.stringify([draft.region_entities,draft.region_constraints])")==before
+        assert page.evaluate("mode==='sketch'")
         page.locator('#entity_end').click()
         assert page.locator('#live_line_dimensions').count()==0
         page.locator('#cancel_sketch').click()
