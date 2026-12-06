@@ -792,6 +792,58 @@ try:
         expect(he.locator('[data-broken-hole-reference]')).to_have_count(0)
         expect(he.get_by_role('button',name='Export PDF',exact=True)).to_be_enabled()
         hp.close()
+        # Cursor placement and independent projected-view alignment.
+        vp=browser.new_page(viewport={'width':1440,'height':900},accept_downloads=True)
+        vp.goto(URL)
+        assert vp.evaluate('(m)=>commit(m,null)',model)
+        vp.get_by_role('button',name='Drawing sheet editor').click()
+        ve=vp.locator('#ez-drawing-editor')
+        vs=ve.locator('svg[viewBox="0 0 11 8.5"]')
+        vs.wait_for()
+        with vp.expect_response(lambda r:'/api/drawing' in r.url and r.request.method=='POST') as initial:
+            ve.get_by_label('Drawing scale').select_option('1')
+        frames=initial.value.json()['view_frames']
+        def cursor(point):
+            return vs.evaluate('(s,p)=>{const q=new DOMPoint(...p).matrixTransform(s.getScreenCTM());return [q.x,q.y]}',point)
+        ve.get_by_role('button',name='Place base view',exact=True).click()
+        ve.get_by_label('Base orientation').select_option('FRONT')
+        x,y=frames['FRONT']['center']
+        xy=cursor([x+.2,y+.1])
+        vp.mouse.move(*xy)
+        expect(ve.locator('[data-view-placement-preview] polyline').first).to_be_visible()
+        with vp.expect_response(lambda r:'/api/drawing' in r.url and r.request.method=='POST') as base_placed:
+            vp.mouse.click(*xy)
+        assert base_placed.value.ok
+        data=base_placed.value.json()
+        assert data['view_alignment']=={'base':'FRONT','breaks':[]}
+        frames=data['view_frames']
+        assert abs(frames['TOP']['origin'][0]-frames['FRONT']['origin'][0])<1e-5
+        assert abs(frames['RIGHT']['origin'][1]-frames['FRONT']['origin'][1])<1e-5
+        ve.get_by_role('button',name='Place projected view',exact=True).click()
+        ve.get_by_label('Projection parent').select_option('FRONT')
+        x,y=frames['TOP']['center']
+        xy=cursor([x+.3,y+.2])
+        with vp.expect_response(lambda r:'/api/drawing' in r.url and r.request.method=='POST') as top_placed:
+            vp.mouse.click(*xy)
+        assert top_placed.value.ok
+        frames=top_placed.value.json()['view_frames']
+        assert abs(frames['TOP']['origin'][0]-frames['FRONT']['origin'][0])<1e-5
+        ve.locator('[data-drawing-node="view:TOP"]').click(button='right')
+        with vp.expect_response(lambda r:'/api/drawing' in r.url and r.request.method=='POST') as broken:
+            ve.get_by_role('button',name='Break TOP / FRONT alignment',exact=True).click()
+        assert broken.value.ok
+        assert broken.value.json()['view_alignment']['breaks']==['TOP']
+        label=ve.locator('[data-view-handle=TOP]')
+        rect=label.bounding_box()
+        vp.mouse.move(rect['x']+rect['width']/2,rect['y']+rect['height']/2)
+        vp.mouse.down()
+        vp.mouse.move(rect['x']+rect['width']/2+20,rect['y']+rect['height']/2,steps=6)
+        with vp.expect_response(lambda r:'/api/drawing' in r.url and r.request.method=='POST') as moved:
+            vp.mouse.up()
+        assert moved.value.ok
+        f=moved.value.json()['view_frames']
+        assert abs(f['TOP']['origin'][0]-f['FRONT']['origin'][0])>.05
+        vp.close()
         browser.close()
         print('PASS: real browser rim, point and angular snapping, edit, Escape, physical labels, explicit setup and SVG export')
 finally:

@@ -126,7 +126,11 @@ async function openEditor(initial=null){
     }
     node('sheet','Sheet 1 · ANSI '+sheet,'ANSI '+sheet+' · '+(sheet==='A'?'11 × 8.5 in':'17 × 11 in')+' · Scale '+(data.scale??scale??'Auto'));
     heading('Drawing views');
-    for(const name of Object.keys(data.view_frames||{}))node('view:'+name,name,'Drawing view: '+name+'. Drag its label on the sheet to reposition.');
+    for(const name of Object.keys(data.view_frames||{})){
+      const suffix=viewAlignment?(name===viewAlignment.base?' · Base':viewAlignment.breaks.includes(name)?' · Alignment broken':' · Projected'):'';
+      node('view:'+name,name+suffix,'Drawing view: '+name+'. Drag its label to reposition; right-click for alignment commands.');
+      const b=tree.lastElementChild;b.oncontextmenu=e=>viewMenu(e,name);
+    }
     heading('Dimensions');
     for(const [rows,label,edit] of [[dimensions,'Dimension',d=>dimensionDialog(d.id)],[holeDimensions,'Hole callout',d=>editSnapTolerance(0,d.id)],[holeLocations,'Hole location',d=>editSnapTolerance(1,d.id)],[pointDimensions,'Point / angle',d=>editSnapTolerance(2,d.id)]]){
       rows.forEach((d,i)=>node(label+':'+d.id,label+' '+(i+1),label+' · '+(d.view||'Drawing sheet'),()=>edit(d)));
@@ -149,7 +153,7 @@ async function openEditor(initial=null){
   const savedState=document.createElement('span');savedState.setAttribute('aria-live','polite');savedState.dataset.drawingSaveState='true';
   const sourceState=document.createElement('p');sourceState.dataset.drawingSourceState='true';sourceState.setAttribute('role','alert');sourceState.hidden=true;sourceState.style.cssText='color:#ffd27a;font-weight:bold';workspace.properties.prepend(sourceState);
   let cleanSnapshot=null,sourceDigest=null;
-  let viewOffsets={},balloonPositions={},auxiliaryViews=[],drawingSketch=[];
+  let viewOffsets={},viewAlignment=null,balloonPositions={},auxiliaryViews=[],drawingSketch=[];
   const undoHistory=[],redoHistory=[];
   let dragging=false;
   const undoBtn=btn('Undo drawing',()=>restoreHistory(undoHistory,redoHistory));
@@ -160,7 +164,7 @@ async function openEditor(initial=null){
   async function restoreHistory(from,to){
     if(busy||dragging||closed||!from.length)return;
     const previous=clone(setup()),target=from[from.length-1];
-    const ok=await refresh(target.title_block,target.sheet,target.dimensions,target.item_ledger,target.annotations,target.scale,target.display_mode,target.section,target.detail,target.break_view,target.hole_dimensions,target.hole_locations,target.point_dimensions,false,target.view_offsets||{},target.balloon_positions||{},target.auxiliary_views||[],target.drawing_sketch||[]);
+    const ok=await refresh(target.title_block,target.sheet,target.dimensions,target.item_ledger,target.annotations,target.scale,target.display_mode,target.section,target.detail,target.break_view,target.hole_dimensions,target.hole_locations,target.point_dimensions,false,target.view_offsets||{},target.balloon_positions||{},target.auxiliary_views||[],target.drawing_sketch||[],target.view_alignment??null);
     if(ok){from.pop();remember(to,previous);}
     syncHistory();
   }
@@ -169,7 +173,7 @@ async function openEditor(initial=null){
     if(sourceDigest===null)sourceDigest=await digest(source);
     return sourceDigest;
   }
-  function setup(){return {version:1,kind:'drawing-setup',sheet,scale,display_mode:displayMode,section,detail,break_view:breakView,title_block:block,dimensions,hole_dimensions:holeDimensions,hole_locations:holeLocations,point_dimensions:pointDimensions,annotations,item_ledger:ledger,view_offsets:viewOffsets,balloon_positions:balloonPositions,auxiliary_views:auxiliaryViews,drawing_sketch:drawingSketch};}
+  function setup(){return {version:1,kind:'drawing-setup',sheet,scale,display_mode:displayMode,section,detail,break_view:breakView,title_block:block,dimensions,hole_dimensions:holeDimensions,hole_locations:holeLocations,point_dimensions:pointDimensions,annotations,item_ledger:ledger,view_offsets:viewOffsets,view_alignment:viewAlignment,balloon_positions:balloonPositions,auxiliary_views:auxiliaryViews,drawing_sketch:drawingSketch};}
   function dirty(){return sourceStale||(cleanSnapshot!==null&&canonical(setup())!==cleanSnapshot);}
   function updateSourceState(){sourceState.hidden=!sourceStale;sourceState.textContent=sourceStale?'SOURCE CHANGED: preview is stale. '+(referenceIssues.length?new Set(referenceIssues.map(i=>i.id)).size+' dimension(s), '+referenceIssues.length+' broken point reference(s). ':'')+(holeIssues.length?new Set(holeIssues.map(i=>i.id)).size+' hole dimension(s), '+holeIssues.length+' hole reference issue(s). ':'')+'Repair references or edit the source and retry. Export and save are blocked.':'';save.disabled=sourceStale;nativeSave.disabled=sourceStale;for(const b of outputs)b.disabled=sourceStale;overlay.dataset.sourceStale=String(sourceStale);}
   function updateSavedState(){savedState.textContent=dirty()?'Unsaved drawing changes':'No unsaved drawing changes';workspace.dirty=dirty();if(window.EZWorkspace.active===workspace)workspace.changed();}
@@ -239,20 +243,20 @@ async function openEditor(initial=null){
   const menu=document.createElement('div');menu.style.cssText='position:fixed;z-index:10001;display:none;background:#171c20;border:1px solid #506746;padding:5px;gap:5px;flex-direction:column';
   const closeMenu=()=>{menu.style.display='none';menu.replaceChildren();};
   function menuAt(e,actions){e.preventDefault();e.stopPropagation();closeMenu();for(const [name,fn] of actions)menu.append(btn(name,()=>{closeMenu();try{fn();}catch(err){note.textContent=err.message;}}));menu.style.display='flex';menu.style.left=Math.min(e.clientX,innerWidth-210)+'px';menu.style.top=Math.min(e.clientY,innerHeight-220)+'px';}
-  function options(){return {sheet,scale:scale??last.scale,view_offsets:clone(viewOffsets),balloon_positions:clone(balloonPositions),auxiliary_views:clone(auxiliaryViews),drawing_sketch:clone(drawingSketch),display_mode:displayMode,section,detail,break_view:breakView,title:sourceTitle,dimensions:clone(dimensions),hole_dimensions:clone(holeDimensions),hole_locations:clone(holeLocations),point_dimensions:clone(pointDimensions),annotations:clone(annotations),...(block?{title_block:block}:{}),...(ledger?{item_ledger:ledger}:{})};}
+  function options(){return {sheet,scale:scale??last.scale,view_offsets:clone(viewOffsets),view_alignment:clone(viewAlignment),balloon_positions:clone(balloonPositions),auxiliary_views:clone(auxiliaryViews),drawing_sketch:clone(drawingSketch),display_mode:displayMode,section,detail,break_view:breakView,title:sourceTitle,dimensions:clone(dimensions),hole_dimensions:clone(holeDimensions),hole_locations:clone(holeLocations),point_dimensions:clone(pointDimensions),annotations:clone(annotations),...(block?{title_block:block}:{}),...(ledger?{item_ledger:ledger}:{})};}
   async function call(fmt,opts,diagnose=null,holeDiagnostics=null){const r=await fetch('/api/drawing',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({model:source,format:fmt,drawing:opts,...(diagnose!==null?{diagnose_points:diagnose}:{}),...(holeDiagnostics!==null?{diagnose_hole_specs:holeDiagnostics}:{})})});if(!r.ok)throw Error((await r.json()).error||'Drawing failed');return r;}
-  async function refresh(next=block,nextSheet=sheet,nextDimensions=dimensions,nextLedger=ledger,nextAnnotations=annotations,nextScale=scale,nextMode=displayMode,nextSection=section,nextDetail=detail,nextBreak=breakView,nextHoles=holeDimensions,nextLocations=holeLocations,nextPoints=pointDimensions,recordHistory=true,nextOffsets=viewOffsets,nextBalloons=balloonPositions,nextAuxiliary=auxiliaryViews,nextSketch=drawingSketch){
+  async function refresh(next=block,nextSheet=sheet,nextDimensions=dimensions,nextLedger=ledger,nextAnnotations=annotations,nextScale=scale,nextMode=displayMode,nextSection=section,nextDetail=detail,nextBreak=breakView,nextHoles=holeDimensions,nextLocations=holeLocations,nextPoints=pointDimensions,recordHistory=true,nextOffsets=viewOffsets,nextBalloons=balloonPositions,nextAuxiliary=auxiliaryViews,nextSketch=drawingSketch,nextAlignment=viewAlignment){
     cancelSnap();
     const previous=last?clone(setup()):null;
     const seq=++request;busy=true;syncHistory();note.textContent='Regenerating drawing…';
     try{
-      const opts={sheet:nextSheet,scale:nextScale,view_offsets:clone(nextOffsets),balloon_positions:clone(nextBalloons),auxiliary_views:clone(nextAuxiliary),drawing_sketch:clone(nextSketch),display_mode:nextMode,section:nextSection,detail:nextDetail,break_view:nextBreak,title:sourceTitle,dimensions:clone(nextDimensions),hole_dimensions:clone(nextHoles),hole_locations:clone(nextLocations),point_dimensions:clone(nextPoints),annotations:clone(nextAnnotations),...(next?{title_block:next}:{}),...(nextLedger?{item_ledger:nextLedger}:{})};
+      const opts={sheet:nextSheet,scale:nextScale,view_offsets:clone(nextOffsets),view_alignment:clone(nextAlignment),balloon_positions:clone(nextBalloons),auxiliary_views:clone(nextAuxiliary),drawing_sketch:clone(nextSketch),display_mode:nextMode,section:nextSection,detail:nextDetail,break_view:nextBreak,title:sourceTitle,dimensions:clone(nextDimensions),hole_dimensions:clone(nextHoles),hole_locations:clone(nextLocations),point_dimensions:clone(nextPoints),annotations:clone(nextAnnotations),...(next?{title_block:next}:{}),...(nextLedger?{item_ledger:nextLedger}:{})};
       const data=await (await call('DRAWING_PREVIEW',opts)).json();
       if(closed||seq!==request)return false;
       const parsed=new DOMParser().parseFromString(data.svg,'image/svg+xml');
       if(parsed.querySelector('parsererror'))throw Error('Invalid SVG preview');
       const svg=document.importNode(parsed.documentElement,true);
-      section=data.section??null;detail=data.detail??null;breakView=data.break_view??null;removeBreak.disabled=!breakView;breakBtn.textContent=breakView?'Edit break view':'Break view';removeDetail.disabled=!detail;detailBtn.textContent=detail?'Edit detail B':'Detail B';removeSection.disabled=!section;sectionBtn.textContent=section?'Edit section A-A':'Section A-A';displayMode=data.display_mode;modeSelect.value=displayMode;scale=nextScale;scaleSelect.value=scale===null?'auto':String(scale);block=data.title_block;sheet=data.sheet;ledger=data.item_ledger;dimensions=clone(nextDimensions);holeDimensions=clone(nextHoles);holeLocations=clone(nextLocations);pointDimensions=clone(nextPoints);viewOffsets=clone(data.view_offsets||{});balloonPositions=clone(data.balloon_positions||{});auxiliaryViews=clone(data.auxiliary_views||[]);drawingSketch=clone(data.drawing_sketch||[]);annotations=clone(data.annotations||nextAnnotations);last=data;
+      section=data.section??null;detail=data.detail??null;breakView=data.break_view??null;removeBreak.disabled=!breakView;breakBtn.textContent=breakView?'Edit break view':'Break view';removeDetail.disabled=!detail;detailBtn.textContent=detail?'Edit detail B':'Detail B';removeSection.disabled=!section;sectionBtn.textContent=section?'Edit section A-A':'Section A-A';displayMode=data.display_mode;modeSelect.value=displayMode;scale=nextScale;scaleSelect.value=scale===null?'auto':String(scale);block=data.title_block;sheet=data.sheet;ledger=data.item_ledger;dimensions=clone(nextDimensions);holeDimensions=clone(nextHoles);holeLocations=clone(nextLocations);pointDimensions=clone(nextPoints);viewOffsets=clone(data.view_offsets||{});viewAlignment=clone(data.view_alignment??null);balloonPositions=clone(data.balloon_positions||{});auxiliaryViews=clone(data.auxiliary_views||[]);drawingSketch=clone(data.drawing_sketch||[]);annotations=clone(data.annotations||nextAnnotations);last=data;
       select.value=sheet;toggle.textContent=block.visible?'Suppress title block':'Show title block';
       referenceIssues=[];holeIssues=[];
       const stage=document.createElement('div');stage.className='workspace-stage';stage.append(svg);paper.replaceChildren(stage);sizeSheet();attach(svg);renderBrowser(data);
@@ -1121,7 +1125,7 @@ async function openEditor(initial=null){
   }
   // Keep placement changes transactional. Only paper coordinates move; IDs,
   // witness references, measured values, and the assembly item ledger do not.
-  function moveViews(nextOffsets){
+  function moveViews(nextOffsets,nextAlignment=viewAlignment){
     if(busy||closed||!last||dragging)return;
     if(section||detail||breakView){note.textContent='Remove the auxiliary view before repositioning base views';return;}
     const delta=view=>{const a=viewOffsets[view]||[0,0],b=nextOffsets[view]||[0,0];return [b[0]-a[0],b[1]-a[1]];};
@@ -1134,20 +1138,117 @@ async function openEditor(initial=null){
       const [dx,dy]=delta(view);
       return axes?{...d,line_in:d.line_in+(d.axis===axes[0]?dy:dx)}:d;
     });
-    refresh(block,sheet,dimensions,ledger,annotations,scale,displayMode,section,detail,breakView,holes,locations,points,true,nextOffsets);
+    refresh(block,sheet,dimensions,ledger,annotations,scale,displayMode,section,detail,breakView,holes,locations,points,true,nextOffsets,balloonPositions,auxiliaryViews,drawingSketch,nextAlignment);
+  }
+  const orthographic=['FRONT','TOP','RIGHT'];
+  function linkParents(layout){
+    return [{link:'TOP',axis:0,parent:layout.base==='TOP'?'TOP':'FRONT',child:layout.base==='TOP'?'FRONT':'TOP'},
+            {link:'RIGHT',axis:1,parent:layout.base==='RIGHT'?'RIGHT':'FRONT',child:layout.base==='RIGHT'?'FRONT':'RIGHT'}].filter(l=>!layout.breaks.includes(l.link));
+  }
+  function alignedOffsets(next,layout){
+    const out=clone(next),frames=last.view_frames;
+    const offset=v=>out[v]||(out[v]=[0,0]);
+    const zero=(v,i)=>frames[v].origin[i]-(viewOffsets[v]||[0,0])[i];
+    if(layout)for(const {axis,parent,child} of linkParents(layout)){
+      offset(child)[axis]=zero(parent,axis)+offset(parent)[axis]-zero(child,axis);
+    }
+    for(const v of Object.keys(out)){
+      out[v]=out[v].map(n=>Math.round(n*1e6)/1e6);
+      if(!out[v].some(Boolean))delete out[v];
+    }
+    return out;
+  }
+  function movedView(view,dx,dy,layout=viewAlignment){
+    const next=clone(viewOffsets),old=next[view]||[0,0],delta=[dx,dy];
+    if(layout)for(const link of linkParents(layout))if(link.child===view)delta[link.axis]=0;
+    next[view]=old.map((n,i)=>n+delta[i]);
+    return alignedOffsets(next,layout);
+  }
+  function viewMenu(e,view){
+    if(busy||closed||sourceStale||!orthographic.includes(view))return;
+    const layout=viewAlignment||{base:'FRONT',breaks:[]};
+    const actions=[['Set as base view',()=>moveViews(alignedOffsets(viewOffsets,{...layout,base:view}),{...layout,base:view})]];
+    for(const link of ['TOP','RIGHT']){
+      if(view!=='FRONT'&&view!==link)continue;
+      const broken=layout.breaks.includes(link);
+      actions.push([broken?'Restore '+link+' / FRONT alignment':'Break '+link+' / FRONT alignment',()=>{
+        const next={...layout,breaks:broken?layout.breaks.filter(v=>v!==link):[...layout.breaks,link]};
+        moveViews(alignedOffsets(viewOffsets,next),next);
+      }]);
+    }
+    menuAt(e,actions);
+  }
+  function beginViewPlacement(kind){
+    if(busy||closed||dragging||sourceStale||!last)return;
+    if(section||detail||breakView){note.textContent='Remove the auxiliary view before placing orthographic views';return;}
+    cancelSnap();closeMenu();
+    const svg=paper.querySelector('svg'),frames=last.view_frames;
+    const controls=document.createElement('div');controls.dataset.viewPlacementControls=kind;
+    controls.style.cssText='display:flex;gap:8px;flex-wrap:wrap;align-items:center';
+    const orientation=document.createElement('select');orientation.setAttribute('aria-label',kind==='base'?'Base orientation':'Projection parent');
+    for(const view of orthographic){const o=document.createElement('option');o.value=view;o.textContent=view;orientation.append(o);}
+    orientation.value=viewAlignment?.base||'FRONT';
+    controls.append(kind==='base'?'Base orientation':'Project from',orientation,btn('Cancel view placement',()=>{cancelSnap();note.textContent='View placement cancelled';}));commandPanel.append(controls);
+    const layer=document.createElementNS(NS,'g');layer.dataset.viewPlacementPreview=kind;layer.setAttribute('pointer-events','none');svg.append(layer);
+    const cursor=svg.style.cursor;svg.style.cursor='crosshair';
+    const pos=e=>{const p=new DOMPoint(e.clientX,e.clientY).matrixTransform(svg.getScreenCTM().inverse());return [p.x,p.y];};
+    function target(p){
+      const parent=orientation.value;
+      const layout=kind==='base'?{base:parent,breaks:[]}:(viewAlignment||{base:parent,breaks:[]});
+      let view=parent;
+      if(kind==='projected'){
+        const c=frames[parent].center,dx=p[0]-c[0],dy=p[1]-c[1];
+        if(parent==='FRONT')view=Math.abs(dx)>Math.abs(dy)?(dx>0?'RIGHT':null):(dy<0?'TOP':null);
+        else if(parent==='TOP')view=dy>0?'FRONT':null;
+        else view=dx<0?'FRONT':null;
+        if(!view)return null;
+      }
+      const c=frames[view].center;
+      const offsets=movedView(view,p[0]-c[0],p[1]-c[1],layout);
+      const fits=orthographic.every(v=>{
+        const f=frames[v],o=offsets[v]||[0,0],w=(f.max_in[0]-f.min_in[0])*f.scale,h=(f.max_in[1]-f.min_in[1])*f.scale;
+        return Math.abs(o[0])+w/2<=f.region[2]/2-.2+1e-8&&Math.abs(o[1])+h/2<=f.region[3]/2-.35+1e-8;
+      });
+      return {view,layout,offsets,fits};
+    }
+    function redraw(p){
+      layer.replaceChildren();const t=target(p);
+      if(!t){note.textContent='Choose a supported third-angle direction: TOP above FRONT, RIGHT to its right.';return null;}
+      for(const view of orthographic){
+        const old=viewOffsets[view]||[0,0],next=t.offsets[view]||[0,0],dx=next[0]-old[0],dy=next[1]-old[1];
+        if(view!==t.view&&Math.hypot(dx,dy)<1e-8)continue;
+        const group=document.createElementNS(NS,'g');group.setAttribute('transform','translate('+dx+' '+dy+')');
+        for(const edge of svg.querySelectorAll('polyline[data-view="'+view+'"]')){
+          const copy=edge.cloneNode(true);copy.setAttribute('stroke',t.fits?'#147fbc':'#c43333');copy.setAttribute('stroke-width','.025');group.append(copy);
+        }
+        layer.append(group);
+      }
+      note.textContent=t.fits?'Click to place '+t.view+' at current drawing scale. Esc cancels.':'View exceeds its drawing region; move inward or reduce drawing scale.';
+      return t;
+    }
+    const move=e=>redraw(pos(e)),down=e=>e.stopImmediatePropagation(),click=e=>{
+      if(e.button!==0)return;e.preventDefault();e.stopImmediatePropagation();
+      const t=redraw(pos(e));if(!t?.fits)return;
+      cancelSnap();moveViews(t.offsets,t.layout);
+    },key=e=>{if(e.key==='Escape'){e.preventDefault();e.stopImmediatePropagation();cancelSnap();note.textContent='View placement cancelled';}};
+    orientation.onchange=()=>{layer.replaceChildren();note.textContent='Move cursor to preview selected orientation.';};
+    svg.addEventListener('pointermove',move);svg.addEventListener('pointerdown',down,true);svg.addEventListener('click',click,true);document.addEventListener('keydown',key,true);
+    snapSession={cleanup(){svg.removeEventListener('pointermove',move);svg.removeEventListener('pointerdown',down,true);svg.removeEventListener('click',click,true);document.removeEventListener('keydown',key,true);controls.remove();layer.remove();svg.style.cursor=cursor;}};
+    note.textContent='Select orientation, then move cursor to preview and click to place.';
   }
   function attachViewHandles(svg){
     for(const label of svg.querySelectorAll('[data-view-handle]')){
       const view=label.dataset.viewHandle;
       if(section||detail||breakView)continue;
       label.style.cursor='move';
+      label.oncontextmenu=e=>viewMenu(e,view);
       label.setAttribute('aria-label','Move '+view+' drawing view');
       label.onpointerdown=e=>{
         if(e.button!==0||busy||closed||snapSession||dragging)return;
         const pointer=e.pointerId;
         const pos=ev=>{const p=new DOMPoint(ev.clientX,ev.clientY).matrixTransform(svg.getScreenCTM().inverse());return [p.x,p.y];};
         const start=pos(e);
-        const ghosts=[...svg.querySelectorAll('[data-view]')].filter(n=>n.getAttribute('data-view')===view);
+        const ghosts=[...svg.querySelectorAll('[data-view]')].filter(n=>!n.parentElement?.closest('[data-view]')&&(viewAlignment&&orthographic.includes(view)?orthographic.includes(n.getAttribute('data-view')):n.getAttribute('data-view')===view));
         const original=ghosts.map(n=>n.getAttribute('transform'));
         dragging=true;syncHistory();label.setPointerCapture(pointer);
         const cleanup=()=>{
@@ -1156,16 +1257,12 @@ async function openEditor(initial=null){
           if(label.hasPointerCapture(pointer))label.releasePointerCapture(pointer);
           dragging=false;syncHistory();
         };
-        label.onpointermove=ev=>{const q=pos(ev),dx=q[0]-start[0],dy=q[1]-start[1];ghosts.forEach((n,i)=>n.setAttribute('transform','translate('+dx+' '+dy+')'+(original[i]?' '+original[i]:'')));};
+        label.onpointermove=ev=>{const q=pos(ev),next=movedView(view,q[0]-start[0],q[1]-start[1]);ghosts.forEach((n,i)=>{const v=n.getAttribute('data-view'),a=viewOffsets[v]||[0,0],b=next[v]||[0,0];n.setAttribute('transform','translate('+(b[0]-a[0])+' '+(b[1]-a[1])+')'+(original[i]?' '+original[i]:''));});};
         label.onpointercancel=label.onlostpointercapture=cleanup;
         label.onpointerup=ev=>{
           const q=pos(ev),dx=q[0]-start[0],dy=q[1]-start[1];cleanup();
           if(Math.hypot(dx,dy)<.025)return;
-          const old=viewOffsets[view]||[0,0];
-          const target=[Math.round((old[0]+dx)*1e6)/1e6,Math.round((old[1]+dy)*1e6)/1e6];
-          const next={...viewOffsets,[view]:target};
-          if(!target.some(Boolean))delete next[view];
-          moveViews(next);
+          moveViews(movedView(view,dx,dy));
         };
       };
     }
@@ -1313,7 +1410,7 @@ async function openEditor(initial=null){
           note.textContent='Drawing setup load cancelled';return;
         }
         if(!canDiscard()){note.textContent='Drawing setup load cancelled';return;}
-        const ok=await refresh(t.title_block,t.sheet,t.dimensions,t.item_ledger,t.annotations||[],t.scale??null,t.display_mode??'wireframe',t.section??null,t.detail??null,t.break_view??null,t.hole_dimensions??[],t.hole_locations??[],t.point_dimensions??[],true,t.view_offsets??{},t.balloon_positions??{},t.auxiliary_views??[],t.drawing_sketch??[]);
+        const ok=await refresh(t.title_block,t.sheet,t.dimensions,t.item_ledger,t.annotations||[],t.scale??null,t.display_mode??'wireframe',t.section??null,t.detail??null,t.break_view??null,t.hole_dimensions??[],t.hole_locations??[],t.point_dimensions??[],true,t.view_offsets??{},t.balloon_positions??{},t.auxiliary_views??[],t.drawing_sketch??[],t.view_alignment??null);
         if(ok){drawingId=native?t.drawing_id:newDrawingId();resetHistory();}
         if(ok&&matches){markClean();note.textContent=native?'Native drawing reopened; source and references verified.':'Drawing setup reopened and model references validated.';}
         else if(ok){cleanSnapshot='';updateSavedState();note.textContent=native?'Linked source revised. Drawing regenerated; review and save.':'Setup applied to current model. Review all dimensions and explicitly save a new setup.';}
@@ -1391,7 +1488,8 @@ async function openEditor(initial=null){
   for(const [label,control] of [['Sheet size',select],['View scale',scaleSelect],['Display style',modeSelect]]){
     const field=document.createElement('label');field.className='field';const caption=document.createElement('span');caption.textContent=label;field.append(caption,control);sheetProps.append(field);
   }
-  const resetViews=btn('Reset view positions',()=>moveViews({})),resetBalloons=btn('Reset BOM balloons',()=>moveBalloon(null,null));
+  const baseViewBtn=btn('Place base view',()=>beginViewPlacement('base')),projectedViewBtn=btn('Place projected view',()=>beginViewPlacement('projected'));
+  const resetViews=btn('Reset view positions',()=>moveViews(alignedOffsets({},viewAlignment))),resetBalloons=btn('Reset BOM balloons',()=>moveBalloon(null,null));
   const multiSection=btn('Add section (multi)',()=>beginAuxiliary('section',true)),multiDetail=btn('Add detail (multi)',()=>beginAuxiliary('detail',true)),clearAux=btn('Clear auxiliary views',()=>changeAuxiliary([]));
   const dimensionTools=[btn('Add dimension',()=>dimensionDialog()),btn('Point dimension',()=>pointDialog()),btn('Angular dimension',()=>pointDialog(null,'angular')),btn('Hole diameter',()=>holeDialog()),btn('Grouped hole callout',()=>beginHoleGroup()),btn('Manufacturing hole callout',()=>beginSnap('manufacturing')),btn('Hole radius',()=>beginSnap('radius')),btn('Hole location / spacing',()=>locationDialog())];
   const annotationTools=[btn('GD&T frame',()=>gdtDialog('frame')),btn('Datum',()=>gdtDialog('datum')),btn('Manufacturing note',()=>gdtDialog('note')),btn('General tolerances',()=>gdtDialog('general_tolerance')),btn('Surface finish',()=>gdtDialog('surface_finish'))];
@@ -1399,7 +1497,7 @@ async function openEditor(initial=null){
   const editSource=btn('Edit source model',suspend),retrySource=btn('Regenerate drawing',()=>{if(!busy&&!closed)refresh();}),repairSource=btn('Repair dimension references',()=>repairPointReferences()),repairHoles=btn('Repair hole references',()=>repairHoleReferences());
   const outputs=[btn('Export SVG',()=>exportFile('ANSI_'+sheet+'_SVG')),btn('Export PDF',()=>exportFile('ANSI_'+sheet+'_PDF')),btn('Export DXF',()=>exportFile('ANSI_'+sheet+'_DXF')),btn('Export BOM CSV',()=>exportFile('BOM_CSV')),btn('Export inspection CSV',()=>exportFile('INSPECTION_CSV')),btn('Export native FAI',()=>exportFile('FAIR_NATIVE_ZIP'))];
   const fitButton=btn('Fit sheet',fitSheet),zoomIn=btn('Zoom in',()=>{const r=paper.getBoundingClientRect();zoomAt(1.25,r.x+r.width/2,r.y+r.height/2)}),zoomOut=btn('Zoom out',()=>{const r=paper.getBoundingClientRect();zoomAt(.8,r.x+r.width/2,r.y+r.height/2)});
-  workspace.group('Place Views',[sectionBtn,detailBtn,breakBtn,multiSection,multiDetail,removeSection,removeDetail,removeBreak,clearAux,resetViews],['◫','◉','≋','◫','◉','×','×','×','×','↺']);
+  workspace.group('Place Views',[baseViewBtn,projectedViewBtn,sectionBtn,detailBtn,breakBtn,multiSection,multiDetail,removeSection,removeDetail,removeBreak,clearAux,resetViews],['◫','◫','◫','◉','≋','◫','◉','×','×','×','×','↺']);
   workspace.group('Dimension',dimensionTools,['↔','↔','∠','⌀','◎','⌴','R','⊕']);
   workspace.group('Annotate',annotationTools,['⌖','▣','≡','±','⌯']);
   const sketchToolbar=document.createElement('div');sketchToolbar.dataset.drawingSketchToolbar='true';sketchToolbar.setAttribute('role','toolbar');sketchToolbar.setAttribute('aria-label','Drawing sketch');
