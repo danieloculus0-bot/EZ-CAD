@@ -1393,6 +1393,14 @@ function moveMixedHandle(loop,handle,p){
   const through=button('nav_select_through','Select through','Choose overlapping geometry in depth order');
   const menu=document.createElement('div');menu.id='nav_candidates';menu.className='ez-nav-choices';menu.hidden=true;menu.setAttribute('role','group');menu.setAttribute('aria-label','Overlapping geometry');controls.append(menu);
   let selectThrough=false;
+  function featureEdgeSession(){
+    if(mode!=='model'||!['fillet','chamfer'].includes(draft?.type))return false;
+    const data=selectionGeometry();
+    if(model.features.some(f=>f.id===draft.id)&&data===mesh)return false;
+    if(!data.edge_refs?.length)return false;
+    if(valid())return session.kind==='feature_edge';
+    reset();session={kind:'feature_edge',model,draft,data};return true;
+  }
   function valid(){return session&&mode==='model'&&session.model===model&&session.draft===draft&&session.data===selectionGeometry()}
   function reset(){session=null;press=null;hover=null;menu.hidden=true;menu.replaceChildren();zoom.setAttribute('aria-pressed','false');normal.setAttribute('aria-pressed','false')}
   function say(message,error=false){status(message,error)}
@@ -1411,6 +1419,14 @@ function moveMixedHandle(loop,handle,p){
     try{
       if(['datum','datum_edge','datum_point','datum_curve','datum_curved_face','spatial_inspect_point','spatial_path_point'].includes(kind)){
         const callback=session.callback,item=items[0],data=session.data;reset();draw();callback(['datum','datum_curved_face'].includes(kind)?item.face:item,data);return;
+      }
+      if(kind==='feature_edge'){
+        const f=session.draft,data=session.data,r=data.edge_refs[items[0].i];
+        if(!r||f!==draft)return;
+        f.edge_refs=f.edge_refs||[];
+        const index=f.edge_refs.findIndex(ref=>same(ref,r));
+        if(index<0)f.edge_refs.push(copy(r));else f.edge_refs.splice(index,1);
+        reset();updateSelectionHint();draw();return;
       }
       if(kind==='normal'){
         const f=items[0].face;if(!f?.plane_frame?.normal)throw Error('Choose a planar face');
@@ -1480,18 +1496,18 @@ function moveMixedHandle(loop,handle,p){
       }
       return points.sort((a,b)=>selectThrough?b.z-a.z||a.distance-b.distance:a.distance-b.distance||b.z-a.z).slice(0,selectThrough?Infinity:1);
     }
-    if(kind==='zoom'||kind==='datum_edge'||kind==='datum_curve'){
+    if(kind==='zoom'||kind==='datum_edge'||kind==='datum_curve'||kind==='feature_edge'){
       for(const [i,path] of (data.edges||[]).entries()){
         if(kind==='datum_edge'&&data.edge_refs?.[i]?.kind!=='LINE')continue;
         const samples=data.edge_curve_samples?.[i];
         if(kind==='datum_curve'&&(!samples||samples.fractions.length!==path.length||path.length<2))continue;
         const p=path.map(v=>project(v)),fractions=samples?[...samples.fractions]:[];
-        if(kind==='datum_curve'&&samples.closed){p.push(p[0]);fractions.push(1)}
+        if((kind==='datum_curve'||kind==='feature_edge')&&samples?.closed){p.push(p[0]);fractions.push(1)}
         let best=null;
         for(let j=1;j<p.length;j++){
           const a=p[j-1],b=p[j],dx=b[0]-a[0],dy=b[1]-a[1],k=Math.max(0,Math.min(1,((x-a[0])*dx+(y-a[1])*dy)/(dx*dx+dy*dy||1)));
           const q=[a[0]+k*dx,a[1]+k*dy,a[2]+k*(b[2]-a[2])],distance=Math.hypot(x-q[0],y-q[1]);
-          if(distance>7||(!selectThrough&&q[2]<frontFace(q[0],q[1],data).z-Math.max(.2,1/view.zoom)))continue;
+          if(distance>(kind==='feature_edge'?12:7)||(!selectThrough&&kind!=='feature_edge'&&q[2]<frontFace(q[0],q[1],data).z-Math.max(.2,1/view.zoom)))continue;
           if(!best||distance<best.distance){
             best=edgeCandidate(data,i,q[2],distance);
             if(kind==='datum_curve')best.fraction=fractions[j-1]+k*(fractions[j]-fractions[j-1]);
@@ -1499,6 +1515,13 @@ function moveMixedHandle(loop,handle,p){
         }
         if(best)edges.push(best);
       }
+    }
+    if(kind==='feature_edge'){
+      // Offer all edges within the closest screen-distance band, including
+      // obscured edges. Keep disambiguation ordered front to back.
+      if(!edges.length)return [];
+      const closest=Math.min(...edges.map(e=>e.distance));
+      return edges.filter(e=>selectThrough||e.distance<=closest+3).sort((a,b)=>b.z-a.z||a.distance-b.distance||a.i-b.i);
     }
     if(kind==='datum_edge'||kind==='datum_curve')return edges.sort((a,b)=>selectThrough?b.z-a.z||a.distance-b.distance:a.distance-b.distance||b.z-a.z).slice(0,selectThrough?Infinity:1);
     if(selectThrough)return [...faces.filter(f=>kind==='zoom'||f.face.plane_frame),...edges].sort((a,b)=>b.z-a.z||a.key.localeCompare(b.key));
@@ -1518,10 +1541,17 @@ function moveMixedHandle(loop,handle,p){
   }
   const consume=e=>{e.preventDefault();e.stopImmediatePropagation()};
   window.ezcadNavigationPickEvent=e=>{
-    if(e.type==='keydown'){if(valid()&&e.key==='Escape'){consume(e);reset();draw();say('Navigation selection canceled')}return}
+    if(e.type==='keydown'){
+      if(valid()&&e.key==='Escape'){
+        if(session.kind==='feature_edge'&&menu.hidden){reset();return}
+        consume(e);reset();draw();say('Navigation selection canceled')
+      }return
+    }
     if(e.type==='pointerdown'){
       swallowClick=false;
-      if(!valid()||e.target!==c||e.button!==0||keyMode||drag)return;
+      if(e.target!==c||e.button!==0||keyMode||drag)return;
+      if(!valid())featureEdgeSession();
+      if(!valid())return;
       consume(e);c.focus();menu.hidden=true;hover=null;press={id:e.pointerId,p:loc(e)};swallowClick=true;
       c.setPointerCapture(e.pointerId);return;
     }
@@ -1534,13 +1564,15 @@ function moveMixedHandle(loop,handle,p){
       const p=loc(e);if(Math.hypot(p[0]-start.p[0],p[1]-start.p[1])>5)return;
       const items=hits(...p);
       if(!items.length){say('No matching geometry here; choose another target or enable Select through',true);return}
-      if(selectThrough&&items.length>1){showChoices(items);draw()}
+      if((selectThrough||session.kind==='feature_edge')&&items.length>1){showChoices(items);draw()}
       else applyPick(session.kind,[items[0]]);
     }
   };
   const kindOfMovingPoint=item=>item?.key==='free-plane-point';
   c.addEventListener('pointermove',e=>{
-    if(!valid()||drag||e.buttons||!menu.hidden)return;
+    if(drag||e.buttons||!menu.hidden)return;
+    if(!valid())featureEdgeSession();
+    if(!valid())return;
     const next=hits(...loc(e))[0]||null;
     if(next?.key!==hover?.key||kindOfMovingPoint(next)){hover=next;draw()}
   });
@@ -1929,8 +1961,9 @@ function moveMixedHandle(loop,handle,p){
     session=s;
     $('vlabel').textContent='3D SKETCH · MODEL SPACE';
     $('hint').textContent='Pick points on the selected plane or snap to native geometry. Orbit and pan normally.';
-    host.innerHTML='<h3>'+escape(f.name)+'</h3><div id="spatial_sketch_panel"><p>Draw connected 3D line segments. Change the drawing plane at any point.</p>'+select('Drawing plane','spatial_sketch_plane',opts,s.plane)+'<div class="actions"><button id="spatial_sketch_normal">Look at plane</button><button id="spatial_sketch_pick">Draw line / pick point</button><button id="spatial_sketch_remove">Remove last point</button></div><p id="spatial_sketch_count"></p><p id="spatial_sketch_note" aria-live="polite"></p><div class="actions"><button class="primary" id="apply" disabled>Finish 3D Sketch</button><button id="cancel">Cancel</button></div></div>';
+    host.innerHTML='<h3>'+escape(f.name)+'</h3><div id="spatial_sketch_panel"><p>Draw connected 3D line segments. Change the drawing plane at any point.</p>'+(!model.features.some(x=>x.id===f.id)&&!f.path_sources.length?'<button id="spatial_legacy_path">Local sweep path / spline</button>':'')+select('Drawing plane','spatial_sketch_plane',opts,s.plane)+'<div class="actions"><button id="spatial_sketch_normal">Look at plane</button><button id="spatial_sketch_pick">Draw line / pick point</button><button id="spatial_sketch_remove">Remove last point</button></div><p id="spatial_sketch_count"></p><p id="spatial_sketch_note" aria-live="polite"></p><div class="actions"><button class="primary" id="apply" disabled>Finish 3D Sketch</button><button id="cancel">Cancel</button></div></div>';
     s.panel=$('spatial_sketch_panel');
+    if($('spatial_legacy_path'))$('spatial_legacy_path').onclick=()=>{clear();draft=null;previousStart('path')};
     s.pick=(item,data)=>{
       if(!valid(s))return;
       if(f.path_sources.length>=200){status('Maximum 200 points',true);return}
