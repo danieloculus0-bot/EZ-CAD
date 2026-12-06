@@ -2548,8 +2548,8 @@ style.textContent=`
 (function(){
   let command=null,preview=null,epoch=0,timer=null,widget=null,editor=null,note=null,reverse=null,handle=null,gesture=null;
   const host=c.closest('.viewport');
-  const enabled=()=>mode==='model'&&draft&&['extrude','revolve'].includes(draft.type);
-  const fieldId=()=>draft?.type==='extrude'?'f_distance':'f_angle';
+  const enabled=()=>mode==='model'&&draft&&['extrude','revolve','fillet','chamfer','hole'].includes(draft.type);
+  const fieldId=()=>({extrude:'f_distance',revolve:'f_angle',fillet:'f_size',chamfer:'f_size',hole:'f_diameter'}[draft?.type]);
   function remove(){clearTimeout(timer);++epoch;command=null;preview=null;gesture=null;widget?.remove();handle?.remove();widget=editor=note=reverse=handle=null}
   function schedule(){
     clearTimeout(timer);const serial=++epoch,f=draft,base=model,revision=requestId;preview=null;
@@ -2595,6 +2595,13 @@ style.textContent=`
       const x=Number.isFinite(sk.x)?sk.x:0,y=Number.isFinite(sk.y)?sk.y:0;
       p=project(frame.origin.map((v,i)=>v+x*frame.x_dir[i]+y*frame.y_dir[i]+d*frame.normal[i]));
     }
+    if(['fillet','chamfer'].includes(f.type)&&f.edge_refs?.length){
+      const data=selectionGeometry(),i=data.edge_refs?.findIndex(ref=>same(ref,f.edge_refs[0])),path=data.edges?.[i];
+      if(path?.length){const a=path[0],b=path.at(-1);p=project(a.map((v,k)=>(v+b[k])/2))}
+    }else if(f.type==='hole'){
+      const frame=({XY:{x:[1,0,0],y:[0,1,0],n:[0,0,1]},XZ:{x:[1,0,0],y:[0,0,1],n:[0,-1,0]},YZ:{x:[0,1,0],y:[0,0,1],n:[1,0,0]}})[f.plane];
+      if(frame&&[f.x,f.y,f.offset].every(Number.isFinite))p=project(frame.x.map((v,k)=>v*f.x+frame.y[k]*f.y+frame.n[k]*f.offset));
+    }
     const axis=canDrag()?extrusionAxis():null;
     if(handle){
       handle.hidden=!axis||axis.n<.0025;handle.style.display=handle.hidden?'none':'grid';
@@ -2618,7 +2625,7 @@ style.textContent=`
     if(fresh||!widget){
       remove();command=f;
       widget=document.createElement('div');widget.id='native_feature_inline';widget.style.cssText='position:absolute;z-index:12;display:flex;align-items:center;gap:5px;max-width:240px;flex-wrap:wrap;padding:6px;background:#172021ee;border:1px solid #627781;border-radius:5px';
-      editor=document.createElement('input');editor.id='native_feature_value';editor.type='text';editor.autocomplete='off';editor.spellcheck=false;editor.style.cssText='width:94px;padding:4px;text-align:center';editor.setAttribute('aria-label',f.type==='extrude'?'Extrusion distance':'Revolution angle');
+      editor=document.createElement('input');editor.id='native_feature_value';editor.type='text';editor.autocomplete='off';editor.spellcheck=false;editor.style.cssText='width:94px;padding:4px;text-align:center';editor.setAttribute('aria-label',({extrude:'Extrusion distance',revolve:'Revolution angle',fillet:'Fillet radius',chamfer:'Chamfer distance',hole:'Hole diameter'})[f.type]);
       editor.addEventListener('input',()=>{const field=$(fieldId());if(!field||draft!==f)return;field.value=editor.value;field.dispatchEvent(new Event('input',{bubbles:true}));});
       editor.addEventListener('keydown',e=>{e.stopPropagation();if(e.key==='Enter'){e.preventDefault();$('apply')?.click()}else if(e.key==='Escape'){e.preventDefault();$('cancel')?.click()}});
       reverse=document.createElement('button');reverse.type='button';reverse.textContent='Reverse';reverse.onclick=()=>{const field=$(fieldId());if(!field||draft!==f)return;const raw=field.value.trim();const n=parseLength(raw);field.value=raw.startsWith('=')?'=-('+raw.slice(1)+')':String(-n/lengthScale());field.dispatchEvent(new Event('input',{bubbles:true}));editor.value=field.value;editor.focus();editor.select()};
@@ -2645,7 +2652,7 @@ style.textContent=`
 
     }
     if(document.activeElement!==editor)editor.value=field.value;
-    editor.disabled=field.disabled||['through_all','to_face'].includes(f.extent);
+    editor.disabled=field.disabled||(f.type==='extrude'&&['through_all','to_face'].includes(f.extent));
     reverse.hidden=f.type!=='extrude'||(f.extent||'one_side')!=='one_side'||editor.disabled;
     position();schedule();
     if(fresh&&!editor.disabled){editor.focus();editor.select()}
@@ -2655,9 +2662,12 @@ style.textContent=`
   document.addEventListener('input',e=>{
     if(!enabled()||!$('form').contains(e.target)||!widget)return;
     const field=$(fieldId());if(field&&document.activeElement!==editor)editor.value=field.value;
-    if(field){editor.disabled=field.disabled||['through_all','to_face'].includes(draft.extent);reverse.hidden=draft.type!=='extrude'||(draft.extent||'one_side')!=='one_side'||editor.disabled}
+    if(field){editor.disabled=field.disabled||(draft.type==='extrude'&&['through_all','to_face'].includes(draft.extent));reverse.hidden=draft.type!=='extrude'||(draft.extent||'one_side')!=='one_side'||editor.disabled}
     schedule()
   });
+  // Geometry selections change the feature without necessarily changing a form field.
+  // Recompute after the existing click handlers have picked the source edges.
+  c.addEventListener('click',()=>{if(enabled()&&['fillet','chamfer'].includes(draft.type))queueMicrotask(()=>{if(enabled())schedule()})});
   const originalDraw=draw;
   draw=function(){
     if(preview&&enabled()&&preview.f===draft&&preview.base===model){
