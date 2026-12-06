@@ -501,6 +501,8 @@ def preview(model, before_feature=None, history_before=None):
         else:raise ValueError('Flat pattern requires a native sheet metal document')
     from .surfaces import active as surface_active
     surface=surface_active(model)
+    from .part_material import PRESETS, physical_properties
+    part_properties=physical_properties(model,None if surface else shape)
     from .datum import materialize
     resolved_features, planes, sketch_frames = materialize(model.get('features',[])) if not sheet and not surface else ([],{}, {})
     from .datum import frame
@@ -527,7 +529,7 @@ def preview(model, before_feature=None, history_before=None):
     source_features=[f for f in model.get('features',[]) if not f.get('suppressed') and f.get('type') not in ('sketch','datum_plane','datum_point','datum_axis','path')]
     source_id=source_features[-1]['id'] if source_features and not sheet and not surface else None
     if shape is None:
-        return {'vertices': [], 'triangles': [], 'edges': [], 'properties': None,'construction':construction,'datums':datums,'sketch_frames':frames,'path_guides':path_guides}
+        return {'vertices': [], 'triangles': [], 'edges': [], 'properties': None,'construction':construction,'datums':datums,'sketch_frames':frames,'path_guides':path_guides,'part_properties':part_properties,'material_presets':PRESETS}
     conversions = []
     for f in model.get('features', []):
         if f.get('type') == 'faceted_brep' and not f.get('suppressed'):
@@ -562,7 +564,7 @@ def preview(model, before_feature=None, history_before=None):
             callouts = model_callouts(model, shape, holes)
         except Exception:
             callouts = []
-    return {'hole_callouts':callouts,'surface_document':surface,'projected_geometry':projected,'projection_source':source_id,'construction':construction,'datums':datums,'sketch_frames':frames,'path_guides':path_guides,'conversions':conversions,'sheet':sheet_info(model) if sheet else None,'sheet_flat_view':bool(model.get('sheet_flat_view')), 'vertices': [list(v.toTuple()) for v in verts], 'triangles': [list(t) for t in faces], 'edges': edges, 'edge_refs': edge_refs, 'face_meshes': face_meshes,
+    return {'part_properties':part_properties,'material_presets':PRESETS,'hole_callouts':callouts,'surface_document':surface,'projected_geometry':projected,'projection_source':source_id,'construction':construction,'datums':datums,'sketch_frames':frames,'path_guides':path_guides,'conversions':conversions,'sheet':sheet_info(model) if sheet else None,'sheet_flat_view':bool(model.get('sheet_flat_view')), 'vertices': [list(v.toTuple()) for v in verts], 'triangles': [list(t) for t in faces], 'edges': edges, 'edge_refs': edge_refs, 'face_meshes': face_meshes,
             'properties': {'volume': sum(s.Volume() for s in shape.Solids()) if surface else shape.Volume(), 'area': shape.Area(), 'solids': len(shape.Solids()),
                            'bounds': [bb.xlen, bb.ylen, bb.zlen], 'center': list(bb.center.toTuple())}}
 
