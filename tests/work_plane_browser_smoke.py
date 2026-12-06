@@ -85,6 +85,21 @@ try:
         page.locator('#f_offset').fill('1/4');live();apply()
         child_id=page.evaluate('selected')
         assert abs(page.evaluate("(id)=>mesh.datums.find(d=>d.id===id).origin[2]",child_id)-31.75)<1e-7
+        # Two parallel native top edges create a persistent coplanar datum.
+        page.locator('[data-view=top]').click()
+        page.locator('#offset_datum').click();page.locator('#datum_graph_edges').click()
+        for point in [[0,-12.7,25.4],[0,12.7,25.4]]:
+            page.locator('#datum_graph_pick').click();click_world(point)
+        live();apply()
+        edges_id=page.evaluate('selected')
+        assert page.evaluate("(id)=>model.features.find(f=>f.id===id).edge_sources.length===2",edges_id)
+        frame=page.evaluate("(id)=>mesh.datums.find(d=>d.id===id)",edges_id)
+        assert abs(frame['origin'][2]-25.4)<1e-7 and abs(abs(frame['normal'][2])-1)<1e-7
+        page.get_by_text('Extrude 1',exact=True).dblclick()
+        page.locator('#f_distance').fill('3/4');apply()
+        assert abs(page.evaluate("(id)=>mesh.datums.find(d=>d.id===id).origin[2]",edges_id)-19.05)<1e-7
+        page.get_by_text('Extrude 1',exact=True).dblclick()
+        page.locator('#f_distance').fill('1');apply()
         angle_id=child_id
         # Visibility is a persistent display property, not suppression.
         page.locator('#datum_visibility').click();ready()
@@ -100,6 +115,7 @@ try:
             page.locator('#file').set_input_files(str(path));ready()
             assert abs(page.evaluate("(id)=>mesh.datums.find(d=>d.id===id).origin[2]",mid_id)-12.7)<1e-7
             assert page.evaluate("(id)=>model.features.find(f=>f.id===id).datum_visible===true",angle_id)
+            assert abs(page.evaluate("(id)=>mesh.datums.find(d=>d.id===id).origin[2]",edges_id)-25.4)<1e-7
         assert not errors,errors
         browser.close()
     print('PASS: graphical face offset and midplane, exact preview, upstream regeneration and native reopen')
