@@ -95,7 +95,41 @@ def tangent_face_plane(face,edge,fraction):
     n=face.normalAt(p)
     return plane_with_normal(p,n,t)
 
-def solve_spatial_segment(anchor, seed, plane, constraint):
+def solve_relative_spatial_segment(anchor, seed, plane, target, reference, angle):
+    """Intersect a length sphere, endpoint plane and reference-angle plane."""
+    if target is None:
+        raise ValueError('Relative direction requires a driving segment length')
+    if reference is None or reference.Length<=1e-7:
+        raise ValueError('Select a nonzero earlier reference segment')
+    if not math.isfinite(angle) or not 0<=angle<=180:
+        raise ValueError('3D segment angle must be between 0 and 180 degrees')
+    r,n=reference.normalized(),plane.zDir
+    signed=(plane.origin-anchor).dot(n)
+    wanted=target*math.cos(math.radians(angle))
+    c=r.dot(n); transverse=r-n*c
+    tol=1e-6
+    if transverse.Length<=1e-9:
+        if abs(wanted-c*signed)>tol or abs(signed)>target+tol:
+            raise ValueError('3D angle, length and endpoint plane conflict')
+        foot=anchor+n*signed
+        radius=math.sqrt(max(0.,(target-abs(signed))*(target+abs(signed))))
+        if radius<=1e-7:return foot,0
+        bearing=seed-foot
+        if bearing.Length<=1e-7:
+            raise ValueError('Choose an endpoint bearing to resolve the relative angle')
+        return foot+bearing.normalized()*radius,1
+    axis=transverse.normalized()
+    base=n*signed+axis*((wanted-c*signed)/transverse.Length)
+    residual=target*target-base.dot(base)
+    if residual < -tol*max(1.,target):
+        raise ValueError('3D angle, length and endpoint plane conflict')
+    side=n.cross(axis).normalized()
+    travel=math.sqrt(max(0.,residual))
+    # Keep the solution on the seed's side of the reference plane.
+    if (seed-anchor-base).dot(side)<0:travel=-travel
+    return anchor+base+side*travel,0
+
+def solve_spatial_segment(anchor, seed, plane, constraint, reference=None, report=False):
     """Solve one forward-driving segment ending at a free point on a plane.
 
     Upstream points and native references never move. Length-only solutions
@@ -114,9 +148,14 @@ def solve_spatial_segment(anchor, seed, plane, constraint):
     n=plane.zDir
     signed=(plane.origin-anchor).dot(n)
     tol=1e-6
-    if direction=='free':
+    dof=0
+    if direction in ('parallel','antiparallel','perpendicular','angle'):
+        angle={'parallel':0.,'antiparallel':180.,'perpendicular':90.}.get(direction)
+        if angle is None:angle=float(constraint.get('angle',float('nan')))
+        result,dof=solve_relative_spatial_segment(anchor,seed,plane,target,reference,angle)
+    elif direction=='free':
         if target is None:
-            return seed
+            return (seed,2) if report else seed
         if abs(signed)>target+tol:
             raise ValueError('3D segment length cannot reach its endpoint plane')
         foot=anchor+n*signed
@@ -128,6 +167,7 @@ def solve_spatial_segment(anchor, seed, plane, constraint):
             raise ValueError('Choose an in-plane endpoint direction for this length')
         else:
             result=foot+bearing.normalized()*radius
+            dof=1
     else:
         if not isinstance(direction,str) or len(direction)!=2 or direction[0] not in '+-' or direction[1] not in axes:
             raise ValueError('Invalid signed 3D segment direction')
@@ -139,6 +179,7 @@ def solve_spatial_segment(anchor, seed, plane, constraint):
             travel=signed/slope
         elif abs(signed)<=tol:
             travel=(seed-anchor).dot(axis)
+            dof=1
         else:
             raise ValueError('3D segment direction is parallel to a different endpoint plane')
         if travel<=1e-7:
@@ -150,7 +191,7 @@ def solve_spatial_segment(anchor, seed, plane, constraint):
         raise ValueError('3D segment length cannot be satisfied on the endpoint plane')
     if (result-anchor).Length<=1e-7:
         raise ValueError('3D segment must have nonzero length')
-    return result
+    return (result,dof) if report else result
 
 def materialize(features, resolve_face=None, resolve_edge=None, resolve_native_face=None, resolve_native_edge=None, project_native=None):
     planes, sketches, out = {}, {}, []
@@ -307,7 +348,7 @@ def materialize(features, resolve_face=None, resolve_edge=None, resolve_native_f
                 raise ValueError('3D sketch requires 2–200 points or projected reference edges')
             if f.get('curve','polyline')!='polyline':
                 raise ValueError('Graphical 3D sketches currently support straight segments')
-            world=[];vertex_ids=set()
+            world=[];vertex_ids=set();endpoint_dof=[]
             for row in sources:
                 if not isinstance(row,dict) or not isinstance(row.get('id'),str) or not row['id'] or row['id'] in vertex_ids:
                     raise ValueError('3D sketch vertices require unique persistent IDs')
@@ -328,14 +369,22 @@ def materialize(features, resolve_face=None, resolve_edge=None, resolve_native_f
                     plane=plane_source(row['project_plane'],index)
                     local=plane.toLocalCoords(p)
                     p=plane.toWorldCoords((local.x,local.y,0))
+                dof=2 if 'position' in row else 0
                 if 'segment_constraint' in row:
                     constraint=row['segment_constraint']
                     if not world or 'position' not in row or row.get('path_ref') or 'project_plane' in row:
                         raise ValueError('Driving 3D segment constraints require a free endpoint after an earlier vertex')
                     if not isinstance(constraint,dict) or constraint.get('from')!=sources[len(world)-1]['id']:
                         raise ValueError('3D segment start vertex changed; repair its constraint')
-                    p=solve_spatial_segment(world[-1],p,plane_source(row,index),constraint)
-                world.append(p)
+                    reference=None
+                    if constraint.get('direction') in ('parallel','antiparallel','perpendicular','angle'):
+                        matches=[j for j in range(1,len(world)) if sources[j]['id']==constraint.get('reference')]
+                        if len(matches)!=1:
+                            raise ValueError('Select an earlier reference segment; repair its constraint')
+                        j=matches[0];reference=world[j]-world[j-1]
+                    p,dof=solve_spatial_segment(world[-1],p,plane_source(row,index),constraint,reference,True)
+                world.append(p);endpoint_dof.append(dof)
+            f['_spatial_endpoint_dof']=endpoint_dof
             f['path']=[list(p.toTuple()) for p in world]
             from .advanced import path_points
             if world:
