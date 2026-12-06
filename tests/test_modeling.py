@@ -252,3 +252,27 @@ class Modeling(unittest.TestCase):
         m['features'][-1]['axis_ref']='conflicting'
         with self.assertRaisesRegex(ValueError,'Choose one pattern axis reference'):
             rebuild(m)
+
+    def test_variable_fillet_intermediate_stations(self):
+        import json
+        m=doc(*block())
+        edge=next(r for r in preview(m)['edge_refs']
+                  if r['kind']=='LINE' and abs(r['measure']-10)<1e-5)
+        m['features'].append(dict(id='fil',type='fillet',size=1,end_radius=1,
+              fillet_mode='variable',edge_refs=[edge],
+              radius_stations=[dict(position=.5,radius=2)]))
+        s=rebuild(json.loads(json.dumps(m)))
+        self.assertTrue(s.isValid())
+        self.assertLess(s.Volume(),80000-10*(1-math.pi/4))
+        m['features'][-1]['radius_stations']=[dict(position=.8,radius=2),dict(position=.4,radius=1)]
+        with self.assertRaisesRegex(ValueError,'strictly increasing'):
+            rebuild(m)
+
+    def test_native_tangent_contour_receipts(self):
+        m=doc(*block(),dict(id='round',type='fillet',size=3,edges='vertical'))
+        data=preview(m)
+        groups=data['tangent_edge_groups']
+        self.assertTrue(any(len(g)>=8 for g in groups))
+        for group in groups:
+            self.assertEqual(len(set(group)),len(group))
+            self.assertTrue(all(0<=i<len(data['edge_refs']) for i in group))
