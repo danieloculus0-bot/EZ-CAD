@@ -745,6 +745,53 @@ try:
             assert all(new[k]['native_slot']['extrusion']=='replacement-slot' for k in ('first','second'))
         assert [d['nominal_text'] for d in repaired.value.json()['dimensions']]==['1.500','1.125']
         direct.close()
+        # Native hole replacement: preserve an authored diameter and baseline.
+        hp=browser.new_page(viewport={'width':1440,'height':900},accept_downloads=True)
+        hp.goto(URL)
+        plate=json.loads(json.dumps(model))
+        assert hp.evaluate('(m)=>commit(m,null)',plate)
+        hp.get_by_role('button',name='Drawing sheet editor').click()
+        he=hp.locator('#ez-drawing-editor')
+        hs=he.locator('svg[viewBox="0 0 11 8.5"]')
+        hs.wait_for()
+        with hp.expect_response(lambda r:'/api/drawing' in r.url and r.request.method=='POST') as sized:
+            he.get_by_label('Drawing scale').select_option('1')
+        hd=sized.value.json()
+        setup=dict(version=1,kind='drawing-setup',sheet='A',scale=1,display_mode='visible',
+            title_block=hd['title_block'],item_ledger=hd['item_ledger'],dimensions=[],
+            hole_dimensions=[dict(id='diameter',feature_id='h',role='bore',at=[4,1.1],precision=3,plus=.005,minus=.002)],
+            hole_locations=[dict(id='baseline',feature_id='h',role='bore',kind='baseline',axis='X',datum='min',line_in=2.8,precision=3,plus=.003,minus=.003)])
+        hp.on('dialog',lambda d:d.accept())
+        with hp.expect_response(lambda r:'/api/drawing' in r.url and r.request.method=='POST') as initial:
+            he.locator('input[accept=".EZdrw,.json,application/json"]').set_input_files(dict(name='holes.json',mimeType='application/json',buffer=json.dumps(setup).encode()))
+        assert initial.value.ok
+        he.get_by_role('button',name='Edit source model',exact=True).click()
+        plate['features'][-1]['id']='replacement-hole'
+        assert hp.evaluate('(m)=>commit(m,null)',plate)
+        with hp.expect_response(lambda r:'/api/drawing' in r.url and r.request.method=='POST') as broken:
+            hp.get_by_role('button',name='Drawing sheet editor').click()
+        assert not broken.value.ok
+        expect(he.locator('[data-broken-hole-reference]')).to_have_count(2)
+        with hp.expect_response(lambda r:'/api/drawing' in r.url and r.request.method=='POST') as repair_data:
+            he.locator('[data-broken-hole-reference]').first.dblclick()
+        assert repair_data.value.ok
+        hr=he.get_by_role('dialog',name='Repair hole references')
+        expect(hr.locator('[data-hole-repair-issues] li')).to_have_count(2)
+        rim=next(t for t in repair_data.value.json()['snap_targets'] if t['feature_id']=='replacement-hole')
+        projection=hr.locator('[data-hole-repair-projection]')
+        xy=projection.evaluate('(s,p)=>{const q=new DOMPoint(...p).matrixTransform(s.getScreenCTM());return [q.x,q.y]}',rim['center'])
+        for ident in ('diameter','baseline'):
+            hr.get_by_label('Hole dimension to repair').select_option(ident)
+            hr.get_by_label('Hole reference to replace').select_option('feature_id')
+            hp.mouse.click(*xy)
+        with hp.expect_response(lambda r:'/api/drawing' in r.url and r.request.method=='POST') as repaired:
+            hr.get_by_role('button',name='Apply repaired hole references').click()
+        assert repaired.value.ok
+        for field in ('hole_dimensions','hole_locations'):
+            assert repaired.value.request.post_data_json['drawing'][field]==[dict(setup[field][0],feature_id='replacement-hole')]
+        expect(he.locator('[data-broken-hole-reference]')).to_have_count(0)
+        expect(he.get_by_role('button',name='Export PDF',exact=True)).to_be_enabled()
+        hp.close()
         browser.close()
         print('PASS: real browser rim, point and angular snapping, edit, Escape, physical labels, explicit setup and SVG export')
 finally:
