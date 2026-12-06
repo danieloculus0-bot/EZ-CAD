@@ -116,6 +116,33 @@ try:
         inline=page.locator('#sketch_inline_dimension');inline.wait_for();inline.fill('60');inline.press('Enter')
         page.wait_for_function("draft.region_constraints?.some(c=>c.type==='angle' && c.value===60)")
         page.locator('#cancel_sketch').click()
+        # Infer point-to-line and two-point horizontal dimensions from the actual canvas.
+        page.locator('#new_sketch').click();page.locator('[data-plane=XY]').click()
+        page.locator('#multi_entity_start').click();page.locator('#entity_line').click()
+        click_sketch([-25,0]);click_sketch([20,0]);page.locator('#entity_end').click()
+        page.locator('#entity_circle').click()
+        click_sketch([0,15]);click_sketch([4,15])
+        click_sketch([25,28]);click_sketch([29,28])
+        page.keyboard.press('d')
+        click_sketch([0,15]);click_sketch([-10,0]);click_sketch([-25,9])
+        inline=page.locator('#sketch_inline_dimension')
+        inline.wait_for();assert inline.get_attribute('aria-label')=='Perpendicular distance'
+        inline.fill('edge_offset=12');inline.press('Enter')
+        page.wait_for_function("draft.region_constraints?.some(c=>c.type==='point_line_distance' && c.value===12) && !document.querySelector('#sketch_inline_dimension')")
+        assert page.evaluate("""()=>{const [line,c]=draft.region_entities;
+            const [a,b]=line,[x,y]=c.circle,dx=b[0]-a[0],dy=b[1]-a[1];
+            return Math.abs(Math.abs((dx*(y-a[1])-dy*(x-a[0]))/Math.hypot(dx,dy))-12)<1e-6}""")
+        page.keyboard.press('d')
+        centers=page.evaluate("draft.region_entities.slice(1).map(e=>e.circle.slice(0,2))")
+        click_sketch(centers[0]);click_sketch(centers[1])
+        # Place above both endpoints, midway in screen X; this infers horizontal.
+        x,y=page.evaluate("""(p)=>{const a=sketchProject(p[0]),b=sketchProject(p[1]);
+            return [(a[0]+b[0])/2,Math.min(a[1],b[1])-35]}""",centers)
+        page.mouse.move(box['x']+x,box['y']+y);page.mouse.click(box['x']+x,box['y']+y)
+        inline.wait_for();inline.fill('30');inline.press('Enter')
+        page.wait_for_function("draft.region_constraints?.some(c=>c.type==='distance_x' && c.value===30) && !document.querySelector('#sketch_inline_dimension')")
+        assert page.evaluate("Math.abs(Math.abs(draft.region_entities[1].circle[0]-draft.region_entities[2].circle[0])-30)<1e-6")
+        page.locator('#cancel_sketch').click()
         # All three origin planes must be separately clickable from the same isometric view.
         for expected,world in [('XY',[-.5,-.5,0]),('XZ',[.5,0,.5]),('YZ',[0,.5,.5])]:
             page.locator('#new_sketch').click()
