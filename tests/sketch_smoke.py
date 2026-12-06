@@ -293,6 +293,15 @@ try:
         assert tree.locator('[data-feature-id=shared_s][data-sketch-visible=true]').count()==3
         assert page.locator('#canvas').evaluate("(c)=>c.toDataURL()")!=hidden_canvas
         assert abs(volume()-4500)<.02
+        # Select the actual visible outline, then double-click it to edit the existing definition.
+        tree.locator('[data-feature-id=shared_e]').click()
+        x,y=page.evaluate("project([0,5,0])")[:2]
+        page.mouse.move(box['x']+x,box['y']+y)
+        page.mouse.click(box['x']+x,box['y']+y)
+        assert page.evaluate("selected==='shared_s' && !draft")
+        page.mouse.dblclick(box['x']+x,box['y']+y)
+        assert page.evaluate("draft.id==='shared_s' && mode==='sketch'")
+        page.locator('#cancel_sketch').click()
         # Save and reopen using the actual native file controls, not commit injection.
         identities=page.evaluate("model.features.map(f=>f.id)")
         with page.expect_download() as pending:
@@ -464,6 +473,41 @@ try:
         page.locator('[data-feature=extrude]').click()
         page.locator('#f_distance').fill('6');apply()
         assert abs(volume()-6*(2400-50*math.pi))<100,volume()
+        # Independent stepped wineglass: closed hollow section, foot and stem, graphical axis.
+        page.locator('#new').click();ready();page.evaluate("model.units='mm'")
+        page.locator('#new_sketch').click();page.locator('[data-plane=XY]').click()
+        page.locator('#multi_entity_start').click()
+        page.locator('#entity_construction').click()
+        click_sketch([0,-40]);click_sketch([0,40])
+        page.locator('#entity_line').click()
+        for pt in [[0,-30],[14,-30],[14,-25],[5,-25],[5,-10],[24,-10],
+                   [24,20],[19,20],[19,-5],[0,-5],[0,-30]]:
+            click_sketch(pt)
+        page.locator('#entity_end').click()
+        page.locator('#finish_sketch').click();ready()
+        sketch_id=page.evaluate("selected")
+        assert page.evaluate("model.features.find(f=>f.id===selected).region_construction.length===1")
+        page.locator('[data-feature=revolve]').click()
+        page.locator('#revolve_pick_axis').click()
+        x,y=page.evaluate("project([0,32,0])")[:2]
+        page.mouse.move(box['x']+x,box['y']+y)
+        page.mouse.click(box['x']+x,box['y']+y)
+        assert page.evaluate("draft.axis_ref.kind==='construction' && draft.axis_ref.index===0")
+        page.locator('#f_angle').fill('360');apply()
+        expected=math.pi*(14**2*5+5**2*15+24**2*30-19**2*25)
+        assert abs(volume()-expected)<expected*.025,volume()
+        assert page.evaluate("(id)=>model.features.at(-1).sketch===id && model.features.at(-1).axis_ref.kind==='construction'",sketch_id)
+        # Persist the chosen axis and verify the rebuilt hollow body after a real file reopen.
+        with page.expect_download() as pending:
+            page.locator('#save').click()
+        native_bytes=Path(pending.value.path()).read_bytes()
+        page.locator('#new').click();ready()
+        with page.expect_file_chooser() as opening:
+            page.locator('#open').click()
+        opening.value.set_files({'name':'wineglass.ezcad','mimeType':'application/json','buffer':native_bytes})
+        ready()
+        assert abs(volume()-expected)<expected*.025,volume()
+        assert page.evaluate("(id)=>model.features.at(-1).sketch===id && model.features.at(-1).axis_ref.kind==='construction'",sketch_id)
         assert not errors,errors
         print('PASS: new sketch, plane offset, unconstrained extrusion, drag regeneration, soft snap and closure')
 finally:
