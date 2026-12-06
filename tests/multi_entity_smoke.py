@@ -483,7 +483,7 @@ try:
                 const entry={distance:f.distance,released:false};window.faceResults.push(entry);
                 const gate=new Promise(resolve=>entry.release=()=>{entry.released=true;resolve()});
                 try{const data=await window.faceBuild(next);entry.ready=true;await gate;return data}
-                catch(e){entry.ready=true;await gate;throw e}
+                catch(e){entry.failed=true;entry.ready=true;await gate;throw e}
             };
         }""")
         page.locator('#press_pull_cmd').click()
@@ -499,6 +499,17 @@ try:
         assert abs(page.evaluate('nativePreview.data.properties.volume')-6400)<.02
         assert page.evaluate('JSON.stringify(model)')==preview_base
         assert page.evaluate('[history.length,future.length]')==preview_history
+        page.locator('#f_distance').fill('-20 mm')
+        page.wait_for_function('window.faceResults.some(x=>x.distance===-20&&x.ready)',timeout=20000)
+        assert page.evaluate('window.faceResults.find(x=>x.distance===-20).failed===true')
+        page.locator('#f_distance').fill('3 mm')
+        page.wait_for_function('window.faceResults.some(x=>x.distance===3&&x.ready)',timeout=20000)
+        page.evaluate('window.faceResults.find(x=>x.distance===3&&x.ready).release()')
+        page.wait_for_function('nativePreview && Math.abs(nativePreview.data.properties.volume-10400)<.02',timeout=20000)
+        page.evaluate('window.faceResults.find(x=>x.distance===-20&&x.ready).release()')
+        page.wait_for_timeout(150)
+        assert abs(page.evaluate('nativePreview.data.properties.volume')-10400)<.02
+        assert page.locator('#native_preview_note').inner_text().startswith('Preview:')
         page.locator('#f_distance').fill('4 mm')
         page.wait_for_function('window.faceResults.some(x=>x.distance===4&&x.ready)',timeout=20000)
         page.locator('#f_distance').press('Escape')
