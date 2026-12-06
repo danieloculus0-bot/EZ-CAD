@@ -1,0 +1,44 @@
+name: Native desktop host qualification
+on:
+  push:
+    branches: [co/native-desktop-post-beta]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  embedded-workspace:
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12.10'
+          architecture: x64
+      - name: Build standalone desktop shell
+        shell: pwsh
+        run: |
+          dotnet publish installer/desktop/EZCAD.Desktop.csproj -c Release -o build/desktop-host
+          if($LASTEXITCODE){throw 'Desktop shell build failed'}
+      - name: Install CAD engine for development qualification
+        run: python -m pip install .
+      - name: Exercise actual CAD workspace in embedded window
+        shell: pwsh
+        run: |
+          $env:EZCAD_SMOKE_PYTHON=(Get-Command python).Source
+          $exe=Resolve-Path 'build/desktop-host/EZ-CAD.exe'
+          $proc=Start-Process -FilePath $exe -ArgumentList '--desktop-smoke' -Wait -PassThru
+          $logs=Join-Path $env:LOCALAPPDATA 'EZ-CAD/logs'
+          $latest=Get-ChildItem $logs -Filter 'startup-*.log' | Sort-Object LastWriteTimeUtc -Descending | Select-Object -First 1
+          if($latest){Get-Content $latest.FullName}
+          if($proc.ExitCode -ne 0){throw "Embedded desktop smoke failed: $($proc.ExitCode)"}
+          if(!$latest -or !(Select-String -Path $latest.FullName -SimpleMatch 'Desktop smoke passed:' -Quiet)){throw 'Missing desktop qualification receipt'}
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: native-desktop-startup-logs
+          path: ${{ env.LOCALAPPDATA }}/EZ-CAD/logs/startup-*.log
+          if-no-files-found: warn

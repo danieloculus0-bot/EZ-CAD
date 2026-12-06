@@ -1,0 +1,6 @@
+# Native Windows desktop host (post-beta)
+This isolated development branch does not replace the public beta installer or its launcher.
+Build: `dotnet publish installer/desktop/EZCAD.Desktop.csproj -c Release -o build/desktop-host`.
+The host reuses the tested launcher engine lifetime, logs, actual-port discovery and readiness checks. The build defines NATIVE_DESKTOP and opens the workspace in a maximized WinForms WebView2 control, with browser chrome, browser zoom, default menus, new windows and external top-level navigation disabled. The engine still runs locally; the WebView2 runtime is required. The project is a prototype, not an installer.
+Normal launches require the bundled runtime/python.exe alongside the host. CI uses the explicit smoke-only Python override and checks the embedded canvas plus exact geometry; no release publication.
+Production gates: bundle native host files in full and incremental installers; provision WebView2 offline if missing; integrate native Open/Save, dirty-document close prompt and remembered window placement; native 3Dconnexion input and hardware qualification; test exports, shortcuts, DPI/multiple displays, crash recovery, upgrades/rollback and offline startup. Keep beta unchanged until accepted.

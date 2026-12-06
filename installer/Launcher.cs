@@ -11,9 +11,15 @@ static class Launcher {
     [STAThread]
     static int Main(string[] args) {
         bool smoke = Array.IndexOf(args, "--smoke") >= 0;
+#if NATIVE_DESKTOP
+        bool desktopSmoke = Array.IndexOf(args, "--desktop-smoke") >= 0;
+#else
+        bool desktopSmoke = false;
+#endif
+        bool quiet = smoke || desktopSmoke;
         bool created;
         using (var mutex = new Mutex(true, @"Local\EZCAD.Launcher", out created)) {
-            if (!created) { if (!smoke) MessageBox.Show("EZ-CAD is already running.", "EZ-CAD"); return 2; }
+            if (!created) { if (!quiet) MessageBox.Show("EZ-CAD is already running.", "EZ-CAD"); return 2; }
             Application.EnableVisualStyles();
             Process worker = null;
             StreamWriter log = null;
@@ -30,8 +36,14 @@ static class Launcher {
                 write("Install root: " + root);
                 // Use console Python with redirected streams and no visible console.
                 // pythonw can leave stderr unavailable to BaseHTTPRequestHandler.
+                string python = Path.Combine(root, "runtime", "python.exe");
+#if NATIVE_DESKTOP
+                // Test-only override; normal desktop launches always use the bundled engine.
+                if (desktopSmoke && !String.IsNullOrEmpty(Environment.GetEnvironmentVariable("EZCAD_SMOKE_PYTHON")))
+                    python = Environment.GetEnvironmentVariable("EZCAD_SMOKE_PYTHON");
+#endif
                 worker = new Process { StartInfo = new ProcessStartInfo {
-                    FileName = Path.Combine(root, "runtime", "python.exe"),
+                    FileName = python,
                     Arguments = "-u -m ezcad --no-browser --port 0",
                     WorkingDirectory = root, UseShellExecute = false, CreateNoWindow = true,
                     RedirectStandardOutput = true, RedirectStandardError = true
@@ -74,6 +86,12 @@ static class Launcher {
                 if (!ready) throw new Exception("The local CAD engine did not start. " + lastError);
                 write("Workspace ready: " + url);
                 if (smoke) { write("Launcher smoke passed."); return 0; }
+#if NATIVE_DESKTOP
+                using (var desktop = new DesktopWindow(url, root, worker, desktopSmoke, write)) {
+                    Application.Run(desktop);
+                    return desktop.Result;
+                }
+#else
                 Action open = () => Process.Start(new ProcessStartInfo(url) { UseShellExecute = true });
                 var form = new Form { Text = "EZ-CAD", Width = 390, Height = 190, StartPosition = FormStartPosition.CenterScreen,
                     BackColor = Color.FromArgb(23,28,32), ForeColor = Color.White, FormBorderStyle = FormBorderStyle.FixedDialog,
@@ -86,9 +104,10 @@ static class Launcher {
                 form.Controls.AddRange(new Control[] { title, info, launch, exit });
                 open(); Application.Run(form);
                 return 0;
+#endif
             } catch (Exception e) {
                 if (log != null) { lock (logLock) { log.WriteLine(e.ToString()); } }
-                if (!smoke) MessageBox.Show(e.Message + (logPath == null ? "" : "\n\nStartup log: " + logPath), "EZ-CAD startup error", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                if (!quiet) MessageBox.Show(e.Message + (logPath == null ? "" : "\n\nStartup log: " + logPath), "EZ-CAD startup error", MessageBoxButtons.OK, MessageBoxIcon.Error);
                 return 1;
             } finally {
                 if (worker != null) {
