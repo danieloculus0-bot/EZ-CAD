@@ -24,6 +24,21 @@ class SketchPairDimensionTests(unittest.TestCase):
         self.assertAlmostEqual(b[0]-a[0], -12, places=5)
         self.assertAlmostEqual(b[1]-a[1], 9, places=5)
 
+    def test_zero_positional_dimension_preserves_nonzero_geometry(self):
+        entities = [{'circle': [0, 0, 3]}, {'circle': [8, 6, 2]}]
+        rows = [{'type': 'distance_x', 'a': 0, 'b': 1, 'point_a': 'center',
+                 'point_b': 'center', 'value': 0, 'side': 1},
+                {'type': 'distance_y', 'a': 0, 'b': 1, 'point_a': 'center',
+                 'point_b': 'center', 'value': 6, 'side': 1}]
+        solved, _ = solve_entities(entities, rows)
+        a, b = [e['circle'] for e in solved]
+        self.assertAlmostEqual(a[0], b[0], places=5)
+        self.assertAlmostEqual(b[1]-a[1], 6, places=5)
+        self.assertGreater(a[2], 0)
+        self.assertGreater(b[2], 0)
+        with self.assertRaises(ValueError):
+            solve_entities(entities, [{**rows[0], 'type': 'distance'}])
+
     def test_angle_both_orientations(self):
         for sign in (-1, 1):
             e = [[[0, 0], [10, 0]], [[20, 0], [25, sign*5]]]
