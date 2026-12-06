@@ -217,3 +217,38 @@ class Modeling(unittest.TestCase):
         m['features'][3]['end']=[2,-10,0]
         with self.assertRaisesRegex(ValueError,'directions must be distinct'):
             rebuild(m)
+
+    def test_pattern_solid_edge_and_cylinder_axis(self):
+        import json
+        from cadquery import Vector
+        m=doc(*block(),hole())
+        edge=next(r for r in preview(m)['edge_refs']
+                  if r['kind']=='LINE' and abs(r['measure']-100)<1e-5)
+        m['features'].append(dict(id='pat',type='linear_pattern',source='h',
+            axis_geometry={'kind':'edge','ref':edge},count=3,spacing=10))
+        for depth in (10,):
+            shape=rebuild(json.loads(json.dumps(m)))
+            self.assertTrue(shape.isValid())
+            self.assertAlmostEqual(shape.Volume(),80000-270*math.pi,places=5)
+            for x in (10,20,30):
+                self.assertFalse(shape.isInside(Vector(x,0,5),1e-6))
+        data=preview(m,before_feature='pat')
+        self.assertAlmostEqual(data['properties']['volume'],80000-90*math.pi,places=5)
+        m['features'][-1]['axis_geometry']['ref']['kind']='CIRCLE'
+        with self.assertRaises(ValueError):rebuild(m)
+
+        m=doc(dict(id='s',type='sketch',kind='circle',x=5,y=0,r=40),
+              dict(id='e',type='extrude',sketch='s',distance=10),hole(x=15))
+        row=max((row for row in preview(m)['face_meshes'] if row['ref']['kind']=='CYLINDER'),
+                key=lambda row:row['ref']['measure'])
+        self.assertAlmostEqual(row['pattern_axis']['origin'][0],5,places=6)
+        m['features'].append(dict(id='pat',type='circular_pattern',source='h',
+            axis_geometry={'kind':'face','ref':row['ref']},count=4,angle=360))
+        shape=rebuild(json.loads(json.dumps(m)))
+        self.assertTrue(shape.isValid())
+        self.assertAlmostEqual(shape.Volume(),(1600-36)*10*math.pi,places=5)
+        for x,y in [(15,0),(5,10),(-5,0),(5,-10)]:
+            self.assertFalse(shape.isInside(Vector(x,y,5),1e-6))
+        m['features'][-1]['axis_ref']='conflicting'
+        with self.assertRaisesRegex(ValueError,'Choose one pattern axis reference'):
+            rebuild(m)
