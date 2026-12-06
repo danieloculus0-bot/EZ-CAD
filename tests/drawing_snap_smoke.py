@@ -892,6 +892,38 @@ try:
         assert submitted['point_dimensions']==[expected]
         expect(he.get_by_role('button',name='Export PDF',exact=True)).to_be_enabled()
         hp.close()
+        # Select a native hole center as a persistent section cut.
+        sp=browser.new_page(viewport={'width':1440,'height':900},accept_downloads=True)
+        sp.goto(URL)
+        section_model=copy.deepcopy(model)
+        assert sp.evaluate('(m)=>commit(m,null)',section_model)
+        sp.get_by_role('button',name='Drawing sheet editor').click()
+        se=sp.locator('#ez-drawing-editor');ss=se.locator('svg[viewBox="0 0 11 8.5"]')
+        ss.wait_for()
+        with sp.expect_response(lambda r:'/api/drawing' in r.url and r.request.method=='POST') as scaled:
+            se.get_by_label('Drawing scale').select_option('1')
+        assert scaled.value.ok
+        target=next(t for t in scaled.value.json()['point_targets'] if t.get('feature_id')=='h' and t['kind']=='circle_center')
+        se.get_by_role('button',name='Section A-A',exact=True).click()
+        se.get_by_label('Section direction').select_option('FRONT')
+        assert se.get_by_label('Link section to native geometry').is_checked()
+        xy=ss.evaluate('(s,p)=>{const q=new DOMPoint(...p).matrixTransform(s.getScreenCTM());return [q.x,q.y]}',target['point'])
+        sp.mouse.move(*xy)
+        expect(se.locator('[data-linked-section-witness]')).to_be_visible()
+        with sp.expect_response(lambda r:'/api/drawing' in r.url and r.request.method=='POST') as cut:
+            sp.mouse.click(*xy)
+        assert cut.value.ok
+        linked=cut.value.json()['section']
+        assert linked['source_reference']=={k:target[k] for k in ('feature_id','role','t')}
+        se.get_by_role('button',name='Edit source model',exact=True).click()
+        section_model['features'][-1]['y']=2.54
+        assert sp.evaluate('(m)=>commit(m,null)',section_model)
+        with sp.expect_response(lambda r:'/api/drawing' in r.url and r.request.method=='POST') as moved_section:
+            sp.get_by_role('button',name='Drawing sheet editor').click()
+        assert moved_section.value.ok
+        assert abs(moved_section.value.json()['section']['offset_in']-.1)<1e-7
+        assert moved_section.value.json()['section']['source_reference']==linked['source_reference']
+        sp.close()
         # Cursor placement and independent projected-view alignment.
         vp=browser.new_page(viewport={'width':1440,'height':900},accept_downloads=True)
         vp.goto(URL)

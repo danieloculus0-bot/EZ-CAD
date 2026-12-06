@@ -18,6 +18,46 @@ def model():
 
 
 class NativeDrawingExportTests(unittest.TestCase):
+    def test_associative_section_follows_native_hole_center(self):
+        part=model()
+        preview=execute(dict(model=part,format='DRAWING_PREVIEW',drawing={'scale':1}))
+        target=next(t for t in preview['point_targets'] if t.get('feature_id')=='h' and t['kind']=='circle_center')
+        ref={k:target[k] for k in ('feature_id','role','t')}
+        spec={'view':'FRONT','offset_in':0,'source_reference':ref}
+        opts={'scale':1,'section':spec}
+        def render():
+            return execute(dict(model=part,format='DRAWING_PREVIEW',drawing=opts))
+        before=render()
+        self.assertAlmostEqual(before['section']['offset_in'],0)
+        self.assertEqual(before['section']['source_reference'],ref)
+        part['features'][-1]['y']=2.54
+        after=render()
+        self.assertAlmostEqual(after['section']['offset_in'],.1,places=7)
+        self.assertEqual(after['section']['source_reference'],ref)
+        self.assertEqual(spec['offset_in'],0)
+        root=ET.fromstring(after['svg'])
+        line=root.find(".//*[@data-cutting-plane='A-A']")
+        expected_y=after['view_frames']['TOP']['origin'][1]-.1
+        self.assertAlmostEqual(float(line.get('y1')),expected_y,places=7)
+        self.assertTrue(root.findall(".//*[@data-section-hatch='A-A']"))
+        part['features'][-1]['id']='new-hole'
+        with self.assertRaisesRegex(ValueError,'Stale section source reference'):
+            render()
+        fixed=execute(dict(model=part,format='DRAWING_PREVIEW',drawing={'scale':1,'section':{'view':'FRONT','offset_in':0}}))
+        self.assertEqual(fixed['section'],{'view':'FRONT','offset_in':0})
+
+    def test_associative_section_reuses_native_prism_witness(self):
+        part=model();part['features']=part['features'][:2]
+        preview=execute(dict(model=part,format='DRAWING_PREVIEW',drawing={'scale':1}))
+        target=next(t for t in preview['point_targets'] if t['view']=='TOP'
+                    and t['kind']=='midpoint' and t.get('native_edge',{}).get('role')==['min','mid'])
+        ref={'native_edge':target['native_edge'],'t':target['t']}
+        spec={'view':'FRONT','offset_in':0,'source_reference':ref}
+        part['features'][0]['y']=2.54
+        after=execute(dict(model=part,format='DRAWING_PREVIEW',drawing={'scale':1,'section':spec}))
+        self.assertAlmostEqual(after['section']['offset_in'],.1,places=7)
+        self.assertEqual(after['section']['source_reference'],ref)
+
     def test_first_angle_projection_order_and_unmodified_model_geometry(self):
         part=model()
         original=copy.deepcopy(part)

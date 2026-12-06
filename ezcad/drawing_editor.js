@@ -388,6 +388,11 @@ async function openEditor(initial=null){
     direction.value=section?.view||'FRONT';
     const magnification=document.createElement('input');magnification.type='number';magnification.min='.001';magnification.step='any';magnification.value=String(multi?1:kind==='detail'?(detail?.scale??2):(breakView?.scale??1));magnification.setAttribute('aria-label','Auxiliary view scale');magnification.style.width='80px';
     if(kind==='section')controls.append('Section direction',direction);
+    // Separate from ordinary section snapping (#76): persistent links are
+    // offered only when a uniquely identified native witness is selected.
+    const linkCut=document.createElement('input');linkCut.type='checkbox';linkCut.checked=true;
+    linkCut.setAttribute('aria-label','Link section to native geometry');
+    if(kind==='section'){const label=document.createElement('label');label.append(linkCut,document.createTextNode(' Link to native geometry'));controls.append(label);}
     if(kind!=='section'||multi)controls.append('View scale',magnification);
     if(!multi)controls.append(btn('Exact coordinates',()=>{cancelSnap();({section:numericSection,detail:numericDetail,break:numericBreak})[kind]();}));
     controls.append(btn('Cancel selection',()=>{cancelSnap();note.textContent='Auxiliary view selection cancelled';}));
@@ -401,6 +406,16 @@ async function openEditor(initial=null){
     const world=(v,p)=>{const f=frames[v];return [(p[0]-f.origin[0])/f.scale,(f.origin[1]-p[1])/f.scale].map(round);};
     const contains=(v,p)=>{const [x,y,w,h]=frames[v].region;return x<=p[0]&&p[0]<=x+w&&y<=p[1]&&p[1]<=y+h;};
     const candidate=p=>kind==='section'?(contains(cut[direction.value][0],p)?cut[direction.value][0]:null):view?(contains(view,p)?view:null):Object.keys(frames).find(v=>contains(v,p));
+    function linkedWitness(p){
+      if(kind!=='section'||!linkCut.checked)return null;
+      const parent=cut[direction.value][0],m=svg.getScreenCTM();if(!m||!contains(parent,p))return null;
+      const hits=(last.point_targets||[]).filter(t=>t.view===parent&&!t.sketch).map(t=>({t,d:Math.hypot(t.point[0]-p[0],t.point[1]-p[1])})).sort((a,b)=>a.d-b.d);
+      if(!hits.length||hits[0].d>12/Math.max(.001,Math.hypot(m.a,m.b)))return null;
+      const closest=hits.filter(h=>Math.hypot(h.t.point[0]-hits[0].t.point[0],h.t.point[1]-hits[0].t.point[1])<1e-7);
+      const native=closest.filter(h=>h.t.native_edge||h.t.native_slot||h.t.feature_id);
+      const distinct=new Map(native.map(h=>[canonical(pointReference(h.t)),h.t]));
+      return distinct.size===1?[...distinct.values()][0]:null;
+    }
     function make(tag,attrs){const el=document.createElementNS(NS,tag);for(const [k,v] of Object.entries(attrs))el.setAttribute(k,String(v));layer.append(el);}
     function redraw(){
       layer.replaceChildren();
@@ -415,7 +430,8 @@ async function openEditor(initial=null){
       }else{
         const axis=kind==='section'?cut[direction.value][1]:0;
         const guide=p=>axis===0?line([p[0],y],[p[0],y+h]):line([x,p[1]],[x+w,p[1]]);
-        if(first)guide(first);guide(hover);
+        if(first)guide(first);const witness=linkedWitness(hover);guide(witness?.point||hover);
+        if(witness)make('circle',{cx:witness.point[0],cy:witness.point[1],r:.055,stroke:'#e09b12','stroke-width':'.025',fill:'none','data-linked-section-witness':'true'});
       }
     }
     function move(e){hover=point(e);redraw();}
@@ -425,8 +441,9 @@ async function openEditor(initial=null){
       const p=point(e),v=candidate(p);
       if(!v){note.textContent='Select within the highlighted parent drawing view';return;}
       if(kind==='section'){
-        const [parent,axis]=cut[direction.value],offset=world(parent,p)[axis];
-        const spec={view:direction.value,offset_in:offset},k=magnification.valueAsNumber;
+        const witness=linkedWitness(p);
+        const [parent,axis]=cut[direction.value],offset=world(parent,witness?.point||p)[axis];
+        const spec={view:direction.value,offset_in:offset,...(witness?{source_reference:pointReference(witness)}:{})},k=magnification.valueAsNumber;
         if(multi&&(!Number.isFinite(k)||k<=0)){note.textContent='Enter a positive section scale';return;}
         cancelSnap();if(multi)addAuxiliary('section',spec,k);else refresh(block,sheet,dimensions,ledger,annotations,scale,displayMode,spec,null,null);return;
       }

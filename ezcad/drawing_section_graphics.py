@@ -10,14 +10,34 @@ HATCH_PITCH_IN = .10
 def validate_section(spec):
     if spec is None:
         return None
-    if not isinstance(spec, dict) or set(spec) != {'view', 'offset_in'}:
+    if not isinstance(spec, dict) or not {'view', 'offset_in'} <= set(spec) or set(spec)-{'view','offset_in','source_reference'}:
         raise ValueError('Invalid section definition')
     view, offset = spec['view'], spec['offset_in']
     if not isinstance(view, str) or view not in CUTS:
         raise ValueError('Unsupported section direction')
     if isinstance(offset, bool) or not isinstance(offset, (int, float)) or not math.isfinite(offset) or abs(offset) > 1e6:
         raise ValueError('Invalid section offset in inches')
-    return {'view':view, 'offset_in':float(offset)}
+    result={'view':view, 'offset_in':float(offset)}
+    if 'source_reference' in spec:
+        ref=spec['source_reference']
+        if not isinstance(ref,dict) or set(ref) not in (
+                {'native_edge','t'},{'native_slot','t'},{'feature_id','role','t'}):
+            raise ValueError('Section source requires a persistent native point reference')
+        result['source_reference']=ref
+    return result
+
+
+def resolve_section_source(spec, projected, native_points, prism_points):
+    if spec is None or 'source_reference' not in spec:
+        return spec
+    from .drawing_point_dimensions import _edges, _arcs, _resolve
+    parent,axis,_=CUTS[spec['view']]
+    try:
+        point=_resolve(spec['source_reference'],_edges(projected,parent),_arcs(projected,parent),
+                       view=parent,native=native_points,prisms=prism_points)
+    except (ValueError,TypeError,KeyError) as exc:
+        raise ValueError('Stale section source reference: '+str(exc)) from exc
+    return {**spec,'offset_in':point[axis]/25.4}
 
 
 def cutting_plane(el, text, spec, projected, transforms, letter='A'):

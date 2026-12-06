@@ -18,7 +18,7 @@ from .drawing_detail import validate_detail, draw_detail
 from .drawing_inclined import validate_inclined, draw_inclined
 from .drawing_break import validate_break, draw_break
 from .drawing_section import section_geometry, hatch_faces
-from .drawing_section_graphics import CUTS, HATCH_PITCH_IN, validate_section, cutting_plane
+from .drawing_section_graphics import CUTS, HATCH_PITCH_IN, validate_section, cutting_plane, resolve_section_source
 from .drawing_title_block import SIZES, default_block, render as render_title_block
 
 NS = 'http://www.w3.org/2000/svg'
@@ -162,6 +162,30 @@ def render_sheet(model, posed_shapes, prior_items=None, scale=None, title='Assem
                'FRONT':(.70+rightw,.65,leftw,rowh),
                'RIGHT':(.45,.65,rightw,rowh),
                'ISO':(.45,.65+rowh+.55,rightw,rowh)}
+    # Resolve associative cuts before section geometry is constructed.
+    # HLR for the three parent views is reused by the main rendering loop.
+    preprojected={}
+    linked=bool(section and 'source_reference' in section or any(
+        item['kind']=='section' and 'source_reference' in item['spec'] for item in auxiliary_views))
+    if linked:
+        if display_mode=='wireframe':
+            raise ValueError('Associative section requires visible native geometry')
+        for name in ('TOP','FRONT','RIGHT'):
+            paths=project_edges(posed_shapes.values(),VIEWS[name])
+            pts=[p for path in paths['visible']+paths['hidden'] for p in path]
+            lo=tuple(min(p[i] for p in pts) for i in (0,1))
+            hi=tuple(max(p[i] for p in pts) for i in (0,1))
+            preprojected[name]=(paths['visible'],paths['hidden'],lo,hi)
+        rims={}
+        snap_targets(model,posed_shapes,preprojected,{v:lambda p:p for v in preprojected},
+                     1,display_mode,rims)
+        native=native_circle_points(preprojected,rims)
+        for view,items in native_slot_points(model,posed_shapes,preprojected,display_mode).items():
+            native.setdefault(view,{}).update(items)
+        prisms=native_prism_edges(model,posed_shapes,preprojected,display_mode)
+        section=resolve_section_source(section,preprojected,native,prisms)
+        auxiliary_views=[{**item,'spec':resolve_section_source(item['spec'],preprojected,native,prisms)}
+                         if item['kind']=='section' else item for item in auxiliary_views]
     projected = {}
     limit = math.inf
     views = dict(VIEWS)
@@ -176,6 +200,8 @@ def render_sheet(model, posed_shapes, prior_items=None, scale=None, title='Assem
     for name,basis in views.items():
         if name == 'SECTION A-A':
             visible, hidden = section_paths['visible'], section_paths['hidden']
+        elif name in preprojected:
+            visible,hidden,_,_=preprojected[name]
         elif display_mode == 'wireframe':
             visible = [[project(p,basis) for p in line] for line in curves]
             hidden = []
