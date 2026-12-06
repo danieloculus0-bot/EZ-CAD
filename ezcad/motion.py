@@ -59,6 +59,10 @@ class Assembly:
     """
     def __init__(self, model, rebuild):
         if model.get('version') != 1: raise ValueError('Unsupported document version')
+        if model.get('component_patterns'):
+            from .parameters import resolve
+            from .component_patterns import refresh_patterns
+            model=refresh_patterns(resolve(model)[0])
         validate_occurrence_tree(model)
         if model.get('mechanical_relationships') is not None:
             from .mechanical_relationships import apply
