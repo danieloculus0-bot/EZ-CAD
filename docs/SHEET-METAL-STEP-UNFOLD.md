@@ -24,6 +24,7 @@ and Inventor with *Convert to Sheet Metal → Unfold*.
 | **Conical bends** (tapered bends; building block of lofted rectangle-to-round transitions): exact development onto the K-offset neutral cone (apex shift d·cot α, flat angle ψ·sin α); per-bend K | Done | `test_conical_bend_exact_development` (both sides, area to 1e-5 mm², β to 1e-7°) |
 | Exporter encodings: planes/cylinders/cones written as B-spline surfaces (≤1e-6 mm from canonical) and lines/arcs written as B-spline curves are recognised exactly; bend orientation is independent of the surface parametrisation | Done | `ExporterEncodings` (identical to 1e-5 mm² / 1e-8 mm) |
 | Performance: 542-face enclosure with 504 holes: STEP read 4.5 s (OCC), recognition 1.2 s, development + verification 0.5 s | Measured | manual benchmark |
+| **Sharp inside corners (R=0, solid-modelled parts)**: opt-in `sharp_bend_radius`; concave sharp line edges join walls; inside-mold-line development flat = ΣL_in + BA − 2R·tan(θ/2); sharp or radius-t outer corners proven by corner-volume accounting; automatically develops from the inner side when an outer face is chosen; refuses radii whose strip would go negative | Done | `SharpCorners` |
 | Split cylinder faces merged into one bend; interrupted bend lines reported per segment | Done | `test_holes_slots_and_window_across_bend_preserved` |
 | BA = θ(R + K t); global K, K-by-R/t table (interpolated), exact BA table rows, per-bend K or BA override | Done | `test_per_bend_override_and_bend_table`, `test_k_factor_variation_changes_blank_exactly` |
 | Bend deduction and outside setback reported (θ < 180°) | Done | bracket test |
@@ -64,8 +65,11 @@ to about 1e-9 in.
 - **Forming tools / louvers** are refused (volume proof). Planned: recognise a
   forming feature as an island, remove it, develop the base sheet, and put its
   footprint plus a centre mark on a `FORM` DXF layer.
-- **Sharp (R=0) bends** are refused. Planned: let the user supply a bend
-  radius and K to treat sharp edges between two sheet-side walls as bends.
+- **Sharp-cornered closed boxes** (corner seams where sharp walls meet each
+  other) are refused (`sharp_corner_seam`). Needs a corner-treatment rule
+  (which wall owns the t×t corner: butt, overlap or gap) plus vertex-cube
+  accounting. The same corner-treatment model is needed for #81's Closed
+  Corner feature, so build it once in the shared kernel.
 - **Mixed-unit STEP assemblies** and multi-body sheet assemblies.
 - **Selective unfold / refold** of formed STEP (keep some bends formed).
   Planned: the forward-feature graph (P0 list in #81) will reuse `_Plane` /
@@ -75,6 +79,13 @@ to about 1e-9 in.
   the forward modeler. Target architecture: a persistent face/edge/bend graph
   whose flatten step *is* this module, so forward and reverse share one
   development kernel.
+
+## Settings units
+
+Length-valued settings (`sharp_bend_radius`, bend-table `radius` /
+`thickness` / `allowance`, per-bend `allowance` overrides) use the **output
+units** (`output_units`, which defaults to the STEP file's unit), the same
+units as the report and the DXF.
 
 ## Algorithm notes (for review)
 

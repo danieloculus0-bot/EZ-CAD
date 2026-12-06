@@ -214,6 +214,43 @@ class FormedStepDevelopment(unittest.TestCase):
         self.assertAlmostEqual(r['blank']['width'], 2 * (40 + 30) + 4 * F.ba(90, 4, 1.5, .5), places=6)
 
 
+class SharpCorners(unittest.TestCase):
+    """Solid-modelled parts with inside R=0 corners (SolidWorks 'Insert Bends' case)."""
+
+    def test_refused_without_radius_with_hint(self):
+        with self.assertRaises(U.SheetMetalError) as cm:
+            run(F.sharp_corner_bracket())
+        self.assertIn('sharp_corners', {i['code'] for i in cm.exception.issues})
+
+    def test_inside_mold_line_development(self):
+        for outer in ('sharp', 'round'):
+            raw = F.step_bytes(F.sharp_corner_bracket(L1=40, H=25, t=2, W=30, outer=outer))
+            for R, k in ((0, .5), (2, .44), (1, .3)):
+                with self.subTest(outer=outer, R=R, k=k):
+                    r = U.run(raw, {'sharp_bend_radius': R, 'k_factor': k})
+                    th = math.pi / 2
+                    flat = 40 + 25 + th * (R + k * 2) - 2 * R * math.tan(th / 2)
+                    self.assertAlmostEqual(r['blank']['width'], flat, places=9)
+                    self.assertAlmostEqual(r['blank']['area'], flat * 30, places=6)
+                    b = r['bends'][0]
+                    self.assertEqual((b['type'], b['outer_corner']), ('sharp', outer))
+                    self.assertAlmostEqual(b['bend_deduction'], 2 * (R + 2) - th * (R + k * 2), places=9)
+
+    def test_radius_in_inch_units_and_too_large_radius(self):
+        s = F.sharp_corner_bracket(L1=2 * 25.4, H=1 * 25.4, t=.06 * 25.4, W=1 * 25.4, outer='round')
+        r = run(s, unit='in', sharp_bend_radius=.06, k_factor=.44)
+        th = math.pi / 2
+        self.assertAlmostEqual(r['blank']['width'], 3 + th * (.06 + .44 * .06) - 2 * .06, places=9)
+        with self.assertRaises(U.SheetMetalError) as cm:
+            run(s, unit='in', sharp_bend_radius=.5)
+        self.assertIn('sharp_radius', {i['code'] for i in cm.exception.issues})
+
+    def test_closed_sharp_box_is_refused_not_guessed(self):
+        with self.assertRaises(U.SheetMetalError) as cm:
+            run(F.sharp_box(), sharp_bend_radius=0)
+        self.assertIn('sharp_corner_seam', {i['code'] for i in cm.exception.issues})
+
+
 class ExporterEncodings(unittest.TestCase):
     """Exporters that write planes/cylinders/cones/lines/arcs as B-splines."""
 

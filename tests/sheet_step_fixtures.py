@@ -242,3 +242,29 @@ def as_nurbs(shape):
     out = cq.Shape.cast(BRepBuilderAPI_NurbsConvert(shape.wrapped, True).Shape())
     assert out.isValid() and {f.geomType() for f in out.Faces()} == {'BSPLINE'}
     return out.Solids()[0] if out.Solids() else out
+
+
+def sharp_corner_bracket(L1=40.0, H=25.0, t=2.0, W=30.0, outer='sharp'):
+    """Inside R=0 corner (solid-modelled bracket).  Inside mold lengths L1, H.
+
+    outer='sharp' -> square outer corner; outer='round' -> outer radius t.
+    """
+    base = cq.Solid.makeBox(L1, W, t, Vector(0, 0, -t))
+    wall = cq.Solid.makeBox(t, W, H, Vector(L1, 0, 0))
+    parts = [base, wall]
+    if outer == 'sharp':
+        parts.append(cq.Solid.makeBox(t, W, t, Vector(L1, 0, -t)))
+    else:
+        cyl = cq.Solid.makeCylinder(t, W, Vector(L1, 0, 0), Vector(0, 1, 0))
+        quad = cq.Solid.makeBox(t, W, t, Vector(L1, 0, -t))
+        parts.append(cyl.intersect(quad))
+    s = parts[0].fuse(*parts[1:]).clean()
+    assert s.isValid() and len(s.Solids()) == 1
+    return s.Solids()[0]
+
+
+def sharp_box(W=60.0, D=40.0, H=20.0, t=1.5):
+    """Open box with sharp inside corners everywhere (needs rips at corners)."""
+    b = cq.Workplane('XY').box(W, D, H, centered=(True, True, False))
+    s = b.faces('>Z').shell(-t).val()
+    return s.Solids()[0]

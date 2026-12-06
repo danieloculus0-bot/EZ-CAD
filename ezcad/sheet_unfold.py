@@ -406,8 +406,51 @@ def _sig_match(a, b, tol=1e-3):
             and abs(a['area'] - b['area']) <= tol * max(1, b['area']))
 
 
-def recognize(solid, fixed_face=None, rips=(), thickness_tol=None):
-    """Recognise sheet topology.  Returns a dict used by :func:`develop`."""
+def _into_face(face, edge, n):
+    """Unit in-plane direction of planar ``face`` perpendicular to ``edge``,
+    pointing from the edge into the face (classifier-checked)."""
+    a, b = _edge_line(edge)
+    d = _unit(_sub(b, a))
+    w = _unit(_cross(n, d))
+    m = _v(edge.positionAt(0.5).toTuple())
+    for eps in (1e-4, 1e-3, 1e-2):
+        e = eps * max(1.0, edge.Length())
+        if _inside_face(face, _add(m, _mul(w, e))):
+            return d, w
+        if _inside_face(face, _add(m, _mul(w, -e))):
+            return d, _mul(w, -1)
+    return d, None
+
+
+def _sharp_joint(edge, fa, fb):
+    """Concave sharp line edge between two planar faces -> joint info or None.
+
+    A concave edge on the sheet surface (the neighbouring wall rises towards
+    this face's outward normal) is the inside mold line of a sharp bend.
+    Thickness walls (edges, holes, reliefs) always meet the sheet surface at
+    convex edges, so they are never mistaken for joints.
+    """
+    if _surface_kind(fa) != 'plane' or _surface_kind(fb) != 'plane' or edge.geomType() != 'LINE' and _edge_geometry(edge)[0] != 'LINE':
+        return None
+    m = _v(edge.positionAt(0.5).toTuple())
+    na = _point_normal(fa, *_uv(fa, m))[1]
+    nb = _point_normal(fb, *_uv(fb, m))[1]
+    theta = math.acos(max(-1.0, min(1.0, _dot(na, nb))))
+    if not math.radians(1) <= theta <= math.radians(179):
+        return None
+    d, wb = _into_face(fb, edge, nb)
+    d2, wa = _into_face(fa, edge, na)
+    if wb is None or wa is None or _dot(na, wb) <= 1e-9:
+        return None
+    return {'theta': theta, 'dir': d, 'into': {id(fa): wa, id(fb): wb}}
+
+
+def recognize(solid, fixed_face=None, rips=(), thickness_tol=None, sharp=False):
+    """Recognise sheet topology.  Returns a dict used by :func:`develop`.
+
+    ``sharp``: also join walls across concave sharp edges (inside R=0); the
+    caller supplies the bend radius used to develop them.
+    """
     faces, edges = _topology(solid)
     from OCP.TopExp import TopExp
     from OCP.TopTools import TopTools_IndexedMapOfShape
@@ -427,8 +470,8 @@ def recognize(solid, fixed_face=None, rips=(), thickness_tol=None):
     t = hits[0][0]
     tol = thickness_tol if thickness_tol is not None else max(1e-4, 2e-3 * t)
 
-    # face adjacency through tangent edges
-    adj, tangent_edges = {}, set()
+    # face adjacency through tangent edges (and sharp joints when enabled)
+    adj, tangent_edges, joints = {}, set(), {}
     for ei, (e, anc) in enumerate(edges):
         if len(anc) != 2 or anc[0] == anc[1]:
             continue
@@ -437,7 +480,20 @@ def recognize(solid, fixed_face=None, rips=(), thickness_tol=None):
             adj.setdefault(a, []).append((b, ei))
             adj.setdefault(b, []).append((a, ei))
             tangent_edges.add(ei)
-
+        else:
+            j = _sharp_joint(e, faces[a], faces[b])
+            if j is not None:
+                joints[ei] = j
+                if sharp:
+                    adj.setdefault(a, []).append((b, ei))
+                    adj.setdefault(b, []).append((a, ei))
+    switched = False
+    if sharp and joints and not any(ei in joints for _, ei in adj.get(f0, [])):
+        # stationary wall chosen on the outer side: develop from the inner
+        # (mold-line) side of the same wall
+        opp = hits[0][1]
+        if any(ei in joints for _, ei in adj.get(opp, [])):
+            f0, switched = opp, True
     # A-side skin by BFS from the stationary face (rips cut the graph)
     skin, order, parent = {f0}, [f0], {f0: None}
     queue = [f0]
@@ -519,8 +575,32 @@ def recognize(solid, fixed_face=None, rips=(), thickness_tol=None):
             fb = faces[next(iter(opp))]
             mid_area += (_area(f) + _area(fb)) / 2
             b_expected += _area(fb)
+    # sharp joints: corner material beyond inside-mold-line area x t
+    corner_vol, corner_b = 0.0, 0.0
+    used_joints = {ei for i, pr in parent.items() if pr and pr[1] in joints for ei in [pr[1]]}
+    for ei in sorted(used_joints):
+        e = edges[ei][0]
+        j = joints[ei]
+        L = e.Length()
+        a0, a1 = _edge_line(e)
+        round_outer = False
+        for k, f in enumerate(faces):
+            if _surface_kind(f) == 'cylinder' and k not in skin:
+                o, ax, r = _cyl(f)
+                if (abs(r - t) <= tol and abs(abs(_dot(ax, j['dir'])) - 1) < 1e-7
+                        and _norm(_reject(_sub(a0, o), ax)) < 1e-6 * max(1, r)):
+                    round_outer = True
+                    break
+        th = j['theta']
+        if round_outer:
+            corner_vol += th / 2 * t * t * L
+        else:
+            corner_vol += math.tan(th / 2) * t * t * L
+            corner_b += 2 * math.tan(th / 2) * t * L
+        j['outer'] = 'round' if round_outer else 'sharp'
+    b_expected += corner_b
     vol = solid.Volume()
-    vol_expected = mid_area * t
+    vol_expected = mid_area * t + corner_vol
     vol_err = abs(vol - vol_expected) / max(vol, 1e-12)
     b_area = sum(_area(faces[i]) for i in b_side)
     b_err = abs(b_area - b_expected) / max(b_expected, 1e-12)
@@ -530,10 +610,20 @@ def recognize(solid, fixed_face=None, rips=(), thickness_tol=None):
     if b_err > 5e-3:
         issues.append({'code': 'opposite_side_mismatch', 'relative_error': round(b_err, 6),
                        'message': 'Opposite sheet side does not mirror the recognised side'})
+    seam = [ei for ei, j in joints.items() if sharp and ei not in used_joints
+            and all(f in skin for f in edges[ei][1])]
+    if seam:
+        issues.append({'code': 'sharp_corner_seam', 'edges': sorted(seam),
+                       'message': 'Sharp corners close a loop (box-style corner seams). Corner material ownership '
+                                  '(butt/overlap/gap) is not yet supported for sharp corners; model the corners with relief or bends'})
+    if joints and not sharp and any(x['code'] == 'volume_mismatch' for x in issues):
+        issues.append({'code': 'sharp_corners', 'edges': sorted(joints),
+                       'message': 'Sharp inside corners (R=0) found: set sharp_bend_radius to develop them as bends'})
     side = [i for i in range(len(faces)) if i not in skin and i not in b_side]
     return {'faces': faces, 'edges': edges, 'fixed': f0, 'thickness': t, 'skin': skin, 'order': order,
             'parent': parent, 'adjacency': adj, 'tangent_edges': tangent_edges, 'kinds': kinds, 'cylinders': cyl, 'groups': list(groups.values()),
-            'b_side': b_side, 'side_faces': side, 'opposite': opposite, 'issues': issues, 'rips': rips,
+            'b_side': b_side, 'side_faces': side, 'opposite': opposite,
+            'joints': joints, 'used_joints': used_joints, 'switched_to_inner': switched, 'issues': issues, 'rips': rips,
             'checks': {'volume_mm3': vol, 'expected_volume_mm3': vol_expected, 'volume_relative_error': vol_err,
                        'opposite_area_relative_error': b_err,
                        'thickness_samples': len(measured),
@@ -756,7 +846,7 @@ def _edge_line(edge):
     return a, b
 
 
-def develop(rec, k_factor=0.5, bend_table=None, overrides=None):
+def develop(rec, k_factor=0.5, bend_table=None, overrides=None, sharp_radius=None):
     """Develop recognised geometry.  Raises SheetMetalError on any issue."""
     if rec['issues']:
         raise SheetMetalError('Formed part is not a qualified constant-thickness sheet: '
@@ -784,6 +874,10 @@ def develop(rec, k_factor=0.5, bend_table=None, overrides=None):
         edge = edges[ei][0]
         q, q_end = _edge_line(edge)
         pm = maps[a]
+        if ei in rec.get('joints', {}):
+            info = _develop_joint(rec, a, i, ei, pm, maps, len(bends), k_factor, bend_table, overrides, sharp_radius, t)
+            bends.append(info)
+            continue
         if rec['kinds'][i] == 'plane' and rec['kinds'][a] == 'plane':
             maps[i] = pm                      # coplanar split of one wall
             continue
@@ -879,6 +973,14 @@ def develop(rec, k_factor=0.5, bend_table=None, overrides=None):
             raise SheetMetalError('Wall is not tangent to its bend', [{'code': 'tangency', 'face': i}])
         maps[i] = _Plane(q, bm.a, w, bm(q), bm.a2, bm.u2)
 
+    tree = {pr[1] for pr in rec['parent'].values() if pr}
+    for ei, j in rec.get('joints', {}).items():
+        anc = edges[ei][1]
+        if ei in tree or ei in rec['rips'] or not (anc[0] in rec['skin'] and anc[1] in rec['skin']):
+            continue
+        if sharp_radius is not None:
+            raise SheetMetalError('Sharp corners close a loop (e.g. box corners); select rip edges at the corner seams',
+                                  [{'code': 'closed_loop', 'edge': ei, 'faces': list(anc)}])
     # consistency on every skin-internal edge (detects closed loops)
     for ei in sorted(rec['tangent_edges'] - rec['rips']):
         edge, anc = edges[ei]
@@ -907,6 +1009,69 @@ def _inside_face(face, p):
     from OCP.gp import gp_Pnt2d
     u, v = _uv(face, p)
     return BRepClass_FaceClassifier(face.wrapped, gp_Pnt2d(u, v), 1e-9).State() == TopAbs_IN
+
+
+def _develop_joint(rec, a, i, ei, pm, maps, bid, k_factor, bend_table, overrides, sharp_radius, t):
+    """Sharp (inside R=0) corner developed as a bend of the given radius.
+
+    Walls are measured to the inside mold line (their real faces), so the
+    strip inserted between them is BA - 2*R*tan(theta/2) (= -bend deduction
+    + 2*(R+t)tan - ... i.e. inside-dimension convention).  A negative strip
+    would need wall trimming and is refused.
+    """
+    if sharp_radius is None:
+        raise SheetMetalError('Sharp corner reached without a bend radius', [{'code': 'sharp_corners'}])
+    faces, edges = rec['faces'], rec['edges']
+    edge = edges[ei][0]
+    j = rec['joints'][ei]
+    theta = j['theta']
+    R = float(sharp_radius)
+    ov = overrides.get(str(bid), overrides.get(bid, {})) or {}
+    kk = float(ov.get('k_factor', k_factor))
+    ba_fixed = ov.get('allowance')
+    source = 'override' if ('k_factor' in ov or ba_fixed is not None) else 'global'
+    if ba_fixed is None and 'k_factor' not in ov and bend_table:
+        tk, tba = _table_k(bend_table, R, t, math.degrees(theta)) if R > 0 else _table_k([r for r in bend_table if 'allowance' in r], R, t, math.degrees(theta))
+        if tba is not None:
+            ba_fixed, source = tba, 'table'
+        elif tk is not None:
+            kk, source = tk, 'table'
+    if not 0 <= kk <= 1:
+        raise SheetMetalError(f'Bend {bid}: K factor must be 0-1')
+    ba = float(ba_fixed) if ba_fixed is not None else bend_allowance(theta, R, t, kk)
+    sb = R * math.tan(theta / 2)
+    strip = ba - 2 * sb
+    if strip < -1e-9:
+        raise SheetMetalError(f'Bend radius {R:g} mm is too large for the sharp corner at bend {bid} '
+                              f'(flat strip {strip:.4g} mm < 0); use a smaller radius',
+                              [{'code': 'sharp_radius', 'bend': bid, 'max_strip_mm': strip}])
+    fa, fb = faces[a], faces[i]
+    q, q1 = _edge_line(edge)
+    d = _unit(_sub(q1, q))
+    wa = j['into'][id(fa)]
+    wb = j['into'][id(fb)]
+    lin = _lin2(pm, q)
+    a2 = lin(d)
+    u2 = lin(_mul(wa, -1))                    # out of the parent wall, across the corner
+    q2 = pm(q)
+    base = (q2[0] + u2[0] * strip, q2[1] + u2[1] * strip)
+    maps[i] = _Plane(q, d, wb, base, a2, u2)
+    j['strip'] = strip
+    j['u2'] = u2
+    j['parent'] = a
+    L = _dot(_sub(q1, q), d)
+    def seg(off):
+        return [_p2(_p2(q2, u2, off), a2, 0.0), _p2(_p2(q2, u2, off), a2, L)]
+    return {
+        'id': bid, 'type': 'sharp', 'faces': [a, i], 'angle_deg': math.degrees(theta), 'inside_radius_mm': R,
+        'k_factor': None if source == 'table' and ba_fixed is not None else kk,
+        'allowance_mm': ba, 'allowance_source': source,
+        'bend_deduction_mm': (2 * (R + t) * math.tan(theta / 2) - ba) if theta < math.pi - 1e-9 else None,
+        'direction': 'UP', 'outer_corner': j.get('outer'),
+        'axis': list(d), 'axis_point': list(q), 'length_mm': L,
+        'tangent_start': seg(-sb), 'tangent_end': seg(-sb + ba), 'centerline': seg(-sb + ba / 2),
+        'signature': {'axis': [round(x, 6) for x in d], 'radius': round(R, 6), 'angle': round(math.degrees(theta), 4), 'sharp': True},
+    }
 
 
 def _enter_sign(face, edge, axis, r0, origin=None):
@@ -1051,7 +1216,8 @@ def flatten(rec, maps):
     ents = []
     for ei, (edge, anc) in enumerate(edges):
         in_skin = list(dict.fromkeys(f for f in anc if f in skin))
-        internal = ei in rec['tangent_edges'] and len(in_skin) == 2 and ei not in rec['rips']
+        joint = ei in rec.get('joints', {}) and 'strip' in rec['joints'][ei]
+        internal = (ei in rec['tangent_edges'] or joint) and len(in_skin) == 2 and ei not in rec['rips']
         if len(anc) == 2 and anc[0] == anc[1]:
             internal = True                 # periodic seam inside one face
         if not in_skin or internal:
@@ -1084,8 +1250,29 @@ def flatten(rec, maps):
         poly = max(pieces, key=lambda g: g.area)
         polys.append(poly)
         area_sum += poly.area
+    # sharp-corner bend strips (material that no formed face represents)
+    from shapely.geometry import Polygon as _Poly
+    strip_area, sides = 0.0, {}
+    for ei, j in rec.get('joints', {}).items():
+        if 'strip' not in j or j['strip'] <= 1e-12:
+            continue
+        e = edges[ei][0]
+        m = maps[j['parent']]
+        e0, e1 = m(_v(e.startPoint().toTuple())), m(_v(e.endPoint().toTuple()))
+        w, u2 = j['strip'], j['u2']
+        f0_, f1_ = _p2(e0, u2, w), _p2(e1, u2, w)
+        polys.append(_Poly([_r(e0), _r(e1), _r(f1_), _r(f0_)]))
+        strip_area += w * math.dist(e0, e1)
+        for a_, b_ in ((e0, f0_), (e1, f1_)):
+            k = (_r(a_, 6), _r(b_, 6))
+            sides[k] = sides.get(k, 0) + 1
+            sides.setdefault(('pts',) + k, (a_, b_, ei))
+    for k, n in list(sides.items()):
+        if k[0] != 'pts' and n == 1:
+            a_, b_, ei = sides[('pts',) + k]
+            ents.append({'type': 'line', 'points': [a_, b_], 'edge': ei, 'face': -1})
     union = unary_union(polys)
-    exact = 0.0
+    exact = strip_area
     for f, poly in zip(skin, polys):
         m = maps[f]
         if isinstance(m, _Cone):
@@ -1112,7 +1299,33 @@ def _r(p, nd=7):
 
 # --------------------------------------------------------------------------
 # public pipeline
-DEFAULTS = {'fixed_face': 'auto', 'k_factor': 0.5, 'bend_table': [], 'overrides': {}, 'rips': [], 'output_units': None}
+DEFAULTS = {'fixed_face': 'auto', 'k_factor': 0.5, 'bend_table': [], 'overrides': {}, 'rips': [], 'output_units': None,
+            'sharp_bend_radius': None}
+
+
+def _settings_mm(s, out_unit):
+    """Length-valued settings are given in the output units; convert to mm."""
+    f = UNIT_MM[out_unit]
+    table = []
+    for row in s.get('bend_table') or []:
+        row = dict(row)
+        for k in ('radius', 'thickness', 'allowance'):
+            if k in row:
+                row[k] = float(row[k]) * f
+        table.append(row)
+    ov = {}
+    for k, v in (s.get('overrides') or {}).items():
+        v = dict(v or {})
+        if 'allowance' in v:
+            v['allowance'] = float(v['allowance']) * f
+        ov[str(k)] = v
+    r = s.get('sharp_bend_radius')
+    if r is not None:
+        r = float(r)
+        if not math.isfinite(r) or r < 0:
+            raise SheetMetalError('Sharp bend radius must be zero or positive')
+        r *= f
+    return table, ov, r
 
 
 def _release_caches():
@@ -1136,8 +1349,9 @@ def _run(raw: bytes, settings=None):
     if out_unit not in UNIT_MM:
         raise SheetMetalError('Output units must be "in" or "mm"')
     solid = load_step(raw)
-    rec = recognize(solid, s['fixed_face'], s['rips'])
-    maps, bends = develop(rec, s['k_factor'], s['bend_table'], s['overrides'])
+    table, ov, sharp_r = _settings_mm(s, out_unit)
+    rec = recognize(solid, s['fixed_face'], s['rips'], sharp=sharp_r is not None)
+    maps, bends = develop(rec, s['k_factor'], table, ov, sharp_r)
     ents, blank, exact = flatten(rec, maps)
     return _report(raw, unit, out_unit, s, rec, bends, ents, blank, exact)
 
@@ -1153,7 +1367,7 @@ def recognize_only(raw: bytes, settings=None):
 def _recognize_only(raw: bytes, settings=None):
     s = {**DEFAULTS, **(settings or {})}
     solid = load_step(raw)
-    rec = recognize(solid, s['fixed_face'], s['rips'])
+    rec = recognize(solid, s['fixed_face'], s['rips'], sharp=s.get('sharp_bend_radius') is not None)
     unit = detect_step_unit(raw)
     sc = 1 / UNIT_MM[unit]
     return {'source_units': unit, 'thickness': rec['thickness'] * sc,
@@ -1165,6 +1379,8 @@ def _recognize_only(raw: bytes, settings=None):
             'rip_candidates': [{'edge': ei, 'faces': list(rec['edges'][ei][1]),
                                 'midpoint': [x * sc for x in rec['edges'][ei][0].positionAt(0.5).toTuple()]}
                                for ei in sorted(rec['tangent_edges']) if all(f in rec['skin'] for f in rec['edges'][ei][1])],
+            'sharp_corners': [{'edge': ei, 'angle_deg': math.degrees(j['theta'])} for ei, j in sorted(rec['joints'].items())],
+            'switched_to_inner_side': rec['switched_to_inner'],
             'issues': rec['issues'], 'checks': rec['checks']}
 
 
@@ -1198,6 +1414,7 @@ def _report(raw, unit, out_unit, s, rec, bends, ents, blank, exact):
         'settings': {k: s[k] for k in DEFAULTS},
         'fixed_face': {'index': rec['fixed'], 'signature': face_signature(rec['faces'][rec['fixed']])},
         'thickness': rec['thickness'] * sc,
+        'switched_to_inner_side': rec['switched_to_inner'],
         'blank': {'bounds': [minx * sc, miny * sc, maxx * sc, maxy * sc], 'width': (maxx - minx) * sc,
                   'height': (maxy - miny) * sc, 'area': exact * sc * sc, 'cutouts': len(interiors),
                   'outer_perimeter': blank.exterior.length * sc},
