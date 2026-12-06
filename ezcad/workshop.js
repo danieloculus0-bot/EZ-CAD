@@ -1807,6 +1807,7 @@ const faceOps=['split_body','press_pull','offset_face'];
 const extendedPreviewOps=['linear_pattern','circular_pattern','sweep','loft','path'];
 const nativePreviewOps=[...faceOps,...extendedPreviewOps];
 let nativePreview=null,previewEpoch=0,previewTimer=null,constructionSnap=true;
+let extendedPreviewBusy=false,extendedPreviewWaiting=null;
 function startNativeFaceOperation(type){
     if(draft){status('Finish or cancel the active command first',true);return}
     if(mesh.hybrid||mesh.sheet||mesh.properties?.solids!==1||model.features.some(x=>!x.suppressed&&x.type==='component')){
@@ -1834,14 +1835,17 @@ function featurePreviewReceiptIsCurrent(f,base,revision,snapshot){
         featureEditSnapshot(f)===snapshot;
 }
 function requestNativePreview(){
-    clearTimeout(previewTimer);nativePreview=null;const serial=++previewEpoch;
+    clearTimeout(previewTimer);extendedPreviewWaiting=null;nativePreview=null;const serial=++previewEpoch;
     const f=draft,base=model,rev=requestId,note=$('native_preview_note');
     if(!f||!nativePreviewOps.includes(f.type)||!$('live_native_preview')?.checked||!note||pendingDocumentCommit){
         if(note)note.textContent='';draw();return;
     }
     note.textContent='Preview pending';draw();
-    previewTimer=setTimeout(async()=>{
+    const run=async()=>{
         if(draft!==f||model!==base||requestId!==rev||serial!==previewEpoch||pendingDocumentCommit)return;
+        const extended=extendedPreviewOps.includes(f.type);
+        if(extended&&extendedPreviewBusy){extendedPreviewWaiting=run;note.textContent='Preview queued behind rebuild';return}
+        if(extended)extendedPreviewBusy=true;
         let snapshot=null;
         const current=()=>serial===previewEpoch&&$('native_preview_note')===note&&
             featurePreviewReceiptIsCurrent(f,base,rev,snapshot);
@@ -1862,12 +1866,15 @@ function requestNativePreview(){
         }catch(e){
             if(snapshot===null)snapshot=featureEditSnapshot(f);
             if(current()){note.textContent=e.message;draw()}
+        }finally{
+            if(extended){extendedPreviewBusy=false;const waiting=extendedPreviewWaiting;extendedPreviewWaiting=null;if(waiting)waiting()}
         }
-    },faceOps.includes(f.type)?350:240);
+    };
+    previewTimer=setTimeout(run,faceOps.includes(f.type)?350:240);
 }
 const nativeFaceRender=renderForm;
 renderForm=function(){
-    clearTimeout(previewTimer);nativePreview=null;++previewEpoch;
+    clearTimeout(previewTimer);extendedPreviewWaiting=null;nativePreview=null;++previewEpoch;
     const f=draft;
     if(!f||!faceOps.includes(f.type)){
         nativeFaceRender();
@@ -3744,13 +3751,14 @@ function nativeStationRadius(start,delta,normal,zoom){
 // by the #76 inline controller. No parallel scheduler or document commits.
 (()=>{
     const active=()=>mode==='model'&&extendedPreviewOps.includes(draft?.type);
+    const preferences=new WeakMap();
     const previous=renderForm;renderForm=function(){
         const result=previous();if(!active())return result;
         const f=draft,form=$('form'),row=document.createElement('div');
         row.innerHTML='<label><input id="live_native_preview" type="checkbox" checked> Exact live preview</label><p id="native_preview_note" role="status" aria-live="polite"></p>';
         form.append(row);
-        $('live_native_preview').checked=f.live_preview!==false;
-        $('live_native_preview').oninput=()=>{f.live_preview=$('live_native_preview').checked};
+        $('live_native_preview').checked=preferences.get(f)!==false;
+        $('live_native_preview').oninput=()=>{preferences.set(f,$('live_native_preview').checked)};
         requestNativePreview();return result;
     };
     document.addEventListener('input',e=>{
@@ -3758,7 +3766,7 @@ function nativeStationRadius(start,delta,normal,zoom){
     });
     document.addEventListener('ezcad:feature-input-ready',e=>{
         if(!active()||e.detail?.featureId!==draft.id)return;
-        clearTimeout(previewTimer);++previewEpoch;nativePreview=null;
+        clearTimeout(previewTimer);extendedPreviewWaiting=null;++previewEpoch;nativePreview=null;
         const note=$('native_preview_note');if(note)note.textContent='Pick input geometry';draw();
     });
 })();
