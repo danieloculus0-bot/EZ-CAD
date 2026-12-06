@@ -62,6 +62,30 @@ def refresh_patterns(model):
             for i in range(1,n):
                 turn=Rotation.from_rotvec(direction*math.radians(i*step))
                 placements.append((str(i),pivot+turn.apply(origin-pivot),turn*rotation))
+        elif kind=='hole':
+            # A feature-driven pattern uses exact surviving native hole centers,
+            # not an independent pitch/count copy. The seed placement is retained.
+            from .fasteners import _pattern_members
+            from .drawing_hole_references import _measure
+            from .parameters import resolve
+            from .kernel import rebuild
+            driver=by_id.get(rec.get('driver'))
+            if not driver or driver.get('pattern_owner') or driver.get('suppressed') or driver.get('parent') or (driver.get('joint') or {}).get('kind','fixed')!='fixed' or driver['id']==seed['id']:
+                raise ValueError('Select a separate active fixed root hole-pattern component')
+            doc,_=resolve(driver['document'])
+            members=_pattern_members(doc,rec['feature'])
+            shape=rebuild(doc)
+            if shape is None:raise ValueError('Hole-pattern source has no geometry')
+            points=[]
+            for member in members:
+                try:
+                    measured=_measure(member,'bore',shape.Solids())
+                    points.append(np.array(measured['center_mm'],float))
+                except ValueError as exc:
+                    raise ValueError('Pattern hole '+member['id']+' no longer exists') from exc
+            dr=Rotation.from_euler('xyz',[val(driver.get(k,0)) for k in ('rx','ry','rz')],degrees=True)
+            for i,point in enumerate(points[1:],1):
+                placements.append((str(i),origin+dr.apply(point-points[0]),rotation))
         else:raise ValueError('Unknown component pattern')
         for slot,t,r in placements:
             fid=f'{ident}@{slot}'
