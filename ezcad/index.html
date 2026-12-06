@@ -2560,6 +2560,7 @@ function moveMixedHandle(loop,handle,p){
       if(!earlierFeatures(f).some(x=>x.id===target.datum_ref&&x.type==='datum_plane'))return false;
       f.plane_source={datum_ref:target.datum_ref};
     }else if(['XY','XZ','YZ'].includes(target.origin_plane))f.plane_source={origin_plane:target.origin_plane};
+    else if(target.ref?.kind==='PLANE'&&earlierFeatures(f).some(x=>x.id===target.source))f.plane_source={source:target.source,ref:copy(target.ref)};
     else return false;
     renderForm();draw();return true;
   };
@@ -2599,7 +2600,7 @@ function moveMixedHandle(loop,handle,p){
     if(['plane_offset','parallel_point'].includes(method)){
       // Optional shared picker supplied by sketch/browser track after integration.
       if(typeof window.ezcadBeginPlaneReferencePick==='function'){
-        window.ezcadBeginPlaneReferencePick(target=>current()&&window.ezcadWorkPlaneReferenceTarget(target));
+        window.ezcadBeginPlaneReferencePick(target=>current()&&window.ezcadWorkPlaneReferenceTarget(target),{allowFace:true});
         return;
       }
       if(source<0||(i>=0&&source>=i)){status('Choose an earlier reference plane or solid face',true);return}
