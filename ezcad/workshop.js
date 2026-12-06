@@ -3630,3 +3630,90 @@ function nativeStationPosition(start,delta,axis,flip,lower,upper){
     }
     const previous=draw;draw=function(){previous();sync()};
 })();
+
+// Local sweep-path editing: the same persisted points used by the kernel.
+// First point remains origin; second point can move only along local Z.
+(()=>{
+    const host=c.closest('.viewport');if(!host)return;
+    let command=null,pointIndex=1,markers=[],axes=[],gesture=null;
+    const active=()=>mode==='model'&&draft&&((draft.type==='path')||(draft.type==='sweep'&&!$('f_path_id')?.value))&&$('f_path')&&!$('f_path').disabled;
+    function frame(){
+        if(draft.type==='path')return {origin:[0,0,0],x_dir:[1,0,0],y_dir:[0,1,0],normal:[0,0,1]};
+        const sk=model.features.find(x=>x.id===draft.sketch),resolved=committedGeometry().sketch_frames?.[sk?.id];
+        if(!sk)return null;
+        const f=resolved?.origin&&resolved.normal?resolved:currentConstructionFrame(sk);
+        if(!f?.origin||!f.x_dir||!f.y_dir||!f.normal)return null;
+        const p={...sk,...resolved},centered=['rectangle','circle','ellipse','slot'].includes(p.kind),x=centered?p.x||0:0,y=centered?p.y||0:0;
+        return {...f,origin:f.origin.map((v,i)=>v+x*f.x_dir[i]+y*f.y_dir[i])};
+    }
+    const dirs=f=>[f.x_dir,f.y_dir,f.normal];
+    function world(f,p){const d=dirs(f);return f.origin.map((v,i)=>v+p.reduce((sum,q,j)=>sum+q*d[j][i],0))}
+    function update(path){
+        const input=$('f_path');if(!input)return;
+        input.value=displayPath(path);input.dispatchEvent(new Event('input',{bubbles:true}));draw();
+    }
+    function clear(){gesture=null;markers.forEach(n=>n.remove());axes.forEach(n=>n.remove());markers=[];axes=[];command=null}
+    function label(text,id,color){
+        const n=document.createElement('button');n.type='button';n.id=id;n.textContent=text;
+        n.style.cssText='position:absolute;z-index:13;transform:translate(-50%,-50%);padding:2px 5px;border-radius:6px;background:'+color+';color:#172021;border:1px solid #c5d5da;font-size:11px;touch-action:none;white-space:nowrap';host.append(n);return n;
+    }
+    function sync(){
+        if(!active()||!Array.isArray(draft.path)||draft.path.length<2||draft.path.length>100){clear();return}
+        const f=draft,path=f.path,frm=frame();if(!frm){clear();return}
+        if(command!==f||markers.length!==path.length){
+            const sameCommand=command===f;clear();command=f;pointIndex=Math.max(1,Math.min(path.length-1,sameCommand?pointIndex:1));
+            path.forEach((_,i)=>{
+                const n=label(String(i+1),'native_path_point_'+i,i===0?'#8c9da5':'#69c4ed');
+                n.disabled=i===0;n.title=i===0?'Fixed sweep origin':'Select control point '+(i+1);
+                n.onclick=()=>{pointIndex=i;draw()};markers.push(n);
+            });
+            for(let j=0;j<3;j++){
+                const n=label(['X','Y','Z'][j],'native_path_axis_'+j,['#ed947e','#91d88b','#7ac4ff'][j]);axes.push(n);
+                n.style.cursor='grab';n.title='Drag local '+['X','Y','Z'][j]+' coordinate';
+                n.addEventListener('pointerdown',e=>{
+                    const frm=frame(),p=draft?.path?.[pointIndex];if(e.button!==0||!frm||!p||pointIndex===0||(pointIndex===1&&j!==2)||pendingDocumentCommit)return;
+                    const a=nativeSignedAxis(world(frm,p),dirs(frm)[j]);if(a.n<.0025)return;
+                    e.preventDefault();e.stopPropagation();n.focus({preventScroll:true});
+                    gesture={f:draft,id:e.pointerId,i:pointIndex,j,a,x:e.clientX,y:e.clientY,old:copy(draft.path),start:p[j]};
+                    n.setPointerCapture(e.pointerId);
+                });
+                n.addEventListener('pointermove',e=>{
+                    const g=gesture;if(!g||g.id!==e.pointerId||draft!==g.f)return;
+                    e.preventDefault();e.stopPropagation();const v=nativeSignedDragDistance(g.a,g.start,e.clientX-g.x,e.clientY-g.y);
+                    if(v===null)return;
+                    const path=copy(g.old);path[g.i][g.j]=g.i===1?Math.max(.0001,v):v;update(path);
+                });
+                const end=(e,restore=false)=>{const g=gesture;if(!g||g.id!==e.pointerId)return;gesture=null;if(restore&&draft===g.f)update(g.old);draw()};
+                n.addEventListener('pointerup',e=>end(e));n.addEventListener('pointercancel',e=>end(e,true));n.addEventListener('lostpointercapture',e=>end(e,true));
+                n.addEventListener('keydown',e=>{if(e.key==='Escape'&&gesture){e.preventDefault();e.stopPropagation();end({pointerId:gesture.id},true)}else if(e.key==='Escape'||e.key==='Enter'){e.preventDefault();e.stopPropagation();$(e.key==='Enter'?'apply':'cancel')?.click()}});
+            }
+        }
+        const ps=path.map(p=>project(world(frm,p)));
+        for(let i=1;i<ps.length;i++)line(ps[i-1],ps[i],'#69c4ed',2);
+        function place(n,p,visible){n.hidden=!visible;n.style.display=visible?'block':'none';if(visible){n.style.left=p[0]+'px';n.style.top=p[1]+'px'}}
+        markers.forEach((n,i)=>{n.style.background=i===pointIndex?'#bcf36b':i===0?'#8c9da5':'#69c4ed';place(n,ps[i],true)});
+        const p=world(frm,path[pointIndex]);
+        axes.forEach((n,j)=>{
+            const a=nativeSignedAxis(p,dirs(frm)[j]),allowed=pointIndex!==1||j===2,visible=allowed&&a.n>=.0025;
+            const k=visible?45/Math.sqrt(a.n):0,q=[a.a[0]+a.dx*k,a.a[1]+a.dy*k];place(n,q,visible);
+            if(visible){line(a.a,q,['#ed947e','#91d88b','#7ac4ff'][j],2);n.textContent=['X','Y','Z'][j]+' '+Number((path[pointIndex][j]/lengthScale()).toPrecision(7))+' '+lengthUnit()}
+        });
+    }
+    const before=renderForm;renderForm=function(){
+        const result=before();
+        if(!draft&&mode==='model'){
+            const f=model.features.find(x=>x.id===selected&&!x.suppressed);
+            if(f&&['loft','sweep'].includes(f.type)){
+                const ids=f.type==='loft'?f.sections||[]:[f.sketch,f.path_id].filter(Boolean);
+                for(const id of ids){
+                    const source=model.features.find(x=>x.id===id&&!x.suppressed);if(!source)continue;
+                    const b=document.createElement('button');b.type='button';b.textContent='Edit '+source.name;b.dataset.nativeSourceEdit=id;
+                    b.onclick=()=>{if(draft||pendingDocumentCommit)return;selected=source.id;edit(source)};
+                    $('form').append(b);
+                }
+            }
+        }
+        return result;
+    };
+    const prev=draw;draw=function(){prev();sync()};
+})();
