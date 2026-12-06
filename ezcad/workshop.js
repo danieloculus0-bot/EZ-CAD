@@ -1850,8 +1850,7 @@ function requestNativePreview(){
                 const invalid=[...$('form').querySelectorAll('input,select,textarea')].find(el=>!el.disabled&&!el.validity.valid);
                 if(invalid)throw Error(invalid.validationMessage||'Invalid feature input');
             }
-            const candidate=faceOps.includes(f.type)?readFaceDraft(f):copy(f),next=copy(base),i=next.features.findIndex(x=>x.id===f.id);
-            if(i<0)next.features.push(candidate);else next.features[i]=candidate;
+            const candidate=faceOps.includes(f.type)?readFaceDraft(f):copy(f),next=nativeStagedFeatureDocument(base,candidate);
             directEquations(next,candidate);
             snapshot=featureEditSnapshot(f);
             const started=performance.now(),data=await build(next),elapsedMs=performance.now()-started;
@@ -3762,4 +3761,121 @@ function nativeStationRadius(start,delta,normal,zoom){
         clearTimeout(previewTimer);++previewEpoch;nativePreview=null;
         const note=$('native_preview_note');if(note)note.textContent='Pick input geometry';draw();
     });
+})();
+
+// Primitive loft sections can be resized within the command. Changes are
+// staged on the draft, never written into the committed source sketch.
+function nativeLoftEditableFields(base,id){
+    const sk=base.features.find(x=>x.id===id&&!x.suppressed&&x.type==='sketch');
+    if(!sk||sk.profile_ref||sk.projection_profile||sk.region_edge_source||sk.constraints?.length||sk.region_constraints?.length)return [];
+    const fields=sk.kind==='circle'?['r']:['rectangle','ellipse'].includes(sk.kind)?['w','h']:[];
+    return fields.filter(k=>!Object.values(base.parameters||{}).some(p=>p.feature===id&&p.field===k&&String(p.expression||'').trim()));
+}
+function nativeStagedFeatureDocument(base,candidate){
+    const next=copy(base),staged=candidate._loft_section_edits;
+    delete candidate._loft_section_edits;
+    if(staged){
+        if(candidate.type!=='loft')throw Error('Staged source edits require a loft');
+        for(const [id,fields] of Object.entries(staged)){
+            const row=next.features.find(x=>x.id===id),allowed=nativeLoftEditableFields(base,id);
+            if(!row||!candidate.sections?.includes(id))throw Error('Reselect the edited loft section or reset staged edits');
+            for(const [k,v] of Object.entries(fields)){
+                if(!allowed.includes(k)||!Number.isFinite(v)||v<=0||v>1e6)throw Error('Invalid or equation-driven loft section dimension');
+                row[k]=v;
+            }
+        }
+    }
+    const i=next.features.findIndex(x=>x.id===candidate.id);
+    if(i<0)next.features.push(candidate);else next.features[i]=candidate;
+    return next;
+}
+(()=>{
+    const host=c.closest('.viewport');if(!host)return;
+    let command=null,section=null,nodes=[],gesture=null;
+    const active=()=>mode==='model'&&draft?.type==='loft'&&$('loft_resize_section');
+    const priorApply=apply;apply=function(f){
+        if(f.type!=='loft'||!f._loft_section_edits)return priorApply(f);
+        if(pendingDocumentCommit)return;
+        try{const next=nativeStagedFeatureDocument(model,f);return commit(next,f.id)}catch(e){status(e.message,true)}
+    };
+    function source(){
+        if(!active())return null;
+        const id=$('loft_resize_section').value,sk=model.features.find(x=>x.id===id);
+        if(!sk)return null;
+        const receipt=committedGeometry().sketch_frames?.[id],frame=receipt?.normal&&receipt?.origin?receipt:currentConstructionFrame(sk);
+        if(!frame?.origin||!frame?.x_dir||!frame?.y_dir||!frame?.normal)return null;
+        return {id,sk:{...sk,...(draft._loft_section_edits?.[id]||{})},frame,fields:nativeLoftEditableFields(model,id)};
+    }
+    function update(id,key,v){
+        const el=$('loft_resize_'+key);if(!el)return;
+        el.value=String(Number((v/lengthScale()).toPrecision(12)));el.dispatchEvent(new Event('input',{bubbles:true}));draw();
+    }
+    function rebuildFields(){
+        const area=$('loft_resize_fields');if(!area)return;
+        area.replaceChildren();
+        const src=source();if(!src)return;
+        for(const k of src.fields){
+            const id='loft_resize_'+k;lengthFieldIds.add(id);const row=document.createElement('div');
+            row.innerHTML=field(({r:'Radius',w:'Width',h:'Height'})[k],id,src.sk[k]);
+            const el=row.querySelector('input');el.oninput=()=>{
+                const value=el.value.trim()?parseLength(el.value):NaN;
+                draft._loft_section_edits??={};draft._loft_section_edits[src.id]??={};
+                draft._loft_section_edits[src.id][k]=Number.isFinite(value)?value:null;
+                el.setCustomValidity(Number.isFinite(value)&&value>0&&value<=1e6?'':'Enter a positive section dimension');
+            };area.append(row);
+        }
+    }
+    function refreshSections(){
+        const sel=$('loft_resize_section');if(!sel)return;
+        const id=sel.value,ids=[...new Set(['f_section_a','f_section_b','f_section_c'].map(k=>$(k)?.value).filter(Boolean))];
+        sel.replaceChildren(new Option('Choose section to resize',''),...ids.filter(id=>nativeLoftEditableFields(model,id).length).map(id=>new Option(model.features.find(x=>x.id===id).name,id)));
+        sel.value=[...sel.options].some(o=>o.value===id)?id:'';
+        rebuildFields();draw();
+    }
+    const beforeRender=renderForm;renderForm=function(){
+        const result=beforeRender();if(draft?.type!=='loft')return result;
+        const f=draft,box=document.createElement('fieldset');
+        box.innerHTML='<legend>Resize native section</legend><p>Stages source sketch changes; Apply regenerates all dependent features. Equation-driven and linked profiles are protected.</p><select id="loft_resize_section"></select><div id="loft_resize_fields"></div><button type="button" id="loft_resize_reset">Reset staged section edits</button>';
+        $('form').append(box);
+        $('loft_resize_section').oninput=()=>{rebuildFields();draw()};
+        $('loft_resize_reset').onclick=()=>{delete f._loft_section_edits;rebuildFields();$('form').dispatchEvent(new Event('input',{bubbles:true}));draw()};
+        for(const k of ['f_section_a','f_section_b','f_section_c'])$(k)?.addEventListener('input',refreshSections);
+        refreshSections();return result;
+    };
+    function clear(){gesture=null;nodes.forEach(n=>n.remove());nodes=[];command=section=null}
+    function geometry(src,key){
+        const {sk,frame}=src,t=(sk.rotation||0)*Math.PI/180;
+        const local=key==='h'?[-Math.sin(t),Math.cos(t)]:[Math.cos(t),Math.sin(t)];
+        const n=frame.x_dir.map((v,i)=>v*local[0]+frame.y_dir[i]*local[1]);
+        const o=frame.origin.map((v,i)=>v+(sk.x||0)*frame.x_dir[i]+(sk.y||0)*frame.y_dir[i]);
+        return nativeSignedAxis(o,n);
+    }
+    function sync(){
+        const src=source();if(!src||!src.fields.length){clear();return}
+        if(command!==draft||section!==src.id||nodes.length!==src.fields.length){
+            clear();command=draft;section=src.id;
+            for(const key of src.fields){
+                const n=document.createElement('button');n.type='button';n.id='native_loft_resize_'+key;n.dataset.key=key;n.title='Drag section dimension; exact entry in Properties';
+                n.style.cssText='position:absolute;z-index:14;transform:translate(-50%,-50%);padding:4px 6px;border-radius:9px;background:#bcf36b;color:#172021;border:1px solid #e3ffbd;cursor:grab;touch-action:none;font-size:11px;white-space:nowrap';
+                host.append(n);nodes.push(n);
+                n.addEventListener('pointerdown',e=>{
+                    const src=source();if(e.button!==0||!src||pendingDocumentCommit)return;
+                    const a=geometry(src,key),start=src.sk[key],factor=key==='r'?1:2;if(a.n<.0025||!Number.isFinite(start)||start<=0)return;
+                    e.preventDefault();e.stopPropagation();n.focus({preventScroll:true});
+                    gesture={f:draft,section:src.id,key,a,start,factor,id:e.pointerId,x:e.clientX,y:e.clientY};n.setPointerCapture(e.pointerId);
+                });
+                n.addEventListener('pointermove',e=>{const g=gesture;if(!g||g.id!==e.pointerId||g.f!==draft||source()?.id!==g.section)return;e.preventDefault();e.stopPropagation();const v=nativeSignedDragDistance(g.a,g.start/g.factor,e.clientX-g.x,e.clientY-g.y);if(v!==null)update(g.section,key,Math.max(.0001,v*g.factor))});
+                const end=(e,restore=false)=>{const g=gesture;if(!g||g.id!==e.pointerId)return;gesture=null;if(restore&&g.f===draft&&source()?.id===g.section)update(g.section,key,g.start);draw()};
+                n.addEventListener('pointerup',e=>end(e));n.addEventListener('pointercancel',e=>end(e,true));n.addEventListener('lostpointercapture',e=>end(e,true));
+                n.addEventListener('keydown',e=>{if(e.key==='Escape'&&gesture){e.preventDefault();e.stopPropagation();end({pointerId:gesture.id},true)}else if(e.key==='Enter'||e.key==='Escape'){e.preventDefault();e.stopPropagation();$(e.key==='Enter'?'apply':'cancel')?.click()}});
+            }
+        }
+        for(const n of nodes){
+            const k=n.dataset.key,a=geometry(src,k),v=src.sk[k],factor=k==='r'?1:2,ok=Number.isFinite(v)&&v>0&&a.n>=.0025;
+            n.hidden=!ok;n.style.display=ok?'block':'none';if(!ok)continue;
+            const p=[a.a[0]+a.dx*v/factor,a.a[1]+a.dy*v/factor];
+            n.style.left=p[0]+'px';n.style.top=p[1]+'px';n.textContent=k.toUpperCase()+' '+Number((v/lengthScale()).toPrecision(8))+' '+lengthUnit();line(a.a,p,'#bcf36b',1.5);
+        }
+    }
+    const prev=draw;draw=function(){prev();sync()};
 })();
