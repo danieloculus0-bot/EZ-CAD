@@ -306,7 +306,36 @@ try:
         page.locator('#fit').click()
         page.locator('#assembly_mates').click()
         page.wait_for_function("document.querySelector('#mate_result')?.textContent.includes('Pick two faces')")
-        page.locator('#mate_pick_mode').select_option('rim')
+        # Direct planar command buttons, actual viewport face clicks, and exact
+        # transient preview. Do not mutate the model on either preview/cancel.
+        def planar_point(component):
+            return page.evaluate("""component=>{
+                const s=assemblyMateSession,rect=c.getBoundingClientRect();
+                for(const f of s.faces.filter(f=>f.component===component&&f.kind==='PLANE'&&f.datum)){
+                    for(const tri of f.triangles){
+                        const pts=tri.map(i=>project(f.vertices[i]));
+                        const x=pts.reduce((a,p)=>a+p[0],0)/3,y=pts.reduce((a,p)=>a+p[1],0)/3;
+                        if(x<20||y<20||x>rect.width-100||y>rect.height-40)continue;
+                        if(frontFace(x,y,{face_meshes:s.faces}).hit===f)return [x+rect.left,y+rect.top];
+                    }
+                }
+                throw Error('No visible planar face for '+component);
+            }""",component)
+        for kind in ('mate','flush'):
+            page.locator('[data-mate-command='+kind+']').click()
+            for component in ('plate','pin'):
+                x,y=planar_point(component)
+                page.mouse.move(x,y)
+                assert page.evaluate('assemblyMateSession.hover?.component')==component
+                page.mouse.click(x,y)
+            assert page.locator('#mate_kind').input_value()==kind
+            page.locator('#mate_offset').fill('1/16')
+            page.locator('#mate_quick_preview').click()
+            page.wait_for_function("!document.querySelector('#mate_apply').disabled")
+            assert page.evaluate('!model.mechanical_relationships')
+            page.locator('#mate_reset').click()
+            page.locator('#mate_rows button').filter(has_text='Remove').last.click()
+        page.locator('[data-mate-command=insert]').click()
         def rim_point(component):
             return page.evaluate("""component=>{
                 const s=assemblyMateSession,rect=c.getBoundingClientRect();
@@ -331,8 +360,7 @@ try:
         page.locator('#mate_flip').click()
         assert page.locator('#mate_flip').get_attribute('aria-pressed')=='true'
         page.locator('#mate_offset').fill('1/8')
-        page.locator('#mate_offset').press('Enter')
-        page.locator('#mate_preview').click()
+        page.locator('#mate_quick_preview').click()
         page.wait_for_function("document.querySelector('#mate_result')?.textContent.includes('Remaining DOF: 1')")
         assert page.evaluate("!model.mechanical_relationships")
         page.locator('#mate_reset').click()
