@@ -1906,6 +1906,86 @@ draw=function(){
     }
     ctx.restore();
 };
+// Shared orthographic signed-axis math. A screen delta is resolved onto
+// the projected world normal; screen motion perpendicular to it is ignored.
+function nativeSignedAxis(origin,normal){
+    const a=project(origin),b=project(origin.map((v,i)=>v+normal[i]));
+    const dx=b[0]-a[0],dy=b[1]-a[1],n=dx*dx+dy*dy;
+    return {a,dx,dy,n};
+}
+function nativeSignedDragDistance(axis,start,dx,dy){
+    if(!axis||axis.n<.0025)return null;
+    const value=start+(dx*axis.dx+dy*axis.dy)/axis.n;
+    return Number.isFinite(value)&&Math.abs(value)<=1e6?value:null;
+}
+(()=>{
+    const host=c.closest('.viewport');if(!host)return;
+    let handle=null,gesture=null,command=null;
+    const active=()=>mode==='model'&&['press_pull','offset_face'].includes(draft?.type);
+    function axis(){
+        if(!active()||!draft.face_ref||pendingDocumentCommit)return null;
+        if(model.features.some(f=>f.id===draft.id)&&!hasSelectionInput())return null;
+        const face=(selectionGeometry().face_meshes||[]).find(x=>same(x.ref,draft.face_ref));
+        const center=face?.ref?.center,normal=face?.plane_frame?.normal;
+        if(!center||!normal)return null;
+        const a=nativeSignedAxis(center,normal);return a.n>=.0025?a:null;
+    }
+    function value(){return parseLength($('f_distance')?.value||'')}
+    function update(mm){
+        const field=$('f_distance');if(!field)return;
+        field.value=String(Number((mm/lengthScale()).toPrecision(12)));
+        field.dispatchEvent(new Event('input',{bubbles:true}));
+    }
+    function position(){
+        if(!handle)return;
+        const a=axis(),d=value();
+        if(!a||!Number.isFinite(d)){handle.hidden=true;handle.style.display='none';return}
+        const x=a.a[0]+d*a.dx,y=a.a[1]+d*a.dy;
+        handle.hidden=!gesture&&(x<12||y<12||x>W()-12||y>H()-12);
+        handle.style.display=handle.hidden?'none':'grid';
+        handle.style.left=(Math.max(12,Math.min(W()-12,x))-13)+'px';
+        handle.style.top=(Math.max(12,Math.min(H()-12,y))-13)+'px';
+        handle.style.transform='rotate('+Math.atan2(a.dy,a.dx)+'rad)';
+        if(!handle.hidden)line(a.a,[x,y],'#bcf36b',1.5);
+    }
+    function sync(){
+        if(!active()){
+            gesture=null;command=null;handle?.remove();handle=null;return;
+        }
+        if(command!==draft){gesture=null;command=draft;handle?.remove();handle=null}
+        if(!handle){
+            handle=document.createElement('button');handle.type='button';handle.id='native_face_distance_handle';
+            handle.textContent='➤';handle.setAttribute('aria-label','Drag face offset distance');handle.title='Drag along face normal; enter an exact distance in Properties';
+            handle.style.cssText='position:absolute;z-index:13;width:26px;height:26px;padding:0;border-radius:13px;background:#bcf36b;color:#172021;border:1px solid #e3ffbd;cursor:grab;touch-action:none;place-items:center';
+            host.append(handle);
+            handle.addEventListener('pointerdown',e=>{
+                const a=axis(),start=value();if(e.button!==0||!a||!Number.isFinite(start))return;
+                e.preventDefault();e.stopPropagation();gesture={f:draft,id:e.pointerId,a,start,x:e.clientX,y:e.clientY,raw:$('f_distance').value};
+                handle.setPointerCapture(e.pointerId);handle.style.cursor='grabbing';
+            });
+            handle.addEventListener('pointermove',e=>{
+                const g=gesture;if(!g||g.id!==e.pointerId||g.f!==draft)return;
+                e.preventDefault();e.stopPropagation();const mm=nativeSignedDragDistance(g.a,g.start,e.clientX-g.x,e.clientY-g.y);
+                if(mm!==null)update(Math.abs(mm)<1e-5?(mm<0?-1e-5:1e-5):mm);
+            });
+            function end(e,cancelled=false){
+                const g=gesture;if(!g||g.id!==e.pointerId)return;
+                gesture=null;handle.style.cursor='grab';
+                if(cancelled&&draft===g.f){const field=$('f_distance');field.value=g.raw;field.dispatchEvent(new Event('input',{bubbles:true}))}
+                draw();
+            }
+            handle.addEventListener('pointerup',e=>end(e));handle.addEventListener('pointercancel',e=>end(e,true));handle.addEventListener('lostpointercapture',e=>end(e,true));
+            handle.addEventListener('keydown',e=>{
+                if(e.key==='Escape'&&gesture){e.preventDefault();e.stopPropagation();end({pointerId:gesture.id},true)}
+                else if(e.key==='Escape'){e.preventDefault();e.stopPropagation();$('cancel')?.click()}
+                else if(e.key==='Enter'){e.preventDefault();e.stopPropagation();$('apply')?.click()}
+            });
+        }
+        position();
+    }
+    const render=renderForm;renderForm=function(){const result=render();sync();return result};
+    const prior=draw;draw=function(){prior();position()};
+})();
 function currentConstructionFrame(f){
     const datum=mesh.datums?.find(d=>d.id===f.datum_ref);
     const face=mesh.face_meshes?.find(x=>same(x.ref,f.sketch_face))?.plane_frame;
