@@ -396,7 +396,8 @@ def rebuild(model, projection_receipts=None, holes=None):
                     if side not in ('top', 'bottom'):
                         raise ValueError('Shell opening must be top or bottom')
                     refs=f.get('face_refs')
-                    if refs:
+                    if refs is not None:
+                        if not isinstance(refs,list) or not refs:raise ValueError('Select at least one shell opening face or use the default opening')
                         opened=[resolve_persistent(shape.Faces(),r,context) for r in refs]
                         if len(opened)>20 or any(a.isSame(b) for i,a in enumerate(opened) for b in opened[:i]):
                             raise ValueError('Shell requires unique opening faces (maximum 20)')
@@ -431,6 +432,14 @@ def rebuild(model, projection_receipts=None, holes=None):
                         if not refs or len(refs)!=len(radii):
                             raise ValueError('Assign a radius to every selected edge')
                         shape=grouped_fillet(shape,list(zip(edges.vals(),radii)))
+                    elif t=='fillet' and f.get('fillet_mode')=='individual':
+                        from .modeling import grouped_fillet
+                        refs=f.get('edge_refs',[])
+                        radii=f.get('edge_radii',[])
+                        if not isinstance(refs,list) or not isinstance(radii,list) or not refs or len(refs)!=len(radii):
+                            raise ValueError('Select edges and specify one radius per edge')
+                        assignments=[(resolve_persistent(shape.Edges(),r,context),radius) for r,radius in zip(refs,radii)]
+                        shape=grouped_fillet(shape,assignments)
                     elif t=='fillet' and f.get('fillet_mode')=='variable':
                         from .modeling import variable_fillet
                         if len(f.get('edge_refs',[]))!=1:raise ValueError('Variable fillet requires one explicitly selected edge')
@@ -534,14 +543,15 @@ def preview(model, before_feature=None, history_before=None):
     edges = []
     edge_refs = []
     face_meshes = []
+    native_edges=shape.Edges()
     for face in shape.Faces():
         v,t = face.tessellate(0.12, 0.15)
-        record={'vertices':[list(p.toTuple()) for p in v], 'triangles':[list(i) for i in t], 'ref':persistent_reference(face, context)}
+        record={'vertices':[list(p.toTuple()) for p in v], 'triangles':[list(i) for i in t], 'ref':persistent_reference(face, context), 'edge_indices':[i for i,e in enumerate(native_edges) if any(e.isSame(fe) for fe in face.Edges())]}
         if face.geomType()=='PLANE':
             from .datum import face_frame
             record['plane_frame']=frame(face_frame(face))
         face_meshes.append(record)
-    for e in shape.Edges():
+    for e in native_edges:
         edge_refs.append(persistent_reference(e, context))
         pts, _ = e.sample(2 if e.geomType() == 'LINE' else 36)
         edges.append([list(p.toTuple()) for p in pts])
