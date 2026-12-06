@@ -262,6 +262,12 @@ def materialize(features, resolve_face=None, resolve_edge=None, resolve_native_f
                     p=plane_source(row,index).toWorldCoords(local)
                 else:
                     p=point_source(row,index)
+                if 'project_plane' in row:
+                    if 'position' in row:
+                        raise ValueError('Projected 3D sketch point requires a native source')
+                    plane=plane_source(row['project_plane'],index)
+                    local=plane.toLocalCoords(p)
+                    p=plane.toWorldCoords((local.x,local.y,0))
                 world.append(p)
             f['path']=[list(p.toTuple()) for p in world]
             from .advanced import path_points
