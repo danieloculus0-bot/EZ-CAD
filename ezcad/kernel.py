@@ -102,9 +102,24 @@ def materialize_constrained_regions(sketch):
     rows=retain_line_region_ids(sketch.get('region_materialized_entities',sketch['region_entities']),sketch['regions'],expanded,rows)
     return {**sketch,'region_entities':entities,'region_materialized_entities':expanded,'regions':rows,'region_partition':True}
 
+def validate_document_kind(model):
+    """Typed native documents reject cross-kind features; legacy files remain valid."""
+    kind = model.get('document_kind')
+    if kind is None:
+        return
+    if kind not in ('part', 'assembly'):
+        raise ValueError('Unknown native document type')
+    features = model.get('features', [])
+    if kind == 'part' and any(f.get('type') == 'component' for f in features):
+        raise ValueError('Part documents cannot contain component occurrences; create a New Assembly')
+    if kind == 'assembly' and any(f.get('type') != 'component' for f in features):
+        raise ValueError('Assembly documents accept component occurrences only; create or edit a separate Part')
+
+
 def rebuild(model, projection_receipts=None, holes=None):
     """Regenerate the model. ``holes``, if a dict, receives each hole
     feature resolved to the concrete entry offset and depth actually cut."""
+    validate_document_kind(model)
     from .parameters import resolve as resolve_parameters
     if model.get('closed_loop') is not None:
         from .closed_loop import refresh_loop
@@ -428,6 +443,7 @@ def history_prefix(model, feature_id):
     return {**model, 'features': features[:ids[0]]}
 
 def preview(model, before_feature=None, history_before=None):
+    validate_document_kind(model)
     from .parameters import resolve as resolve_parameters
     model, _ = resolve_parameters(model)
     if history_before is not None:
