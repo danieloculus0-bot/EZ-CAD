@@ -73,6 +73,19 @@ try:
         frame=page.evaluate("(id)=>mesh.datums.find(d=>d.id===id)",angle_id)
         assert abs(frame['normal'][1]+.5)<1e-6
         assert abs(frame['normal'][2]-math.cos(math.pi/6))<1e-6
+        # Parallel plane from an origin reference and an actual native endpoint.
+        page.locator('[data-view=top]').click()
+        page.locator('#offset_datum').click();page.locator('#datum_graph_parallel').click()
+        page.locator('#datum_graph_plane_ref').select_option('origin:XY')
+        page.locator('#datum_graph_pick').click();click_world([-25.4,-12.7,25.4]);live();apply()
+        parallel_id=page.evaluate('selected')
+        assert abs(page.evaluate("(id)=>mesh.datums.find(d=>d.id===id).origin[2]",parallel_id)-25.4)<1e-7
+        page.locator('#offset_datum').click();page.locator('#datum_graph_plane').click()
+        page.locator('#datum_graph_plane_ref').select_option('datum:'+parallel_id)
+        page.locator('#f_offset').fill('1/4');live();apply()
+        child_id=page.evaluate('selected')
+        assert abs(page.evaluate("(id)=>mesh.datums.find(d=>d.id===id).origin[2]",child_id)-31.75)<1e-7
+        angle_id=child_id
         # Visibility is a persistent display property, not suppression.
         page.locator('#datum_visibility').click();ready()
         assert page.evaluate("(id)=>model.features.find(f=>f.id===id).datum_visible===false",angle_id)

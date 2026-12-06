@@ -50,6 +50,24 @@ def materialize(features, resolve_face=None, resolve_edge=None):
     def earlier(mapping,key,label):
         if key not in mapping:raise ValueError(label+' must identify an earlier active construction feature')
         return mapping[key]
+    def point_source(row,index):
+        if not isinstance(row,dict):
+            raise ValueError('Invalid point reference')
+        if row.get('point_ref'):
+            return earlier(points,row['point_ref'],'Plane point')
+        if resolve_edge is None or type(row.get('endpoint')) is not int or row['endpoint'] not in (0,1):
+            raise ValueError('Select a valid straight-edge endpoint')
+        return resolve_edge(row,index)[row['endpoint']]
+    def plane_source(row,index):
+        if not isinstance(row,dict):
+            raise ValueError('Select a reference plane')
+        if row.get('datum_ref'):
+            return earlier(planes,row['datum_ref'],'Reference plane')[2]
+        if row.get('origin_plane') in PLANES:
+            return cq.Plane.named(row['origin_plane'])
+        if resolve_face is None:
+            raise ValueError('Select an earlier planar face')
+        return resolve_face(row,index)
     for index, f in enumerate(features):
         if f.get('suppressed'):
             out.append(f)
@@ -75,10 +93,21 @@ def materialize(features, resolve_face=None, resolve_edge=None):
             offset=length(f.get('offset',0))
             method=f.get('datum_method')
             if method:
-                if method not in ('face_offset','midplane','three_point','edge_angle'):
+                if method not in ('face_offset','midplane','three_point','edge_angle','plane_offset','parallel_point'):
                     raise ValueError('Unknown graphical work plane method')
                 if any(f.get(key) for key in ('datum_ref','point_ref','axis_ref','tilt_x','tilt_y')):
                     raise ValueError('Choose a single work plane definition')
+                if method in ('plane_offset','parallel_point'):
+                    p=plane_source(f.get('plane_source'),index)
+                    if method=='parallel_point':
+                        if abs(offset)>1e-9:
+                            raise ValueError('Parallel through point has no additional offset')
+                        p=cq.Plane(point_source(f.get('point_source'),index),xDir=p.xDir,normal=p.zDir)
+                    else:
+                        p=offset_plane(p,offset)
+                    planes[f['id']]=(base,0,p)
+                    out.append(f)
+                    continue
                 if method in ('three_point','edge_angle'):
                     if abs(offset)>1e-9:
                         raise ValueError('This work plane method has no additional offset')
@@ -86,16 +115,7 @@ def materialize(features, resolve_face=None, resolve_edge=None):
                         sources=f.get('point_sources')
                         if not isinstance(sources,list) or len(sources)!=3:
                             raise ValueError('Select three construction points or straight-edge endpoints')
-                        picked=[]
-                        for row in sources:
-                            if not isinstance(row,dict):
-                                raise ValueError('Invalid point reference')
-                            if row.get('point_ref'):
-                                picked.append(earlier(points,row['point_ref'],'Plane point'))
-                            else:
-                                if resolve_edge is None or type(row.get('endpoint')) is not int or row['endpoint'] not in (0,1):
-                                    raise ValueError('Select a valid straight-edge endpoint')
-                                picked.append(resolve_edge(row,index)[row['endpoint']])
+                        picked=[point_source(row,index) for row in sources]
                         p=three_point_plane(*picked)
                     else:
                         sources=f.get('face_sources')

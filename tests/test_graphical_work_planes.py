@@ -93,3 +93,24 @@ class GraphicalWorkPlanes(unittest.TestCase):
         self.assertEqual(len(shape.Solids()),1)
         self.assertAlmostEqual(shape.Volume(),16600,places=5)
         self.assertAlmostEqual(shape.BoundingBox().zmax,25,places=5)
+
+    def test_parallel_point_and_plane_offset_follow_parent(self):
+        doc=base();r=refs(doc)
+        data=preview(doc)
+        edge=next(v for v in data['edge_refs'] if v['topology']['role']==['mid','min','max'])
+        doc['features'] += [
+            datum('parent','face_offset',[r['mid','mid','max']],2),
+            dict(datum('offset','plane_offset',[],3),plane_source={'datum_ref':'parent'}),
+            dict(datum('parallel','parallel_point',[]),plane_source={'origin_plane':'XY'},
+                 point_source={'source':'e','ref':edge,'endpoint':0})]
+        def check(doc,height):
+            frames={f['id']:f for f in preview(doc)['datums']}
+            self.assertAlmostEqual(frames['offset']['origin'][2],height+5)
+            self.assertAlmostEqual(frames['parallel']['origin'][2],height)
+            self.assertEqual(frames['parallel']['normal'],[0,0,1])
+        check(doc,10)
+        doc=json.loads(json.dumps(doc));doc['features'][1]['distance']=20
+        check(doc,20)
+        doc['features'][3]['plane_source']={'datum_ref':'missing'}
+        with self.assertRaisesRegex(ValueError,'earlier active'):
+            preview(doc)
