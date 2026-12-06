@@ -470,6 +470,48 @@ try:
             path=Path(tmp)/'spatial-equations.ezcad';result.value.save_as(path)
             page.locator('#file').set_input_files(str(path));ready()
             check_equation_path(1.5)
+        # Close the existing named 3D path and solve its length network together.
+        page.get_by_text(equation_path_name,exact=True).dblclick()
+        page.wait_for_function("selectionGeometry()!==mesh&&!document.querySelector('#apply')?.disabled")
+        page.locator('#spatial_close_path').check()
+        page.wait_for_function("!document.querySelector('#apply')?.disabled")
+        assert 'Coupled numerical DOF: 2' in page.locator('#spatial_dof').inner_text()
+        # Remove only the relation directly from its viewport glyph. Keep the
+        # named driving dimension and equation, then drive the closing edge.
+        page.locator('[data-spatial-dimension="'+second_vertex+'"]').click(button='right')
+        page.wait_for_function("!document.querySelector('#apply')?.disabled")
+        assert '⊥' not in page.locator('[data-spatial-dimension="'+second_vertex+'"]').inner_text()
+        assert 'Coupled numerical DOF: 3' in page.locator('#spatial_dof').inner_text()
+        page.locator('#spatial_closing_length').fill('4')
+        page.locator('#spatial_set_closing').click()
+        page.wait_for_function("!document.querySelector('#apply')?.disabled")
+        assert 'Coupled numerical DOF: 2' in page.locator('#spatial_dof').inner_text()
+        assert 'Closing length: 4 in' in page.locator('#spatial_closing_actual').inner_text()
+        apply()
+        def check_closed():
+            p=page.evaluate('(id)=>mesh.spatial_paths.find(p=>p.id===id)',equation_path_id)
+            a,b,c=p['points']
+            assert p['closed'] and p['network_dof']==2
+            assert abs(math.dist(a,b)-38.1)<1e-6
+            assert abs(math.dist(b,c)-76.2)<1e-6
+            assert abs(math.dist(c,a)-101.6)<1e-6
+            assert page.evaluate("model.parameters.leg.expression")== '=span*2'
+        check_closed()
+        committed=page.evaluate('JSON.stringify(model)')
+        page.get_by_text(equation_path_name,exact=True).dblclick()
+        page.wait_for_function("!document.querySelector('#apply')?.disabled")
+        page.locator('#spatial_closing_length').fill('5')
+        page.locator('#spatial_set_closing').click()
+        page.wait_for_function("document.querySelector('#spatial_sketch_note')?.textContent.includes('conflict')")
+        assert not page.locator('#apply').is_enabled()
+        assert page.evaluate('JSON.stringify(model)')==committed
+        page.locator('#cancel').click()
+        check_closed()
+        with tempfile.TemporaryDirectory() as tmp:
+            with page.expect_download() as result:page.locator('#save').click()
+            path=Path(tmp)/'closed-spatial.ezcad';result.value.save_as(path)
+            page.locator('#file').set_input_files(str(path));ready()
+            check_closed()
         assert not errors,errors
         browser.close()
     print('PASS: graphical face offset and midplane, exact preview, upstream regeneration and native reopen')
