@@ -5,6 +5,8 @@ const NS='http://www.w3.org/2000/svg';
 const clone=x=>JSON.parse(JSON.stringify(x));
 const btn=(label,fn)=>{const e=document.createElement('button');e.type='button';e.textContent=label;e.onclick=fn;return e;};
 const askNumber=(label,value)=>{const s=prompt(label,String(value));if(s===null)return null;const n=Number(s);if(!Number.isFinite(n)||n<.2)throw Error('Enter a dimension of at least 0.20 inches');return n;};
+const validDocumentId=id=>typeof id==='string'&&/^[a-f0-9]{32}$/.test(id);
+const newDrawingId=()=>Array.from(crypto.getRandomValues(new Uint8Array(16)),n=>n.toString(16).padStart(2,'0')).join('');
 const sessions=new Map();
 window.ezDrawingBeforeSourceClose=id=>sessions.get(id)?.dispose()??true;
 function openEditor(){
@@ -14,7 +16,7 @@ function openEditor(){
   if(sessions.has(owner.id)){sessions.get(owner.id).resume();return;}
   let source=clone(model);
   const sourceTitle=String(documentName||'Drawing').replace(/\.(ezcad|ezpt|ezasm)$/i,'');
-  let suspended=false,sourceStale=false;
+  let suspended=false,sourceStale=false,drawingId=newDrawingId();
   let scale=null, sheet='A', displayMode='visible', section=null, detail=null, breakView=null, block=null, ledger=null, last=null, request=0, closed=false, busy=false, dimensions=[], annotations=[], holeDimensions=[], holeLocations=[], pointDimensions=[], snapSession=null;
 
   const workspace=window.EZWorkspace.create('ez-drawing-editor',sourceTitle+' · Drawing','Drawing browser');
@@ -104,7 +106,7 @@ function openEditor(){
   }
   function setup(){return {version:1,kind:'drawing-setup',sheet,scale,display_mode:displayMode,section,detail,break_view:breakView,title_block:block,dimensions,hole_dimensions:holeDimensions,hole_locations:holeLocations,point_dimensions:pointDimensions,annotations,item_ledger:ledger,view_offsets:viewOffsets,balloon_positions:balloonPositions,auxiliary_views:auxiliaryViews,drawing_sketch:drawingSketch};}
   function dirty(){return sourceStale||(cleanSnapshot!==null&&canonical(setup())!==cleanSnapshot);}
-  function updateSourceState(){sourceState.hidden=!sourceStale;sourceState.textContent=sourceStale?'SOURCE CHANGED: preview is stale. Repair references or edit the source and retry. Export and save are blocked.':'';save.disabled=sourceStale;for(const b of outputs)b.disabled=sourceStale;overlay.dataset.sourceStale=String(sourceStale);}
+  function updateSourceState(){sourceState.hidden=!sourceStale;sourceState.textContent=sourceStale?'SOURCE CHANGED: preview is stale. Repair references or edit the source and retry. Export and save are blocked.':'';save.disabled=sourceStale;nativeSave.disabled=sourceStale;for(const b of outputs)b.disabled=sourceStale;overlay.dataset.sourceStale=String(sourceStale);}
   function updateSavedState(){savedState.textContent=dirty()?'Unsaved drawing changes':'No unsaved drawing changes';workspace.dirty=dirty();if(window.EZWorkspace.active===workspace)workspace.changed();}
   function markClean(){cleanSnapshot=canonical(setup());updateSavedState();}
   const guardUnload=e=>{if(dirty()||busy){e.preventDefault();e.returnValue='';}};
@@ -168,7 +170,7 @@ function openEditor(){
   const removeBreak=btn('Remove break',()=>{if(last&&!busy)refresh(block,sheet,dimensions,ledger,annotations,scale,displayMode,null,null,null);});removeBreak.disabled=true;
   const toggle=btn('Suppress title block',()=>change(b=>{b.visible=!b.visible;}));
   const logoInput=document.createElement('input');logoInput.type='file';logoInput.accept='image/png,image/jpeg';logoInput.hidden=true;
-  const loadInput=document.createElement('input');loadInput.type='file';loadInput.accept='.json,application/json';loadInput.hidden=true;
+  const loadInput=document.createElement('input');loadInput.type='file';loadInput.accept='.EZdrw,.json,application/json';loadInput.hidden=true;
   const menu=document.createElement('div');menu.style.cssText='position:fixed;z-index:10001;display:none;background:#171c20;border:1px solid #506746;padding:5px;gap:5px;flex-direction:column';
   const closeMenu=()=>{menu.style.display='none';menu.replaceChildren();};
   function menuAt(e,actions){e.preventDefault();e.stopPropagation();closeMenu();for(const [name,fn] of actions)menu.append(btn(name,()=>{closeMenu();try{fn();}catch(err){note.textContent=err.message;}}));menu.style.display='flex';menu.style.left=Math.min(e.clientX,innerWidth-210)+'px';menu.style.top=Math.min(e.clientY,innerHeight-220)+'px';}
@@ -1020,7 +1022,8 @@ function openEditor(){
       const t=JSON.parse(await f.text());
       if(closed)return;
       if(t.version!==1||!['A','B'].includes(t.sheet)||!t.title_block)throw Error('Invalid drawing setup or title block template');
-      if(t.kind==='drawing-setup'){
+      if(t.kind==='drawing-setup'||t.kind==='native-drawing'){
+        const native=t.kind==='native-drawing';
         if(!Array.isArray(t.dimensions)||!t.item_ledger||typeof t.item_ledger!=='object'||Array.isArray(t.item_ledger))throw Error('Invalid drawing setup');
         for(const name of ['annotations','hole_dimensions','hole_locations','point_dimensions']){
           if(t[name]!==undefined&&!Array.isArray(t[name]))throw Error('Invalid '+name);
@@ -1029,14 +1032,24 @@ function openEditor(){
         if(t.display_mode!==undefined&&!['visible','hidden','wireframe'].includes(t.display_mode))throw Error('Invalid drawing display mode');
         if(t.source_sha256!==undefined&&(typeof t.source_sha256!=='string'||!/^[a-f0-9]{64}$/.test(t.source_sha256)))throw Error('Invalid drawing source fingerprint');
         const matches=t.source_sha256===await fingerprint();
-        if(!matches&&!confirm(t.source_sha256?'This setup belongs to a different model snapshot. Apply it to the current model and revalidate all references?':'This legacy setup has no source fingerprint. Apply it to the current model and revalidate all references?')){
+        if(native){
+          const link=t.source_link;
+          if(!validDocumentId(t.drawing_id)||!link||typeof link!=='object'||Array.isArray(link)
+             ||!['document','snapshot'].includes(link.mode)||typeof link.filename!=='string'
+             ||!t.source_sha256|| (link.mode==='document'&&!validDocumentId(link.document_id))
+             ||(link.mode==='snapshot'&&link.document_id!==null))throw Error('Invalid native drawing source link');
+          if(link.mode==='document'&&source.document_id!==link.document_id)
+            throw Error('Wrong source document. Open the original linked part or assembly: '+link.filename);
+          if(link.mode==='snapshot'&&!matches)
+            throw Error('Legacy source has no persistent identity. Open its exact saved model or use a legacy drawing setup to explicitly rebind.');
+        }else if(!matches&&!confirm(t.source_sha256?'This setup belongs to a different model snapshot. Apply it to the current model and revalidate all references?':'This legacy setup has no source fingerprint. Apply it to the current model and revalidate all references?')){
           note.textContent='Drawing setup load cancelled';return;
         }
         if(!canDiscard()){note.textContent='Drawing setup load cancelled';return;}
         const ok=await refresh(t.title_block,t.sheet,t.dimensions,t.item_ledger,t.annotations||[],t.scale??null,t.display_mode??'wireframe',t.section??null,t.detail??null,t.break_view??null,t.hole_dimensions??[],t.hole_locations??[],t.point_dimensions??[],true,t.view_offsets??{},t.balloon_positions??{},t.auxiliary_views??[],t.drawing_sketch??[]);
-        if(ok)resetHistory();
-        if(ok&&matches){markClean();note.textContent='Drawing setup reopened and model references validated.';}
-        else if(ok){cleanSnapshot='';updateSavedState();note.textContent='Setup applied to current model. Review all dimensions and explicitly save a new setup.';}
+        if(ok){drawingId=native?t.drawing_id:newDrawingId();resetHistory();}
+        if(ok&&matches){markClean();note.textContent=native?'Native drawing reopened; source and references verified.':'Drawing setup reopened and model references validated.';}
+        else if(ok){cleanSnapshot='';updateSavedState();note.textContent=native?'Linked source revised. Drawing regenerated; review and save.':'Setup applied to current model. Review all dimensions and explicitly save a new setup.';}
       }else{
         // A title block template is a drawing edit, not a saved drawing setup.
         await refresh(t.title_block,t.sheet);
@@ -1045,7 +1058,7 @@ function openEditor(){
     finally{busy=false;syncHistory();}
   };
   function saveTemplate(){if(!last||busy)return;download(new Blob([JSON.stringify({version:1,sheet,title_block:block},null,2)],{type:'application/json'}),'drawing-title-block.json');}
-  async function saveSetup(){
+  async function saveSetup(native=false){
     if(sourceStale){note.textContent='Regenerate the revised source before saving';return;}
     if(!last||busy||closed)return;
     busy=true;
@@ -1053,8 +1066,18 @@ function openEditor(){
       const state=clone(setup());
       const source_sha256=await fingerprint();
       if(closed)return;
-      download(new Blob([JSON.stringify({...state,source_sha256},null,2)],{type:'application/json'}),'drawing-setup.json');
-      cleanSnapshot=canonical(state);updateSavedState();note.textContent='Drawing setup download requested. Keep it with the source model.';
+      if(native){
+        const identity=validDocumentId(source.document_id)?source.document_id:null;
+        const source_link={mode:identity?'document':'snapshot',document_id:identity,filename:String(documentName||sourceTitle)};
+        const doc={...state,kind:'native-drawing',drawing_id:drawingId,source_sha256,source_link};
+        const filename=sourceTitle.replace(/[<>:"/\\|?*\x00-\x1f]/g,'_').slice(0,160)||'drawing';
+        download(new Blob([JSON.stringify(doc,null,2)],{type:'application/json'}),filename+'.EZdrw');
+        note.textContent=identity?'Native drawing download requested. Linked by source document identity.':'Native drawing download requested. Legacy source is linked to this exact snapshot only.';
+      }else{
+        download(new Blob([JSON.stringify({...state,source_sha256},null,2)],{type:'application/json'}),'drawing-setup.json');
+        note.textContent='Drawing setup download requested. Keep it with the source model.';
+      }
+      cleanSnapshot=canonical(state);updateSavedState();
     }catch(err){note.textContent=err.message;}
     finally{busy=false;syncHistory();}
   }
@@ -1104,7 +1127,7 @@ function openEditor(){
   const multiSection=btn('Add section (multi)',()=>beginAuxiliary('section',true)),multiDetail=btn('Add detail (multi)',()=>beginAuxiliary('detail',true)),clearAux=btn('Clear auxiliary views',()=>changeAuxiliary([]));
   const dimensionTools=[btn('Add dimension',()=>dimensionDialog()),btn('Point dimension',()=>pointDialog()),btn('Angular dimension',()=>pointDialog(null,'angular')),btn('Hole diameter',()=>holeDialog()),btn('Grouped hole callout',()=>beginHoleGroup()),btn('Manufacturing hole callout',()=>beginSnap('manufacturing')),btn('Hole radius',()=>beginSnap('radius')),btn('Hole location / spacing',()=>locationDialog())];
   const annotationTools=[btn('GD&T frame',()=>gdtDialog('frame')),btn('Datum',()=>gdtDialog('datum')),btn('Manufacturing note',()=>gdtDialog('note')),btn('General tolerances',()=>gdtDialog('general_tolerance')),btn('Surface finish',()=>gdtDialog('surface_finish'))];
-  const template=btn('Save template',saveTemplate),save=btn('Save drawing setup',saveSetup),load=btn('Load template / setup',()=>loadInput.click()),closeButton=btn('Close',close);
+  const template=btn('Save template',saveTemplate),save=btn('Save drawing setup',()=>saveSetup()),nativeSave=btn('Save native drawing',()=>saveSetup(true)),load=btn('Load template / setup',()=>loadInput.click()),closeButton=btn('Close',close);
   const editSource=btn('Edit source model',suspend),retrySource=btn('Regenerate drawing',()=>{if(!busy&&!closed)refresh();});
   const outputs=[btn('Export SVG',()=>exportFile('ANSI_'+sheet+'_SVG')),btn('Export PDF',()=>exportFile('ANSI_'+sheet+'_PDF')),btn('Export DXF',()=>exportFile('ANSI_'+sheet+'_DXF')),btn('Export BOM CSV',()=>exportFile('BOM_CSV')),btn('Export inspection CSV',()=>exportFile('INSPECTION_CSV')),btn('Export native FAI',()=>exportFile('FAIR_NATIVE_ZIP'))];
   const fitButton=btn('Fit sheet',fitSheet),zoomIn=btn('Zoom in',()=>{const r=paper.getBoundingClientRect();zoomAt(1.25,r.x+r.width/2,r.y+r.height/2)}),zoomOut=btn('Zoom out',()=>{const r=paper.getBoundingClientRect();zoomAt(.8,r.x+r.width/2,r.y+r.height/2)});
@@ -1114,17 +1137,17 @@ function openEditor(){
   const sketchToolbar=document.createElement('div');sketchToolbar.dataset.drawingSketchToolbar='true';sketchToolbar.setAttribute('role','toolbar');sketchToolbar.setAttribute('aria-label','Drawing sketch');
   workspace.group('Sketch',[btn('Sketch point',()=>beginDrawingSketch('point')),btn('Construction line',()=>beginDrawingSketch('line')),btn('Virtual sharp',()=>beginDrawingSketch('virtual_sharp')),btn('Centerline',()=>beginDrawingSketch('centerline')),btn('Bolt circle',()=>beginDrawingSketch('bolt_circle')),btn('Construction circle',()=>beginDrawingSketch('construction_circle')),btn('Circle diameter',()=>pointDialog(null,'circle_diameter')),constructionButton],['·','╱','∠','┄','◎','◌','⌀','◉'],sketchToolbar);
   workspace.group('Sheet & View',[toggle,resetBalloons,fitButton,zoomIn,zoomOut,undoBtn,redoBtn,editSource,retrySource],['▤','↺','⛶','⊕','⊖','↶','↷','▱','↺']);
-  workspace.group('File & Export',[save,load,template,...outputs,closeButton],['▣','▱','▤','⇩','⇩','⇩','⇩','⇩','⇩','×']);
+  workspace.group('File & Export',[nativeSave,save,load,template,...outputs,closeButton],['▣','▣','▱','▤','⇩','⇩','⇩','⇩','⇩','⇩','×']);
   const item=(b,key='')=>[b.textContent,key,()=>b.click(),b.disabled];
   workspace.menus={
-    File:()=>[item(load,'Ctrl+O'),item(save,'Ctrl+S'),item(template),null,...outputs.map(b=>item(b)),null,item(closeButton,'Ctrl+W')],
+    File:()=>[item(load,'Ctrl+O'),item(nativeSave,'Ctrl+S'),item(save),item(template),null,...outputs.map(b=>item(b)),null,item(closeButton,'Ctrl+W')],
     Edit:()=>[item(undoBtn,'Ctrl+Z'),item(redoBtn,'Ctrl+Y')],
     View:()=>[item(fitButton),item(zoomIn),item(zoomOut),item(resetViews),item(toggle),item(editSource),item(retrySource)],
     Tools:()=>[...dimensionTools,...annotationTools].map(b=>item(b)),
     Help:()=>[['Drawing controls','',()=>alert('Wheel: zoom. Middle mouse: pan. Double-click a dimension or browser annotation to edit. Save drawing setup explicitly.')]]
   };
-  workspace.quick={open:load,save,undo:undoBtn,redo:redoBtn,fit:fitButton};
-  workspace.shortcuts={o:load,s:save,w:closeButton,z:undoBtn,y:redoBtn};
+  workspace.quick={open:load,save:nativeSave,undo:undoBtn,redo:redoBtn,fit:fitButton};
+  workspace.shortcuts={o:load,s:nativeSave,w:closeButton,z:undoBtn,y:redoBtn};
   workspace.close=close;
   workspace.footer.append(savedState);
   overlay.append(logoInput,loadInput,menu);overlay.addEventListener('click',e=>{if(!menu.contains(e.target))closeMenu();});

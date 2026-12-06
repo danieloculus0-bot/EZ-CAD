@@ -240,7 +240,7 @@ try:
         svg.wait_for()
         expect(state).to_have_text('No unsaved drawing changes')
         assert editor.locator('[data-angle-dimension]').count()==0
-        loader=editor.locator('input[accept=".json,application/json"]')
+        loader=editor.locator('input[accept=".EZdrw,.json,application/json"]')
         def load_setup(value):
             loader.set_input_files(dict(name='fixture.json',mimeType='application/json',buffer=json.dumps(value).encode()))
         with page.expect_response(lambda r:'/api/drawing' in r.url and r.request.method=='POST') as reopened:
@@ -618,6 +618,50 @@ try:
         expect(editor.get_by_role('button',name='Export PDF',exact=True)).to_be_enabled()
         assert not answers,answers
         assert not errors,errors
+        # Save a linked native drawing and reopen in a fresh browser context.
+        editor.get_by_role('button',name='Edit source model',exact=True).click()
+        slotted['document_id']='a'*32
+        slotted['document_kind']='part'
+        assert page.evaluate('(m)=>commit(m,null)',slotted)
+        with page.expect_response(lambda r:'/api/drawing' in r.url and r.request.method=='POST') as identified:
+            page.get_by_role('button',name='Drawing sheet editor').click()
+        assert identified.value.ok
+        with page.expect_download() as ev:
+            editor.get_by_role('button',name='Save native drawing',exact=True).click()
+        assert ev.value.suggested_filename.endswith('.EZdrw')
+        native=json.loads(Path(ev.value.path()).read_text(encoding='utf-8'))
+        assert native['kind']=='native-drawing' and len(native['drawing_id'])==32
+        assert native['source_link']['document_id']=='a'*32
+        assert native['source_link']['mode']=='document'
+        fresh=browser.new_page(viewport={'width':1440,'height':900},accept_downloads=True)
+        fresh.goto(URL)
+        revised=json.loads(json.dumps(slotted))
+        revised['features'][-2]['w']=38.1
+        assert fresh.evaluate('(m)=>commit(m,null)',revised)
+        fresh.get_by_role('button',name='Drawing sheet editor').click()
+        e2=fresh.locator('#ez-drawing-editor')
+        e2.locator('svg[viewBox="0 0 11 8.5"]').wait_for()
+        inp=e2.locator('input[accept=".EZdrw,.json,application/json"]')
+        def load_native(value):
+            inp.set_input_files(dict(name='fixture.EZdrw',mimeType='application/json',buffer=json.dumps(value).encode()))
+        foreign=json.loads(json.dumps(native))
+        foreign['source_link']['document_id']='b'*32
+        load_native(foreign)
+        expect(e2.get_by_role('status')).to_contain_text('Wrong source document')
+        expect(e2.locator('[data-point-dimension]')).to_have_count(0)
+        with fresh.expect_response(lambda r:'/api/drawing' in r.url and r.request.method=='POST') as linked:
+            load_native(native)
+        assert linked.value.ok
+        assert [d['nominal_text'] for d in linked.value.json()['dimensions']]==['1.500','1.125']
+        assert linked.value.request.post_data_json['drawing']['point_dimensions']==native['point_dimensions']
+        expect(e2.locator('[data-drawing-save-state]')).to_have_text('Unsaved drawing changes')
+        with fresh.expect_download() as ev:
+            e2.get_by_role('button',name='Save native drawing',exact=True).click()
+        updated=json.loads(Path(ev.value.path()).read_text(encoding='utf-8'))
+        assert updated['drawing_id']==native['drawing_id']
+        assert updated['source_link']['document_id']==native['source_link']['document_id']
+        assert updated['source_sha256']!=native['source_sha256']
+        fresh.close()
         browser.close()
         print('PASS: real browser rim, point and angular snapping, edit, Escape, physical labels, explicit setup and SVG export')
 finally:
