@@ -261,6 +261,13 @@ try:
         page.locator('#f_spacing').fill('10 mm')
         page.locator('#pattern_reverse_axis').click()
         assert page.evaluate("parseLength(document.querySelector('#f_spacing').value)")==-10
+        page.locator('[data-view=iso]').click();page.locator('#fit').click()
+        handle=page.locator('#native_extent_pattern_primary_handle');handle.wait_for(state='visible')
+        axis=page.evaluate('nativeSignedAxis(mesh.properties.center,[1,0,0])')
+        box=handle.bounding_box();x=box['x']+box['width']/2;y=box['y']+box['height']/2
+        page.mouse.move(x,y);page.mouse.down();page.mouse.move(x-2*axis['dx'],y-2*axis['dy'],steps=8);page.mouse.up()
+        assert abs(page.evaluate("parseLength(document.querySelector('#f_spacing').value)")+12)<.5
+        page.locator('#f_spacing').fill('-10 mm')
         page.locator('#pattern_second_direction').check()
         page.locator('#pattern_second_spacing').fill('1/2 in')
         page.locator('#pattern_reverse_second_axis').click()
@@ -327,6 +334,23 @@ try:
         page.locator('#f_angle').press('Enter')
         page.wait_for_function('!draft && model.features.length===2',timeout=20000)
         assert abs(page.evaluate('mesh.properties.volume')-240*math.pi)<.02
+        # Select two native loft section outlines directly, without entering IDs.
+        page.evaluate("""async()=>await commit({version:1,units:'in',features:[
+            {id:'lower',name:'Lower profile',type:'sketch',kind:'rectangle',plane:'XY',x:0,y:0,w:20,h:10,offset:0},
+            {id:'upper',name:'Upper profile',type:'sketch',kind:'rectangle',plane:'XY',x:0,y:0,w:10,h:5,offset:30}
+        ]},'lower')""")
+        page.locator('[data-feature=loft]').click()
+        page.locator('#f_section_b').select_option('')
+        page.locator('#f_section_a').select_option('lower')
+        page.locator('[data-view=front]').click();page.locator('#fit').click()
+        page.locator('#native_pick_f_section_b').click()
+        page.mouse.click(*model_screen([0,0,30]))
+        assert page.locator('#f_section_b').input_value()=='upper'
+        page.locator('#f_ruled').select_option('yes')
+        page.locator('#apply').click()
+        page.wait_for_function("!draft && model.features.length===3",timeout=20000)
+        assert page.evaluate('model.features.at(-1).sections')==['lower','upper']
+        assert abs(page.evaluate('mesh.properties.volume')-3500)<.02
         # Native point loft from one section and a real construction point.
         for kind,area in [('rectangle',200),('circle',25*math.pi)]:
             page.evaluate("""async(kind)=>await commit({version:1,units:'in',features:[
@@ -398,6 +422,10 @@ try:
             {id:'path',name:'Sweep guide',type:'path',path:[[0,0,0],[0,0,20]],curve:'polyline'}
         ]},'prof')""")
         page.locator('[data-feature=sweep]').click()
+        page.locator('[data-view=top]').click();page.locator('#fit').click()
+        page.locator('#native_pick_f_sketch').click()
+        page.mouse.click(*model_screen([9,3,0]))
+        assert page.locator('#f_sketch').input_value()=='prof'
         page.locator('[data-view=front]').click();page.locator('#fit').click()
         page.locator('#sweep_pick_path').click()
         page.mouse.click(*model_screen([7,3,10]))
@@ -521,6 +549,45 @@ try:
         page.wait_for_function("!draft && model.features.length===3",timeout=20000)
         assert page.evaluate('model.features.at(-1).edge_radii')==[1,2]
         assert abs(page.evaluate('mesh.properties.volume')-(8000-40*5*(1-math.pi/4)))<.02
+        # Select the native tangent contour on a rounded prism.
+        page.evaluate("""async()=>await commit({version:1,units:'in',features:[
+            {id:'base',name:'Chain profile',type:'sketch',kind:'rectangle',plane:'XY',x:0,y:0,w:40,h:20},
+            {id:'plate',name:'Chain block',type:'extrude',sketch:'base',distance:10},
+            {id:'round',name:'Round corners',type:'fillet',size:3,edges:'vertical'}
+        ]},'round')""")
+        page.locator('[data-view=top]').click();page.locator('#fit').click()
+        page.locator('[data-feature=fillet]').click()
+        page.locator('#edge_select_through').uncheck()
+        page.locator('#edge_tangent_chain').check()
+        page.mouse.click(*model_screen([0,-10,10]))
+        assert page.evaluate('draft.edge_refs.length')>=8
+        assert page.evaluate('draft.edge_refs.length===draft.edge_radii.length')
+        page.mouse.click(*model_screen([0,-10,10]))
+        assert page.evaluate('draft.edge_refs.length')==0
+        page.locator('#cancel').click()
+        # A variable radius station is editable and rejects invalid positions.
+        page.evaluate("""async()=>await commit({version:1,units:'in',features:[
+            {id:'base',name:'Station profile',type:'sketch',kind:'rectangle',plane:'XY',x:0,y:0,w:40,h:20},
+            {id:'plate',name:'Station block',type:'extrude',sketch:'base',distance:10}
+        ]},'plate')""")
+        page.locator('[data-view=top]').click();page.locator('#fit').click()
+        page.locator('[data-feature=fillet]').click()
+        page.locator('#edge_select_through').uncheck()
+        page.locator('#fillet_mode').select_option('variable')
+        assert page.locator('#edge_tangent_chain').is_disabled()
+        page.mouse.click(*model_screen([0,-10,10]))
+        page.locator('#f_size').fill('1 mm')
+        page.locator('#f_end_radius').fill('1 mm')
+        page.locator('#fillet_add_station').click()
+        page.locator('#fillet_station_position_0').fill('100')
+        page.locator('#apply').click()
+        assert page.evaluate('!!draft')
+        page.locator('#fillet_station_position_0').fill('50')
+        page.locator('#fillet_station_radius_0').fill('2 mm')
+        page.locator('#apply').click()
+        page.wait_for_function("!draft && model.features.length===3",timeout=20000)
+        assert page.evaluate('model.features.at(-1).radius_stations')==[{'position':.5,'radius':2}]
+        assert page.evaluate('mesh.properties.volume')<8000-40*(1-math.pi/4)
         # Open two opposite walls using ordinary face clicks and view controls.
         page.evaluate("""async()=>await commit({version:1,units:'in',features:[
             {id:'base',name:'Block profile',type:'sketch',kind:'rectangle',plane:'XY',x:0,y:0,w:40,h:20},
