@@ -97,6 +97,14 @@ def solve_entities(entities,constraints,drag=None,projected=None):
                     v=float(c.get('value'))
                     if not math.isfinite(v) or not TOL<v<=1e6:raise ValueError('Invalid dimension')
                     out.append(size(x,i)-v)
+            elif t=='line_angle':
+                if kinds[i]!='line':raise ValueError('Line direction requires a straight line')
+                value=float(c.get('value'))
+                if not math.isfinite(value) or not 0<=value<360:
+                    raise ValueError('Line direction must be in [0, 360) degrees')
+                target=math.radians(value)
+                u=direction(x,i,'start')
+                out.extend([u[0]-math.cos(target),u[1]-math.sin(target)])
             elif t=='point_line_distance':
                 j=idx(c,'b')
                 if i==j or kinds[j]!='line':raise ValueError('Select a point and a separate straight line')
