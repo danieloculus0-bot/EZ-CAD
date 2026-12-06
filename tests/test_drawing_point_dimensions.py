@@ -269,6 +269,36 @@ class PointDimensionsTests(unittest.TestCase):
         self.assertEqual(virtual_intersection(((0,0),(1,0)),((2,1),(2,2))),(2,0))
 
 
+    def test_native_construction_circle_and_centerline_follow_revision(self):
+        part=model();part['features']=part['features'][:2]
+        req={'model':part,'format':'DRAWING_PREVIEW','drawing':{'scale':1}}
+        base=execute(req)
+        def edge(role,t):
+            target=next(r for r in base['point_targets'] if r['view']=='TOP'
+                        and r.get('native_edge',{}).get('role')==role)
+            return dict(native_edge=target['native_edge'],t=t)
+        lower=edge(['mid','min'],.5);upper=edge(['mid','max'],.5)
+        # Both derived construction entities share persistent native edges.
+        sketches=[dict(id='cl',kind='centerline',view='TOP',refs=[lower,upper]),
+                  dict(id='cc',kind='construction_circle',view='TOP',
+                       refs=[dict(point_in=[0,0]),upper])]
+        origin=base['view_frames']['TOP']['origin']
+        dimension=dict(id='circle-size',view='TOP',direction='circle_diameter',
+                       first=dict(sketch='cc',t=1),second=dict(sketch='cc',t=2),
+                       at=[origin[0],origin[1]+.7],plus=.005,minus=.002)
+        req['drawing'].update(drawing_sketch=sketches,point_dimensions=[dimension])
+        saved=copy.deepcopy(req['drawing'])
+        before=execute(req)
+        self.assertEqual(before['dimensions'][0]['nominal_text'],'0.500')
+        part['features'][0]['h']=19.05
+        after=execute(req)
+        self.assertEqual(after['dimensions'][0]['nominal_text'],'0.750')
+        self.assertEqual(after['dimensions'][0]['id'],'circle-size')
+        self.assertEqual(req['drawing'],saved)
+        part['features'][1]['id']='replacement-extrusion'
+        with self.assertRaisesRegex(ValueError,'Stale or ambiguous native projected edge'):
+            execute(req)
+
     def test_centerline_bolt_circle_and_tangent_targets(self):
         import cadquery as cq
         import math

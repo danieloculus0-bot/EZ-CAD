@@ -345,7 +345,7 @@ def render_sheet(model, posed_shapes, prior_items=None, scale=None, title='Assem
         native_points.setdefault(view,{}).update(items)
     prism_points=native_prism_edges(model,posed_shapes,projected,display_mode)
     drawing_sketch=[] if drawing_sketch is None else drawing_sketch
-    sketch=render_sketch(root,drawing_sketch,projected,transforms,slots,display_mode)
+    sketch=render_sketch(root,drawing_sketch,projected,transforms,slots,display_mode,native_points,prism_points)
     resolved_dims = render_dimensions(root, posed_shapes, dimensions if dimensions is not None else [], transforms, slots)
     resolved_dims += render_holes(root,model,posed_shapes,hole_dimensions if hole_dimensions is not None else [],
                                   projected,transforms,slots,scale,{d['id'] for d in resolved_dims})

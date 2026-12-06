@@ -303,7 +303,7 @@ def circumcircle(points):
     return center,radius
 
 
-def render_sketch(root,specs,projected,transforms,slots,mode):
+def render_sketch(root,specs,projected,transforms,slots,mode,native=None,prisms=None):
     """Drawing-only, view-local construction geometry. Free points are manual."""
     if not isinstance(specs,list) or len(specs)>150:
         raise ValueError('Expected up to 150 drawing sketch entities')
@@ -321,10 +321,14 @@ def render_sketch(root,specs,projected,transforms,slots,mode):
             edges=_edges(projected,view)
             selected=[]
             for ref in refs:
-                if not isinstance(ref,dict) or set(ref)!={'edge','t'}:
+                if not isinstance(ref,dict) or set(ref) not in ({'edge','t'},{'native_edge','t'}):
                     raise ValueError('Construction requires native straight edges')
-                _resolve(ref,edges)
-                selected.append(tuple(tuple(round(v,7) for v in p) for p in ref['edge']))
+                _resolve(ref,edges,view=view,prisms=prisms)
+                if 'native_edge' in ref:
+                    # The same exact resolver validates both end roles.
+                    selected.append(tuple(_resolve({**ref,'t':v},edges,view=view,prisms=prisms) for v in (0,1)))
+                else:
+                    selected.append(tuple(tuple(round(v,7) for v in p) for p in ref['edge']))
             if kind=='centerline':
                 points=parallel_centerline(*selected);manual=[False,False]
             else:
@@ -340,9 +344,9 @@ def render_sketch(root,specs,projected,transforms,slots,mode):
             arcs=_arcs(projected,view)
             centers=[]
             for ref in refs:
-                if not isinstance(ref,dict) or set(ref)!={'arc','t'} or ref['t']!='circle_center':
+                if not isinstance(ref,dict) or set(ref) not in ({'arc','t'},{'feature_id','role','t'}) or ref['t']!='circle_center':
                     raise ValueError('Bolt circle requires native complete circle centers')
-                centers.append(_resolve(ref,_edges(projected,view),arcs))
+                centers.append(_resolve(ref,_edges(projected,view),arcs,view=view,native=native,prisms=prisms))
             center,radius=circumcircle(centers)
             x,y=center
             points=[center,(x-radius,y),(x+radius,y),(x,y-radius),(x,y+radius)]
@@ -354,7 +358,7 @@ def render_sketch(root,specs,projected,transforms,slots,mode):
                     raise ValueError('Invalid free drawing sketch point')
                 point=tuple(v*25.4 for v in raw);is_manual=True
             elif isinstance(ref,dict) and 'sketch' not in ref:
-                point=_resolve(ref,_edges(projected,view),_arcs(projected,view));is_manual=False
+                point=_resolve(ref,_edges(projected,view),_arcs(projected,view),view=view,native=native,prisms=prisms);is_manual=False
             else:
                 raise ValueError('Drawing sketch endpoints must reference native geometry or explicit free points')
             x,y=transforms[view](point);sx,sy,w,h=slots[view]

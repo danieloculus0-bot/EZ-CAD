@@ -655,15 +655,16 @@ async function openEditor(initial=null){
         if(target.view!==view||target.sketch)continue;
         if(target.arc){
           if(['virtual_sharp','centerline'].includes(kind))continue;
-          if(kind==='bolt_circle'&&(target.t!=='circle_center'||[first,second].some(s=>s&&JSON.stringify(s.ref.arc)===JSON.stringify(target.arc))))continue;
-          hits.push({view,point:target.point,ref:{arc:target.arc,t:target.t}});
+          const ref=pointReference(target);
+          if(kind==='bolt_circle'&&(target.t!=='circle_center'||[first,second].some(s=>s&&canonical(s.ref)===canonical(ref))))continue;
+          hits.push({view,point:target.point,ref,arc:target.arc});
         }else if(target.edge){
           if(kind==='bolt_circle')continue;
-          const key=JSON.stringify(target.edge);if(seen.has(key)||['virtual_sharp','centerline'].includes(kind)&&first&&key===JSON.stringify(first.ref.edge))continue;seen.add(key);
+          const key=JSON.stringify(target.edge);if(seen.has(key)||['virtual_sharp','centerline'].includes(kind)&&first&&key===JSON.stringify(first.edge))continue;seen.add(key);
           const [a,b]=target.edge.map(paper),dx=b[0]-a[0],dy=b[1]-a[1],l=dx*dx+dy*dy;
           if(l<=1e-12)continue;
           const t=Math.max(0,Math.min(1,((p[0]-a[0])*dx+(p[1]-a[1])*dy)/l));
-          hits.push({view,point:[a[0]+t*dx,a[1]+t*dy],ref:{edge:target.edge,t}});
+          hits.push({view,point:[a[0]+t*dx,a[1]+t*dy],edge:target.edge,ref:target.native_edge?{native_edge:target.native_edge,t}:{edge:target.edge,t}});
         }
       }
       hits.sort((a,b)=>Math.hypot(a.point[0]-p[0],a.point[1]-p[1])-Math.hypot(b.point[0]-p[0],b.point[1]-p[1]));
@@ -671,9 +672,9 @@ async function openEditor(initial=null){
       return best&&Math.hypot(best.point[0]-p[0],best.point[1]-p[1])<=limit?best:null;
     }
     function virtualPoint(a,b){
-      if(!a?.ref.edge||!b?.ref.edge)return null;
+      if(!a?.edge||!b?.edge)return null;
       const f=frames[a.view],paper=p=>[f.origin[0]+p[0]*f.scale/25.4,f.origin[1]-p[1]*f.scale/25.4];
-      const [p,q]=a.ref.edge.map(paper),[r,s]=b.ref.edge.map(paper);
+      const [p,q]=a.edge.map(paper),[r,s]=b.edge.map(paper);
       const u=[q[0]-p[0],q[1]-p[1]],v=[s[0]-r[0],s[1]-r[1]],cross=(a,b)=>a[0]*b[1]-a[1]*b[0];
       const det=cross(u,v);
       if(Math.abs(det)<=1e-6*Math.hypot(...u)*Math.hypot(...v))return null;
