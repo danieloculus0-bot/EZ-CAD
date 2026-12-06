@@ -100,7 +100,7 @@ function dimensionExpression(row,factor=1){
   return ratio===1?expr:"=("+expr.replace(/^=/,"")+")*"+ratio;
 }
 function dimensionInputValue(field,value,factor=1,angular=false){
-  return dimensionExpression(dimensionRow(field)?.[1],factor)||String(Number((value*factor/(angular?1:lengthScale())).toPrecision(12)));
+  return dimensionExpression(dimensionRow(field)?.[1],factor)||String(Number((value*factor/(angular?1:lengthScale())).toPrecision(15)));
 }
 async function evaluateSketchDimension(f,field,raw,current,factor=1,angular=false){
   const table=sketchParameterTable(f),old=Object.entries(table).find(([,row])=>row.feature===f.id&&row.field===field);
@@ -144,12 +144,14 @@ function directEquations(next,f){
  for(const key of directEquationFields[f.type]||[]){
   const input=$('f_'+key);if(!input||draft?.id!==f.id||f.suppressed||input.disabled)continue;
   const raw=input.value.trim(),existing=Object.entries(rows).find(([,row])=>row.feature===f.id&&row.field===key);
-  if(existing&&draftParameterRows.get(draft)?.[existing[0]]&&raw===(dimensionExpression(existing[1],1)||String(displayLength(f[key]))))continue;
+  // Unchanged committed fields keep their original display units and equation identity.
+  if(existing&&raw===(dimensionExpression(existing[1],1)||String(displayLength(f[key]))))continue;
   if(raw.startsWith('=')){
    if(!raw.slice(1).trim())throw Error('Enter an equation after =');
    let name=existing?.[0];if(!name){let i=1;while(Object.hasOwn(rows,'d'+i))i++;name='d'+i}
-   rows[name]={feature:f.id,field:key,expression:raw};
-  }else if(existing){rows[existing[0]]={...existing[1],expression:'',display_factor:1}}
+   const factor=existing?.[1]?.display_factor||1;
+   rows[name]={feature:f.id,field:key,expression:factor===1?raw:'=('+raw.slice(1)+')*'+factor,display_factor:factor};
+  }else if(existing){rows[existing[0]]={...existing[1],expression:''}}
  }
  if(Object.keys(rows).length)next.parameters=rows;
 }
