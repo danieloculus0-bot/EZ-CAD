@@ -2729,10 +2729,16 @@ style.textContent=`
   function projectedIndex(data){
     const key=JSON.stringify([W(),H(),view.zoom,view.px,view.py,view.center,basis()]);
     if(cache?.data===data&&cache.key===key)return cache;
-    const b=basis(),edges=(data.edges||[]).map((path,i)=>{const pts=path.map(p=>project(p,b));return {i,pts,box:bounds(pts)}});
-    const faces=(data.face_meshes||[]).map(f=>{
-      const pts=f.vertices.map(p=>project(p,b));
-      return {face:f,box:bounds(pts),triangles:f.triangles.map(t=>t.map(i=>pts[i]))};
+    const b=basis(),edges=(data.edges||[]).map((path,i)=>{
+      const points=path.slice(),meta=data.edge_curve_samples?.[i],fractions=meta?.fractions?.slice()||[];
+      if(meta?.closed&&points.length>1&&Math.hypot(...sub(points[0],points.at(-1)))>1e-9){
+        points.push(points[0]);fractions.push(1);
+      }
+      const pts=points.map(p=>project(p,b));return {i,pts,box:bounds(pts),fractions,points};
+    });
+    const faces=(data.face_meshes||[]).map((face,i)=>{
+      const pts=face.vertices.map(p=>project(p,b));
+      return {i,face,box:bounds(pts),triangles:face.triangles.map(t=>t.map(i=>pts[i]))};
     });
     return cache={data,key,edges,faces};
   }
@@ -2752,26 +2758,44 @@ style.textContent=`
     }
     return hit;
   }
-  function candidates(p,data,through=true){
+  function candidates(p,data,through=true,tolerance=9){
     const hits=[],index=projectedIndex(data);
-    for(const {i,pts,box} of index.edges){
-      if(!contains(box,p[0],p[1],9))continue;
+    for(const {i,pts,box,fractions,points} of index.edges){
+      if(!contains(box,p[0],p[1],tolerance))continue;
       let best=null;
       for(let j=1;j<pts.length;j++){
         const a=pts[j-1],b=pts[j],dx=b[0]-a[0],dy=b[1]-a[1],n=dx*dx+dy*dy;
         if(n<1e-8)continue;
         const t=Math.max(0,Math.min(1,((p[0]-a[0])*dx+(p[1]-a[1])*dy)/n));
         const x=a[0]+t*dx,y=a[1]+t*dy,d=Math.hypot(p[0]-x,p[1]-y),z=a[2]+t*(b[2]-a[2]);
-        if(d<=9&&(!best||d<best.d))best={i,d,z,x,y};
+        if(d<=tolerance&&(!best||d<best.d)){
+          best={i,d,z,x,y};
+          if(fractions.length===pts.length)best.fraction=fractions[j-1]+t*(fractions[j]-fractions[j-1]);
+        }
       }
       if(!best||!data.edge_refs?.[i])continue;
       best.hidden=best.z<frontDepth(index,best.x,best.y)-Math.max(.2,1/view.zoom);
-      best.path=data.edges[i];best.data=data;
+      best.path=points;best.data=data;best.ref=data.edge_refs[i];
       if(through||!best.hidden)hits.push(best);
     }
     // Sort by a stable distance band, then visibility and depth.
     return hits.sort((a,b)=>Math.floor(a.d)-Math.floor(b.d)||Number(a.hidden)-Number(b.hidden)||b.z-a.z||a.d-b.d||a.i-b.i);
   }
+  // Shared screen-hit service: native references always come from the
+  // source receipt supplied by the calling command, never from a preview.
+  window.ezcadNativePickIndex=Object.freeze({
+    edges:(p,data=selectionGeometry(),options={})=>candidates(p,data,options.through!==false,options.tolerance??9),
+    faces:(p,data=selectionGeometry())=>{
+      const hits=[];
+      for(const row of projectedIndex(data).faces){
+        if(!contains(row.box,p[0],p[1],.5))continue;
+        let z=-Infinity;for(const t of row.triangles)z=Math.max(z,bary(...t,...p));
+        if(Number.isFinite(z))hits.push({i:row.i,face:row.face,z,data});
+      }
+      return hits.sort((a,b)=>b.z-a.z||a.i-b.i);
+    },
+    depth:(p,data=selectionGeometry())=>frontDepth(projectedIndex(data),...p)
+  });
   function refresh(){
     if(!active())return;
     const f=draft,n=$('selection_hint');
