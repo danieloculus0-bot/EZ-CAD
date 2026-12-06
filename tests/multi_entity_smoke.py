@@ -275,6 +275,16 @@ try:
         page.locator('#pattern_second_direction').uncheck()
         page.wait_for_function("nativePreview && Math.abs(nativePreview.data.properties.volume-(80000-270*Math.PI))<.02",timeout=20000)
         assert page.evaluate('nativePreview.elapsedMs>=0')
+        # Shaded preview must never become the source for persistent picking.
+        assert page.evaluate("""()=>{
+            const input=committedGeometry(),before=mesh;
+            draw();
+            return mesh===before&&committedGeometry()===input&&selectionGeometry()===input&&nativePreview.data!==input;
+        }""")
+        page.locator('#live_native_preview').uncheck()
+        assert page.evaluate('nativePreview===null')
+        page.locator('#live_native_preview').check()
+        page.wait_for_function("nativePreview && Math.abs(nativePreview.data.properties.volume-(80000-270*Math.PI))<.02",timeout=20000)
         assert 'ms rebuild' in page.locator('#native_preview_note').inner_text()
         assert page.evaluate('model.features.length')==3
         page.locator('#apply').click()
