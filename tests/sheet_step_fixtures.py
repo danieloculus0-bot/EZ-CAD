@@ -268,3 +268,21 @@ def sharp_box(W=60.0, D=40.0, H=20.0, t=1.5):
     b = cq.Workplane('XY').box(W, D, H, centered=(True, True, False))
     s = b.faces('>Z').shell(-t).val()
     return s.Solids()[0]
+
+
+def countersunk_bracket(side='near', r=2.5, rc=4.0, t=2.0):
+    """Bracket whose base wall has a 90-degree countersunk hole.
+
+    side='near': countersink opens on the sheet side A (top of the base,
+    z=0); side='far': it opens on the opposite face (z=-t).
+    """
+    s = bracket(L1=40, L2=30, R=3, t=t, W=50)
+    x, y = 15.0, 20.0
+    through = cq.Solid.makeCylinder(r, t + 2, Vector(x, y, -t - 1))
+    if side == 'near':
+        csk = cq.Solid.makeCone(rc + 0.5, 0, rc + 0.5, Vector(x, y, 0.5), Vector(0, 0, -1))
+    else:
+        csk = cq.Solid.makeCone(rc + 0.5, 0, rc + 0.5, Vector(x, y, -t - 0.5), Vector(0, 0, 1))
+    s = s.cut(through).cut(csk).clean()
+    assert s.isValid() and len(s.Solids()) == 1
+    return s.Solids()[0]

@@ -445,6 +445,91 @@ def _sharp_joint(edge, fa, fb):
     return {'theta': theta, 'dir': d, 'into': {id(fa): wa, id(fb): wb}}
 
 
+def _edge_index(edges):
+    idx = {}
+    for i, (e, _) in enumerate(edges):
+        idx.setdefault(e.wrapped.__hash__(), []).append(i)
+
+    def find(edge):
+        for i in idx.get(edge.wrapped.__hash__(), []):
+            if edges[i][0].wrapped.IsSame(edge.wrapped):
+                return i
+        return None
+    return find
+
+
+def _tapered_holes(faces, edges, skin, b_side, kinds, t):
+    """Countersunk / chamfered / tapered holes in planar sheet walls.
+
+    Returns (holes, issues).  Each hole records the sheet-side loop, the
+    opposite-side loop, the exact cavity volume (side faces + two planar
+    caps sewn into a solid) and both loop areas.  Straight through holes
+    (walls parallel to the sheet normal) are not listed: they need nothing.
+    """
+    from OCP.BRepBuilderAPI import BRepBuilderAPI_Sewing, BRepBuilderAPI_MakeSolid
+    from OCP.TopoDS import TopoDS
+    find = _edge_index(edges)
+    holes, issues = [], []
+    for fi in sorted(skin):
+        if kinds[fi] != 'plane':
+            continue
+        n = _interior_samples(faces[fi], 1)[0][1]
+        for wire in faces[fi].innerWires():
+            loop = [find(e) for e in wire.Edges()]
+            if None in loop:
+                continue
+            side, queue = set(), []
+            for ei in loop:
+                for f in edges[ei][1]:
+                    if f not in skin and f not in side:
+                        side.add(f)
+                        queue.append(f)
+            # grow the cavity through non-sheet faces until the opposite side
+            while queue:
+                f = queue.pop()
+                for e in faces[f].Edges():
+                    ei = find(e)
+                    for g in edges[ei][1] if ei is not None else ():
+                        if g not in skin and g not in b_side and g not in side:
+                            side.add(g)
+                            queue.append(g)
+            straight = True
+            for f in side:
+                k = _surface_kind(faces[f])
+                if k == 'plane':
+                    nf = _interior_samples(faces[f], 1)[0][1]
+                    straight &= abs(_dot(nf, n)) < 1e-7
+                elif k == 'cylinder':
+                    straight &= abs(abs(_dot(_cyl(faces[f])[1], n)) - 1) < 1e-7
+                else:
+                    straight = False
+            if straight:
+                continue
+            b_edges = sorted({ei for f in side for e in faces[f].Edges() for ei in [find(e)]
+                              if ei is not None and any(g in b_side for g in edges[ei][1])})
+            try:
+                a_face = cq.Face.makeFromWires(wire)
+                b_wire = cq.Wire.assembleEdges([edges[ei][0] for ei in b_edges])
+                b_face = cq.Face.makeFromWires(b_wire)
+                sew = BRepBuilderAPI_Sewing(1e-6)
+                for f in side:
+                    sew.Add(faces[f].wrapped)
+                sew.Add(a_face.wrapped)
+                sew.Add(b_face.wrapped)
+                sew.Perform()
+                shell = sew.SewedShape()
+                cav = cq.Shape.cast(BRepBuilderAPI_MakeSolid(TopoDS.Shell_s(shell)).Shape())
+                vol = abs(cav.Volume())
+                if vol <= 0 or abs(_dot(_sub(b_face.Center().toTuple(), a_face.Center().toTuple()), n)) > t * 1.001:
+                    raise ValueError
+            except Exception:
+                issues.append({'code': 'irregular_hole', 'face': fi, 'message': 'Tapered hole could not be closed into a cavity'})
+                continue
+            holes.append({'face': fi, 'a_loop': loop, 'b_loop': b_edges, 'side': sorted(side),
+                          'cavity_mm3': vol, 'a_area': _area(a_face), 'b_area': _area(b_face)})
+    return holes, issues
+
+
 def recognize(solid, fixed_face=None, rips=(), thickness_tol=None, sharp=False):
     """Recognise sheet topology.  Returns a dict used by :func:`develop`.
 
@@ -575,6 +660,11 @@ def recognize(solid, fixed_face=None, rips=(), thickness_tol=None, sharp=False):
             fb = faces[next(iter(opp))]
             mid_area += (_area(f) + _area(fb)) / 2
             b_expected += _area(fb)
+    # tapered holes: exact cavity volume instead of a straight prism
+    holes, hole_issues = _tapered_holes(faces, edges, skin, b_side, kinds, t)
+    issues += hole_issues
+    hole_vol = sum(h['a_area'] * t - h['cavity_mm3'] for h in holes)
+    b_expected += sum(h['a_area'] - h['b_area'] for h in holes)
     # sharp joints: corner material beyond inside-mold-line area x t
     corner_vol, corner_b = 0.0, 0.0
     used_joints = {ei for i, pr in parent.items() if pr and pr[1] in joints for ei in [pr[1]]}
@@ -600,7 +690,7 @@ def recognize(solid, fixed_face=None, rips=(), thickness_tol=None, sharp=False):
         j['outer'] = 'round' if round_outer else 'sharp'
     b_expected += corner_b
     vol = solid.Volume()
-    vol_expected = mid_area * t + corner_vol
+    vol_expected = mid_area * t + corner_vol + hole_vol
     vol_err = abs(vol - vol_expected) / max(vol, 1e-12)
     b_area = sum(_area(faces[i]) for i in b_side)
     b_err = abs(b_area - b_expected) / max(b_expected, 1e-12)
@@ -623,7 +713,7 @@ def recognize(solid, fixed_face=None, rips=(), thickness_tol=None, sharp=False):
     return {'faces': faces, 'edges': edges, 'fixed': f0, 'thickness': t, 'skin': skin, 'order': order,
             'parent': parent, 'adjacency': adj, 'tangent_edges': tangent_edges, 'kinds': kinds, 'cylinders': cyl, 'groups': list(groups.values()),
             'b_side': b_side, 'side_faces': side, 'opposite': opposite,
-            'joints': joints, 'used_joints': used_joints, 'switched_to_inner': switched, 'issues': issues, 'rips': rips,
+            'joints': joints, 'used_joints': used_joints, 'holes': holes, 'switched_to_inner': switched, 'issues': issues, 'rips': rips,
             'checks': {'volume_mm3': vol, 'expected_volume_mm3': vol_expected, 'volume_relative_error': vol_err,
                        'opposite_area_relative_error': b_err,
                        'thickness_samples': len(measured),
@@ -1230,6 +1320,30 @@ def flatten(rec, maps):
             ent['face'] = f
             ents.append(ent)
 
+    # tapered holes: cut the through profile, note the surface profile
+    notes, hole_delta = [], 0.0
+    for h in rec.get('holes', []):
+        m = maps[h['face']]
+        a_ents = [e for e in ents if e['edge'] in h['a_loop'] and e['face'] == h['face']]
+        b_ents = []
+        for ei in h['b_loop']:
+            e = _entity_for(edges[ei][0], m, 'plane')     # plane map projects along the normal
+            e['edge'], e['face'] = ei, h['face']
+            b_ents.append(e)
+        if h['b_area'] < h['a_area']:
+            cut, note, side = b_ents, a_ents, 'NEAR'
+            ents = [e for e in ents if not (e['edge'] in h['a_loop'] and e['face'] == h['face'])] + b_ents
+            hole_delta += h['a_area'] - h['b_area']
+        else:
+            cut, note, side = a_ents, b_ents, 'FAR'
+        dia = [2 * e['radius'] for e in note if e['type'] == 'circle']
+        through = [2 * e['radius'] for e in cut if e['type'] == 'circle']
+        notes.append({'type': 'countersink' if dia else 'tapered_hole', 'side': side,
+                      'surface_entities': note, 'surface_diameter_mm': dia[0] if dia else None,
+                      'through_diameter_mm': through[0] if through else None,
+                      'cavity_mm3': h['cavity_mm3']})
+    rec['hole_notes'] = notes
+
     # per-face developed polygons -> overlap proof
     polys, area_sum = [], 0.0
     for f in skin:
@@ -1272,7 +1386,7 @@ def flatten(rec, maps):
             a_, b_, ei = sides[('pts',) + k]
             ents.append({'type': 'line', 'points': [a_, b_], 'edge': ei, 'face': -1})
     union = unary_union(polys)
-    exact = strip_area
+    exact = strip_area + hole_delta
     for f, poly in zip(skin, polys):
         m = maps[f]
         if isinstance(m, _Cone):
@@ -1282,7 +1396,7 @@ def flatten(rec, maps):
             exact += fa + m.frac * (fb - fa)
         else:
             exact += _area(faces[f]) * (m.rn / m.ra if isinstance(m, _Bend) else 1.0)
-    if abs(exact - union.area) > 5e-3 * exact:
+    if abs(exact - hole_delta - union.area) > 5e-3 * exact:
         raise SheetMetalError('Developed outline does not enclose the developed sheet area',
                               [{'code': 'outline_area', 'exact_mm2': exact, 'outline_mm2': union.area}])
     if area_sum - union.area > 1e-4 * max(1.0, area_sum):
@@ -1419,6 +1533,11 @@ def _report(raw, unit, out_unit, s, rec, bends, ents, blank, exact):
                   'height': (maxy - miny) * sc, 'area': exact * sc * sc, 'cutouts': len(interiors),
                   'outer_perimeter': blank.exterior.length * sc},
         'bends': bl, 'entities': [scale_ent(e) for e in ents],
+        'hole_features': [{'type': h['type'], 'side': h['side'],
+                           'surface_diameter': None if h['surface_diameter_mm'] is None else h['surface_diameter_mm'] * sc,
+                           'through_diameter': None if h['through_diameter_mm'] is None else h['through_diameter_mm'] * sc,
+                           'surface_entities': [scale_ent(e) for e in h['surface_entities']]}
+                          for h in rec.get('hole_notes', [])],
         'checks': {k: v for k, v in rec['checks'].items()},
         'recognition': {'faces': len(rec['faces']), 'sheet_side': len(rec['skin']), 'opposite_side': len(rec['b_side']),
                         'thickness_walls': len(rec['side_faces'])},
@@ -1440,6 +1559,7 @@ def write_dxf(result, path, bend_notes=True, tangent_lines=False):
     doc.layers.add('BEND_DOWN', color=1, linetype='DASHED')
     doc.layers.add('BEND_TANGENT', color=8, linetype='DOTTED')
     doc.layers.add('BEND_NOTES', color=4)
+    doc.layers.add('COUNTERSINK', color=6, linetype='DASHED')
     m = doc.modelspace()
     for e in result['entities']:
         if e['type'] == 'line':
@@ -1457,6 +1577,19 @@ def write_dxf(result, path, bend_notes=True, tangent_lines=False):
         else:
             m.add_lwpolyline(e['points'], dxfattribs={'layer': 'CUT'})
     u = '"' if result['units'] == 'in' else ' mm'
+    for hf in result.get('hole_features', []):
+        for e in hf['surface_entities']:
+            if e['type'] == 'circle':
+                m.add_circle(e['center'], e['radius'], dxfattribs={'layer': 'COUNTERSINK'})
+            else:
+                pts = e['points']
+                m.add_lwpolyline(pts if e['type'] != 'arc' else _sample({**e}), dxfattribs={'layer': 'COUNTERSINK'})
+        circ = [e for e in hf['surface_entities'] if e['type'] == 'circle']
+        if circ and hf['surface_diameter'] is not None:
+            c = circ[0]
+            ht = max(result['thickness'] * 1.2, 0.05 if result['units'] == 'in' else 1.2)
+            m.add_text(f"CSK \u2300{hf['surface_diameter']:.4g}{u} {hf['side']} SIDE", height=ht,
+                       dxfattribs={'layer': 'COUNTERSINK'}).set_placement((c['center'][0] + c['radius'], c['center'][1] + c['radius']))
     h = max(result['thickness'] * 1.5, 0.06 if result['units'] == 'in' else 1.5)
     for b in result['bends']:
         layer = 'BEND_' + b['direction']

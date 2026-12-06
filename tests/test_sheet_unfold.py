@@ -214,6 +214,35 @@ class FormedStepDevelopment(unittest.TestCase):
         self.assertAlmostEqual(r['blank']['width'], 2 * (40 + 30) + 4 * F.ba(90, 4, 1.5, .5), places=6)
 
 
+class TaperedHoles(unittest.TestCase):
+    """Countersinks: cut the through profile, never the countersink diameter."""
+
+    def test_countersink_near_and_far(self):
+        BA = math.pi / 2 * (3 + .5 * 2)
+        expected_area = 50 * (70 + BA) - math.pi * 2.5 ** 2
+        for opening in ('near', 'far'):
+            raw = F.step_bytes(F.countersunk_bracket(opening, r=2.5, rc=4.0, t=2.0))
+            solid = U.load_step(raw)
+            faces, _ = U._topology(solid)
+            walls = sorted((i for i, f in enumerate(faces) if U._surface_kind(f) == 'plane'), key=lambda i: -U._area(faces[i]))[:4]
+            sides = set()
+            for fixed in walls:
+                with self.subTest(opening=opening, fixed=fixed):
+                    r = U.run(raw, {'k_factor': .5, 'fixed_face': fixed})
+                    self.assertAlmostEqual(r['blank']['area'], expected_area, places=6)
+                    self.assertEqual([round(e['radius'], 9) for e in r['entities'] if e['type'] == 'circle'], [2.5])
+                    (hf,) = r['hole_features']
+                    self.assertEqual((hf['type'], hf['surface_diameter'], hf['through_diameter']), ('countersink', 8.0, 5.0))
+                    sides.add(hf['side'])
+                    self.assertLess(r['checks']['volume_relative_error'], 1e-9)
+            self.assertEqual(sides, {'NEAR', 'FAR'})
+        with tempfile.TemporaryDirectory() as d:
+            doc = ezdxf.readfile(U.write_dxf(r, Path(d) / 'csk.dxf'))
+            layer = [e.dxftype() for e in doc.modelspace() if e.dxf.layer == 'COUNTERSINK']
+            self.assertEqual(sorted(layer), ['CIRCLE', 'TEXT'])
+            self.assertEqual(sum(e.dxftype() == 'CIRCLE' for e in doc.modelspace() if e.dxf.layer == 'CUT'), 1)
+
+
 class SharpCorners(unittest.TestCase):
     """Solid-modelled parts with inside R=0 corners (SolidWorks 'Insert Bends' case)."""
 
