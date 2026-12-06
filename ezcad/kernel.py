@@ -460,7 +460,7 @@ def rebuild(model, projection_receipts=None, holes=None):
                     elif t=='fillet' and f.get('fillet_mode')=='variable':
                         from .modeling import variable_fillet
                         if len(f.get('edge_refs',[]))!=1:raise ValueError('Variable fillet requires one explicitly selected edge')
-                        shape=variable_fillet(shape,edges.val(),f['size'],f['end_radius'],f.get('flip_radius',False))
+                        shape=variable_fillet(shape,edges.val(),f['size'],f['end_radius'],f.get('flip_radius',False),f.get('radius_stations'))
                     else:
                         shape = getattr(edges, t)(positive(f['size'])).val()
             else:
@@ -563,6 +563,8 @@ def preview(model, before_feature=None, history_before=None):
     edge_refs = []
     face_meshes = []
     native_edges=shape.Edges()
+    from .modeling import tangent_edge_groups
+    tangent_groups=tangent_edge_groups(shape,native_edges) if not surface and not sheet else []
     for face in shape.Faces():
         v,t = face.tessellate(0.12, 0.15)
         record={'vertices':[list(p.toTuple()) for p in v], 'triangles':[list(i) for i in t], 'ref':persistent_reference(face, context), 'edge_indices':[i for i,e in enumerate(native_edges) if any(e.isSame(fe) for fe in face.Edges())]}
@@ -584,7 +586,7 @@ def preview(model, before_feature=None, history_before=None):
             callouts = model_callouts(model, shape, holes)
         except Exception:
             callouts = []
-    return {'part_properties':part_properties,'material_presets':PRESETS,'hole_callouts':callouts,'surface_document':surface,'projected_geometry':projected,'projection_source':source_id,'construction':construction,'datums':datums,'sketch_frames':frames,'path_guides':path_guides,'conversions':conversions,'sheet':sheet_info(model) if sheet else None,'sheet_flat_view':bool(model.get('sheet_flat_view')), 'vertices': [list(v.toTuple()) for v in verts], 'triangles': [list(t) for t in faces], 'edges': edges, 'edge_refs': edge_refs, 'face_meshes': face_meshes,
+    return {'part_properties':part_properties,'material_presets':PRESETS,'hole_callouts':callouts,'surface_document':surface,'projected_geometry':projected,'projection_source':source_id,'construction':construction,'datums':datums,'sketch_frames':frames,'path_guides':path_guides,'conversions':conversions,'sheet':sheet_info(model) if sheet else None,'sheet_flat_view':bool(model.get('sheet_flat_view')), 'vertices': [list(v.toTuple()) for v in verts], 'triangles': [list(t) for t in faces], 'edges': edges, 'edge_refs': edge_refs, 'face_meshes': face_meshes, 'tangent_edge_groups':tangent_groups,
             'properties': {'volume': sum(s.Volume() for s in shape.Solids()) if surface else shape.Volume(), 'area': shape.Area(), 'solids': len(shape.Solids()),
                            'bounds': [bb.xlen, bb.ylen, bb.zlen], 'center': list(bb.center.toTuple())}}
 
