@@ -26,8 +26,8 @@
         directEquations(next,candidate);
         const result=await build(next);
         if(draft!==f||model!==base||requestId!==revision||serial!==epoch)return;
-        preview={f,base,revision,result};if(note)note.textContent='Live geometry preview';draw();
-      }catch(e){if(draft===f&&model===base&&serial===epoch&&note)note.textContent='Preview: '+e.message}
+        preview={f,base,revision,result};draw();if(note)note.textContent='Live geometry preview';
+      }catch(e){if(draft===f&&model===base&&serial===epoch){preview=null;draw();if(note)note.textContent='Preview: '+e.message;console.error('Extrusion preview:',e)}}
     },250);
     draw();
   }
@@ -43,9 +43,9 @@
     if(mode!=='model')return;
     const current=preview&&preview.f===draft&&preview.base===model&&preview.revision===requestId?preview.result:null;
     if(activeExtrusion()&&current?.triangles?.length){
-      ctx.save();ctx.globalAlpha=.55;rasterSolid(current.vertices.map(v=>project(v)),current.triangles,basis());
+      ctx.save();try{ctx.globalAlpha=.55;rasterSolid(current.vertices.map(v=>project(v)),current.triangles,basis(),current);
       for(const edge of current.edges||[]){const p=edge.map(v=>project(v));for(let j=1;j<p.length;j++)line(p[j-1],p[j],'#b9a3ff',1.5)}
-      ctx.restore();
+      }finally{ctx.restore();}
     }
     const sketches=mesh.sketch_edges||{};
     const used=new Set(model.features.filter(f=>!f.suppressed&&f.type!=='sketch').flatMap(f=>[f.sketch,...(f.sections||[])]));

@@ -8,6 +8,7 @@ with sync_playwright() as p:
     errors = []
     page.on('pageerror', lambda e: errors.append(str(e)))
     page.goto(sys.argv[1])
+    assert page.evaluate("typeof window.ezcadDecodeSpaceMouseReport === 'function'"), 'Packaged viewport script missing'
     page.evaluate("model.units='mm'")
     page.locator('[data-cad-tab=all]').click()
     def ready():
@@ -25,14 +26,21 @@ with sync_playwright() as p:
           return n
         }""")
     assert green()>30, 'Committed sketch was not drawn in the viewport'
+    def wait_preview():
+        page.wait_for_function("""() => {
+          const s=document.querySelector('#extrusion_preview_note')?.textContent||'';
+          return s==='Live geometry preview'||s.startsWith('Preview: ');
+        }""")
+        note=page.locator('#extrusion_preview_note').text_content()
+        assert note=='Live geometry preview', (note,errors)
     original=page.evaluate('JSON.stringify(model)')
     page.locator('[data-feature=extrude]').click()
-    page.wait_for_function("document.querySelector('#extrusion_preview_note')?.textContent==='Live geometry preview'")
+    wait_preview()
     assert green()>30, 'Extrusion source sketch disappeared'
     assert page.evaluate('JSON.stringify(model)')==original
     assert page.evaluate('mesh.triangles.length')==0
     page.locator('#f_distance').fill('15')
-    page.wait_for_function("document.querySelector('#extrusion_preview_note')?.textContent==='Live geometry preview'")
+    wait_preview()
     page.locator('#cancel').click()
     assert page.evaluate('JSON.stringify(model)')==original
     assert green()>30
