@@ -123,7 +123,66 @@ try:
         assert page.locator('#ez_model_context').is_visible()
         page.keyboard.press('Escape')
         assert not page.locator('#ez_model_context').is_visible()
+        # Typed native document workflow: create a real part, save it, place
+        # that file into a separate assembly, and reopen the downloaded assembly.
+        def new_native(kind):
+            page.locator('#ez_menu_file').click()
+            page.locator('#ez_file_new_'+kind).click()
+            ready()
+            assert page.locator('#docname').inner_text()=='Untitled '+kind
+            assert page.evaluate('model.document_kind')==kind
+            assert page.evaluate('model.units')=='in'
+
+        new_native('part')
+        page.locator('[data-cad-tab=all]').click()
+        page.locator('#add_component').click()
+        assert 'New Assembly' in page.locator('#status').inner_text()
+        page.locator('[data-tool="rectangle"]').click()
+        page.locator('#f_w').fill('2')
+        page.locator('#f_h').fill('1')
+        apply()
+        page.locator('[data-feature="extrude"]').click()
+        page.locator('#f_distance').fill('0.5')
+        apply()
+        assert abs(volume()-1)<1e-6
+        with page.expect_download() as d:
+            page.locator('#save').click()
+        saved_part=d.value
+        assert saved_part.suggested_filename=='part.EZpt'
+        part_bytes=saved_part.path().read_bytes()
+        assert json.loads(part_bytes)['document_kind']=='part'
+
+        new_native('assembly')
+        page.locator('[data-cad-tab=all]').click()
+        page.locator('#component_file').set_input_files({
+            'name':'part.EZpt','mimeType':'application/json','buffer':part_bytes})
+        apply()
+        assert abs(volume()-1)<1e-6
+        with page.expect_download() as d:
+            page.locator('#save').click()
+        saved_assembly=d.value
+        assert saved_assembly.suggested_filename=='assembly.EZasm'
+        assembly_bytes=saved_assembly.path().read_bytes()
+        assembly=json.loads(assembly_bytes)
+        assert assembly['document_kind']=='assembly'
+        assert len(assembly['features'])==1
+        occurrence_id=assembly['features'][0]['id']
+
+        new_native('part')
+        page.locator('#file').set_input_files({
+            'name':'wrong.EZpt','mimeType':'application/json','buffer':assembly_bytes})
+        page.wait_for_function("document.querySelector('#status').textContent.includes('Filename does not match')")
+        assert page.locator('#docname').inner_text()=='Untitled part'
+        assert page.evaluate('model.features.length')==0
+
+        page.locator('#file').set_input_files({
+            'name':'assembly.EZasm','mimeType':'application/json','buffer':assembly_bytes})
+        page.wait_for_function("document.querySelector('#docname').textContent==='assembly.EZasm'")
+        ready()
+        assert page.evaluate('model.document_kind')=='assembly'
+        assert page.evaluate('model.features[0].id')==occurrence_id
+        assert abs(volume()-1)<1e-6
         assert not errors, errors
-        browser.close();print('PASS: hole, pattern, mirror, drawing, sheet-metal, flat DXF, assembly placement')
+        browser.close();print('PASS: hole, pattern, mirror, drawing, sheet-metal, flat DXF, assembly placement and typed native round trip')
 finally:
     server.terminate();server.wait(timeout=10)
