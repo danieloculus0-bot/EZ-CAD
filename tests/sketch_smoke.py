@@ -69,8 +69,31 @@ try:
         page.mouse.dblclick(box['x']+x,box['y']+y)
         inline=page.locator('#profile_inline_dimension');inline.wait_for();inline.fill('width=25');inline.press('Tab')
         page.wait_for_function("draft.w===25 && document.activeElement?.getAttribute('aria-label')==='Height'")
-        inline.fill('width/2');inline.press('Enter')
+        inline.fill('height=width/2');inline.press('Enter')
         page.wait_for_function("Math.abs(draft.h-12.5)<1e-6 && !document.querySelector('#profile_inline_dimension')")
+        def open_width():
+            x,y=page.evaluate("()=>{const p=sketchProject([draft.x,draft.y-draft.h/2]);return [p[0],p[1]+32]}")
+            page.mouse.dblclick(box['x']+x,box['y']+y)
+            inline.wait_for()
+        # A circular equation must reject without closing the editor or mutating either value.
+        open_width()
+        inline.fill('height');inline.press('Enter')
+        page.wait_for_function("document.querySelector('#status').textContent.includes('Circular dimension reference')")
+        assert inline.input_value()=='height'
+        assert inline.evaluate("(e)=>document.activeElement===e && !e.readOnly")
+        assert page.evaluate("draft.w===25 && draft.h===12.5")
+        inline.press('Escape')
+        assert page.evaluate("mode==='sketch' && draft.w===25")
+        # Local undo and redo restore both the changed dimension and dependent formula result.
+        open_width()
+        inline.fill('30');inline.press('Enter')
+        page.wait_for_function("draft.w===30 && draft.h===15 && !document.querySelector('#profile_inline_dimension')")
+        page.locator('#canvas').focus();page.keyboard.press('Control+z')
+        assert page.evaluate("mode==='sketch' && draft.w===25 && draft.h===12.5")
+        page.keyboard.press('Control+y')
+        assert page.evaluate("mode==='sketch' && draft.w===30 && draft.h===15")
+        page.keyboard.press('Control+z')
+        assert page.evaluate("draft.w===25 && draft.h===12.5")
         page.locator('#finish_sketch').click();ready()
         assert page.evaluate("model.parameters.width.field==='w' && Object.values(model.parameters).some(r=>r.expression==='=width/2')")
         assert page.locator('#tree [data-feature-id]').count()==1
@@ -96,14 +119,36 @@ try:
         feature.press('Enter');ready();assert abs(volume()-2500)<.02
         assert page.locator('#tree [data-feature-id]').count()==2
         assert page.locator('#tree .browser-expand').count()==1
+        # Reopen the real equation-driven native file and change its driving dimension.
+        with page.expect_download() as pending:
+            page.locator('#save').click()
+        formula_bytes=Path(pending.value.path()).read_bytes()
+        page.locator('#new').click();ready()
+        with page.expect_file_chooser() as opening:
+            page.locator('#open').click()
+        opening.value.set_files({'name':'formula-rectangle.ezcad','mimeType':'application/json','buffer':formula_bytes})
+        ready()
+        assert abs(volume()-2500)<.02
+        page.get_by_text('Sketch 1',exact=True).dblclick()
+        open_width()
+        inline.fill('40');inline.press('Enter')
+        page.wait_for_function("draft.w===40 && draft.h===20 && !document.querySelector('#profile_inline_dimension')")
+        page.locator('#finish_sketch').click();ready()
+        assert abs(volume()-6400)<.02
+        assert page.evaluate("model.parameters.height.expression==='=width/2'")
         # Edit a native circle diameter through the displayed dimension.
         page.locator('#new').click();ready();page.evaluate("model.units='mm'")
         page.locator('#new_sketch').click();page.locator('[data-plane=XY]').click();page.locator('[data-profile=circle]').click()
         x,y=page.evaluate("()=>{const p=sketchProject([draft.x,draft.y]);return [p[0],p[1]+32]}")
         page.mouse.dblclick(box['x']+x,box['y']+y)
-        inline=page.locator('#profile_inline_dimension');inline.wait_for();inline.fill('20');inline.press('Enter')
+        inline=page.locator('#profile_inline_dimension');inline.wait_for();inline.fill('bore=10*2');inline.press('Enter')
         page.wait_for_function('Math.abs(draft.r-10)<1e-6 && !document.querySelector("#profile_inline_dimension")')
-        page.locator('#cancel_sketch').click()
+        page.locator('#finish_sketch').click();ready()
+        assert page.evaluate("model.parameters.bore.display_factor===2 && model.parameters.bore.expression==='=10*2'")
+        page.get_by_text('Sketch 1',exact=True).dblclick()
+        page.locator('#finish_sketch').click();ready()
+        assert page.evaluate("model.parameters.bore.display_factor===2 && model.parameters.bore.expression==='=10*2'")
+        page.locator('#new').click();ready();page.evaluate("model.units='mm'")
         # Multi-entity circle: D, select, place, enter, then finish a solver-backed sketch.
         page.locator('#new_sketch').click();page.locator('[data-plane=XY]').click()
         page.locator('#multi_entity_start').click();page.locator('#entity_circle').click()
