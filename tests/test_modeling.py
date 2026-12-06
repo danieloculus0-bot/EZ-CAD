@@ -64,3 +64,53 @@ class Modeling(unittest.TestCase):
     def test_drawing(self):
         with tempfile.TemporaryDirectory() as d:
             p=Path(d)/'drawing.svg';export_model(doc(*block()),p,'SHEET_SVG');s=p.read_text();self.assertIn('100.00',s);self.assertIn('TOP',s);self.assertIn('ISO',s)
+
+    def test_intersect_feature_and_regeneration(self):
+        import json
+        m=doc(*block(),dict(id='s2',type='sketch',kind='rectangle',x=40,y=0,w=40,h=20),
+              dict(id='clip',type='extrude',sketch='s2',distance=5,operation='intersect'))
+        self.assertAlmostEqual(rebuild(m).Volume(),30*20*5)
+        m['features'][0]['w']=80
+        self.assertAlmostEqual(rebuild(json.loads(json.dumps(m))).Volume(),20*20*5)
+        m['features'][2]['x']=1000
+        with self.assertRaisesRegex(ValueError,'positive-volume overlap'):
+            rebuild(m)
+
+    def test_multi_feature_patterns_preserve_history_order(self):
+        import json
+        from cadquery import Vector
+        seed=[dict(id='boss_sk',type='sketch',kind='rectangle',plane='XY',offset=10,x=15,y=0,w=8,h=8),
+              dict(id='boss',type='extrude',sketch='boss_sk',distance=4),
+              dict(id='bore_sk',type='sketch',kind='circle',plane='XY',offset=14,x=15,y=0,r=2),
+              dict(id='bore',type='extrude',sketch='bore_sk',distance=-4,operation='cut')]
+        for kind,fields,centers in [
+            ('linear_pattern',dict(axis='X',count=2,spacing=20,second_direction=True,
+                                  second_axis='Y',second_count=2,second_spacing=20),
+             [(15,0),(35,0),(15,20),(35,20)]),
+            ('circular_pattern',dict(axis='Z',count=4,angle=360),
+             [(15,0),(0,15),(-15,0),(0,-15)])]:
+            with self.subTest(kind=kind):
+                m=doc(*block(),*seed,dict(id='p',type=kind,source='bore',
+                                        additional_sources=['boss'],**fields))
+                for radius in (2,3):
+                    m=json.loads(json.dumps(m))
+                    m['features'][4]['r']=radius
+                    shape=rebuild(m)
+                    self.assertTrue(shape.isValid())
+                    self.assertAlmostEqual(shape.Volume(),80000+len(centers)*(256-4*math.pi*radius**2),places=5)
+                    for x,y in centers:
+                        self.assertFalse(shape.isInside(Vector(x,y,12),1e-6))
+                        self.assertTrue(shape.isInside(Vector(x+3.5,y,12),1e-6))
+                m['features'][-1]['additional_sources']=['bore']
+                with self.assertRaisesRegex(ValueError,'distinct'):
+                    rebuild(m)
+
+    def test_pattern_missing_source_and_invalid_second_direction(self):
+        m=doc(*block(),hole(),dict(id='p',type='linear_pattern',source='h',count=2,
+                                  axis='X',spacing=15,additional_sources=['missing']))
+        with self.assertRaisesRegex(ValueError,'earlier active feature'):
+            rebuild(m)
+        m['features'][-1].update(additional_sources=[],second_direction=True,
+                                second_axis='X',second_count=2,second_spacing=15)
+        with self.assertRaisesRegex(ValueError,'directions must be distinct'):
+            rebuild(m)
