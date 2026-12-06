@@ -33,6 +33,7 @@ def sketch_workplane(s):
 def profile(s):
     wp=sketch_workplane(s)
     kind = s['kind']
+    if kind == 'open_line':raise ValueError('Open sketch cannot form a closed solid profile; use Rib')
     if kind == 'spline':
         from .sketch_spline import spline_profile
         return spline_profile(wp,s.get('spline_poles'))
@@ -132,6 +133,8 @@ def rebuild(model, projection_receipts=None, holes=None):
     features, datum_planes, _ = materialize(features)
     sketches = {}
     paths = {}
+    construction_points = {}
+    construction_axes = {}
     projection_sources={}
     region_source_ids={f.get('region_edge_source') for f in features if f.get('region_edge_source') and not f.get('suppressed')}
     projection_states={}
@@ -169,6 +172,8 @@ def rebuild(model, projection_receipts=None, holes=None):
                 raise ValueError('Assembly supports component placement only')
             if t == 'mesh_body':raise ValueError('Use hybrid preview/export for mesh documents')
             if t in ('datum_plane','datum_point','datum_axis'):
+                if t=='datum_point':construction_points[fid]=f['_construction']['position']
+                if t=='datum_axis':construction_axes[fid]=f['_construction']
                 continue
             if t == 'sketch':
                 if f.get('face_source'):
@@ -205,6 +210,10 @@ def rebuild(model, projection_receipts=None, holes=None):
                         f=materialize_constrained_regions(f)
                     validate_regions(f)
                     sketch_workplane(f)
+                elif f.get('kind')=='open_line':
+                    from .advanced import open_line
+                    open_line(f)
+                    sketch_workplane(f)
                 else:
                     profile(f)
                 if projection_receipts is not None and fid not in projection_receipts:
@@ -222,9 +231,15 @@ def rebuild(model, projection_receipts=None, holes=None):
                         if f.get('region_ids') is not None:raise ValueError('Selected regions require a multi-region sketch; reselect profiles')
                         wp=profile(source_sketch)
                 if t == 'loft':
-                    solid = loft_solid([dependency(sketches, k, 'Loft section') for k in f['sections']], profile, f.get('ruled', False))
+                    sections=[dependency(sketches,k,'Loft section') for k in f['sections']]
+                    if f.get('point_ref'):
+                        from .advanced import loft_to_point
+                        apex=dependency(construction_points,f['point_ref'],'Loft point')
+                        solid=loft_to_point(sections,profile,apex,f.get('ruled',False))
+                    else:
+                        solid=loft_solid(sections,profile,f.get('ruled',False))
                 elif t == 'extrude':
-                    from .modeling import extrusion_solid
+                    from .modeling import extrusion_solid, extrusion_extent
                     context=None
                     if f.get('extent')=='to_face':
                         prefix=features[:i]
@@ -233,18 +248,10 @@ def rebuild(model, projection_receipts=None, holes=None):
                         context=prism_context(prefix,shape)
                     if source_sketch.get('kind')=='regions':
                         from .regions import extrude_regions
-                        if f.get('taper',0) or f.get('extent','one_side') in ('to_face','through_all'):
-                            raise ValueError('Selected regions currently support one-sided, symmetric and two-sided untapered extrusion')
-                        extent=f.get('extent','one_side')
-                        if extent=='one_side':
-                            distance=number(f['distance']);back=0
-                        elif extent=='symmetric':
-                            distance=positive(f['distance']);back=distance/2
-                        elif extent=='two_sided':
-                            back=positive(f['back_distance']);distance=positive(f['distance'])+back
-                        else:raise ValueError('Unknown extrusion extent')
-                        solid=extrude_regions(source_sketch,f.get('region_ids'),distance)
-                        if back:solid=solid.translate(sketch_workplane(source_sketch).plane.zDir.multiply(-back))
+                        plane=sketch_workplane(source_sketch).plane
+                        distance,back,taper=extrusion_extent(plane,f,shape,context)
+                        solid=extrude_regions(source_sketch,f.get('region_ids'),distance,taper)
+                        if back:solid=solid.translate(plane.zDir.multiply(-back))
                     else:
                         solid=extrusion_solid(wp,f,shape,context)
                 elif t == 'sweep':
@@ -265,13 +272,21 @@ def rebuild(model, projection_receipts=None, holes=None):
             elif t in ('rib','web'):
                 from .modeling import reinforcement
                 from .datum import offset_plane
-                if f.get('datum_ref'):
+                if f.get('sketch'):
+                    from .advanced import open_line
+                    source=dependency(sketches,f['sketch'],'Reinforcement sketch')
+                    plane=sketch_workplane(source).plane
+                    f={**f,'segments':[open_line(source)]}
+                    offset=0
+                elif f.get('datum_ref'):
                     _,_,plane=dependency(datum_planes,f['datum_ref'],'Reinforcement plane')
                     if not any(x['id']==f['datum_ref'] and not x.get('suppressed') for x in features[:i]):
                         raise ValueError('Reinforcement plane must precede the feature')
+                    offset=f.get('offset',0)
                 else:
                     plane=cq.Plane.named(PLANES[f.get('plane','XY')])
-                shape=reinforcement(shape,offset_plane(plane,f.get('offset',0)),f)
+                    offset=f.get('offset',0)
+                shape=reinforcement(shape,offset_plane(plane,offset),f)
             elif t == 'emboss':
                 from .modeling import planar_emboss
                 s=dependency(sketches,f.get('sketch'),'Emboss sketch')
@@ -332,9 +347,41 @@ def rebuild(model, projection_receipts=None, holes=None):
                 tools[fid] = (solid, 'cut')
                 targets[fid] = f.get('body_target')
             elif t in ('linear_pattern','circular_pattern','mirror'):
-                tool, op = dependency(tools, f.get('source'), 'Pattern or mirror source')
-                for solid in copies(f, tool):
-                    shape = apply_tool(shape,solid,op,f.get('body_target') or targets.get(f.get('source')))
+                source_ids=[f.get('source')]
+                extra=f.get('additional_sources',[])
+                if not isinstance(extra,list) or any(not isinstance(key,str) for key in extra):
+                    raise ValueError('Pattern sources must be feature IDs')
+                if extra and t=='mirror':raise ValueError('Mirror supports one source feature')
+                source_ids+=extra
+                if any(not isinstance(key,str) for key in source_ids) or len(set(source_ids))!=len(source_ids):
+                    raise ValueError('Select distinct pattern source features')
+                # Resolve selected axes against the exact pre-pattern body.
+                # Never trust a sampled direction or a tessellation index.
+                geometry_axes={}
+                for which in ('axis','second_axis'):
+                    pick=f.get(which+'_geometry')
+                    if pick is None or (which=='second_axis' and not f.get('second_direction')):continue
+                    if shape is None or not isinstance(pick,dict) or pick.get('kind') not in ('edge','face'):
+                        raise ValueError('Invalid pattern geometry axis; reselect it')
+                    prefix=features[:i]
+                    while prefix and (prefix[-1].get('suppressed') or prefix[-1]['type'] in ('sketch','datum_plane','datum_axis','datum_point','path')):
+                        prefix=prefix[:-1]
+                    context=prism_context(prefix,shape)
+                    objects=shape.Edges() if pick['kind']=='edge' else shape.Faces()
+                    from .modeling import pattern_geometry_axis
+                    geometry_axes[which]=pattern_geometry_axis(resolve_persistent(objects,pick.get('ref'),context))
+                # Preserve the original history order at each repeated instance.
+                sources=[]
+                for key in source_ids:
+                    tool,op=dependency(tools,key,'Pattern or mirror source')
+                    if op=='intersect':raise ValueError('Intersect cannot be repeated as an independent feature')
+                    sources.append((key,op,copies(f,tool,construction_axes,geometry_axes)))
+                order={row['id']:index for index,row in enumerate(features[:i])}
+                sources.sort(key=lambda item:order[item[0]])
+                for instance in zip(*(row[2] for row in sources)):
+                    for (key,op,_),solid in zip(sources,instance):
+                        target=(f.get('body_target') or targets.get(key)) if op=='cut' else None
+                        shape=apply_tool(shape,solid,op,target)
             elif t == 'sheet_metal':
                 solid = sheet_solid(f)
                 shape = combine(shape, solid, 'join')
@@ -366,7 +413,8 @@ def rebuild(model, projection_receipts=None, holes=None):
                     if side not in ('top', 'bottom'):
                         raise ValueError('Shell opening must be top or bottom')
                     refs=f.get('face_refs')
-                    if refs:
+                    if refs is not None:
+                        if not isinstance(refs,list) or not refs:raise ValueError('Select at least one shell opening face or use the default opening')
                         opened=[resolve_persistent(shape.Faces(),r,context) for r in refs]
                         if len(opened)>20 or any(a.isSame(b) for i,a in enumerate(opened) for b in opened[:i]):
                             raise ValueError('Shell requires unique opening faces (maximum 20)')
@@ -394,10 +442,25 @@ def rebuild(model, projection_receipts=None, holes=None):
                         if len(f.get('edge_refs',[]))!=1:raise ValueError('Two-distance chamfer requires one explicitly selected edge')
                         face=resolve_persistent(shape.Faces(),f.get('chamfer_face'),context)
                         shape=unequal_chamfer(shape,edges.val(),face,f['size'],f['second_size'])
+                    elif t=='fillet' and f.get('fillet_mode')=='independent':
+                        from .modeling import grouped_fillet
+                        refs=f.get('edge_refs',[])
+                        radii=f.get('edge_radii',[])
+                        if not refs or len(refs)!=len(radii):
+                            raise ValueError('Assign a radius to every selected edge')
+                        shape=grouped_fillet(shape,list(zip(edges.vals(),radii)))
+                    elif t=='fillet' and f.get('fillet_mode')=='individual':
+                        from .modeling import grouped_fillet
+                        refs=f.get('edge_refs',[])
+                        radii=f.get('edge_radii',[])
+                        if not isinstance(refs,list) or not isinstance(radii,list) or not refs or len(refs)!=len(radii):
+                            raise ValueError('Select edges and specify one radius per edge')
+                        assignments=[(resolve_persistent(shape.Edges(),r,context),radius) for r,radius in zip(refs,radii)]
+                        shape=grouped_fillet(shape,assignments)
                     elif t=='fillet' and f.get('fillet_mode')=='variable':
                         from .modeling import variable_fillet
                         if len(f.get('edge_refs',[]))!=1:raise ValueError('Variable fillet requires one explicitly selected edge')
-                        shape=variable_fillet(shape,edges.val(),f['size'],f['end_radius'],f.get('flip_radius',False))
+                        shape=variable_fillet(shape,edges.val(),f['size'],f['end_radius'],f.get('flip_radius',False),f.get('radius_stations'))
                     else:
                         shape = getattr(edges, t)(positive(f['size'])).val()
             else:
@@ -437,7 +500,7 @@ def preview(model, before_feature=None, history_before=None):
         # Resolve the complete parameter graph before slicing feature history:
         # an earlier dimension may depend on a later named dimension.
         ids = [i for i, f in enumerate(model.get('features', []))
-               if f['id'] == before_feature and f['type'] in ('fillet', 'chamfer', 'shell', 'sketch','press_pull','offset_face','extrude')]
+               if f['id'] == before_feature and f['type'] in ('fillet', 'chamfer', 'shell', 'sketch','press_pull','offset_face','extrude','linear_pattern','circular_pattern')]
         if len(ids) != 1:
             raise ValueError('Unknown edge or face treatment feature')
         model = {**model, 'features': model['features'][:ids[0]]}
@@ -455,6 +518,8 @@ def preview(model, before_feature=None, history_before=None):
         else:raise ValueError('Flat pattern requires a native sheet metal document')
     from .surfaces import active as surface_active
     surface=surface_active(model)
+    from .part_material import PRESETS, physical_properties
+    part_properties=physical_properties(model,None if surface else shape)
     from .datum import materialize
     resolved_features, planes, sketch_frames = materialize(model.get('features',[])) if not sheet and not surface else ([],{}, {})
     from .datum import frame
@@ -463,14 +528,25 @@ def preview(model, before_feature=None, history_before=None):
     frames={key:{k:f[k] for k in ('plane','offset','kind','x','y','w','h','r','points') if k in f}
             for key,f in sketch_frames.items()}
     for key,receipt in projections.items():
-        frames[key].update({k:receipt['profile'][k] for k in ('x','y','w','h','r','points') if k in receipt['profile']})
+        frames[key].update({k:receipt['profile'][k] for k in ('x','y','w','h','r','points','regions') if k in receipt['profile']})
     for key,receipt in projections.items():
         frames[key].update(frame(sketch_workplane(receipt['profile']).plane))
+    # Sample the real kernel path in its reusable local frame. The viewport
+    # places this guide relative to the chosen sweep profile, not world origin.
+    path_guides={}
+    for p in resolved_features:
+        if p.get('type')!='path' or p.get('suppressed'):continue
+        guide=path_wire(cq.Plane.named('XY'),p)
+        if p.get('curve','polyline')=='polyline':
+            path_guides[p['id']]=p['path']
+        else:
+            samples,_=guide.sample(96)
+            path_guides[p['id']]=[list(v.toTuple()) for v in samples]
     projected={key:r['curves'] for key,r in projections.items() if r['curves']}
     source_features=[f for f in model.get('features',[]) if not f.get('suppressed') and f.get('type') not in ('sketch','datum_plane','datum_point','datum_axis','path')]
     source_id=source_features[-1]['id'] if source_features and not sheet and not surface else None
     if shape is None:
-        return {'vertices': [], 'triangles': [], 'edges': [], 'properties': None,'construction':construction,'datums':datums,'sketch_frames':frames}
+        return {'vertices': [], 'triangles': [], 'edges': [], 'properties': None,'construction':construction,'datums':datums,'sketch_frames':frames,'path_guides':path_guides,'part_properties':part_properties,'material_presets':PRESETS}
     conversions = []
     for f in model.get('features', []):
         if f.get('type') == 'faceted_brep' and not f.get('suppressed'):
@@ -486,14 +562,21 @@ def preview(model, before_feature=None, history_before=None):
     edges = []
     edge_refs = []
     face_meshes = []
+    native_edges=shape.Edges()
+    from .modeling import tangent_edge_groups
+    station_axes={}
+    tangent_groups=tangent_edge_groups(shape,native_edges,station_axes) if not surface and not sheet else []
     for face in shape.Faces():
         v,t = face.tessellate(0.12, 0.15)
-        record={'vertices':[list(p.toTuple()) for p in v], 'triangles':[list(i) for i in t], 'ref':persistent_reference(face, context)}
+        record={'vertices':[list(p.toTuple()) for p in v], 'triangles':[list(i) for i in t], 'ref':persistent_reference(face, context), 'edge_indices':[i for i,e in enumerate(native_edges) if any(e.isSame(fe) for fe in face.Edges())]}
         if face.geomType()=='PLANE':
             from .datum import face_frame
             record['plane_frame']=frame(face_frame(face))
+        elif face.geomType()=='CYLINDER':
+            from .modeling import pattern_geometry_axis
+            record['pattern_axis']=pattern_geometry_axis(face)
         face_meshes.append(record)
-    for e in shape.Edges():
+    for e in native_edges:
         edge_refs.append(persistent_reference(e, context))
         pts, _ = e.sample(2 if e.geomType() == 'LINE' else 36)
         edges.append([list(p.toTuple()) for p in pts])
@@ -504,7 +587,7 @@ def preview(model, before_feature=None, history_before=None):
             callouts = model_callouts(model, shape, holes)
         except Exception:
             callouts = []
-    return {'hole_callouts':callouts,'surface_document':surface,'projected_geometry':projected,'projection_source':source_id,'construction':construction,'datums':datums,'sketch_frames':frames,'conversions':conversions,'sheet':sheet_info(model) if sheet else None,'sheet_flat_view':bool(model.get('sheet_flat_view')), 'vertices': [list(v.toTuple()) for v in verts], 'triangles': [list(t) for t in faces], 'edges': edges, 'edge_refs': edge_refs, 'face_meshes': face_meshes,
+    return {'part_properties':part_properties,'material_presets':PRESETS,'hole_callouts':callouts,'surface_document':surface,'projected_geometry':projected,'projection_source':source_id,'construction':construction,'datums':datums,'sketch_frames':frames,'path_guides':path_guides,'conversions':conversions,'sheet':sheet_info(model) if sheet else None,'sheet_flat_view':bool(model.get('sheet_flat_view')), 'vertices': [list(v.toTuple()) for v in verts], 'triangles': [list(t) for t in faces], 'edges': edges, 'edge_refs': edge_refs, 'face_meshes': face_meshes, 'tangent_edge_groups':tangent_groups, 'fillet_station_axes':station_axes,
             'properties': {'volume': sum(s.Volume() for s in shape.Solids()) if surface else shape.Volume(), 'area': shape.Area(), 'solids': len(shape.Solids()),
                            'bounds': [bb.xlen, bb.ylen, bb.zlen], 'center': list(bb.center.toTuple())}}
 
