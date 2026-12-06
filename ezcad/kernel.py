@@ -325,9 +325,26 @@ def rebuild(model, projection_receipts=None, holes=None):
                 tools[fid] = (solid, 'cut')
                 targets[fid] = f.get('body_target')
             elif t in ('linear_pattern','circular_pattern','mirror'):
-                tool, op = dependency(tools, f.get('source'), 'Pattern or mirror source')
-                for solid in copies(f, tool):
-                    shape = apply_tool(shape,solid,op,f.get('body_target') or targets.get(f.get('source')))
+                source_ids=[f.get('source')]
+                extra=f.get('additional_sources',[])
+                if not isinstance(extra,list) or any(not isinstance(key,str) for key in extra):
+                    raise ValueError('Pattern sources must be feature IDs')
+                if extra and t=='mirror':raise ValueError('Mirror supports one source feature')
+                source_ids+=extra
+                if any(not isinstance(key,str) for key in source_ids) or len(set(source_ids))!=len(source_ids):
+                    raise ValueError('Select distinct pattern source features')
+                # Preserve the original history order at each repeated instance.
+                sources=[]
+                for key in source_ids:
+                    tool,op=dependency(tools,key,'Pattern or mirror source')
+                    if op=='intersect':raise ValueError('Intersect cannot be repeated as an independent feature')
+                    sources.append((key,op,copies(f,tool)))
+                order={row['id']:index for index,row in enumerate(features[:i])}
+                sources.sort(key=lambda item:order[item[0]])
+                for instance in zip(*(row[2] for row in sources)):
+                    for (key,op,_),solid in zip(sources,instance):
+                        target=(f.get('body_target') or targets.get(key)) if op=='cut' else None
+                        shape=apply_tool(shape,solid,op,target)
             elif t == 'sheet_metal':
                 solid = sheet_solid(f)
                 shape = combine(shape, solid, 'join')
