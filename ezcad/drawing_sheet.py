@@ -8,15 +8,17 @@ from xml.etree import ElementTree as ET
 from .drawing_dimension_graphics import render_dimensions
 from .drawing_hole_dimensions import render_holes
 from .drawing_hole_locations import render_locations
+from .drawing_hole_diagnostics import diagnose_holes
 from .drawing_snap import snap_targets
-from .drawing_point_dimensions import point_targets, render_points, render_sketch
+from .drawing_point_dimensions import point_targets, render_points, render_sketch, native_circle_points, native_prism_edges, native_slot_points, diagnose_point_references
 from .drawing_gdt import render_annotations
 from .drawing_bom import build_bom, bom_csv
-from .drawing_projection import project_edges
+from .drawing_projection import project_edges, conic_attributes
 from .drawing_detail import validate_detail, draw_detail
+from .drawing_inclined import validate_inclined, draw_inclined
 from .drawing_break import validate_break, draw_break
 from .drawing_section import section_geometry, hatch_faces
-from .drawing_section_graphics import CUTS, HATCH_PITCH_IN, validate_section, cutting_plane
+from .drawing_section_graphics import CUTS, HATCH_PITCH_IN, validate_section, cutting_plane, resolve_section_source
 from .drawing_title_block import SIZES, default_block, render as render_title_block
 
 NS = 'http://www.w3.org/2000/svg'
@@ -46,6 +48,42 @@ def normalize_view_offsets(offsets):
     return result
 
 
+def normalize_view_alignment(layout):
+    """Explicit third-angle links; None retains legacy independently moved views."""
+    if layout is None:
+        return None
+    if (not isinstance(layout,dict) or not {'base','breaks'}<=set(layout) or set(layout)-{'base','breaks','visible','angle'}
+            or layout['base'] not in ('TOP','FRONT','RIGHT')
+            or not isinstance(layout['breaks'],list)
+            or any(v not in ('TOP','RIGHT') for v in layout['breaks'])
+            or len(set(layout['breaks']))!=len(layout['breaks'])):
+        raise ValueError('Invalid orthographic view alignment')
+    result={'base':layout['base'],'breaks':sorted(layout['breaks'])}
+    if 'angle' in layout:
+        if layout['angle'] not in ('first','third'):
+            raise ValueError('Projection angle must be first or third')
+        result['angle']=layout['angle']
+    if 'visible' in layout:
+        visible=layout['visible']
+        if not isinstance(visible,list) or not visible or any(v not in VIEWS for v in visible) or len(set(visible))!=len(visible) or layout['base'] not in visible:
+            raise ValueError('Flexible layout requires its base view and unique supported orientations')
+        result['visible']=[v for v in VIEWS if v in visible]
+    return result
+
+
+def validate_view_alignment(layout,frames):
+    if layout is None:
+        return
+    first=layout.get('angle')=='first'
+    for view,axis in (('TOP',0),('RIGHT',1)):
+        if view not in layout['breaks'] and view in frames and 'FRONT' in frames:
+            if abs(frames[view]['origin'][axis]-frames['FRONT']['origin'][axis])>1e-5:
+                raise ValueError(('First' if first else 'Third')+'-angle view alignment must be maintained: '+view)
+            delta=(frames[view]['center'][1]-frames['FRONT']['center'][1]) if view=='TOP' else (frames['FRONT']['center'][0]-frames[view]['center'][0])
+            if (first and delta<=0) or (not first and delta>=0):
+                raise ValueError('Invalid '+('first' if first else 'third')+'-angle projected view placement: '+view)
+
+
 def normalize_auxiliary_views(items):
     if items is None:
         return []
@@ -56,11 +94,11 @@ def normalize_auxiliary_views(items):
         if not isinstance(item,dict) or set(item)!={'kind','label','slot','spec','scale'}:
             raise ValueError('Invalid auxiliary view')
         kind, label, slot, k = (item[v] for v in ('kind','label','slot','scale'))
-        if kind not in ('section','detail') or label not in ('A','B','C','D') or label in labels or type(slot) is not int or slot not in (0,1) or slot in occupied:
+        if kind not in ('section','detail','inclined') or label not in ('A','B','C','D') or label in labels or type(slot) is not int or slot not in (0,1) or slot in occupied:
             raise ValueError('Unique auxiliary labels and slots required')
         if type(k) not in (int,float) or not math.isfinite(k) or not 0<k<=100:
             raise ValueError('Invalid auxiliary scale')
-        spec=(validate_section if kind=='section' else validate_detail)(item['spec'])
+        spec={'section':validate_section,'detail':validate_detail,'inclined':validate_inclined}[kind](item['spec'])
         if spec is None or (kind=='detail' and spec['scale']!=k):
             raise ValueError('Invalid auxiliary specification or scale mismatch')
         labels.add(label);occupied.add(slot)
@@ -68,7 +106,7 @@ def normalize_auxiliary_views(items):
     return sorted(result,key=lambda a:a['slot'])
 
 
-def render_sheet(model, posed_shapes, prior_items=None, scale=None, title='Assembly', revision='', sheet='A', title_block=None, dimensions=None, annotations=None, display_mode='visible', section=None, detail=None, break_view=None, hole_dimensions=None, hole_locations=None, point_dimensions=None, view_offsets=None, balloon_positions=None, auxiliary_views=None, drawing_sketch=None):
+def render_sheet(model, posed_shapes, prior_items=None, scale=None, title='Assembly', revision='', sheet='A', title_block=None, dimensions=None, annotations=None, display_mode='visible', section=None, detail=None, break_view=None, hole_dimensions=None, hole_locations=None, point_dimensions=None, view_offsets=None, balloon_positions=None, auxiliary_views=None, drawing_sketch=None, diagnose_points=None, diagnose_hole_specs=None, view_alignment=None):
     if scale is not None and (type(scale) not in (int, float) or not math.isfinite(scale) or scale <= 0):
         raise ValueError('Drawing scale must be a finite positive number or automatic')
     section = validate_section(section)
@@ -78,6 +116,7 @@ def render_sheet(model, posed_shapes, prior_items=None, scale=None, title='Assem
     if auxiliary_views and any(v is not None for v in (section,detail,break_view)):
         raise ValueError('Remove legacy auxiliary view before using multiple auxiliary views')
     view_offsets = normalize_view_offsets(view_offsets)
+    view_alignment = normalize_view_alignment(view_alignment)
     if view_offsets and any(v is not None for v in (section, detail, break_view)):
         raise ValueError('Reset view positions before creating section, detail or break views')
     if sum(v is not None for v in (section, detail, break_view)) > 1:
@@ -88,6 +127,10 @@ def render_sheet(model, posed_shapes, prior_items=None, scale=None, title='Assem
         raise ValueError('Unsupported ANSI sheet size')
     sw, sh = SIZES[sheet]
     is_assembly = any(f.get('type')=='component' and not f.get('suppressed') for f in model.get('features', []))
+    flexible=view_alignment is not None and 'visible' in view_alignment
+    if flexible and (is_assembly or section or detail or break_view or auxiliary_views):
+        raise ValueError('Flexible placement currently supports part drawings without auxiliary views')
+    active_views=set(view_alignment['visible']) if flexible else set(VIEWS)
     bom = build_bom(model, posed_shapes, prior_items) if is_assembly else {'rows': [], 'anchors': [], 'item_ledger': {}}
     if not is_assembly and (set(posed_shapes) != {'part'} or prior_items):
         raise ValueError('Part drawings require a single rebuilt part and no BOM ledger')
@@ -112,6 +155,37 @@ def render_sheet(model, posed_shapes, prior_items=None, scale=None, title='Assem
     rowh = (sh-3.3)/2
     slots = {'TOP': (.45,.65,leftw,rowh), 'FRONT': (.45,.65+rowh+.55,leftw,rowh),
              'RIGHT': (.70+leftw,.65+rowh+.55,rightw,rowh), 'ISO': (.70+leftw,.65,rightw,rowh)}
+    first_angle=bool(view_alignment and view_alignment.get('angle')=='first')
+    if first_angle:
+        # The physical view bases never change; only their positions on paper.
+        slots={'TOP':(.70+rightw,.65+rowh+.55,leftw,rowh),
+               'FRONT':(.70+rightw,.65,leftw,rowh),
+               'RIGHT':(.45,.65,rightw,rowh),
+               'ISO':(.45,.65+rowh+.55,rightw,rowh)}
+    # Resolve associative cuts before section geometry is constructed.
+    # HLR for the three parent views is reused by the main rendering loop.
+    preprojected={}
+    linked=bool(section and 'source_reference' in section or any(
+        item['kind']=='section' and 'source_reference' in item['spec'] for item in auxiliary_views))
+    if linked:
+        if display_mode=='wireframe':
+            raise ValueError('Associative section requires visible native geometry')
+        for name in ('TOP','FRONT','RIGHT'):
+            paths=project_edges(posed_shapes.values(),VIEWS[name])
+            pts=[p for path in paths['visible']+paths['hidden'] for p in path]
+            lo=tuple(min(p[i] for p in pts) for i in (0,1))
+            hi=tuple(max(p[i] for p in pts) for i in (0,1))
+            preprojected[name]=(paths['visible'],paths['hidden'],lo,hi)
+        rims={}
+        snap_targets(model,posed_shapes,preprojected,{v:lambda p:p for v in preprojected},
+                     1,display_mode,rims)
+        native=native_circle_points(preprojected,rims)
+        for view,items in native_slot_points(model,posed_shapes,preprojected,display_mode).items():
+            native.setdefault(view,{}).update(items)
+        prisms=native_prism_edges(model,posed_shapes,preprojected,display_mode)
+        section=resolve_section_source(section,preprojected,native,prisms)
+        auxiliary_views=[{**item,'spec':resolve_section_source(item['spec'],preprojected,native,prisms)}
+                         if item['kind']=='section' else item for item in auxiliary_views]
     projected = {}
     limit = math.inf
     views = dict(VIEWS)
@@ -126,6 +200,8 @@ def render_sheet(model, posed_shapes, prior_items=None, scale=None, title='Assem
     for name,basis in views.items():
         if name == 'SECTION A-A':
             visible, hidden = section_paths['visible'], section_paths['hidden']
+        elif name in preprojected:
+            visible,hidden,_,_=preprojected[name]
         elif display_mode == 'wireframe':
             visible = [[project(p,basis) for p in line] for line in curves]
             hidden = []
@@ -137,11 +213,14 @@ def render_sheet(model, posed_shapes, prior_items=None, scale=None, title='Assem
         lo = tuple(min(p[i] for p in pts) for i in (0,1))
         hi = tuple(max(p[i] for p in pts) for i in (0,1))
         x,y,w,h = slots[name]
-        limit = min(limit, (w-.4)*25.4/max(hi[0]-lo[0],1e-9),
-                    (h-.7)*25.4/max(hi[1]-lo[1],1e-9))
+        if not flexible:
+            limit = min(limit, (w-.4)*25.4/max(hi[0]-lo[0],1e-9),
+                        (h-.7)*25.4/max(hi[1]-lo[1],1e-9))
+        elif name in active_views:
+            limit=min(limit,(sw-.9)*25.4/max(hi[0]-lo[0],1e-9),(sh-2.55)*25.4/max(hi[1]-lo[1],1e-9))
         projected[name] = (visible,hidden,lo,hi)
     if scale is None:
-        scale = next((s for s in SCALES if s <= limit), None)
+        scale = next((s for s in SCALES if s <= limit and (not flexible or s<=1)), None)
     if scale is None or not math.isfinite(scale) or scale <= 0 or scale > limit:
         raise ValueError('Requested scale does not fit ANSI '+sheet)
     ET.register_namespace('', NS)
@@ -156,20 +235,44 @@ def render_sheet(model, posed_shapes, prior_items=None, scale=None, title='Assem
     el('rect',x=.25,y=.25,width=sw-.5,height=sh-.5,fill='none',stroke='black',stroke_width=.02)
     transforms = {}
     view_frames = {}
+    placement_frames={}; placement_paths={}; placed_boxes=[]
+    usable=(.45,.45,sw-.45,sh-1.90)
     for name,(visible,hidden,lo,hi) in projected.items():
         x,y,w,h = slots[name]
         dx,dy = view_offsets.get(name,(0,0))
-        if abs(dx)+(hi[0]-lo[0])*scale/50.8 > w/2-.2+1e-8 or abs(dy)+(hi[1]-lo[1])*scale/50.8 > h/2-.35+1e-8:
+        if not flexible and (abs(dx)+(hi[0]-lo[0])*scale/50.8 > w/2-.2+1e-8 or abs(dy)+(hi[1]-lo[1])*scale/50.8 > h/2-.35+1e-8):
             raise ValueError('View geometry must remain within its assigned drawing region: '+name)
         cx,cy = x+w/2+dx,y+h/2+dy
         mx,my = (lo[0]+hi[0])/2,(lo[1]+hi[1])/2
         def xy(p,cx=cx,cy=cy,mx=mx,my=my):
             return (cx+(p[0]-mx)*scale/25.4,cy-(p[1]-my)*scale/25.4)
         transforms[name] = xy
-        if name in ('TOP','FRONT','RIGHT'):
-            view_frames[name] = {'origin':list(xy((0,0))), 'scale':scale, 'region':[x,y,w,h],
-                                 'min_in':[v/25.4 for v in lo], 'max_in':[v/25.4 for v in hi]}
-        text(x,y-.12,name,data_view_handle=name)
+        frame={'origin':list(xy((0,0))), 'center':[cx,cy], 'scale':scale, 'region':[x,y,w,h],
+               'min_in':[v/25.4 for v in lo], 'max_in':[v/25.4 for v in hi]}
+        if flexible:
+            hw,hh=(hi[0]-lo[0])*scale/50.8,(hi[1]-lo[1])*scale/50.8
+            box=(cx-hw-.12,cy-hh-.22,cx+hw+.12,cy+hh+.20)
+            if name in active_views:
+                if box[0]<usable[0]-1e-8 or box[1]<usable[1]-1e-8 or box[2]>usable[2]+1e-8 or box[3]>usable[3]+1e-8:
+                    raise ValueError('View exceeds usable drawing area: '+name)
+                if any(box[0]<b[2] and box[2]>b[0] and box[1]<b[3] and box[3]>b[1] for b in placed_boxes):
+                    raise ValueError('Drawing views overlap: '+name)
+                placed_boxes.append(box)
+            # Independent paper region around each view; keep dimension and
+            # label placement local and reject annotations that no longer fit.
+            x,y=max(usable[0],cx-hw-.65),max(usable[1],cy-hh-.65)
+            right,bottom=min(usable[2],cx+hw+.65),min(usable[3],cy+hh+.65)
+            w,h=right-x,bottom-y
+            if name in active_views:
+                slots[name]=(x,y,w,h)
+            frame['region']=[x,y,w,h]
+            placement_frames[name]=frame
+            placement_paths[name]=[[list(xy(p)) for p in curve] for curve in visible]
+            if name not in active_views:
+                continue
+        if name in ('TOP','FRONT','RIGHT') or flexible:
+            view_frames[name] = frame
+        text(cx-(hi[0]-lo[0])*scale/50.8 if flexible else x,cy-(hi[1]-lo[1])*scale/50.8-.10 if flexible else y-.12,name,data_view_handle=name)
         is_section = name == 'SECTION A-A'
         if is_section:
             for stroke in hatch_faces(section_faces, views[name], offset_mm, HATCH_PITCH_IN*25.4/scale):
@@ -183,15 +286,17 @@ def render_sheet(model, posed_shapes, prior_items=None, scale=None, title='Assem
                 style = {'stroke_dasharray': '.09 .045'} if kind == 'hidden' else {}
                 el('polyline',points=' '.join(f'{a:.6f},{b:.6f}' for a,b in map(xy,curve)),
                    fill='none',stroke='black',stroke_width=.008 if kind == 'hidden' else .012,
-                   data_view=name,data_edge=kind,**style)
-        if name not in ('ISO', 'SECTION A-A'):
+                   data_view=name,data_edge=kind,**style,**conic_attributes(curve,xy))
+        if name not in ('ISO', 'SECTION A-A') and not flexible:
             text(x,y+h+.12,f'{(hi[0]-lo[0])/25.4:.3f} x {(hi[1]-lo[1])/25.4:.3f} in (REF)')
+    validate_view_alignment(view_alignment,view_frames)
     if section:
         cutting_plane(el, text, section, projected, transforms)
     if detail:
         draw_detail(el, text, detail, projected, transforms, slots, scale, display_mode)
     if break_view:
         draw_break(el, text, break_view, projected, slots, display_mode)
+    inclined_receipts=[]; auxiliary_projected={}; auxiliary_transforms={}; auxiliary_regions={}; auxiliary_refs={}
     if auxiliary_views:
         ax,ay,aw,ah = slots['ISO']
         # Keep two nonoverlapping independently assigned cells; no scale guessing.
@@ -202,6 +307,13 @@ def render_sheet(model, posed_shapes, prior_items=None, scale=None, title='Assem
             region=(ax,ay+item['slot']*(cellh+gap),aw,cellh)
             if kind=='detail':
                 draw_detail(el,text,spec,projected,transforms,{**slots,'ISO':region},scale,display_mode,label)
+                continue
+            if kind=='inclined':
+                receipt,geometry,transform=draw_inclined(el,text,spec,projected,transforms,VIEWS,posed_shapes.values(),region,k,display_mode,label)
+                inclined_receipts.append(receipt)
+                name='AUXILIARY '+label
+                auxiliary_projected[name]=geometry; auxiliary_transforms[name]=transform; auxiliary_regions[name]=region
+                auxiliary_refs[name]=spec
                 continue
             basis=VIEWS[spec['view']]
             offset=spec['offset_in']*25.4*CUTS[spec['view']][2]
@@ -224,17 +336,34 @@ def render_sheet(model, posed_shapes, prior_items=None, scale=None, title='Assem
                 el('line',x1=a[0],y1=a[1],x2=b[0],y2=b[1],stroke='black',stroke_width=.005,data_section_hatch=label+'-'+label)
             for curve in paths['visible']:
                 el('polyline',points=' '.join(f'{a:.6f},{b:.6f}' for a,b in map(xy,curve)),
-                   fill='none',stroke='black',stroke_width=.012,data_view=name,data_edge='visible')
+                   fill='none',stroke='black',stroke_width=.012,data_view=name,data_edge='visible',**conic_attributes(curve,xy))
             cutting_plane(el,text,spec,projected,transforms,label)
+    native_rims={}
+    hole_snaps=snap_targets(model,posed_shapes,projected,transforms,scale,display_mode,native_rims)
+    native_points=native_circle_points(projected,native_rims)
+    for view,items in native_slot_points(model,posed_shapes,projected,display_mode).items():
+        native_points.setdefault(view,{}).update(items)
+    prism_points=native_prism_edges(model,posed_shapes,projected,display_mode)
     drawing_sketch=[] if drawing_sketch is None else drawing_sketch
-    sketch=render_sketch(root,drawing_sketch,projected,transforms,slots,display_mode)
+    sketch=render_sketch(root,drawing_sketch,projected,transforms,slots,display_mode,native_points,prism_points)
     resolved_dims = render_dimensions(root, posed_shapes, dimensions if dimensions is not None else [], transforms, slots)
     resolved_dims += render_holes(root,model,posed_shapes,hole_dimensions if hole_dimensions is not None else [],
                                   projected,transforms,slots,scale,{d['id'] for d in resolved_dims})
     resolved_dims += render_locations(root,model,posed_shapes,hole_locations if hole_locations is not None else [],
                                       projected,transforms,slots,{d['id'] for d in resolved_dims})
+    hole_issues=diagnose_holes(model,posed_shapes,projected,transforms,slots,scale,hole_snaps,diagnose_hole_specs) if diagnose_hole_specs is not None else []
+    point_projected={**projected,**auxiliary_projected}
+    point_transforms={**transforms,**auxiliary_transforms}
+    point_regions={**slots,**auxiliary_regions}
+    point_issues=diagnose_point_references(diagnose_points,point_projected,display_mode,sketch,native_points,prism_points,auxiliary_refs) if diagnose_points is not None else []
     resolved_dims += render_points(root,point_dimensions if point_dimensions is not None else [],
-                                   projected,transforms,slots,display_mode,{d['id'] for d in resolved_dims},sketch)
+                                   point_projected,point_transforms,point_regions,display_mode,{d['id'] for d in resolved_dims},sketch,native_points,prism_points,auxiliary_refs)
+    if flexible:
+        # A removed view must never silently lose manufacturing annotations.
+        if any(n.get('data-view') in VIEWS and n.get('data-view') not in active_views for n in root.iter()):
+            raise ValueError('Cannot remove view with dependent dimensions or drawing sketch geometry')
+        if any(d.get('view') in VIEWS and d['view'] not in active_views for d in drawing_sketch):
+            raise ValueError('Cannot remove view with dependent drawing sketch geometry')
     # Separate leader rail below front view. Anchors are real model vertices;
     # occlusion and leader crossing are not solved by this preview.
     anchors = sorted(bom['anchors'],key=lambda a:(a['point_mm'][0],a['component_id']))
@@ -283,15 +412,20 @@ def render_sheet(model, posed_shapes, prior_items=None, scale=None, title='Assem
         text(split+.12,sh-1.65,'Balloon anchors: occlusion not checked',.08)
     else:
         text(.45,sh-1.65,{'visible':'VISIBLE EDGES','hidden':'HIDDEN EDGES DASHED','wireframe':'WIREFRAME REFERENCE - Occlusion not resolved'}[display_mode],.10)
+    text(.45,.43,'FIRST-ANGLE PROJECTION' if first_angle else 'THIRD-ANGLE PROJECTION',.10,data_projection_standard='first' if first_angle else 'third')
     block = render_title_block(root, title_block if title_block is not None else
                                default_block(title,revision,scale,sheet),sw-.5,sh-.25,scale=scale,sheet=sheet)
     gdt = render_annotations(root, annotations if annotations is not None else [], sw, sh)
     return {'svg':ET.tostring(root,encoding='unicode'), 'csv':bom_csv(bom['rows']),
             'item_ledger':bom['item_ledger'], 'scale':scale, 'sheet':sheet, 'title_block':block,
-            'snap_targets':snap_targets(model,posed_shapes,projected,transforms,scale,display_mode),
-            'point_targets':point_targets(projected,transforms,display_mode,sketch),
+            'snap_targets':[r for r in hole_snaps if not flexible or r['view'] in active_views],
+            **({'hole_reference_issues':hole_issues} if diagnose_hole_specs is not None else {}),
+            'point_targets':[r for r in point_targets(point_projected,point_transforms,display_mode,sketch,native_points,prism_points,auxiliary_refs) if not flexible or r['view'] in active_views],
+            **({'placement_frames':placement_frames,'placement_paths':placement_paths,'placement_bounds':list(usable)} if flexible else {}),
+            **({'point_reference_issues':point_issues} if diagnose_points is not None else {}),
             'dimensions':resolved_dims, 'annotations':gdt, 'display_mode':display_mode, 'section':section, 'detail':detail, 'break_view':break_view,
-            'view_offsets':view_offsets, 'balloon_positions':custom, 'view_frames':view_frames, 'auxiliary_views':auxiliary_views, 'drawing_sketch':drawing_sketch,
+            'view_offsets':view_offsets, 'view_alignment':view_alignment, 'balloon_positions':custom, 'view_frames':view_frames, 'auxiliary_views':auxiliary_views, 'inclined_view_receipts':inclined_receipts, 'drawing_sketch':drawing_sketch,
+            'projection_angle':'first' if first_angle else 'third',
             'projection':'sampled_wireframe_reference' if display_mode == 'wireframe' else 'brep_hidden_line'}
 
 
