@@ -60,7 +60,7 @@ try:
         page.locator('#new_sketch').click()
         box=page.locator('#canvas').bounding_box()
         # Click the actual projected Top plane, not the legacy Properties button.
-        x,y=page.evaluate("""()=>{const s=Math.min(120,Math.max(12,Math.min(W(),H())*.23/view.zoom));return project([-s/2,-s/2,0])}""")[:2]
+        x,y=page.evaluate("""()=>{const s=Math.max(.001,Math.min(W(),H())*.23/view.zoom);return project([-s/2,-s/2,0])}""")[:2]
         page.mouse.move(box['x']+x,box['y']+y);page.mouse.click(box['x']+x,box['y']+y)
         assert page.evaluate("draft.type==='sketch' && draft.plane==='XY'")
         page.locator('[data-profile=rectangle]').click()
@@ -109,7 +109,7 @@ try:
         # All three origin planes must be separately clickable from the same isometric view.
         for expected,world in [('XY',[-.5,-.5,0]),('XZ',[.5,0,.5]),('YZ',[0,.5,.5])]:
             page.locator('#new_sketch').click()
-            x,y=page.evaluate("""(v)=>{const s=Math.min(120,Math.max(12,Math.min(W(),H())*.23/view.zoom));return project(v.map(n=>n*s))}""",world)[:2]
+            x,y=page.evaluate("""(v)=>{const s=Math.max(.001,Math.min(W(),H())*.23/view.zoom);return project(v.map(n=>n*s))}""",world)[:2]
             page.mouse.click(box['x']+x,box['y']+y)
             assert page.evaluate('draft.plane')==expected
             page.locator('#cancel_sketch').click()
@@ -121,6 +121,16 @@ try:
         x,y=page.evaluate("project(mesh.datums.find(d=>d.id==='wp').origin)")[:2]
         page.mouse.click(box['x']+x,box['y']+y)
         assert page.evaluate("draft.type==='sketch' && draft.datum_ref==='wp'")
+        page.locator('#cancel_sketch').click()
+        # Pick a solid face directly, without activating a separate Properties command.
+        page.evaluate("""async()=>await commit({version:1,units:'mm',features:[
+            {id:'remote_s',type:'sketch',name:'Offset plate',kind:'rectangle',plane:'XY',x:120,y:0,w:30,h:20,offset:0},
+            {id:'remote_e',type:'extrude',name:'Offset extrusion',sketch:'remote_s',distance:10}
+        ]},null)""");ready()
+        page.locator('#new_sketch').click()
+        x,y=page.evaluate('project([120,0,10])')[:2]
+        page.mouse.move(box['x']+x,box['y']+y);page.mouse.click(box['x']+x,box['y']+y)
+        assert page.evaluate("draft.type==='sketch' && draft.face_source==='remote_e' && draft.sketch_face.kind==='PLANE'")
         page.locator('#cancel_sketch').click()
         # Exercise real projection controls, no injected geometry receipts.
         page.evaluate("""async()=>await commit({version:1,units:'mm',features:[
