@@ -111,7 +111,7 @@ class MultiRegion(unittest.TestCase):
         for fields,message in [
             ({'operation':'join','extent':'through_all'},'cuts only'),
             ({'operation':'cut','extent':'through_all','direction':'sideways'},'Unknown Through All direction'),
-            ({'operation':'join','extent':'one_side','distance':3,'taper':5},'untapered'),
+            ({'operation':'join','extent':'symmetric','distance':3,'taper':5},'one-sided distance only'),
         ]:
             with self.subTest(fields=fields):
                 m=self.extent_fixture()
@@ -119,3 +119,25 @@ class MultiRegion(unittest.TestCase):
                     'region_ids':['left','right'],**fields})
                 with self.assertRaisesRegex(ValueError,message):
                     rebuild(m)
+
+    def test_signed_tapered_closed_regions(self):
+        import math
+        for distance in (10,-10):
+            for angle in (5,-5):
+                with self.subTest(distance=distance,angle=angle):
+                    m=model(['other'])
+                    m['features'][0]['regions']=[
+                        {'id':'other','outer':square(0,0,20)},
+                        {'id':'second','outer':square(40,0,20)}]
+                    m['features'][1].update(distance=distance,taper=angle,region_ids=['other','second'])
+                    height=abs(distance)
+                    end=20-2*height*math.tan(math.radians(angle))
+                    expected=2*height*(400+20*end+end*end)/3
+                    shape=rebuild(m)
+                    self.assertTrue(shape.isValid())
+                    self.assertEqual(len(shape.Solids()),2)
+                    self.assertAlmostEqual(shape.Volume(),expected,places=5)
+        m=model(['frame'])
+        m['features'][1]['taper']=5
+        with self.assertRaisesRegex(ValueError,'inner loops'):
+            rebuild(m)
