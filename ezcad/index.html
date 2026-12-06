@@ -388,8 +388,7 @@ function parseRegionRows(raw, parseLoop) {
         // A single closed cell is unambiguous. Preserve explicit selections,
         // including an intentionally cleared or stale selection, on rerender.
         if(!Array.isArray(f.region_ids)){
-          const existing=model.features.find(x=>x.id===f.id&&x.sketch===s.id);
-          f.region_ids=(s.regions.length===1||existing)?s.regions.map(r=>r.id):[];
+          f.region_ids=s.regions.length===1?s.regions.map(r=>r.id):[];
         }
         const heading=document.createElement("p");heading.textContent="Select closed extrusion regions:";box.append(heading);
         const summary=document.createElement("p");summary.id="extrude_region_summary";summary.setAttribute("aria-live","polite");box.append(summary);
