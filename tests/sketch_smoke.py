@@ -156,13 +156,51 @@ try:
             x,y=page.evaluate('(p)=>sketchProject(p)',pt);page.mouse.click(box['x']+x,box['y']+y)
         click_sketch([0,0]);click_sketch([10,0])
         page.wait_for_function("document.querySelector('#sketch_dof').textContent==='3 DOF remaining'")
+        # Draft history must never undo the underlying document, even with an empty stack.
+        snapshot_js="""()=>JSON.stringify({entities:draft.region_entities,constraints:draft.region_constraints,
+            construction:draft.region_construction,positions:draft.region_dimension_positions||{},
+            parameters:draftParameterRows.get(draft)||{}})"""
+        before=page.evaluate(snapshot_js)
+        committed=page.evaluate("JSON.stringify(model)")
+        page.locator('#canvas').focus();page.keyboard.press('Control+z')
+        assert page.evaluate("mode==='sketch' && draft.region_entities.length===0")
+        page.keyboard.press('Control+z')
+        assert page.evaluate("JSON.stringify(model)")==committed
+        page.keyboard.press('Control+Shift+z')
+        assert page.evaluate(snapshot_js)==before
+        page.locator('#entity_undo').click()
+        assert page.evaluate("draft.region_entities.length===0")
+        page.locator('#entity_redo').click()
+        assert page.evaluate(snapshot_js)==before
         page.keyboard.press('d');click_sketch([10,0]);click_sketch([23,12])
-        inline=page.locator('#sketch_inline_dimension');inline.wait_for();inline.fill('24');inline.press('Enter')
-        page.wait_for_function("draft.region_constraints?.some(c=>c.type==='radius' && Math.abs(c.value-12)<1e-6)")
+        inline=page.locator('#sketch_inline_dimension');inline.wait_for();inline.fill('history_bore=24');inline.press('Enter')
+        page.wait_for_function("draft.region_constraints?.some(c=>c.type==='radius' && Math.abs(c.value-12)<1e-6) && !document.querySelector('#sketch_inline_dimension')")
+        page.wait_for_function("document.querySelector('#sketch_dof').textContent==='2 DOF remaining'")
+        after=page.evaluate(snapshot_js)
+        page.locator('#canvas').focus();page.keyboard.press('Control+z')
+        assert page.evaluate(snapshot_js)==before
+        page.wait_for_function("document.querySelector('#sketch_dof').textContent==='3 DOF remaining'")
+        page.keyboard.press('Control+y')
+        assert page.evaluate(snapshot_js)==after
+        page.wait_for_function("document.querySelector('#sketch_dof').textContent==='2 DOF remaining'")
+        # A new committed gesture after undo invalidates redo; a construction line is
+        # a separate transaction and cannot overwrite the recovered circle geometry.
+        page.keyboard.press('Control+z')
+        page.locator('#entity_construction').click()
+        click_sketch([-20,-20]);click_sketch([-20,20])
+        assert page.evaluate("draft.region_construction.length===1 && draft.region_constraints.length===0")
+        assert page.locator('#entity_redo').is_disabled()
+        page.locator('#entity_undo').click()
+        assert page.evaluate(snapshot_js)==before
+        page.locator('#canvas').focus();page.keyboard.press('d')
+        click_sketch([10,0]);click_sketch([23,12])
+        inline.wait_for();inline.fill('history_bore=24');inline.press('Enter')
+        page.wait_for_function("draft.region_constraints?.some(c=>c.type==='radius' && Math.abs(c.value-12)<1e-6) && !document.querySelector('#sketch_inline_dimension')")
         page.wait_for_function("document.querySelector('#sketch_dof').textContent==='2 DOF remaining'")
         page.locator('#finish_sketch').click();ready()
         assert page.locator('#sketch_dof').is_hidden()
         assert page.evaluate("model.features.at(-1).region_constraints.some(c=>c.type==='radius' && Math.abs(c.value-12)<1e-6)")
+        assert page.evaluate("model.parameters.history_bore.display_factor===2")
         # Drive distances and angles on independent geometry using the actual annotation editor.
         page.locator('#new').click();ready();page.evaluate("model.units='mm'")
         page.locator('#new_sketch').click();page.locator('[data-plane=XY]').click();page.locator('#multi_entity_start').click()
