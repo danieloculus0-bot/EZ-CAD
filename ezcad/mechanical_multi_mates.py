@@ -83,13 +83,13 @@ def solve(by_id, spec, resolve):
         return blocks
     def residual(x,base):return np.concatenate([np.r_[p/scale,a] for p,a in errors(poses(x,base))])
     # An exactly reversed axis is a stationary point of the vector residual.
-    # Seed the opposite orientation explicitly for a grounded Insert pair.
+    # Seed the opposite orientation explicitly for grounded face/rim pairs.
     # Only the numerical starting pose changes; all rows still solve together.
     for kind,a,b,pa,na,pb,nb,off,flip in pairs:
-        if kind!='insert' or (a in grounds)==(b in grounds):continue
+        if kind not in ('insert','mate','flush') or (a in grounds)==(b in grounds):continue
         moving=b if a in grounds else a
         ta,ra=seed[a];tb,rb=seed[b]
-        da,db=ra.apply(na),rb.apply(nb);sign=-1 if flip else 1
+        da,db=ra.apply(na),rb.apply(nb);sign=-1 if kind=='mate' or (kind=='insert' and flip) else 1
         if np.dot(da,db)*sign < -1+1e-8:
             direction=db if moving==b else da
             perpendicular=np.cross(direction,np.eye(3)[np.argmin(np.abs(direction))])
