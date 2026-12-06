@@ -804,14 +804,33 @@ def run(raw: bytes, settings=None):
     return _report(raw, unit, out_unit, s, rec, bends, ents, blank, exact)
 
 
-def recognize_only(raw: bytes, settings=None):
+def _folded_preview(rec):
+    """Optional display-only tessellation, keyed to the exact recognition face indices.
+
+    The sheet-development engine never consumes this mesh. Bound preview size so
+    complex STEP parts can still use the exact face list and development API.
+    """
+    faces, out, count = rec['faces'], [], 0
+    for i, face in enumerate(faces):
+        vertices, triangles = face.tessellate(0.3, 0.2)
+        count += len(triangles)
+        if count > 30000:
+            return {'available': False, 'reason': 'Folded preview exceeds display limit; use the stationary face list.'}
+        out.append({'index': i, 'kind': _surface_kind(face),
+                    'selectable': _surface_kind(face) == 'plane' and (i in rec['skin'] or i in rec['b_side']),
+                    'vertices': [list(v.toTuple()) for v in vertices],
+                    'triangles': [list(t) for t in triangles]})
+    return {'available': True, 'faces': out, 'units': 'mm'}
+
+
+def recognize_only(raw: bytes, settings=None, include_preview=False):
     """Preview: recognition without development (issues are returned, not raised)."""
     s = {**DEFAULTS, **(settings or {})}
     solid = load_step(raw)
     rec = recognize(solid, s['fixed_face'], s['rips'])
     unit = detect_step_unit(raw)
     sc = 1 / UNIT_MM[unit]
-    return {'source_units': unit, 'thickness': rec['thickness'] * sc,
+    result = {'source_units': unit, 'thickness': rec['thickness'] * sc,
             'fixed_face': {'index': rec['fixed'], 'signature': face_signature(rec['faces'][rec['fixed']])},
             'faces': {'total': len(rec['faces']), 'sheet_side': len(rec['skin']), 'opposite_side': len(rec['b_side']),
                       'thickness_walls': len(rec['side_faces'])},
@@ -821,6 +840,12 @@ def recognize_only(raw: bytes, settings=None):
                                 'midpoint': [x * sc for x in rec['edges'][ei][0].positionAt(0.5).toTuple()]}
                                for ei in sorted(rec['tangent_edges']) if all(f in rec['skin'] for f in rec['edges'][ei][1])],
             'issues': rec['issues'], 'checks': rec['checks']}
+    if include_preview:
+        try:
+            result['folded_preview'] = _folded_preview(rec)
+        except Exception:
+            result['folded_preview'] = {'available': False, 'reason': 'Folded preview unavailable; use the stationary face list.'}
+    return result
 
 
 def _report(raw, unit, out_unit, s, rec, bends, ents, blank, exact):
@@ -974,7 +999,7 @@ def execute(data):
     settings = data.get('settings') or {}
     try:
         if op == 'recognize':
-            return recognize_only(raw, settings)
+            return recognize_only(raw, settings, include_preview=bool(data.get('include_preview', False)))
         if op == 'develop':
             return make_document(raw, settings, data.get('filename', 'formed.step'), embed_source=bool(data.get('embed_source', True)))
         if op == 'regenerate':
