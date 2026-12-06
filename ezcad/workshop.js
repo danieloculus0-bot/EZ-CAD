@@ -530,7 +530,7 @@ const no=document.createElement('div');no.className='cad-noresults';no.textConte
 let category='solid', lastMode='', focusCommand=null;const search=$('cad_search');
 function choose(cat){category=cat;search.value='';refresh()}
 function getState(){const fs=model.features.filter(f=>!f.suppressed);return {fs,solid:!!mesh?.properties,sketches:fs.filter(f=>f.type==='sketch'),assembly:fs.some(f=>f.type==='component'),moving:fs.some(f=>f.type==='component'&&['revolute','slider'].includes(f.joint?.kind)&&!f.joint?.coupling)}}
-function prerequisite(c,s){if(c.sel==='#native_move_copy')return s.solid&&!s.assembly?'':'Create a native part solid first.';if(c.sel==='#ribbon_project_geometry')return draft?.type==='sketch'&&s.solid?'':'Start a sketch on a plane with an existing solid.';if(c.sel==='#finish_sketch')return draft?.type==='sketch'&&draft.kind?'':'Start a sketch and draw a profile first.';if(c.sel==='#cancel_sketch')return ['sketch','sketch_setup'].includes(draft?.type)?'':'No sketch is being edited.';if(c.sel==='#new_sketch'&&draft)return 'Finish or cancel the current command first.';if(c.sel==='[data-feature="loft"]'&&s.sketches.length<2)return 'Create two or more closed sketches on separate planes first.';if(['[data-feature="extrude"]','[data-feature="revolve"]','[data-feature="sweep"]'].includes(c.sel)&&!s.sketches.length)return 'Create and finish a closed sketch first.';if(['[data-work="hole"]','[data-feature="fillet"]','[data-feature="chamfer"]','[data-feature="shell"]','[data-feature="scale"]','#sheet_export'].includes(c.sel)&&!s.solid)return 'Create a solid part first.';if(c.sel==='#drive_joint'&&!s.moving)return 'Insert parts and define an independent moving joint first.';if(c.sel==='#add_component'&&s.fs.length&&!s.assembly)return 'Start a new empty assembly document first.';if(c.sel==='#flat_export'&&!s.fs.some(f=>['sheet_face','sheet_metal'].includes(f.type)))return 'Create a sheet metal part first.';if(c.sel==='#sm_face'&&s.fs.length)return 'Start an empty document for a sheet metal Face.';if(['#sm_flange','#sm_tab','#sm_slot','#sm_hole','#sm_cut'].includes(c.sel)&&!s.fs.some(f=>f.type==='sheet_face'))return 'Create a native sheet metal Face first.';if(['#sm_unfold','#sm_refold','#sm_flat'].includes(c.sel)&&!s.fs.some(f=>['sheet_face','sheet_metal'].includes(f.type)))return 'Create a sheet metal part first.';if(['[data-work="linear_pattern"]','[data-work="circular_pattern"]','[data-work="mirror"]'].includes(c.sel)&&!s.fs.some(f=>['extrude','revolve','sweep','loft','hole','sheet_metal'].includes(f.type)))return 'Create a repeatable solid or cut feature first.';return ''}
+function prerequisite(c,s){if(c.sel==='#native_move_copy')return s.solid&&!s.assembly?'':'Create a native part solid first.';if(c.sel==='#ribbon_project_geometry')return draft?.type==='sketch'&&s.solid?'':'Start a sketch on a plane with an existing solid.';if(c.sel==='#finish_sketch')return draft?.type==='sketch'&&draft.kind?'':'Start a sketch and draw a profile first.';if(c.sel==='#cancel_sketch')return ['sketch','sketch_setup'].includes(draft?.type)?'':'No sketch is being edited.';if(c.sel==='#new_sketch'&&draft)return 'Finish or cancel the current command first.';if(c.sel==='[data-feature="loft"]'&&(s.sketches.length===0||(s.sketches.length<2&&!s.fs.some(f=>f.type==='datum_point'&&!f.suppressed))))return 'Create two closed sketches, or a closed sketch and a construction point.';if(['[data-feature="extrude"]','[data-feature="revolve"]','[data-feature="sweep"]'].includes(c.sel)&&!s.sketches.length)return 'Create and finish a closed sketch first.';if(['[data-work="hole"]','[data-feature="fillet"]','[data-feature="chamfer"]','[data-feature="shell"]','[data-feature="scale"]','#sheet_export'].includes(c.sel)&&!s.solid)return 'Create a solid part first.';if(c.sel==='#drive_joint'&&!s.moving)return 'Insert parts and define an independent moving joint first.';if(c.sel==='#add_component'&&s.fs.length&&!s.assembly)return 'Start a new empty assembly document first.';if(c.sel==='#flat_export'&&!s.fs.some(f=>['sheet_face','sheet_metal'].includes(f.type)))return 'Create a sheet metal part first.';if(c.sel==='#sm_face'&&s.fs.length)return 'Start an empty document for a sheet metal Face.';if(['#sm_flange','#sm_tab','#sm_slot','#sm_hole','#sm_cut'].includes(c.sel)&&!s.fs.some(f=>f.type==='sheet_face'))return 'Create a native sheet metal Face first.';if(['#sm_unfold','#sm_refold','#sm_flat'].includes(c.sel)&&!s.fs.some(f=>['sheet_face','sheet_metal'].includes(f.type)))return 'Create a sheet metal part first.';if(['[data-work="linear_pattern"]','[data-work="circular_pattern"]','[data-work="mirror"]'].includes(c.sel)&&!s.fs.some(f=>['extrude','revolve','sweep','loft','hole','sheet_metal'].includes(f.type)))return 'Create a repeatable solid or cut feature first.';return ''}
 function context(s){if(draft?.type==='sketch_setup')return ['1 · Choose a plane','Pick the top, front or right plane in Properties.','Choose plane',()=>document.querySelector('[data-plane]')?.focus()];if(draft?.type==='sketch'&&!draft.kind)return ['2 · Draw a shape','Choose a sketch tool, Insert Image, or Auto Sketch.','Show sketch tools',()=>choose('sketch')];if(draft?.type==='sketch')return ['3 · Finish your sketch','Set exact dimensions or drag the profile; a closed sketch need not be fully constrained.','Finish Sketch',()=>$('finish_sketch').click()];if(draft)return ['Editing a feature','Set the dimensions in Properties, then apply or cancel the command.','Show properties',()=>$('form').scrollIntoView({block:'nearest'})];if(s.assembly)return ['Assembly','Insert another part, edit a component to add a joint, or drive an existing joint.','Assembly tools',()=>choose('assembly')];if(s.sketches.length&&!s.solid)return ['4 · Make it 3D','Choose Extrude, Revolve, Sweep or Loft.','Extrude',()=>{choose('solid');document.querySelector('[data-feature="extrude"]').click()}];if(s.solid)return ['Refine your part','Add holes, round or bevel edges, repeat features, or export your design.','Modify tools',()=>choose('modify')];return ['1 · Start your first part','Create a 2D sketch, draw a closed profile, then use Extrude.','Start 2D Sketch',()=>{choose('sketch');$('new_sketch').click()}]}
 function refresh(){const state=getState();const q=search.value.trim().toLowerCase().split(/\s+/).filter(Boolean);let count=0;for(const c of commands){const allowed=category==='all'||category===c.cat||c.cat==='view'||(category==='solid'&&c.sel==='#new_sketch')||(category==='sketch'&&c.sel==='#auto_sketch')||(category==='generation'&&c.sel==='#insert_image');const hay=[c.title,c.sub,c.description,c.cat].join(' ').toLowerCase();const visible=q.length?q.every(v=>hay.includes(v)):allowed;c.b.hidden=!visible;if(visible)count++;const reason=prerequisite(c,state);if(reason)c.b.setAttribute('aria-disabled','true');else c.b.removeAttribute('aria-disabled');c.b.title=c.title+' · '+c.description+(reason?' '+reason:'')}
 for(const g of Object.values(groups))g.hidden=!commands.some(c=>c.g===g&&!c.b.hidden);no.hidden=count!==0;nav.querySelectorAll('[data-cad-tab]').forEach(b=>b.setAttribute('aria-selected',String(!q.length&&b.dataset.cadTab===category)));const [step,tip,label,action]=context(state);$('cad_step').textContent=focusCommand?focusCommand.title:step;$('cad_tip').textContent=focusCommand?(prerequisite(focusCommand,state)||focusCommand.description):tip;$('cad_next').textContent=label;$('cad_next').onclick=action;}
@@ -2494,5 +2494,44 @@ style.textContent=`
       }
       applyBefore();
     };
+  };
+})();
+
+// Pick the actual construction point rather than entering endpoint coordinates.
+(()=>{
+  let pick=null,hover=null,press=null;
+  const active=()=>mode==='model'&&draft?.type==='loft'&&draft===pick;
+  const points=()=>{const options=new Set([...($('f_loft_point')?.options||[])].map(o=>o.value));return (mesh.construction||[]).filter(x=>x.kind==='point'&&options.has(x.id))};
+  const hit=e=>{
+    const p=loc(e),matches=points().map(row=>{const q=project(row.position);return {row,d:Math.hypot(q[0]-p[0],q[1]-p[1])}}).filter(x=>x.d<=10).sort((a,b)=>a.d-b.d);
+    return matches.length&&!(matches[1]&&Math.abs(matches[1].d-matches[0].d)<1)?matches[0].row:null;
+  };
+  const render=renderForm;renderForm=function(){
+    render();
+    if(pick!==draft){pick=hover=press=null}
+    if(draft?.type!=='loft'||!$('f_loft_point'))return;
+    const f=draft,b=document.createElement('button');b.type='button';b.id='loft_pick_point';b.textContent='Pick end point in viewport';
+    b.disabled=!points().length;
+    b.onclick=()=>{pick=f;hover=null;status('Click a construction point to terminate the loft');draw()};
+    $('f_loft_point').closest('.field').after(b);
+  };
+  c.addEventListener('pointerdown',e=>{press=active()&&e.button===0&&!keyMode&&!e.shiftKey&&!e.ctrlKey&&!e.altKey&&!e.metaKey?loc(e):null},true);
+  c.addEventListener('pointermove',e=>{if(active()&&!e.buttons&&!keyMode){const h=hit(e);if(h!==hover){hover=h;draw()}}},true);
+  c.addEventListener('pointerleave',()=>{if(hover){hover=null;draw()}});
+  c.addEventListener('pointercancel',()=>press=null);
+  c.addEventListener('click',e=>{
+    const p=press;press=null;if(!p||!active()||keyMode||e.button!==0||e.shiftKey||e.ctrlKey||e.altKey||e.metaKey)return;
+    const q=loc(e);if(Math.hypot(q[0]-p[0],q[1]-p[1])>4)return;
+    const row=hit(e);if(!row)return;
+    e.preventDefault();e.stopImmediatePropagation();
+    const field=$('f_loft_point');field.value=row.id;pick=hover=null;
+    field.dispatchEvent(new Event('input',{bubbles:true}));status('Loft end point selected');draw();
+  },true);
+  const prior=draw;draw=function(){
+    prior();if(!active())return;
+    ctx.save();try{for(const row of points()){
+      const [x,y]=project(row.position);
+      ctx.fillStyle=hover?.id===row.id?'#ffffff':'#bcf36b';ctx.beginPath();ctx.arc(x,y,6,0,2*Math.PI);ctx.fill();
+    }}finally{ctx.restore()}
   };
 })();
