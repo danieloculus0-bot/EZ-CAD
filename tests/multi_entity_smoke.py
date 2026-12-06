@@ -274,6 +274,17 @@ try:
         page.locator('[data-view=top]').click();page.locator('#fit').click()
         original_view=page.evaluate('JSON.stringify(view)')
         page.locator('[data-feature=fillet]').click()
+        # Exercise the same temporary mesh swap used by the shared preview
+        # renderer. Neither selection nor the shared hit service may use it.
+        assert page.evaluate("""()=>{
+            const original=mesh,source=selectionGeometry();
+            try{
+                mesh={vertices:[],triangles:[],edges:[],edge_refs:[],face_meshes:[],properties:null};
+                const p=project([0,-10,0]);
+                const hits=window.ezcadNativePickIndex.edges(p);
+                return selectionGeometry()===source&&hits.some(h=>h.hidden&&Math.abs(h.ref.center[2])<1e-6);
+            }finally{mesh=original}
+        }""")
         assert page.locator('#edge_select_through').is_checked()
         point=model_screen([0,-10,0])
         page.mouse.move(*point);page.mouse.click(*point)
