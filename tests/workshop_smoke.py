@@ -150,14 +150,70 @@ try:
         saved_part=d.value
         assert saved_part.suggested_filename=='part.EZpt'
         part_bytes=saved_part.path().read_bytes()
-        assert json.loads(part_bytes)['document_kind']=='part'
+        part_doc=json.loads(part_bytes)
+        assert part_doc['document_kind']=='part'
+        source_id=part_doc['document_id']
 
         new_native('assembly')
         page.locator('[data-cad-tab=all]').click()
         page.locator('#component_file').set_input_files({
             'name':'part.EZpt','mimeType':'application/json','buffer':part_bytes})
+        assert page.locator('#f_tx').is_disabled()
         apply()
         assert abs(volume()-1)<1e-6
+        assert page.evaluate('model.features[0].grounded') is True
+        assert page.evaluate('model.features[0].source_link.document_id')==source_id
+        assert page.evaluate("['tx','ty','tz','rx','ry','rz'].every(k=>model.features[0][k]===0)")
+        row=page.locator('#tree .node').first
+        row.click(button='right')
+        assert '✓' in page.locator('#ez_model_context [data-command=grounded]').inner_text()
+        page.locator('#ez_model_context [data-command=grounded]').click()
+        ready()
+        assert page.evaluate('model.features[0].grounded') is False
+        row.click(button='right')
+        page.locator('#ez_model_context [data-command=grounded]').click()
+        ready()
+        assert page.evaluate('model.features[0].grounded') is True
+        # Repeat the same native definition, preserving distinct occurrence IDs.
+        page.locator('#component_file').set_input_files({
+            'name':'part.EZpt','mimeType':'application/json','buffer':part_bytes})
+        page.locator('#f_tx').fill('4')
+        apply()
+        assert abs(volume()-2)<1e-6
+        assert page.evaluate('model.features[1].grounded') is False
+        occurrence_ids=page.evaluate('model.features.map(f=>f.id)')
+        # Edit the source using ordinary UI, then switch back to the assembly.
+        page.get_by_role('tab',name='part.EZpt',exact=True).click()
+        page.locator('#tree .node').last.dblclick()
+        page.locator('#f_distance').fill('0.75')
+        apply()
+        assert abs(volume()-1.5)<1e-6
+        page.get_by_role('tab',name='Untitled assembly *',exact=True).click()
+        page.wait_for_function("model.features.every(f=>Math.abs(f.document.features.find(x=>x.type==='extrude').distance-19.05)<1e-8)",timeout=15000)
+        ready()
+        assert abs(volume()-3)<1e-6
+        assert page.evaluate('model.features.map(f=>f.id)')==occurrence_ids
+        assert page.evaluate('model.features[1].tx')==101.6
+        # Close the source so a moved revision can be located explicitly.
+        page.get_by_role('button',name='Close part.EZpt',exact=True).click()
+        row.click(button='right')
+        page.locator('#ez_model_context [data-command=relink]').click()
+        wrong=dict(part_doc,document_id='f'*32)
+        page.locator('#assembly_relink_file').set_input_files({
+            'name':'wrong.EZpt','mimeType':'application/json','buffer':json.dumps(wrong).encode()})
+        page.wait_for_function("document.querySelector('#status').textContent.includes('Wrong source document identity')")
+        assert abs(volume()-3)<1e-6
+        # A valid revision uses the same document identity, not its filename.
+        revised=json.loads(part_bytes)
+        next(f for f in revised['features'] if f['type']=='extrude')['distance']=25.4
+        row.click(button='right')
+        page.locator('#ez_model_context [data-command=relink]').click()
+        page.locator('#assembly_relink_file').set_input_files({
+            'name':'renamed.EZpt','mimeType':'application/json','buffer':json.dumps(revised).encode()})
+        page.wait_for_function("model.features.every(f=>f.source_link.filename==='renamed.EZpt')",timeout=15000)
+        ready()
+        assert abs(volume()-4)<1e-6
+        assert page.evaluate('model.features.map(f=>f.id)')==occurrence_ids
         with page.expect_download() as d:
             page.locator('#save').click()
         saved_assembly=d.value
@@ -165,8 +221,9 @@ try:
         assembly_bytes=saved_assembly.path().read_bytes()
         assembly=json.loads(assembly_bytes)
         assert assembly['document_kind']=='assembly'
-        assert len(assembly['features'])==1
-        occurrence_id=assembly['features'][0]['id']
+        assert len(assembly['features'])==2
+        assert assembly['features'][0]['grounded'] is True
+        assert assembly['features'][0]['source_link']['document_id']==source_id
 
         new_native('part')
         page.locator('#file').set_input_files({
@@ -180,8 +237,9 @@ try:
         page.wait_for_function("document.querySelector('#docname').textContent==='assembly.EZasm'")
         ready()
         assert page.evaluate('model.document_kind')=='assembly'
-        assert page.evaluate('model.features[0].id')==occurrence_id
-        assert abs(volume()-1)<1e-6
+        assert page.evaluate('model.features.map(f=>f.id)')==occurrence_ids
+        assert page.evaluate('model.features[0].grounded') is True
+        assert abs(volume()-4)<1e-6
         assert not errors, errors
         browser.close();print('PASS: hole, pattern, mirror, drawing, sheet-metal, flat DXF, assembly placement and typed native round trip')
 finally:
