@@ -797,8 +797,8 @@ try:
         field.press('Enter')
         page.wait_for_function("!draft && Math.abs(mesh.properties.volume-5460)<.02",timeout=20000)
         assert abs(page.evaluate('model.features.at(-1).distance')+3.175)<1e-8
-        # Real kernel preview results are deliberately released out of order.
-        # Neither a stale success nor a stale error may change the current preview.
+        # Hold real kernel receipts while typing rapidly. The shared queue must
+        # drop superseded requests and never display a stale success or error.
         page.evaluate("""async()=>await commit({version:1,units:'in',features:[
             {id:'base',name:'Preview profile',type:'sketch',kind:'rectangle',plane:'XY',x:0,y:0,w:40,h:20},
             {id:'plate',name:'Preview block',type:'extrude',sketch:'base',distance:10}
@@ -821,12 +821,18 @@ try:
         page.mouse.click(*model_screen([0,0,10]))
         page.locator('#f_distance').fill('5 mm')
         page.wait_for_function('window.faceResults.some(x=>x.distance===5&&x.ready)',timeout=20000)
+        page.locator('#f_distance').fill('1 mm')
+        page.wait_for_function('nativePreviewWaiting!==null')
         page.locator('#f_distance').fill('-2 mm')
+        page.wait_for_function('nativePreviewWaiting!==null')
+        assert not page.evaluate('window.faceResults.some(x=>x.distance===1||x.distance===-2)')
+        page.evaluate('window.faceResults.find(x=>x.distance===5&&x.ready).release()')
         page.wait_for_function('window.faceResults.some(x=>x.distance===-2&&x.ready)',timeout=20000)
+        assert not page.evaluate('window.faceResults.some(x=>x.distance===1)')
+        assert page.evaluate('nativePreview===null')
         page.evaluate('window.faceResults.find(x=>x.distance===-2&&x.ready).release()')
         page.wait_for_function('nativePreview && Math.abs(nativePreview.data.properties.volume-6400)<.02',timeout=20000)
-        page.evaluate('window.faceResults.filter(x=>x.distance===5&&x.ready).forEach(x=>x.release())')
-        page.wait_for_timeout(150)
+        assert page.evaluate('nativePreview.totalMs>=nativePreview.elapsedMs&&nativePreview.elapsedMs>=0')
         assert abs(page.evaluate('nativePreview.data.properties.volume')-6400)<.02
         assert page.evaluate('JSON.stringify(model)')==preview_base
         assert page.evaluate('[history.length,future.length]')==preview_history
@@ -834,18 +840,23 @@ try:
         page.wait_for_function('window.faceResults.some(x=>x.distance===-20&&x.ready)',timeout=20000)
         assert page.evaluate('window.faceResults.find(x=>x.distance===-20).failed===true')
         page.locator('#f_distance').fill('3 mm')
+        page.wait_for_function('nativePreviewWaiting!==null')
+        assert not page.evaluate('window.faceResults.some(x=>x.distance===3)')
+        page.evaluate('window.faceResults.find(x=>x.distance===-20&&x.ready).release()')
         page.wait_for_function('window.faceResults.some(x=>x.distance===3&&x.ready)',timeout=20000)
+        assert page.evaluate('nativePreview===null')
         page.evaluate('window.faceResults.find(x=>x.distance===3&&x.ready).release()')
         page.wait_for_function('nativePreview && Math.abs(nativePreview.data.properties.volume-10400)<.02',timeout=20000)
-        page.evaluate('window.faceResults.find(x=>x.distance===-20&&x.ready).release()')
-        page.wait_for_timeout(150)
         assert abs(page.evaluate('nativePreview.data.properties.volume')-10400)<.02
         assert page.locator('#native_preview_note').inner_text().startswith('Preview:')
         page.locator('#f_distance').fill('4 mm')
         page.wait_for_function('window.faceResults.some(x=>x.distance===4&&x.ready)',timeout=20000)
+        page.locator('#f_distance').fill('6 mm')
+        page.wait_for_function('nativePreviewWaiting!==null')
         page.locator('#f_distance').press('Escape')
         page.evaluate('window.faceResults.filter(x=>x.ready&&!x.released).forEach(x=>x.release())')
-        page.wait_for_timeout(150)
+        page.wait_for_function('!nativePreviewBusy')
+        assert not page.evaluate('window.faceResults.some(x=>x.distance===6)')
         assert page.evaluate('!draft && !nativePreview')
         assert page.evaluate('JSON.stringify(model)')==preview_base
         assert page.evaluate('[history.length,future.length]')==preview_history
