@@ -1491,6 +1491,30 @@ function moveMixedHandle(loop,handle,p){
   };
   zoom.onclick=()=>arm('zoom');normal.onclick=()=>arm('normal');
   through.onclick=()=>{selectThrough=!selectThrough;through.setAttribute('aria-pressed',String(selectThrough));if(valid()){menu.hidden=true;hover=null;draw()}else say(selectThrough?'Select through enabled for navigation picks':'Select through disabled')};
+  function referenceCurvePoint(curve,t){
+    if(curve.points)return curve.points[0].map((v,i)=>v+t*(curve.points[1][i]-v));
+    return curve.center.map((v,i)=>v+curve.u[i]*Math.cos(2*Math.PI*t)+curve.v[i]*Math.sin(2*Math.PI*t));
+  }
+  function referenceCurveHit(curve,x,y){
+    // Find nearest display location, then evaluate the analytic world curve
+    // at its parameter. Display chord interpolation never becomes geometry.
+    const distance=t=>{const q=project(referenceCurvePoint(curve,t));return (x-q[0])**2+(y-q[1])**2};
+    let t=0;
+    if(curve.points){
+      const a=project(curve.points[0]),b=project(curve.points[1]),dx=b[0]-a[0],dy=b[1]-a[1];
+      t=Math.max(0,Math.min(1,((x-a[0])*dx+(y-a[1])*dy)/(dx*dx+dy*dy||1)));
+    }else{
+      let best=Infinity,k=0;
+      for(let i=0;i<64;i++){const d=distance(i/64);if(d<best){best=d;k=i}}
+      let a=(k-1)/64,b=(k+1)/64;
+      for(let i=0;i<25;i++){const m=a+(b-a)/3,n=b-(b-a)/3;if(distance(m)<distance(n))b=n;else a=m}
+      t=((a+b)/2+1)%1;
+    }
+    const p=referenceCurvePoint(curve,t),q=project(p);
+    return {fraction:t,point:p,z:q[2],distance:Math.hypot(x-q[0],y-q[1])};
+  }
+  window.ezcadProjectedCurvePoint=referenceCurvePoint;
+  window.ezcadProjectedCurveHit=referenceCurveHit;
   function hits(x,y){
     if(!valid())return [];
     const {data,kind}=session,faces=[],edges=[];
@@ -1522,6 +1546,10 @@ function moveMixedHandle(loop,handle,p){
               const id=curve.vertex_ids?.[i];if(!id)continue;
               add(p,{key:'path:'+path.id+':'+id,label:'Projected edge endpoint',path_ref:path.id,path_vertex:id});
             }
+            if(!points.some(p=>p.distance<=5)||selectThrough){
+              const hit=referenceCurveHit(curve,x,y);
+              if(hit.distance<=7)add(hit.point,{key:'projected:'+path.id+':'+curve.id,label:'Projected '+curve.kind+' point',path_ref:path.id,path_curve:curve.id,fraction:hit.fraction});
+            }
           }
         }
       }
@@ -1549,6 +1577,17 @@ function moveMixedHandle(loop,handle,p){
           }
         }
         if(best)edges.push(best);
+      }
+    }
+    if(kind==='zoom'){
+      for(const path of data.spatial_paths||[]){
+        for(const curve of path.projected||[]){
+          const hit=referenceCurveHit(curve,x,y);
+          if(hit.distance>7)continue;
+          if(!selectThrough&&hit.z<frontFace(x,y,data).z-Math.max(.2,1/view.zoom))continue;
+          const points=curve.points||Array.from({length:65},(_,i)=>referenceCurvePoint(curve,i/64));
+          edges.push({kind:'reference_curve',key:'projected:'+path.id+':'+curve.id,label:'Projected '+curve.kind,points,z:hit.z,distance:hit.distance});
+        }
       }
     }
     if(kind==='feature_edge'){
@@ -1643,7 +1682,7 @@ function moveMixedHandle(loop,handle,p){
     if(!valid())featureEdgeSession();
     if(!valid())return;
     const next=hits(...loc(e))[0]||null;
-    if(next?.key!==hover?.key||kindOfMovingPoint(next)){hover=next;draw()}
+    if(next?.key!==hover?.key||kindOfMovingPoint(next)||next?.path_curve){hover=next;draw()}
   });
   c.addEventListener('pointerleave',()=>{if(valid()&&menu.hidden&&hover){hover=null;draw()}});
   const baseDraw=draw;
@@ -2330,7 +2369,7 @@ function moveMixedHandle(loop,handle,p){
       if(item.plane_source)row=copy(item.plane_source);
       else if(item.path_ref){
         if(!earlierFeatures(f).some(x=>x.id===item.path_ref)){status('Choose a point on an earlier 3D sketch',true);arm(s);return}
-        row={path_ref:item.path_ref,path_vertex:item.path_vertex};
+        row=item.path_curve?{path_ref:item.path_ref,path_curve:item.path_curve,fraction:item.fraction}:{path_ref:item.path_ref,path_vertex:item.path_vertex};
       }else if(item.point_ref){
         if(!earlierFeatures(f).some(x=>x.id===item.point_ref)){status('Choose an earlier construction point',true);arm(s);return}
         row={point_ref:item.point_ref};
