@@ -26,9 +26,23 @@ function same(a,b){
         && x.role.every((v,i)=>v===y.role[i]);
 }
 let selectionInput=null;
-function selectionGeometry(){
-    return selectionInput?.draft===draft&&selectionInput?.model===model?selectionInput.data:mesh;
+let committedSelection={model,data:mesh};
+function committedGeometry(){
+    // commit() installs the new model and mesh before rendering any controls.
+    if(committedSelection.model!==model)committedSelection={model,data:mesh};
+    return committedSelection.data;
 }
+function hasSelectionInput(){
+    return !!draft&&selectionInput?.draft===draft&&selectionInput?.model===model;
+}
+function selectionGeometry(){
+    return hasSelectionInput()?selectionInput.data:committedGeometry();
+}
+const selectionShowMesh=showMesh;
+showMesh=function(data,doFit=false){
+    committedSelection={model,data};
+    return selectionShowMesh(data,doFit);
+};
 async function loadSelectionInput(f){
     const base=model, revision=requestId;
     const button=$('reselect_input')||$('extent_pick_face');if(button)button.disabled=true;
@@ -47,7 +61,27 @@ async function loadSelectionInput(f){
 }
 // Edge treatment picks are handled by the command-local select-through controller below.
 
-draw=function(){const committedMesh=mesh;mesh=selectionGeometry();try{oldDraw();if(!draft||mode!=='model')return;if(draft.edge_refs)for(const [i,r] of (mesh.edge_refs||[]).entries())if(draft.edge_refs.some(s=>same(s,r))){const p=mesh.edges[i].map(v=>project(v));for(let j=1;j<p.length;j++)line(p[j-1],p[j],'#bcf36b',3)}if(draft.face_ref){const f=(mesh.face_meshes||[]).find(a=>same(a.ref,draft.face_ref));if(f){ctx.fillStyle='#bcf36b55';for(const t of f.triangles){ctx.beginPath();t.forEach((i,j)=>{const p=project(f.vertices[i]);j?ctx.lineTo(p[0],p[1]):ctx.moveTo(p[0],p[1])});ctx.closePath();ctx.fill()}}}}finally{mesh=committedMesh}};
+draw=function(){
+    const displayMesh=mesh,source=selectionGeometry();
+    // A transient preview may set mesh for the duration of draw(). Preserve
+    // that render while using the committed/input body for selection overlays.
+    mesh=hasSelectionInput()?source:displayMesh;
+    try{
+        oldDraw();
+        if(!draft||mode!=='model')return;
+        for(const [i,r] of (source.edge_refs||[]).entries())if(draft.edge_refs?.some(s=>same(s,r))){
+            const p=source.edges[i].map(v=>project(v));
+            for(let j=1;j<p.length;j++)line(p[j-1],p[j],'#bcf36b',3);
+        }
+        const faces=[draft.face_ref,...(draft.face_refs||[])].filter(Boolean);
+        ctx.save();try{
+            ctx.fillStyle='#bcf36b55';
+            for(const f of source.face_meshes||[])if(faces.some(r=>same(r,f.ref)))for(const t of f.triangles){
+                ctx.beginPath();t.forEach((i,j)=>{const p=project(f.vertices[i]);j?ctx.lineTo(p[0],p[1]):ctx.moveTo(p[0],p[1])});ctx.closePath();ctx.fill();
+            }
+        }finally{ctx.restore()}
+    }finally{mesh=displayMesh}
+};
 drawSketch=function(){if(draft?.type!=='path')return oldDrawSketch();const f=draft;draft=null;oldDrawSketch();draft=f;const ps=(f.path||[]).map(v=>sketchProject([v[0],v[2]]));for(let i=1;i<ps.length;i++)line(ps[i-1],ps[i],'#bcf36b',2);for(const p of ps){ctx.fillStyle='#bcf36b';ctx.beginPath();ctx.arc(p[0],p[1],3,0,2*Math.PI);ctx.fill()}};
 c.addEventListener('pointerdown',e=>{if(e.button!==0||keyMode||mode!=='sketch'||draft?.type!=='path')return;e.stopImmediatePropagation();c.focus();const p=sketchUnproject(...loc(e));draft.path.push([draft.path.length===1?0:p[0],0,p[1]]);renderForm();draw()},true);
 output=async function(fmt,v='iso'){try{status('Exporting '+fmt+'…');const r=await fetch('/api/export',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({model,format:fmt,sketch:selectedSketch()?.id,view:v})});if(!r.ok)throw Error((await r.json()).error);download(await r.blob(),fmt==='FLAT_DXF'?'flat-pattern.dxf':fmt==='SHEET_SVG'?'drawing-a3.svg':'part.'+fmt.toLowerCase());status(fmt+' exported')}catch(e){status(e.message,true)}};
@@ -1833,7 +1867,7 @@ renderForm=function(){
 window.addEventListener('click',e=>{
     if(e.target!==c||e.button!==0||mode!=='model'||!['press_pull','offset_face'].includes(draft?.type))return;
     e.preventDefault();e.stopImmediatePropagation();
-    if(model.features.some(f=>f.id===draft.id)&&selectionGeometry()===mesh){status('Reselect on input body first',true);return}
+    if(model.features.some(f=>f.id===draft.id)&&!hasSelectionInput()){status('Reselect on input body first',true);return}
     const face=frontFace(...loc(e)).hit;
     if(face?.ref.kind!=='PLANE'){status('Select a planar face',true);return}
     draft.face_ref=copy(face.ref);$('selection_hint').textContent='Planar face selected';requestNativePreview();
@@ -1957,16 +1991,6 @@ renderForm=function(){
         sync();
     }
 };
-const shellMultiDraw=draw;
-draw=function(){
-    shellMultiDraw();
-    if(mode!=='model'||draft?.type!=='shell'||!draft.face_refs?.length)return;
-    const data=selectionGeometry();ctx.save();ctx.fillStyle='#bcf36b55';
-    for(const f of data.face_meshes||[])if(draft.face_refs.some(r=>same(r,f.ref))){
-        for(const t of f.triangles){ctx.beginPath();t.forEach((i,j)=>{const p=project(f.vertices[i]);j?ctx.lineTo(p[0],p[1]):ctx.moveTo(p[0],p[1])});ctx.closePath();ctx.fill()}
-    }
-    ctx.restore();
-};
 renderForm();draw();
 
 /* Native rigid Move / Copy, with editable history and exact length equations. */
@@ -2030,7 +2054,7 @@ renderForm=function(){
             extentFacePick=null;
             if(model.features.some(x=>x.id===f.id)){
                 await loadSelectionInput(f);
-                if(selectionGeometry()===mesh)return;
+                if(!hasSelectionInput())return;
             }
             if(draft===f&&f.extent==='to_face'){
                 extentFacePick=f;status('Click a visible parallel planar face');
@@ -2059,7 +2083,7 @@ window.addEventListener('click',e=>{
     if(!term&&!chamfer)return;
     if(term&&(keyMode||e.shiftKey||e.ctrlKey||e.metaKey||e.altKey))return;
     e.preventDefault();e.stopImmediatePropagation();
-    if(model.features.some(x=>x.id===f.id)&&selectionGeometry()===mesh){status('Reselect on input body first',true);return}
+    if(model.features.some(x=>x.id===f.id)&&!hasSelectionInput()){status('Reselect on input body first',true);return}
     const face=frontFace(...loc(e)).hit;
     if(face?.ref?.kind!=='PLANE'){status('Select a visible planar face',true);return}
     if(term){
@@ -2693,7 +2717,7 @@ style.textContent=`
 (()=>{
   let hover=null,press=null,menu=null,menuDraft=null;
   const active=()=>mode==='model'&&['fillet','chamfer','shell'].includes(draft?.type);
-  const canPick=()=>active()&&(!model.features.some(f=>f.id===draft.id)||selectionGeometry()!==mesh);
+  const canPick=()=>active()&&(!model.features.some(f=>f.id===draft.id)||hasSelectionInput());
   const notify=()=> $('form').dispatchEvent(new Event('input',{bubbles:true}));
   function closeMenu(){menu?.remove();menu=null;menuDraft=null}
   // Cache projected edges and face bounds until the geometry or camera changes.
