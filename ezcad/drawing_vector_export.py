@@ -98,7 +98,8 @@ def _symbol_paths(d):
 def drawing_dxf(result):
     """R2013 DXF, editable paper-scale 2D entities in modelspace inches.
 
-    Curved projected edges and GD&T arcs are sampled polylines; dimensions
+    Verified complete circles and semicircles use native CIRCLE/ARC entities.
+    Other projected curves and GD&T arcs are sampled polylines; dimensions
     are drawing linework/text, not associative DXF DIMENSION entities.
     Raster logos are rejected explicitly (use PDF/SVG instead).
     """
@@ -150,6 +151,19 @@ def drawing_dxf(result):
             for child in e: walk(child,fn,layer)
         elif tag=='line':
             msp.add_line(fn((f('x1'),f('y1'))),fn((f('x2'),f('y2'))),dxfattribs=attr)
+        elif tag=='polyline' and a.get('data-conic') in ('circle','arc'):
+            cx,cy=_numbers(a['data-conic-center']);r=f('data-conic-radius')
+            c=fn((cx,cy));radius=math.dist(c,fn((cx+r,cy)))
+            if a['data-conic']=='circle':
+                msp.add_circle(c,radius,dxfattribs=attr)
+            else:
+                vals=_numbers(a['data-conic-witnesses'])
+                if len(vals)!=6: raise ValueError('Invalid exact circular arc witnesses')
+                start,mid,end=[fn(p) for p in zip(vals[::2],vals[1::2])]
+                def angle(p):return math.degrees(math.atan2(p[1]-c[1],p[0]-c[0]))%360
+                sa,ma,ea=map(angle,(start,mid,end))
+                if (ma-sa)%360>(ea-sa)%360:sa,ea=ea,sa
+                msp.add_arc(c,radius,sa,ea,dxfattribs=attr)
         elif tag in ('polyline','polygon'):
             p=points(a['points'])
             if tag=='polygon' and a.get('fill')=='black' and len(p)==3:

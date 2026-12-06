@@ -13,7 +13,7 @@ from .drawing_snap import snap_targets
 from .drawing_point_dimensions import point_targets, render_points, render_sketch, native_circle_points, native_prism_edges, native_slot_points, diagnose_point_references
 from .drawing_gdt import render_annotations
 from .drawing_bom import build_bom, bom_csv
-from .drawing_projection import project_edges
+from .drawing_projection import project_edges, conic_attributes
 from .drawing_detail import validate_detail, draw_detail
 from .drawing_inclined import validate_inclined, draw_inclined
 from .drawing_break import validate_break, draw_break
@@ -248,7 +248,7 @@ def render_sheet(model, posed_shapes, prior_items=None, scale=None, title='Assem
                 style = {'stroke_dasharray': '.09 .045'} if kind == 'hidden' else {}
                 el('polyline',points=' '.join(f'{a:.6f},{b:.6f}' for a,b in map(xy,curve)),
                    fill='none',stroke='black',stroke_width=.008 if kind == 'hidden' else .012,
-                   data_view=name,data_edge=kind,**style)
+                   data_view=name,data_edge=kind,**style,**conic_attributes(curve,xy))
         if name not in ('ISO', 'SECTION A-A') and not flexible:
             text(x,y+h+.12,f'{(hi[0]-lo[0])/25.4:.3f} x {(hi[1]-lo[1])/25.4:.3f} in (REF)')
     validate_view_alignment(view_alignment,view_frames)
@@ -298,7 +298,7 @@ def render_sheet(model, posed_shapes, prior_items=None, scale=None, title='Assem
                 el('line',x1=a[0],y1=a[1],x2=b[0],y2=b[1],stroke='black',stroke_width=.005,data_section_hatch=label+'-'+label)
             for curve in paths['visible']:
                 el('polyline',points=' '.join(f'{a:.6f},{b:.6f}' for a,b in map(xy,curve)),
-                   fill='none',stroke='black',stroke_width=.012,data_view=name,data_edge='visible')
+                   fill='none',stroke='black',stroke_width=.012,data_view=name,data_edge='visible',**conic_attributes(curve,xy))
             cutting_plane(el,text,spec,projected,transforms,label)
     native_rims={}
     hole_snaps=snap_targets(model,posed_shapes,projected,transforms,scale,display_mode,native_rims)

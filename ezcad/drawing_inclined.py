@@ -1,6 +1,6 @@
 """True orthographic auxiliary view perpendicular to a selected straight edge."""
 import math
-from .drawing_projection import project_edges
+from .drawing_projection import project_edges, conic_attributes
 
 
 def validate_inclined(spec):
@@ -58,7 +58,7 @@ def draw_inclined(el,text,spec,projected,transforms,views,shapes,region,scale,mo
         for curve in paths[kind]:
             el('polyline',points=' '.join(f'{u:.6f},{v:.6f}' for u,v in map(xy,curve)),
                fill='none',stroke='black',stroke_width=.008 if kind=='hidden' else .012,
-               data_view=name,data_edge=kind,**({'stroke_dasharray':'.09 .045'} if kind=='hidden' else {}))
+               data_view=name,data_edge=kind,**({'stroke_dasharray':'.09 .045'} if kind=='hidden' else {}),**conic_attributes(curve,xy))
     # Projection direction indicator in the parent, perpendicular to the selected edge.
     a,b=map(transforms[spec['view']],spec['edge'])
     dx,dy=b[0]-a[0],b[1]-a[1]

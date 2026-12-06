@@ -20,6 +20,7 @@ class ProjectedSemicircle(list):
         self.signature=(endpoints[0],tuple(round(v,7) for v in apex),endpoints[1])
         self.center=tuple(round(v,7) for v in center)
         self.apex=tuple(round(v,7) for v in apex)
+        self.conic=('arc',tuple(center),math.dist(center,apex),tuple(points[0]),tuple(apex),tuple(points[-1]))
 
 
 class ProjectedCircle(list):
@@ -30,9 +31,24 @@ class ProjectedCircle(list):
         west=(x-radius,y);east=(x+radius,y);north=(x,y+radius);south=(x,y-radius)
         rounded=lambda p:tuple(round(v,7) for v in p)
         self.signature=tuple(map(rounded,(west,north,east,south)))
+        self.conic=('circle',tuple(center),radius)
         self.snap_points={k:rounded(p) for k,p in zip(
             ('circle_center','tangent_left','tangent_top','tangent_right','tangent_bottom'),
             (center,west,north,east,south))}
+
+
+def conic_attributes(curve,xy):
+    """Exact paper-space circular geometry; polyline remains the preview fallback."""
+    c=getattr(curve,'conic',None)
+    if c is None:
+        return {}
+    kind,center,radius,*witnesses=c
+    cx,cy=xy(center)
+    r=math.dist((cx,cy),xy((center[0]+radius,center[1])))
+    result={'data_conic':kind,'data_conic_center':f'{cx:.12g},{cy:.12g}','data_conic_radius':f'{r:.12g}'}
+    if kind=='arc':
+        result['data_conic_witnesses']=' '.join(f'{x:.12g},{y:.12g}' for x,y in map(xy,witnesses))
+    return result
 
 
 def _semicircle(edge, points):
