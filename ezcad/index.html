@@ -1999,6 +1999,7 @@ function moveMixedHandle(loop,handle,p){
   }
   window.ezcadIntersectSketchPlane=intersectPlaneRay;
   let session=null,revision=0;
+  const relativeDirections=['parallel','antiparallel','perpendicular','angle'];
   function clear(){
     const s=session;session=null;revision++;
     if(s)window.ezcadCancelGeometryPick(s.pick);
@@ -2026,7 +2027,16 @@ function moveMixedHandle(loop,handle,p){
   function candidate(f){
     const next=copy(model),i=next.features.findIndex(x=>x.id===f.id);
     if(i<0)next.features.push(copy(f));else next.features[i]=copy(f);
+    if(session?.f===f){next.parameters=copy(session.parameters);if(!Object.keys(next.parameters).length)delete next.parameters;}
     return next;
+  }
+  const segmentField=id=>'spatial/'+id+'/length';
+  const binding=(s,id)=>Object.entries(s.parameters).find(([,p])=>p.feature===s.f.id&&p.field===segmentField(id));
+  function clearBinding(s,id){const old=binding(s,id);if(old)delete s.parameters[old[0]]}
+  function syncRelation(s){
+    const direction=$('spatial_segment_direction').value;
+    $('spatial_reference_row').hidden=!relativeDirections.includes(direction);
+    $('spatial_angle_row').hidden=direction!=='angle';
   }
   function syncSegment(s,readoutOnly=false){
     const rows=s.f.path_sources,select=$('spatial_segment'),length=$('spatial_segment_length'),direction=$('spatial_segment_direction');
@@ -2036,11 +2046,21 @@ function moveMixedHandle(loop,handle,p){
     const i=rows.findIndex(row=>row.id===s.segmentVertex),row=rows[i],free=i>0&&!!row?.position;
     const c=row?.segment_constraint;
     $('spatial_segment_controls').hidden=!options.length;
-    length.disabled=direction.disabled=$('spatial_set_segment').disabled=!free;
+    length.disabled=direction.disabled=$('spatial_set_segment').disabled=$('spatial_segment_name').disabled=$('spatial_segment_reference').disabled=$('spatial_segment_angle').disabled=!free;
     $('spatial_clear_segment').disabled=!c;
-    if(!readoutOnly){length.value=c?.length==null?'':displayLength(c.length);direction.value=c?.direction||'free';}
+    if(!readoutOnly){
+      const named=binding(s,row?.id);
+      length.value=named?.[1].expression|| (c?.length==null?'':displayLength(c.length));
+      $('spatial_segment_name').value=named?.[0]||'';
+      const ref=$('spatial_segment_reference');
+      ref.replaceChildren(...rows.slice(1,Math.max(1,i)).map((r,j)=>new Option('Segment '+(j+1),r.id)));
+      if(c?.reference)ref.value=c.reference;
+      $('spatial_segment_angle').value=c?.angle??90;
+      direction.value=c?.direction||'free';syncRelation(s);
+    }
     const actual=i>0&&s.world[i]&&s.world[i-1]?Math.hypot(...sub(s.world[i],s.world[i-1])):null;
     $('spatial_segment_readout').textContent=actual==null?'':(free?'Current length: ':'Reference length (snapped endpoint): ')+displayLength(actual)+' '+lengthUnit();
+    $('spatial_dof').textContent=s.checked&&s.dof?.length===rows.length?'Local endpoint DOF: '+s.dof.reduce((a,b)=>a+b,0)+(i>0?' · selected endpoint '+s.dof[i]:''):'Local endpoint DOF: awaiting exact preview';
   }
   async function preview(s){
     const serial=++revision;
@@ -2068,7 +2088,7 @@ function moveMixedHandle(loop,handle,p){
       if(!valid(s)||revision!==serial)return;
       const path=data.spatial_paths?.find(p=>p.id===s.f.id);
       if(!path||path.points.length!==s.f.path_sources.length||path.projected?.length!==s.f.projected_sources.length)throw Error('Missing exact 3D sketch receipt');
-      s.world=path.points;s.projected=path.projected;s.checked=true;syncSegment(s,true);
+      s.world=path.points;s.projected=path.projected;s.dof=path.endpoint_dof;s.checked=true;syncSegment(s,true);
       const total=s.world.slice(1).reduce((sum,p,i)=>sum+Math.hypot(...sub(p,s.world[i])),0);
       note.textContent='Live 3D sketch · '+Number((total/lengthScale()).toPrecision(8))+' '+lengthUnit()+' total length'+(path.projected.length?' · '+path.projected.length+' projected reference edge(s)':'');
       $('apply').disabled=false;draw();
@@ -2100,26 +2120,43 @@ function moveMixedHandle(loop,handle,p){
     const f=draft,host=$('form'),old=session;f.projected_sources=f.projected_sources||[];
     if(old?.f!==f)clear();
     const earlier=earlierFeatures(f),opts=[['origin:XY','Top'],['origin:XZ','Front'],['origin:YZ','Right'],...earlier.filter(x=>x.type==='datum_plane').map(x=>['datum:'+x.id,x.name])];
-    const s=old?.f===f?old:{f,base:model,plane:'origin:XY',project:false,edgeMode:false,world:copy(mesh.spatial_paths?.find(p=>p.id===f.id)?.points||[]),projected:copy(mesh.spatial_paths?.find(p=>p.id===f.id)?.projected||[]),pick:null,checked:false};
+    const s=old?.f===f?old:{f,base:model,plane:'origin:XY',project:false,edgeMode:false,parameters:copy(model.parameters||{}),dof:[],world:copy(mesh.spatial_paths?.find(p=>p.id===f.id)?.points||[]),projected:copy(mesh.spatial_paths?.find(p=>p.id===f.id)?.projected||[]),pick:null,checked:false};
     if(!opts.some(x=>x[0]===s.plane))s.plane='origin:XY';
     session=s;
     $('vlabel').textContent='3D SKETCH · MODEL SPACE';
     $('hint').textContent='Pick points on the selected plane or snap to native geometry. Orbit and pan normally.';
-    host.innerHTML='<h3>'+escape(f.name)+'</h3><div id="spatial_sketch_panel"><p>Draw connected 3D line segments. Change the drawing plane at any point.</p>'+(!model.features.some(x=>x.id===f.id)&&!f.path_sources.length&&!f.projected_sources.length?'<button id="spatial_legacy_path">Local sweep path / spline</button>':'')+(model.features.some(x=>x.id===f.id)?'<button id="spatial_history_input">Show input geometry</button>':'')+select('Drawing plane','spatial_sketch_plane',opts,s.plane)+'<div class="actions"><button id="spatial_sketch_normal">Look at plane</button><button id="spatial_sketch_pick">Draw line / pick point</button><button id="spatial_sketch_remove">Remove last point</button></div><div class="actions"><button id="spatial_project_edge">Project geometry</button><button id="spatial_remove_projection">Remove last projection</button></div><p id="spatial_projected_count"></p><label><input id="spatial_project" type="checkbox"> Project native point onto drawing plane</label><div id="spatial_precision" hidden><p>Exact last free point on its source plane ('+lengthUnit()+')</p><label>Local U <input id="spatial_u" type="text"></label><label>Local V <input id="spatial_v" type="text"></label><button id="spatial_set_point">Set exact position</button></div><div id="spatial_segment_controls" hidden><h4>Segment constraints</h4><label>Segment <select id="spatial_segment"></select></label><p id="spatial_segment_readout"></p><label>Driving length ('+lengthUnit()+') <input id="spatial_segment_length" type="text" placeholder="Free"></label><label>Direction <select id="spatial_segment_direction"><option value="free">Free bearing</option>'+['X','Y','Z','U','V'].flatMap(axis=>['+','-'].map(sign=>'<option value="'+sign+axis+'">'+sign+axis+(axis==='U'||axis==='V'?' (endpoint plane)':' (global)')+'</option>')).join('')+'</select></label><div class="actions"><button id="spatial_set_segment">Set constraint</button><button id="spatial_clear_segment">Clear constraint</button></div><p>Driving dimensions move only a free endpoint on its selected plane. Native snaps remain fixed.</p></div><p id="spatial_sketch_count"></p><p id="spatial_sketch_note" aria-live="polite"></p><div class="actions"><button class="primary" id="apply" disabled>Finish 3D Sketch</button><button id="cancel">Cancel</button></div></div>';
+    host.innerHTML='<h3>'+escape(f.name)+'</h3><div id="spatial_sketch_panel"><p>Draw connected 3D line segments. Change the drawing plane at any point.</p>'+(!model.features.some(x=>x.id===f.id)&&!f.path_sources.length&&!f.projected_sources.length?'<button id="spatial_legacy_path">Local sweep path / spline</button>':'')+(model.features.some(x=>x.id===f.id)?'<button id="spatial_history_input">Show input geometry</button>':'')+select('Drawing plane','spatial_sketch_plane',opts,s.plane)+'<div class="actions"><button id="spatial_sketch_normal">Look at plane</button><button id="spatial_sketch_pick">Draw line / pick point</button><button id="spatial_sketch_remove">Remove last point</button></div><div class="actions"><button id="spatial_project_edge">Project geometry</button><button id="spatial_remove_projection">Remove last projection</button></div><p id="spatial_projected_count"></p><label><input id="spatial_project" type="checkbox"> Project native point onto drawing plane</label><div id="spatial_precision" hidden><p>Exact last free point on its source plane ('+lengthUnit()+')</p><label>Local U <input id="spatial_u" type="text"></label><label>Local V <input id="spatial_v" type="text"></label><button id="spatial_set_point">Set exact position</button></div><div id="spatial_segment_controls" hidden><h4>Segment constraints</h4><label>Segment <select id="spatial_segment"></select></label><p id="spatial_segment_readout"></p><label>Driving length ('+lengthUnit()+') <input id="spatial_segment_length" type="text" placeholder="Free or =equation"></label><label>Dimension name (optional) <input id="spatial_segment_name" type="text" placeholder="d1"></label><label>Direction <select id="spatial_segment_direction"><option value="free">Free bearing</option><option value="parallel">Parallel to segment</option><option value="antiparallel">Opposite to segment</option><option value="perpendicular">Perpendicular to segment</option><option value="angle">Angle to segment</option>'+['X','Y','Z','U','V'].flatMap(axis=>['+','-'].map(sign=>'<option value="'+sign+axis+'">'+sign+axis+(axis==='U'||axis==='V'?' (endpoint plane)':' (global)')+'</option>')).join('')+'</select></label><label id="spatial_reference_row" hidden>Earlier segment <select id="spatial_segment_reference"></select></label><label id="spatial_angle_row" hidden>Angle (degrees) <input id="spatial_segment_angle" type="number" min="0" max="180" step="any"></label><p id="spatial_dof" aria-live="polite"></p><div class="actions"><button id="spatial_set_segment">Set constraint</button><button id="spatial_clear_segment">Clear constraint</button></div><p>Driving dimensions move only a free endpoint on its selected plane. Native snaps remain fixed.</p></div><p id="spatial_sketch_count"></p><p id="spatial_sketch_note" aria-live="polite"></p><div class="actions"><button class="primary" id="apply" disabled>Finish 3D Sketch</button><button id="cancel">Cancel</button></div></div>';
     s.panel=$('spatial_sketch_panel');
     $('spatial_segment').onchange=()=>{s.segmentVertex=$('spatial_segment').value;syncSegment(s);draw()};
+    $('spatial_segment_direction').onchange=()=>syncRelation(s);
     $('spatial_set_segment').onclick=()=>{
       const i=f.path_sources.findIndex(row=>row.id===s.segmentVertex),row=f.path_sources[i];
       if(i<1||!row?.position)return;
-      const raw=$('spatial_segment_length').value.trim(),target=raw?parseLength(raw):null,direction=$('spatial_segment_direction').value;
+      const raw=$('spatial_segment_length').value.trim(),direction=$('spatial_segment_direction').value,expression=raw.startsWith('=')?raw:'';
+      let target=raw?(expression?row.segment_constraint?.length||Math.hypot(...sub(s.world[i],s.world[i-1])):parseLength(raw)):null;
+      let name=$('spatial_segment_name').value.trim();
+      if(expression&&!expression.slice(1).trim()){status('Enter an equation after =',true);return}
       if(target!==null&&(!Number.isFinite(target)||target<=1e-7||target>1e6)){status('Enter a positive finite segment length',true);return}
+      if(name&&(!/^[A-Za-z][A-Za-z0-9_]{0,31}$/.test(name)||['inch','millimetre'].includes(name))){status('Invalid dimension name',true);return}
+      const previous=binding(s,row.id);
+      if(expression&&!name){name=previous?.[0]||'';if(!name){let j=1;while(Object.hasOwn(s.parameters,'d'+j))j++;name='d'+j}}
+      if(name&&Object.hasOwn(s.parameters,name)&&name!==previous?.[0]){status('Dimension name already exists',true);return}
+      let relation={};
+      if(relativeDirections.includes(direction)){
+        const reference=$('spatial_segment_reference').value,angleRaw=$('spatial_segment_angle').value.trim(),angle=Number(angleRaw);
+        if(!reference||target===null){status('Relative direction needs an earlier segment and driving length',true);return}
+        if(direction==='angle'&&(!angleRaw||!Number.isFinite(angle)||angle<0||angle>180)){status('Enter an angle from 0 to 180 degrees',true);return}
+        relation={reference,...(direction==='angle'?{angle}:{})};
+      }
+      clearBinding(s,row.id);
       if(target===null&&direction==='free')delete row.segment_constraint;
-      else row.segment_constraint={from:f.path_sources[i-1].id,direction,...(target===null?{}:{length:target})};
+      else row.segment_constraint={from:f.path_sources[i-1].id,direction,...relation,...(target===null?{}:{length:target})};
+      if(name&&target!==null)s.parameters[name]={feature:f.id,field:segmentField(row.id),expression};
       preview(s);
     };
     $('spatial_clear_segment').onclick=()=>{
       const row=f.path_sources.find(row=>row.id===s.segmentVertex);
-      if(row){delete row.segment_constraint;preview(s)}
+      if(row){clearBinding(s,row.id);delete row.segment_constraint;preview(s)}
     };
     $('spatial_project').checked=!!s.project;
     $('spatial_project').onchange=()=>{s.edgeMode=false;$('spatial_project_edge').setAttribute('aria-pressed','false');s.project=$('spatial_project').checked;arm(s)};
@@ -2190,8 +2227,8 @@ function moveMixedHandle(loop,handle,p){
     $('spatial_sketch_plane').onchange=()=>{s.plane=$('spatial_sketch_plane').value;draw();arm(s)};
     $('spatial_sketch_normal').onclick=()=>{const frame=frameFor(s);if(frame){view.orientation=cameraDirectionBasis(frame.normal);view.roll=0;draw();arm(s)}};
     $('spatial_sketch_pick').onclick=()=>{s.edgeMode=false;$('spatial_project_edge').setAttribute('aria-pressed','false');arm(s)};
-    $('spatial_sketch_remove').onclick=()=>{f.path_sources.pop();s.world.pop();preview(s);draw();arm(s)};
-    $('apply').onclick=()=>{if(valid(s)&&s.checked){window.ezcadCancelGeometryPick(s.pick);apply(copy(f))}};
+    $('spatial_sketch_remove').onclick=()=>{const row=f.path_sources.pop();if(row)clearBinding(s,row.id);s.world.pop();preview(s);draw();arm(s)};
+    $('apply').onclick=()=>{if(valid(s)&&s.checked){window.ezcadCancelGeometryPick(s.pick);commit(candidate(f),f.id)}};
     $('cancel').onclick=()=>{clear();cancel()};
     preview(s);arm(s);
   };
