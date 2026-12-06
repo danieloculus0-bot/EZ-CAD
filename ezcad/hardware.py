@@ -262,6 +262,47 @@ def refresh_hardware(model):
     return base
 
 
+def plan_hardware_pattern(model, component_id, pattern_id, fastener=None, **options):
+    """Review every actual hole in one native linear or circular hole pattern."""
+    from .fasteners import _pattern_members
+    from .parameters import resolve
+    resolved,_=resolve(model)
+    matches=[f for f in resolved['features'] if f['id']==component_id and f['type']=='component' and not f.get('suppressed')]
+    if len(matches)!=1:raise ValueError('Select an active entry component')
+    doc,_=resolve(matches[0]['document'])
+    members=_pattern_members(doc,pattern_id)
+    # Existing stack solver has a deliberately bounded assembly budget.
+    size=2+int(options.get('head_washer',True))+int(options.get('nut_washer',True))
+    if len(model['features'])+len(members)*size>30 or len(model.get('hardware_mates',[]))+len(members)>15:
+        raise ValueError('Pattern exceeds current 30-component or 15-stack limit')
+    matching={k:v for k,v in options.items() if k not in ('head_washer','nut_washer','protrusion_pitches')}
+    plans=[plan_stack(resolved,component_id,m['id'],**matching) for m in members]
+    common=set.intersection(*[{c['designation'] for c in p['candidates']} for p in plans])
+    if fastener is not None:common &= {fastener}
+    if len(common)!=1:raise ValueError('Select one compatible fastener size for all pattern holes')
+    chosen=next(iter(common))
+    rows=[]
+    for m in members:
+        try:rows.append(plan_hardware(resolved,component_id,m['id'],fastener=chosen,**options))
+        except ValueError as exc:raise ValueError('Pattern hole '+m['id']+': '+str(exc)) from exc
+    return {'pattern_id':pattern_id,'feature_ids':[m['id'] for m in members],
+            'fastener':chosen,'hardware':rows[0]['hardware'],'stack_count':len(rows),
+            'min_length_mm':min(p['length_mm'] for p in rows),'max_length_mm':max(p['length_mm'] for p in rows),
+            'placements':rows,'associative_mate':True}
+
+def place_hardware_pattern(model, component_id, pattern_id, hardware_prefix, fastener=None, **options):
+    """Place complete reviewed stacks atomically, retaining each native hole identity."""
+    if not isinstance(hardware_prefix,str) or not hardware_prefix.strip():raise ValueError('Enter a hardware pattern prefix')
+    review=plan_hardware_pattern(model,component_id,pattern_id,fastener,**options)
+    result=deepcopy(model);ids=[]
+    for i,fid in enumerate(review['feature_ids']):
+        try:
+            placed=place_hardware(result,component_id,fid,f'{hardware_prefix}-{i+1}',
+                                  fastener=review['fastener'],**options)
+        except ValueError as exc:raise ValueError('Pattern hole '+fid+': '+str(exc)) from exc
+        result=placed['model'];ids.append(placed['hardware_ids'])
+    return {**review,'model':result,'hardware_ids':ids[0],'stack_ids':ids,'atomic':True,'collision_verified':True}
+
 def detach_hardware(model, prefix, remove=False):
     """Explicitly detach a stack or delete it as one transaction."""
     if type(remove) is not bool:raise ValueError('Remove selection must be boolean')
