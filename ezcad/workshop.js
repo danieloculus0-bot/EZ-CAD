@@ -2695,10 +2695,33 @@ style.textContent=`
   const canPick=()=>active()&&(!model.features.some(f=>f.id===draft.id)||selectionGeometry()!==mesh);
   const notify=()=> $('form').dispatchEvent(new Event('input',{bubbles:true}));
   function closeMenu(){menu?.remove();menu=null;menuDraft=null}
+  // Cache projected edges and face bounds until the geometry or camera changes.
+  let cache=null;
+  const bounds=pts=>pts.reduce((b,p)=>[Math.min(b[0],p[0]),Math.min(b[1],p[1]),Math.max(b[2],p[0]),Math.max(b[3],p[1])],[Infinity,Infinity,-Infinity,-Infinity]);
+  const contains=(b,x,y,m=0)=>x>=b[0]-m&&x<=b[2]+m&&y>=b[1]-m&&y<=b[3]+m;
+  function projectedIndex(data){
+    const key=JSON.stringify([W(),H(),view.zoom,view.px,view.py,view.center,basis()]);
+    if(cache?.data===data&&cache.key===key)return cache;
+    const b=basis(),edges=(data.edges||[]).map((path,i)=>{const pts=path.map(p=>project(p,b));return {i,pts,box:bounds(pts)}});
+    const faces=(data.face_meshes||[]).map(f=>{
+      const pts=f.vertices.map(p=>project(p,b));
+      return {box:bounds(pts),triangles:f.triangles.map(t=>t.map(i=>pts[i]))};
+    });
+    return cache={data,key,edges,faces};
+  }
+  function frontDepth(index,x,y){
+    let z=-Infinity;
+    for(const face of index.faces){
+      if(!contains(face.box,x,y,.5))continue;
+      for(const t of face.triangles)z=Math.max(z,bary(...t,x,y));
+    }
+    return z;
+  }
   function candidates(p,data,through=true){
-    const hits=[];
-    for(const [i,path] of (data.edges||[]).entries()){
-      const pts=path.map(v=>project(v));let best=null;
+    const hits=[],index=projectedIndex(data);
+    for(const {i,pts,box} of index.edges){
+      if(!contains(box,p[0],p[1],9))continue;
+      let best=null;
       for(let j=1;j<pts.length;j++){
         const a=pts[j-1],b=pts[j],dx=b[0]-a[0],dy=b[1]-a[1],n=dx*dx+dy*dy;
         if(n<1e-8)continue;
@@ -2707,10 +2730,12 @@ style.textContent=`
         if(d<=9&&(!best||d<best.d))best={i,d,z,x,y};
       }
       if(!best||!data.edge_refs?.[i])continue;
-      best.hidden=best.z<frontFace(best.x,best.y,data).z-Math.max(.2,1/view.zoom);
+      best.hidden=best.z<frontDepth(index,best.x,best.y)-Math.max(.2,1/view.zoom);
+      best.path=data.edges[i];best.data=data;
       if(through||!best.hidden)hits.push(best);
     }
-    return hits.sort((a,b)=>Math.abs(a.d-b.d)>1?a.d-b.d:Number(a.hidden)-Number(b.hidden)||b.z-a.z||a.d-b.d);
+    // Sort by a stable distance band, then visibility and depth.
+    return hits.sort((a,b)=>Math.floor(a.d)-Math.floor(b.d)||Number(a.hidden)-Number(b.hidden)||b.z-a.z||a.d-b.d||a.i-b.i);
   }
   function refresh(){
     if(!active())return;
@@ -2749,7 +2774,7 @@ style.textContent=`
     }
   }
   function toggleEdge(hit){
-    const f=draft,r=selectionGeometry().edge_refs[hit.i];if(!r)return;
+    const f=draft,data=selectionGeometry();if(hit.data!==data){closeMenu();hover=null;draw();return}const r=data.edge_refs[hit.i];if(!r)return;
     const refs=f.edge_refs||[],radii=refs.map((_,i)=>f.edge_radii?.[i]??f.size),i=refs.findIndex(x=>same(x,r));
     if(i>=0){refs.splice(i,1);radii.splice(i,1)}else{refs.push(copy(r));radii.push(f.size)}
     f.edge_refs=refs;f.edge_radii=radii;
@@ -2771,7 +2796,14 @@ style.textContent=`
     document.body.append(menu);
     menu.style.left=Math.max(4,Math.min(e.clientX+12,innerWidth-menu.offsetWidth-8))+'px';
     menu.style.top=Math.max(4,Math.min(e.clientY+12,innerHeight-menu.offsetHeight-8))+'px';
-    hover=hits[0];draw();
+    menu.addEventListener('keydown',e=>{
+      const choices=[...menu.querySelectorAll('button')],i=choices.indexOf(document.activeElement);
+      if(['ArrowDown','ArrowUp','Home','End'].includes(e.key)){
+        e.preventDefault();e.stopPropagation();
+        choices[e.key==='Home'?0:e.key==='End'?choices.length-1:(i+(e.key==='ArrowDown'?1:-1)+choices.length)%choices.length]?.focus();
+      }
+    });
+    hover=hits[0];menu.querySelector('button')?.focus();draw();
   }
   const priorRender=renderForm;renderForm=function(){
     closeMenu();hover=null;priorRender();if(!active())return;
@@ -2805,7 +2837,7 @@ style.textContent=`
   window.addEventListener('pointermove',e=>{
     if(!canPick()||e.target!==c||e.buttons||keyMode||menu||draft.type==='shell')return;
     const next=candidates(loc(e),selectionGeometry(),$('edge_select_through')?.checked!==false)[0]||null;
-    if(next?.i!==hover?.i||next?.hidden!==hover?.hidden){hover=next;draw()}
+    if(next?.data!==hover?.data||next?.i!==hover?.i||next?.hidden!==hover?.hidden){hover=next;draw()}
   },true);
   c.addEventListener('pointerleave',()=>{if(!menu&&hover){hover=null;draw()}});
   c.addEventListener('pointercancel',()=>press=null);
@@ -2832,7 +2864,7 @@ style.textContent=`
     const face=hover?.face||(draft.type==='chamfer'&&draft.chamfer_mode==='two_distance'?(selectionGeometry().face_meshes||[]).find(row=>same(row.ref,draft.chamfer_face)):null);
     if(face){ctx.save();try{ctx.fillStyle='#69c4ed55';for(const t of face.triangles){ctx.beginPath();t.forEach((i,j)=>{const p=project(face.vertices[i]);j?ctx.lineTo(p[0],p[1]):ctx.moveTo(p[0],p[1])});ctx.closePath();ctx.fill()}}finally{ctx.restore()}}
     if(!hover||hover.face)return;
-    const path=selectionGeometry().edges?.[hover.i];if(!path)return;
+    const path=hover.path||selectionGeometry().edges?.[hover.i];if(!path)return;
     ctx.save();try{
       ctx.strokeStyle=hover.hidden?'#ffc76b':'#ffffff';ctx.lineWidth=3;
       if(hover.hidden)ctx.setLineDash([5,3]);
