@@ -97,6 +97,17 @@ def solve_entities(entities,constraints,drag=None,projected=None):
                     v=float(c.get('value'))
                     if not math.isfinite(v) or not TOL<v<=1e6:raise ValueError('Invalid dimension')
                     out.append(size(x,i)-v)
+            elif t=='point_line_distance':
+                j=idx(c,'b')
+                if i==j or kinds[j]!='line':raise ValueError('Select a point and a separate straight line')
+                value=float(c.get('value'))
+                side=c.get('side',1)
+                if not math.isfinite(value) or not 0<=value<=1e6 or side not in (-1,1):
+                    raise ValueError('Invalid point-to-line distance')
+                line=row(x,j)
+                # Signed perpendicular distance to the infinite supporting line.
+                # Preserving the selected side avoids a mirror solution.
+                out.append(_cross(_unit(line[2:]-line[:2]),point(x,i,ra)-line[:2])-side*value)
             elif t in ('distance','distance_x','distance_y','angle'):
                 j=idx(c,'b')
                 v=float(c.get('value'))
