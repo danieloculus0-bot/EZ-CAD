@@ -2612,3 +2612,80 @@ style.textContent=`
         if(draft===g.f){if(event==='pointercancel')draft.points=g.old;renderForm();draw()}
     },true);
 })();
+
+
+// Native sweep guide selection. All guides are in the selected profile's local
+// frame, matching the same transform used by sweep_profile in the kernel.
+(()=>{
+    let session=null,hover=null,press=null;
+    const active=()=>session&&session.f===draft&&session.base===model&&mode==='model'&&draft.type==='sweep';
+    function guides(){
+        if(!active())return [];
+        const f=session.f,sk=model.features.find(x=>x.id===f.sketch);
+        if(!sk)return [];
+        const resolved=session.frames?.[sk.id],frame=resolved?.origin?resolved:currentConstructionFrame(sk);
+        if(!frame?.origin||!frame.x_dir||!frame.y_dir||!frame.normal)return [];
+        const profile={...sk,...resolved};
+        const centered=['rectangle','circle','ellipse','slot'].includes(profile.kind);
+        const ox=centered?profile.x||0:0,oy=centered?profile.y||0:0;
+        const world=p=>frame.origin.map((v,i)=>v+(p[0]+ox)*frame.x_dir[i]+(p[1]+oy)*frame.y_dir[i]+p[2]*frame.normal[i]);
+        return session.rows.map(row=>({id:row.id,points:row.points.map(p=>project(world(p)))}));
+    }
+    function nearest(p){
+        const hits=[];
+        for(const row of guides()){
+            let d=Infinity;
+            for(let i=1;i<row.points.length;i++){
+                const a=row.points[i-1],b=row.points[i],dx=b[0]-a[0],dy=b[1]-a[1],n=dx*dx+dy*dy;
+                if(n<1e-8)continue;
+                const t=Math.max(0,Math.min(1,((p[0]-a[0])*dx+(p[1]-a[1])*dy)/n));
+                d=Math.min(d,Math.hypot(p[0]-a[0]-dx*t,p[1]-a[1]-dy*t));
+            }
+            if(d<=9)hits.push({id:row.id,d});
+        }
+        hits.sort((a,b)=>a.d-b.d);
+        return hits.length&&!(hits[1]&&Math.abs(hits[1].d-hits[0].d)<1)?hits[0].id:null;
+    }
+    const render=renderForm;renderForm=function(){
+        render();
+        if(!active()){session=null;hover=null;press=null}
+        if(draft?.type!=='sweep'||!$('f_path_id'))return;
+        const f=draft,field=$('f_path_id'),earlier=earlierFeatures(f).filter(row=>row.type==='path');
+        field.replaceChildren(new Option('Inline coordinates',''),...earlier.map(row=>new Option(row.name||row.id,row.id)));
+        if(f.path_id&&!earlier.some(row=>row.id===f.path_id))field.append(new Option('Missing path (reselect)',f.path_id));
+        field.value=f.path_id||'';
+        const button=document.createElement('button');button.id='sweep_pick_path';button.type='button';button.textContent='Pick sweep path in viewport';
+        button.disabled=!earlier.length;
+        button.onclick=()=>{
+            session={f,base:model,frames:mesh.sketch_frames,rows:earlier.filter(row=>mesh.path_guides?.[row.id]).map(row=>({id:row.id,points:mesh.path_guides[row.id]}))};
+            hover=null;status('Click a displayed path away from overlapping guide segments');draw();
+        };
+        field.closest('.field').after(button);
+        function sync(){
+            for(const id of ['f_path','f_curve']){const el=$(id);if(el){el.disabled=!!field.value;el.closest('.field').hidden=!!field.value}}
+        }
+        field.addEventListener('input',sync);sync();
+    };
+    window.addEventListener('pointerdown',e=>{press=active()&&e.target===c&&e.button===0&&!keyMode&&!e.shiftKey&&!e.ctrlKey&&!e.altKey&&!e.metaKey?loc(e):null},true);
+    window.addEventListener('pointermove',e=>{
+        if(!active()||e.target!==c||e.buttons||keyMode)return;
+        const id=nearest(loc(e));if(id!==hover){hover=id;draw()}
+    },true);
+    c.addEventListener('pointerleave',()=>{if(hover){hover=null;draw()}});
+    c.addEventListener('pointercancel',()=>press=null);
+    window.addEventListener('click',e=>{
+        const p=press;press=null;
+        if(!p||!active()||e.target!==c||e.button!==0||keyMode||e.shiftKey||e.ctrlKey||e.altKey||e.metaKey)return;
+        const q=loc(e);if(Math.hypot(p[0]-q[0],p[1]-q[1])>4)return;
+        const id=nearest(q);if(!id){status('Select an unambiguous guide segment or use the path list',true);return}
+        e.preventDefault();e.stopImmediatePropagation();
+        const field=$('f_path_id');field.value=id;session=hover=null;field.dispatchEvent(new Event('input',{bubbles:true}));status('Sweep path selected');draw();
+    },true);
+    const prior=draw;draw=function(){
+        prior();if(!active())return;
+        ctx.save();try{for(const row of guides()){
+            const color=hover===row.id?'#ffffff':draft.path_id===row.id?'#bcf36b':'#69c4ed';
+            for(let i=1;i<row.points.length;i++)line(row.points[i-1],row.points[i],color,hover===row.id?3:2);
+        }}finally{ctx.restore()}
+    };
+})();
