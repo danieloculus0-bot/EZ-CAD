@@ -17,8 +17,11 @@ def path_points(feature):
         raise ValueError('Unknown path coordinate space')
     if space=='local' and (pts[0] != (0, 0, 0) or pts[1][:2] != (0, 0) or pts[1][2] == 0):
         raise ValueError('Start at [0,0,0], first segment along local Z')
+    closed=feature.get('path_closed',False)
+    if type(closed) is not bool or (closed and (space!='world' or len(pts)<3 or feature.get('curve','polyline')!='polyline')):
+        raise ValueError('Closed path requires at least three world-space polyline vertices')
     if math.dist(pts[0],pts[-1])<1e-7 or any(math.dist(a,b)<1e-7 for a,b in zip(pts,pts[1:])):
-        raise ValueError('Path must be open with distinct consecutive points')
+        raise ValueError('Path requires distinct consecutive vertices and an implicit closing edge')
     kind = feature.get('curve', 'polyline')
     if kind not in ('polyline', 'spline') or (kind == 'spline' and len(pts) < 3):
         raise ValueError('Spline requires at least three points')
@@ -36,7 +39,7 @@ def path_wire(plane, feature):
         world = [plane.toWorldCoords(p) for p in pts]
     if feature.get('curve') == 'spline':
         return cq.Edge.makeSpline(world, tangents=[world[1]-world[0], world[-1]-world[-2]])
-    return cq.Wire.makePolygon(world, close=False)
+    return cq.Wire.makePolygon(world, close=feature.get('path_closed',False))
 
 
 def loft_solid(sections, profile, ruled=False):
