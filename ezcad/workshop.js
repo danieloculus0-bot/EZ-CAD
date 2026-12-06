@@ -1912,8 +1912,21 @@ const facePreviewDraw=draw;
 draw=function(){
     facePreviewDraw();
     if(mode!=='model'||!nativePreview||!featurePreviewReceiptIsCurrent(nativePreview.draft,nativePreview.model,nativePreview.revision,nativePreview.snapshot))return;
+    const data=nativePreview.data;
+    // Render the candidate using the existing depth-buffered rasterizer.
+    // Restore the input mesh synchronously even if rendering throws.
+    if(extendedPreviewOps.includes(draft.type)&&data.vertices?.length&&data.triangles?.length&&!hasSelectionInput()){
+        const saved=mesh;
+        try{
+            mesh=data;
+            const b=basis();
+            ctx.clearRect(0,0,W(),H());
+            rasterSolid(data.vertices.map(v=>project(v,b)),data.triangles,b);
+        }finally{mesh=saved}
+        return;
+    }
     ctx.save();
-    for(const path of nativePreview.data.edges||[]){
+    for(const path of data.edges||[]){
         const ps=path.map(v=>project(v));
         for(let i=1;i<ps.length;i++)line(ps[i-1],ps[i],'#c5a0ff',2);
     }
