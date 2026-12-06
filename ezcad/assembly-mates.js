@@ -410,6 +410,7 @@ function normalWorkspace(){
         &&!!($('edit')||$('start'))&&$('status').textContent!=='Regenerating geometry…';
 }
 function freeReason(f){
+    if(f.pattern_owner)return 'Edit the component pattern or move its seed.';
     if(f.grounded)return 'Component is grounded. Right-click it in the model browser to release Grounded.';
     if(f.parent||(f.joint?.kind||'fixed')!=='fixed'||model.features.some(x=>!x.suppressed&&x.parent===f.id))
         return 'Use the joint or constraint motion tools for this component.';
