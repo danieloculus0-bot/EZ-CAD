@@ -221,6 +221,50 @@ try:
         page.wait_for_function("!draft && model.features.length===2",timeout=20000)
         end=20-20*math.tan(math.radians(5))
         assert abs(page.evaluate('mesh.properties.volume')-20*(400+20*end+end**2)/3)<.02
+        # Draw an open rib sketch through the normal sketch command.
+        page.evaluate("""async()=>await commit({version:1,units:'in',features:[
+            {id:'base',name:'Plate profile',type:'sketch',kind:'rectangle',plane:'XY',x:0,y:0,w:40,h:20},
+            {id:'plate',name:'Plate',type:'extrude',sketch:'base',distance:5}
+        ]},'plate')""")
+        page.locator('#new_sketch').click()
+        page.locator('#new_plane_offset').fill('5 mm')
+        page.locator('[data-plane=XY]').click()
+        page.locator('[data-profile=open_line]').click()
+        page.mouse.click(*screen([-10,0]));page.mouse.click(*screen([10,0]))
+        assert page.evaluate('draft.points.length')==2
+        page.locator('#finish_sketch').click()
+        page.wait_for_function("!draft && model.features.length===3",timeout=20000)
+        guide=page.evaluate('model.features.at(-1).id')
+        guide_name=page.evaluate('model.features.at(-1).name')
+        page.locator('#native_rib').click()
+        assert page.locator('#reinforce_sketch').input_value()==guide
+        page.locator('#f_thickness').fill('2 mm')
+        page.locator('#f_distance').fill('8 mm')
+        page.locator('#apply').click()
+        page.wait_for_function("!draft && model.features.length===4",timeout=20000)
+        # Mouse placement may round a fraction of a mm; use actual saved length.
+        length=page.evaluate('Math.hypot(...model.features[2].points[1].map((v,i)=>v-model.features[2].points[0][i]))')
+        assert abs(page.evaluate('mesh.properties.volume')-(4000+length*16))<.05
+        page.locator('#tree').get_by_text(guide_name,exact=True).dblclick()
+        page.locator('#open_line_ax').fill('-10 mm');page.locator('#open_line_ax').press('Tab')
+        page.locator('#open_line_ay').fill('0 mm');page.locator('#open_line_ay').press('Tab')
+        page.locator('#open_line_bx').fill('20 mm');page.locator('#open_line_bx').press('Tab')
+        page.locator('#open_line_by').fill('0 mm');page.locator('#open_line_by').press('Tab')
+        page.locator('#finish_sketch').click()
+        page.wait_for_function("!draft && Math.abs(mesh.properties.volume-4480)<.05",timeout=20000)
+        # Pick a visible reusable path, transformed to the offset circle center.
+        page.evaluate("""async()=>await commit({version:1,units:'in',features:[
+            {id:'prof',name:'Sweep profile',type:'sketch',kind:'circle',plane:'XY',x:7,y:3,r:2,offset:0},
+            {id:'path',name:'Sweep guide',type:'path',path:[[0,0,0],[0,0,20]],curve:'polyline'}
+        ]},'prof')""")
+        page.locator('[data-feature=sweep]').click()
+        page.locator('[data-view=front]').click();page.locator('#fit').click()
+        page.locator('#sweep_pick_path').click()
+        page.mouse.click(*model_screen([7,3,10]))
+        assert page.locator('#f_path_id').input_value()=='path'
+        page.locator('#apply').click()
+        page.wait_for_function("!draft && model.features.length===3",timeout=20000)
+        assert abs(page.evaluate('mesh.properties.volume')-80*math.pi)<.02
         print('PASS graphical line, tangent drag, closed region and extrusion')
 finally:
     server.terminate();server.wait(timeout=10)
