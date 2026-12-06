@@ -371,7 +371,16 @@ def _pick_fixed(faces, fixed):
     if not planes:
         raise SheetMetalError('No planar face to hold stationary', [{'code': 'no_plane'}])
     if fixed in (None, 'auto'):
-        return max(planes, key=lambda i: _area(faces[i]))
+        # largest plane; ties (both sides of one wall) broken by a geometric
+        # rule independent of face order: normal most towards +Z, +Y, +X.
+        areas = {i: _area(faces[i]) for i in planes}
+        top = max(areas.values())
+        cand = [i for i in planes if areas[i] >= top * (1 - 1e-6)]
+
+        def key(i):
+            n = _interior_samples(faces[i], 1)[0][1]
+            return tuple(round(x, 6) for x in (n[2], n[1], n[0]))
+        return max(cand, key=key)
     if isinstance(fixed, dict):
         idx = fixed.get('index')
         sig = fixed.get('signature')

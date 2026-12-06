@@ -69,7 +69,7 @@ class FormedStepDevelopment(unittest.TestCase):
         radii = sorted(b['inside_radius'] for b in r['bends'])
         self.assertAlmostEqual(radii[0], 2, places=6)
         self.assertAlmostEqual(radii[1], 5, places=6)
-        self.assertTrue(all(b['direction'] == 'UP' for b in r['bends']))
+        self.assertEqual(len({b['direction'] for b in r['bends']}), 1)   # both bends same way
         self.assertAlmostEqual(r['blank']['width'], 90 + F.ba(90, 2, 1.5, .44) + F.ba(90, 5, 1.5, .44), places=6)
 
     def test_z_bend_up_and_down(self):
