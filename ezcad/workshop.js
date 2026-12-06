@@ -2415,7 +2415,7 @@ style.textContent=`
   function drawPlanes(){
     planes=[];const size=Math.min(120,Math.max(12,Math.min(W(),H())*.23/view.zoom));
     // Positive/negative quadrants are chosen so the three planes fan out in the isometric view.
-    const defs=[['XY','Top','#70bfff',[[0,0,0],[size,0,0],[size,size,0],[0,size,0]]],['XZ','Front','#f5bb76',[[0,0,0],[size,0,0],[size,0,size],[0,0,size]]],['YZ','Right','#a9d797',[[0,0,0],[0,-size,0],[0,-size,size],[0,0,size]]]];
+    const defs=[['XY','Top','#70bfff',[[0,0,0],[size,0,0],[size,size,0],[0,size,0]]],['XZ','Front','#f5bb76',[[0,0,0],[size,0,0],[size,0,size],[0,0,size]]],['YZ','Right','#a9d797',[[0,0,0],[0,size,0],[0,size,size],[0,0,size]]]];
     ctx.save();ctx.font='bold 12px Segoe UI';
     for(const [id,name,color,corners] of defs){
       const poly=corners.map(p=>project(p)),center=poly.reduce((a,p)=>[a[0]+p[0]/4,a[1]+p[1]/4],[0,0]);
