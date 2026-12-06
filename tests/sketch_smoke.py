@@ -285,6 +285,14 @@ try:
         page.locator('#f_w').fill('30');page.locator('#finish_sketch').click();ready()
         assert abs(volume()-4500)<.02
         assert tree.locator('[data-feature-id=shared_s][data-browser-role=definition]').count()==1
+        # Visibility changes the rendered sketch, not native geometry or feature identities.
+        profile.click()
+        hidden_canvas=page.locator('#canvas').evaluate("(c)=>c.toDataURL()")
+        profile.click(button='right')
+        page.get_by_role('menuitem',name='Show sketch',exact=True).click();ready()
+        assert tree.locator('[data-feature-id=shared_s][data-sketch-visible=true]').count()==3
+        assert page.locator('#canvas').evaluate("(c)=>c.toDataURL()")!=hidden_canvas
+        assert abs(volume()-4500)<.02
         # Save and reopen using the actual native file controls, not commit injection.
         identities=page.evaluate("model.features.map(f=>f.id)")
         with page.expect_download() as pending:
@@ -292,6 +300,7 @@ try:
         saved=pending.value
         native_bytes=Path(saved.path()).read_bytes()
         assert json.loads(native_bytes)['features'][0]['browser_shared'] is True
+        assert json.loads(native_bytes)['features'][0]['browser_visible'] is True
         page.locator('#new').click();ready()
         assert page.evaluate("model.features.length===0")
         with page.expect_file_chooser() as opening:
@@ -301,6 +310,11 @@ try:
         assert page.evaluate("model.features.map(f=>f.id)")==identities
         assert page.evaluate("model.features[0].browser_shared===true")
         assert tree.locator('[data-feature-id=shared_s][data-browser-role=reference]').count()==2
+        assert abs(volume()-4500)<.02
+        assert tree.locator('[data-feature-id=shared_s][data-sketch-visible=true]').count()==3
+        tree.locator('[data-feature-id=shared_s][data-browser-role=reference]').last.click(button='right')
+        page.get_by_role('menuitem',name='Hide sketch',exact=True).click();ready()
+        assert tree.locator('[data-feature-id=shared_s][data-sketch-visible=false]').count()==3
         assert abs(volume()-4500)<.02
         # Edit through the reopened alias and prove both downstream features regenerate.
         tree.locator('[data-feature-id=shared_s][data-browser-role=reference]').last.dblclick()
@@ -385,6 +399,29 @@ try:
         page.get_by_text('Projection base',exact=True).dblclick()
         page.locator('#f_w').fill('80');apply()
         assert abs(volume()-22000)<.02
+        # Independent inclined support: a closed right-triangular profile, drawn freely.
+        page.locator('#new').click();ready();page.evaluate("model.units='mm'")
+        page.locator('#new_sketch').click();page.locator('[data-plane=XY]').click()
+        page.locator('#multi_entity_start').click();page.locator('#entity_line').click()
+        for pt in [[-20,-15],[20,-15],[-20,15],[-20,-15]]:
+            click_sketch(pt)
+        page.locator('#entity_end').click()
+        page.locator('#finish_sketch').click();ready()
+        page.locator('[data-feature=extrude]').click()
+        page.locator('#f_distance').fill('8');apply()
+        assert abs(volume()-4800)<80,volume()
+        # Independent two-hole layout in one closed multi-region sketch.
+        page.locator('#new').click();ready();page.evaluate("model.units='mm'")
+        page.locator('#new_sketch').click();page.locator('[data-plane=XY]').click()
+        page.locator('#multi_entity_start').click();page.locator('#entity_rect').click()
+        click_sketch([-30,-20]);click_sketch([30,20])
+        page.locator('#entity_circle').click()
+        click_sketch([-15,0]);click_sketch([-10,0])
+        click_sketch([15,0]);click_sketch([20,0])
+        page.locator('#finish_sketch').click();ready()
+        page.locator('[data-feature=extrude]').click()
+        page.locator('#f_distance').fill('6');apply()
+        assert abs(volume()-6*(2400-50*math.pi))<100,volume()
         assert not errors,errors
         print('PASS: new sketch, plane offset, unconstrained extrusion, drag regeneration, soft snap and closure')
 finally:
