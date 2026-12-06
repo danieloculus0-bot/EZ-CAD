@@ -255,6 +255,19 @@ try:
         tree=page.locator('#tree')
         profile=tree.locator('[data-feature-id=shared_s][data-browser-role=definition]')
         assert profile.get_attribute('data-parent-feature-id')=='shared_e'
+        disclosure=tree.locator('[data-feature-id=shared_e] .browser-expand')
+        disclosure.focus();disclosure.press('Enter')
+        assert disclosure.get_attribute('aria-expanded')=='false'
+        assert profile.is_hidden()
+        disclosure.press('Space')
+        assert disclosure.get_attribute('aria-expanded')=='true'
+        assert profile.is_visible()
+        profile.dblclick()
+        assert profile.is_visible()
+        disclosure.click()
+        assert disclosure.get_attribute('aria-expanded')=='true'
+        assert page.evaluate("draft.id==='shared_s' && mode==='sketch'")
+        page.locator('#cancel_sketch').click()
         profile.click(button='right')
         page.get_by_role('menuitem',name='Share sketch',exact=True).click();ready()
         assert profile.get_attribute('data-parent-feature-id') is None
@@ -272,10 +285,28 @@ try:
         page.locator('#f_w').fill('30');page.locator('#finish_sketch').click();ready()
         assert abs(volume()-4500)<.02
         assert tree.locator('[data-feature-id=shared_s][data-browser-role=definition]').count()==1
-        # Round-trip the native document and recheck the persistent share metadata.
-        page.evaluate("async()=>await commit(JSON.parse(JSON.stringify(model)),null)");ready()
+        # Save and reopen using the actual native file controls, not commit injection.
+        identities=page.evaluate("model.features.map(f=>f.id)")
+        with page.expect_download() as pending:
+            page.locator('#save').click()
+        saved=pending.value
+        native_bytes=Path(saved.path()).read_bytes()
+        assert json.loads(native_bytes)['features'][0]['browser_shared'] is True
+        page.locator('#new').click();ready()
+        assert page.evaluate("model.features.length===0")
+        with page.expect_file_chooser() as opening:
+            page.locator('#open').click()
+        opening.value.set_files({'name':'shared-profile.ezcad','mimeType':'application/json','buffer':native_bytes})
+        ready()
+        assert page.evaluate("model.features.map(f=>f.id)")==identities
         assert page.evaluate("model.features[0].browser_shared===true")
         assert tree.locator('[data-feature-id=shared_s][data-browser-role=reference]').count()==2
+        assert abs(volume()-4500)<.02
+        # Edit through the reopened alias and prove both downstream features regenerate.
+        tree.locator('[data-feature-id=shared_s][data-browser-role=reference]').last.dblclick()
+        page.locator('#f_w').fill('40');page.locator('#finish_sketch').click();ready()
+        assert abs(volume()-6000)<.02
+        assert page.evaluate("model.features.map(f=>f.id)")==identities
         # All three origin planes must be separately clickable from the same isometric view.
         for expected,world in [('XY',[-.5,-.5,0]),('XZ',[.5,0,.5]),('YZ',[0,.5,.5])]:
             page.locator('#new_sketch').click()
