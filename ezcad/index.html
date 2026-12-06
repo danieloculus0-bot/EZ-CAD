@@ -1409,6 +1409,9 @@ function moveMixedHandle(loop,handle,p){
   function applyPick(kind,items){
     if(mode!=='model'||!items.length)return;
     try{
+      if(kind==='datum'){
+        const callback=session.callback,item=items[0],data=session.data;reset();draw();callback(item.face,data);return;
+      }
       if(kind==='normal'){
         const f=items[0].face;if(!f?.plane_frame?.normal)throw Error('Choose a planar face');
         const b=cameraDirectionBasis(f.plane_frame.normal);
@@ -1430,6 +1433,10 @@ function moveMixedHandle(loop,handle,p){
     say(kind==='normal'?'Click a planar face to look perpendicular':'Click a face or edge to fit; Esc cancels');
     draw();
   }
+  window.ezcadPickDatumFace=callback=>{
+    reset();session={kind:'datum',model,draft,data:selectionGeometry(),callback};
+    say('Click a planar face; use Select through for hidden faces');draw();
+  };
   zoom.onclick=()=>arm('zoom');normal.onclick=()=>arm('normal');
   through.onclick=()=>{selectThrough=!selectThrough;through.setAttribute('aria-pressed',String(selectThrough));if(valid()){menu.hidden=true;hover=null;draw()}else say(selectThrough?'Select through enabled for navigation picks':'Select through disabled')};
   function hits(x,y){
@@ -1453,8 +1460,8 @@ function moveMixedHandle(loop,handle,p){
         if(best)edges.push(best);
       }
     }
-    if(selectThrough)return [...faces.filter(f=>kind!=='normal'||f.face.plane_frame),...edges].sort((a,b)=>b.z-a.z||a.key.localeCompare(b.key));
-    if(kind==='normal')return faces[0]?.face.plane_frame?[faces[0]]:[];
+    if(selectThrough)return [...faces.filter(f=>kind==='zoom'||f.face.plane_frame),...edges].sort((a,b)=>b.z-a.z||a.key.localeCompare(b.key));
+    if(kind==='normal'||kind==='datum')return faces[0]?.face.plane_frame?[faces[0]]:[];
     edges.sort((a,b)=>a.distance-b.distance||b.z-a.z);
     return edges.length?[edges[0]]:faces.slice(0,1);
   }
@@ -1485,7 +1492,7 @@ function moveMixedHandle(loop,handle,p){
       if(!valid())return;
       const p=loc(e);if(Math.hypot(p[0]-start.p[0],p[1]-start.p[1])>5)return;
       const items=hits(...p);
-      if(!items.length){say(session.kind==='normal'?'No visible planar face; choose another face or enable Select through':'No face or edge at this point',true);return}
+      if(!items.length){say(session.kind!=='zoom'?'No visible planar face; choose another face or enable Select through':'No face or edge at this point',true);return}
       if(selectThrough&&items.length>1){showChoices(items);draw()}
       else applyPick(session.kind,[items[0]]);
     }
@@ -1510,6 +1517,90 @@ function moveMixedHandle(loop,handle,p){
     ctx.restore();
   };
   draw();
+})();
+</script>
+<script id="graphical-work-plane-script">
+(function(){
+  let ticket=0,timer=0,preview=null;
+  const active=()=>draft?.type==='datum_plane'&&['face_offset','midplane'].includes(draft.datum_method);
+  function candidate(f){const next=copy(model),i=next.features.findIndex(x=>x.id===f.id);if(i<0)next.features.push(copy(f));else next.features[i]=copy(f);directEquations(next,f);return next}
+  function invalidate(){clearTimeout(timer);ticket++;preview=null}
+  function schedule(){
+    invalidate();
+    const f=draft,base=model,serial=ticket,button=$('apply'),note=$('datum_graph_status');
+    if(!active()||!button||!note)return;
+    button.disabled=true;
+    const need=f.datum_method==='midplane'?2:1;
+    if(f.face_sources.length!==need){note.textContent='Select '+need+' planar face'+(need===1?'':'s')+' ('+f.face_sources.length+'/'+need+')';draw();return}
+    if(!Number.isFinite(f.offset)){note.textContent='Enter a valid signed offset';draw();return}
+    note.textContent='Updating exact plane preview…';draw();
+    timer=setTimeout(async()=>{
+      try{
+        const data=await build(candidate(f));
+        if(ticket!==serial||draft!==f||model!==base)return;
+        const frame=data.datums?.find(x=>x.id===f.id);
+        if(!frame)throw Error('Kernel did not return the work plane');
+        preview={frame,f,base};note.textContent='Live work plane preview';button.disabled=false;draw();
+      }catch(e){if(ticket===serial&&draft===f&&model===base){note.textContent=e.message;draw()}}
+    },100);
+  }
+  function switchMethod(f,method){
+    invalidate();f.datum_method=method;f.face_sources=[];f.datum_ref='';f.point_ref='';f.axis_ref='';f.tilt_x=0;f.tilt_y=0;f.plane='XY';
+    f.offset=method==='midplane'?0:(Number.isFinite(f.offset)?f.offset:25.4);
+    if(!model.features.some(x=>x.id===f.id))f.name=(method==='midplane'?'Midplane ':'Face Offset Plane ')+(model.features.filter(x=>x.type==='datum_plane').length+1);
+    renderForm();draw();
+  }
+  function pick(f){
+    const data=selectionGeometry(),i=model.features.findIndex(x=>x.id===f.id),source=model.features.findIndex(x=>x.id===data.projection_source);
+    if(source<0||(i>=0&&source>=i)){status('Reselect on earlier history before changing an existing work plane reference',true);return}
+    window.ezcadPickDatumFace((face,sourceData)=>{
+      if(draft!==f||!active()||!sourceData.projection_source||!face.ref)return;
+      const row={source:sourceData.projection_source,ref:copy(face.ref)},need=f.datum_method==='midplane'?2:1;
+      if(f.face_sources.length>=need)f.face_sources=[];
+      if(f.face_sources.some(x=>x.source===row.source&&same(x.ref,row.ref))){status('Choose a distinct second planar face',true);return}
+      f.face_sources.push(row);renderForm();draw();
+    });
+  }
+  const oldRender=renderForm;
+  renderForm=function(){
+    if(!active()){
+      oldRender();
+      if(draft?.type==='datum_plane'){
+        const f=draft;
+        $('form').insertAdjacentHTML('afterbegin','<div class="actions"><button id="datum_graph_face">Offset from face</button><button id="datum_graph_mid">Midplane</button></div>');
+        $('datum_graph_face').onclick=()=>switchMethod(f,'face_offset');
+        $('datum_graph_mid').onclick=()=>switchMethod(f,'midplane');
+      }
+      return;
+    }
+    const f=draft,host=$('form'),mid=f.datum_method==='midplane';
+    f.face_sources=f.face_sources||[];
+    host.innerHTML='<h3>'+escape(f.name)+'</h3><p>'+(mid?'Select two distinct parallel faces.':'Select a planar face and enter a signed offset.')+'</p>'+
+      '<div class="actions"><button id="datum_graph_face">Offset from face</button><button id="datum_graph_mid">Midplane</button></div>'+
+      '<button id="datum_graph_pick">Pick '+(mid&&f.face_sources.length===1?'second':'reference')+' face</button>'+
+      '<button id="datum_graph_clear">Clear references</button>'+
+      '<p>'+f.face_sources.length+' reference(s) selected</p>'+
+      (mid?'':field('Signed offset','f_offset',f.offset))+
+      '<p id="datum_graph_status" aria-live="polite"></p><div class="actions"><button class="primary" id="apply" disabled>Apply</button><button id="cancel">Cancel</button></div>';
+    $('datum_graph_face').onclick=()=>{if(mid)switchMethod(f,'face_offset')};
+    $('datum_graph_mid').onclick=()=>{if(!mid)switchMethod(f,'midplane')};
+    $('datum_graph_pick').onclick=()=>pick(f);
+    $('datum_graph_clear').onclick=()=>{f.face_sources=[];renderForm();draw()};
+    if(!mid)$('f_offset').oninput=()=>{f.offset=readNumeric('f_offset');schedule()};
+    $('apply').onclick=()=>{if(preview?.f!==f||preview.base!==model)return;invalidate();apply(copy(f))};
+    $('cancel').onclick=()=>{invalidate();cancel()};
+    schedule();
+  };
+  const oldDraw=draw;
+  draw=function(){
+    oldDraw();
+    if(!active()||preview?.f!==draft||preview.base!==model)return;
+    const frame=preview.frame,r=Math.max(5,...(mesh.properties?.bounds||[50]))*.58;
+    const corners=[[-1,-1],[1,-1],[1,1],[-1,1]].map(([u,v])=>project(frame.origin.map((a,i)=>a+r*(u*frame.x_dir[i]+v*frame.y_dir[i]))));
+    ctx.save();ctx.beginPath();corners.forEach((p,i)=>i?ctx.lineTo(p[0],p[1]):ctx.moveTo(p[0],p[1]));ctx.closePath();
+    ctx.fillStyle='#c5a0ff38';ctx.strokeStyle='#c5a0ff';ctx.lineWidth=1.5;ctx.fill();ctx.stroke();
+    const center=project(frame.origin);ctx.fillStyle='#e0c9ff';ctx.font='12px Segoe UI';ctx.fillText('Work plane preview',center[0]+8,center[1]-8);ctx.restore();
+  };
 })();
 </script>
 </body></html>

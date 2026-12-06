@@ -1,0 +1,66 @@
+"""Real browser work plane creation from native solid faces."""
+import math
+import subprocess
+import sys
+import time
+import urllib.request
+from pathlib import Path
+from playwright.sync_api import sync_playwright
+
+ROOT=Path(__file__).resolve().parents[1]
+server=subprocess.Popen([sys.executable,'-m','ezcad','--port','18769','--no-browser'],cwd=ROOT,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+try:
+    url='http://127.0.0.1:18769/'
+    for _ in range(200):
+        try:urllib.request.urlopen(url,timeout=.3).close();break
+        except OSError:time.sleep(.1)
+    else:raise RuntimeError('Server not ready')
+    with sync_playwright() as p:
+        browser=p.chromium.launch()
+        page=browser.new_page(viewport={'width':1440,'height':900},accept_downloads=True)
+        errors=[];page.on('pageerror',lambda e:errors.append(str(e)))
+        page.goto(url)
+        page.locator('[data-cad-tab=all]').click()
+        def ready():page.wait_for_function("document.querySelector('#status').textContent==='Geometry regenerated'")
+        def apply():page.locator('#apply').click();ready()
+        def click_world(point):
+            box=page.locator('#canvas').bounding_box()
+            q=page.evaluate('(p)=>project(p)',point)
+            page.mouse.click(box['x']+q[0],box['y']+q[1])
+        def live():
+            page.wait_for_function("document.querySelector('#datum_graph_status')?.textContent==='Live work plane preview'",timeout=15000)
+            assert page.locator('#apply').is_enabled()
+        assert page.evaluate("model.units==='in'")
+        page.locator('[data-tool=rectangle]').click()
+        page.locator('#f_w').fill('2');page.locator('#f_h').fill('1');apply()
+        page.locator('[data-feature=extrude]').click()
+        page.locator('#f_distance').fill('1/2');apply()
+        page.locator('[data-view=top]').click()
+        page.locator('#offset_datum').click();page.locator('#datum_graph_face').click()
+        page.locator('#f_offset').fill('1/4')
+        page.locator('#datum_graph_pick').click();click_world([0,0,12.7]);live()
+        assert page.evaluate("model.features.length===2")
+        apply()
+        offset_id=page.evaluate('selected')
+        assert abs(page.evaluate("(id)=>mesh.datums.find(d=>d.id===id).origin[2]",offset_id)-19.05)<1e-7
+        page.locator('#offset_datum').click();page.locator('#datum_graph_mid').click()
+        page.locator('#datum_graph_pick').click();click_world([0,0,12.7])
+        page.locator('[data-view=bottom]').click()
+        page.locator('#datum_graph_pick').click();click_world([0,0,0]);live();apply()
+        mid_id=page.evaluate('selected')
+        assert abs(page.evaluate("(id)=>mesh.datums.find(d=>d.id===id).origin[2]",mid_id)-6.35)<1e-7
+        page.get_by_text('Extrude 1',exact=True).dblclick()
+        page.locator('#f_distance').fill('1');apply()
+        assert abs(page.evaluate("(id)=>mesh.datums.find(d=>d.id===id).origin[2]",offset_id)-31.75)<1e-7
+        assert abs(page.evaluate("(id)=>mesh.datums.find(d=>d.id===id).origin[2]",mid_id)-12.7)<1e-7
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmp:
+            with page.expect_download() as result:page.locator('#save').click()
+            path=Path(tmp)/'datum.ezcad';result.value.save_as(path)
+            page.locator('#file').set_input_files(str(path));ready()
+            assert abs(page.evaluate("(id)=>mesh.datums.find(d=>d.id===id).origin[2]",mid_id)-12.7)<1e-7
+        assert not errors,errors
+        browser.close()
+    print('PASS: graphical face offset and midplane, exact preview, upstream regeneration and native reopen')
+finally:
+    server.terminate();server.wait(timeout=10)
