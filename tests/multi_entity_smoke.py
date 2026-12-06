@@ -265,6 +265,48 @@ try:
         page.locator('#apply').click()
         page.wait_for_function("!draft && model.features.length===3",timeout=20000)
         assert abs(page.evaluate('mesh.properties.volume')-80*math.pi)<.02
+        # A hidden bottom edge and visible top edge project onto the same
+        # screen line. Select the hidden edge without changing camera view.
+        page.evaluate("""async()=>await commit({version:1,units:'in',features:[
+            {id:'base',name:'Block profile',type:'sketch',kind:'rectangle',plane:'XY',x:0,y:0,w:40,h:20},
+            {id:'plate',name:'Block',type:'extrude',sketch:'base',distance:10}
+        ]},'plate')""")
+        page.locator('[data-view=top]').click();page.locator('#fit').click()
+        original_view=page.evaluate('JSON.stringify(view)')
+        page.locator('[data-feature=fillet]').click()
+        assert page.locator('#edge_select_through').is_checked()
+        point=model_screen([0,-10,0])
+        page.mouse.move(*point);page.mouse.click(*point)
+        other=page.locator('#edge_select_other')
+        other.wait_for()
+        hidden=other.get_by_role('button',name='Hidden edge',exact=False)
+        assert hidden.count()==1
+        hidden.hover();hidden.click()
+        assert page.evaluate('draft.edge_refs.length')==1
+        assert abs(page.evaluate('draft.edge_refs[0].center[2]'))<1e-6
+        assert page.evaluate('JSON.stringify(view)')==original_view
+        page.locator('#f_size').fill('1 mm')
+        page.locator('#apply').click()
+        page.wait_for_function("!draft && model.features.length===3",timeout=20000)
+        assert abs(page.evaluate('mesh.properties.volume')-(8000-40*(1-math.pi/4)))<.02
+        # Chamfer uses the same through picker and kernel adjacency receipt.
+        page.evaluate("""async()=>await commit({version:1,units:'in',features:[
+            {id:'base',name:'Block profile',type:'sketch',kind:'rectangle',plane:'XY',x:0,y:0,w:40,h:20},
+            {id:'plate',name:'Block',type:'extrude',sketch:'base',distance:10}
+        ]},'plate')""")
+        page.locator('[data-view=top]').click();page.locator('#fit').click()
+        page.locator('[data-feature=chamfer]').click()
+        page.locator('#chamfer_mode').select_option('two_distance')
+        page.mouse.click(*model_screen([0,-10,0]))
+        page.locator('#edge_select_other').get_by_role('button',name='Hidden edge',exact=False).click()
+        faces=page.locator('#chamfer_adjacent_faces button')
+        assert faces.count()==2
+        faces.first.hover();faces.first.click()
+        assert page.evaluate('!!draft.chamfer_face')
+        page.locator('#f_size').fill('1 mm');page.locator('#f_second_size').fill('2 mm')
+        page.locator('#apply').click()
+        page.wait_for_function("!draft && model.features.length===3",timeout=20000)
+        assert abs(page.evaluate('mesh.properties.volume')-7960)<.02
         print('PASS graphical line, tangent drag, closed region and extrusion')
 finally:
     server.terminate();server.wait(timeout=10)
