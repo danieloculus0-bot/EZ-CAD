@@ -355,3 +355,111 @@ async function playSequence(s){
     }
     if(sequenceActive(s)&&s.playToken===token){s.play=false;sequenceButtons(s)}
 }
+
+// Direct occurrence translation in the ordinary assembly workspace. Reuse
+// the existing depth-aware hit test and camera basis; no new navigation mode.
+(()=>{
+'use strict';
+let gesture=null;
+function normalWorkspace(){
+    return model.document_kind==='assembly'&&mode==='model'&&!draft&&!keyMode&&!drag
+        &&!window.EZWorkspace?.active&&!motionSession&&!assemblyMateSession
+        &&!mateViewportSession?.active?.()&&!constrainedDragSession?.active?.()
+        &&!!($('edit')||$('start'))&&$('status').textContent!=='Regenerating geometry…';
+}
+function freeReason(f){
+    if(f.grounded)return 'Component is grounded. Right-click it in the model browser to release Grounded.';
+    if(f.parent||(f.joint?.kind||'fixed')!=='fixed'||model.features.some(x=>!x.suppressed&&x.parent===f.id))
+        return 'Use the joint or constraint motion tools for this component.';
+    const rel=model.mechanical_relationships;
+    if(model.closed_loop||model.loop_closure||model.assembly_mates?.length||model.hardware_mates?.length
+       ||rel?.simultaneous||rel?.placements?.length||rel?.axes?.length||rel?.dimensions?.length)
+        return 'Use assembly constraint motion tools when relationships are active.';
+    if(Object.values(model.parameters||{}).some(p=>p.feature===f.id&&['tx','ty','tz'].includes(p.field)))
+        return 'Edit the named placement parameters before dragging this component.';
+    return null;
+}
+function stable(g){
+    return model===g.base&&mesh===g.original&&!draft&&mode==='model'
+        &&view.zoom===g.zoom&&view.yaw===g.yaw&&view.pitch===g.pitch
+        &&view.px===g.px&&view.py===g.py
+        &&JSON.stringify(view.center)===g.center;
+}
+function offset(g,p){
+    const dx=(p[0]-g.start[0])/g.zoom,dy=-(p[1]-g.start[1])/g.zoom;
+    return g.right.map((v,i)=>v*dx+g.up[i]*dy);
+}
+function temporaryMesh(g){
+    const vertices=[],triangles=[],colors=[];
+    for(const part of g.original.occurrence_meshes){
+        const start=vertices.length,moving=part.component===g.component;
+        for(const v of part.vertices)vertices.push(moving?v.map((n,i)=>n+g.delta[i]):v);
+        for(const t of part.triangles){triangles.push(t.map(i=>i+start));colors.push(moving?[139,208,148]:[154,179,188]);}
+    }
+    return {...g.original,vertices,triangles,face_colors:colors,edges:[],edge_refs:[],face_meshes:[]};
+}
+function finish(g){
+    if(gesture!==g)return;
+    gesture=null;
+    if(c.hasPointerCapture(g.pointer))c.releasePointerCapture(g.pointer);
+    c.style.cursor=g.cursor;
+}
+function cancelGesture(){
+    const g=gesture;if(!g)return;
+    finish(g);draw();
+}
+const normalDraw=draw;
+draw=function(){
+    const g=gesture;
+    if(!g?.moved||!stable(g)){normalDraw();return}
+    // The transient tessellation never enters model/history or the exact
+    // measurement receipts. Restore the committed mesh even on render errors.
+    const original=mesh;mesh=temporaryMesh(g);
+    try{normalDraw()}finally{mesh=original}
+};
+c.addEventListener('pointerdown',e=>{
+    if(e.button!==0||e.shiftKey||e.ctrlKey||e.altKey||e.metaKey||!normalWorkspace()||gesture)return;
+    const parts=mesh.occurrence_meshes;if(!parts?.length)return;
+    const hit=frontFace(...loc(e),{face_meshes:parts}).hit;
+    const f=model.features.find(x=>x.id===hit?.component&&!x.suppressed);if(!f)return;
+    e.preventDefault();e.stopImmediatePropagation();c.focus();
+    selected=f.id;renderTree();renderForm();draw();
+    const reason=freeReason(f);
+    if(reason){status(reason);return}
+    const b=basis(),p=loc(e);
+    gesture={base:model,original:mesh,component:f.id,pointer:e.pointerId,start:p,
+        right:b[0].slice(),up:b[1].slice(),zoom:view.zoom,yaw:view.yaw,pitch:view.pitch,
+        px:view.px,py:view.py,center:JSON.stringify(view.center),delta:[0,0,0],
+        moved:false,cursor:c.style.cursor};
+    c.style.cursor='grabbing';c.setPointerCapture(e.pointerId);
+},true);
+c.addEventListener('pointermove',e=>{
+    const g=gesture;if(!g||g.pointer!==e.pointerId)return;
+    e.preventDefault();e.stopImmediatePropagation();
+    if(!stable(g)){cancelGesture();return}
+    const p=loc(e);
+    if(!g.moved&&Math.hypot(p[0]-g.start[0],p[1]-g.start[1])<3)return;
+    g.moved=true;g.delta=offset(g,p);draw();
+},true);
+c.addEventListener('pointerup',async e=>{
+    const g=gesture;if(!g||g.pointer!==e.pointerId)return;
+    e.preventDefault();e.stopImmediatePropagation();
+    const p=loc(e),valid=stable(g),delta=offset(g,p);
+    finish(g);draw();
+    if(!valid||Math.hypot(p[0]-g.start[0],p[1]-g.start[1])<3)return;
+    const f=model.features.find(x=>x.id===g.component);
+    if(!f||freeReason(f))return;
+    const next=copy(model),moving=next.features.find(x=>x.id===g.component);
+    for(const [i,k] of ['tx','ty','tz'].entries())moving[k]=Number(moving[k]||0)+delta[i];
+    await commit(next,g.component);
+},true);
+c.addEventListener('pointercancel',cancelGesture,true);
+c.addEventListener('lostpointercapture',e=>{if(gesture?.pointer===e.pointerId)cancelGesture()});
+c.addEventListener('wheel',cancelGesture,{capture:true,passive:true});
+window.addEventListener('blur',cancelGesture);
+window.addEventListener('keydown',e=>{
+    if(!gesture)return;
+    if(e.key==='Escape'){e.preventDefault();e.stopImmediatePropagation();cancelGesture();status('Component drag cancelled')}
+    else if(['F2','F3','F4'].includes(e.key))cancelGesture();
+},true);
+})();
