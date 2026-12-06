@@ -15,6 +15,7 @@ from .drawing_gdt import render_annotations
 from .drawing_bom import build_bom, bom_csv
 from .drawing_projection import project_edges
 from .drawing_detail import validate_detail, draw_detail
+from .drawing_inclined import validate_inclined, draw_inclined
 from .drawing_break import validate_break, draw_break
 from .drawing_section import section_geometry, hatch_faces
 from .drawing_section_graphics import CUTS, HATCH_PITCH_IN, validate_section, cutting_plane
@@ -88,11 +89,11 @@ def normalize_auxiliary_views(items):
         if not isinstance(item,dict) or set(item)!={'kind','label','slot','spec','scale'}:
             raise ValueError('Invalid auxiliary view')
         kind, label, slot, k = (item[v] for v in ('kind','label','slot','scale'))
-        if kind not in ('section','detail') or label not in ('A','B','C','D') or label in labels or type(slot) is not int or slot not in (0,1) or slot in occupied:
+        if kind not in ('section','detail','inclined') or label not in ('A','B','C','D') or label in labels or type(slot) is not int or slot not in (0,1) or slot in occupied:
             raise ValueError('Unique auxiliary labels and slots required')
         if type(k) not in (int,float) or not math.isfinite(k) or not 0<k<=100:
             raise ValueError('Invalid auxiliary scale')
-        spec=(validate_section if kind=='section' else validate_detail)(item['spec'])
+        spec={'section':validate_section,'detail':validate_detail,'inclined':validate_inclined}[kind](item['spec'])
         if spec is None or (kind=='detail' and spec['scale']!=k):
             raise ValueError('Invalid auxiliary specification or scale mismatch')
         labels.add(label);occupied.add(slot)
@@ -257,6 +258,7 @@ def render_sheet(model, posed_shapes, prior_items=None, scale=None, title='Assem
         draw_detail(el, text, detail, projected, transforms, slots, scale, display_mode)
     if break_view:
         draw_break(el, text, break_view, projected, slots, display_mode)
+    inclined_receipts=[]
     if auxiliary_views:
         ax,ay,aw,ah = slots['ISO']
         # Keep two nonoverlapping independently assigned cells; no scale guessing.
@@ -267,6 +269,9 @@ def render_sheet(model, posed_shapes, prior_items=None, scale=None, title='Assem
             region=(ax,ay+item['slot']*(cellh+gap),aw,cellh)
             if kind=='detail':
                 draw_detail(el,text,spec,projected,transforms,{**slots,'ISO':region},scale,display_mode,label)
+                continue
+            if kind=='inclined':
+                inclined_receipts.append(draw_inclined(el,text,spec,projected,transforms,VIEWS,posed_shapes.values(),region,k,display_mode,label))
                 continue
             basis=VIEWS[spec['view']]
             offset=spec['offset_in']*25.4*CUTS[spec['view']][2]
@@ -373,7 +378,7 @@ def render_sheet(model, posed_shapes, prior_items=None, scale=None, title='Assem
             **({'placement_frames':placement_frames,'placement_paths':placement_paths,'placement_bounds':list(usable)} if flexible else {}),
             **({'point_reference_issues':point_issues} if diagnose_points is not None else {}),
             'dimensions':resolved_dims, 'annotations':gdt, 'display_mode':display_mode, 'section':section, 'detail':detail, 'break_view':break_view,
-            'view_offsets':view_offsets, 'view_alignment':view_alignment, 'balloon_positions':custom, 'view_frames':view_frames, 'auxiliary_views':auxiliary_views, 'drawing_sketch':drawing_sketch,
+            'view_offsets':view_offsets, 'view_alignment':view_alignment, 'balloon_positions':custom, 'view_frames':view_frames, 'auxiliary_views':auxiliary_views, 'inclined_view_receipts':inclined_receipts, 'drawing_sketch':drawing_sketch,
             'projection':'sampled_wireframe_reference' if display_mode == 'wireframe' else 'brep_hidden_line'}
 
 
