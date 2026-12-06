@@ -54,8 +54,36 @@ def catalog(document,rebuild,resolve):
     return {'kind':'mechanical_face_datums','faces':out,'document_sha256':digest}
 
 
+def circular_frame(edge):
+    """Exact center and axis of a full native circular rim, not a sampled fit."""
+    import math
+    from OCP.BRepAdaptor import BRepAdaptor_Curve
+    if edge.geomType() != 'CIRCLE':
+        raise ValueError('Insert requires a circular edge')
+    circle = BRepAdaptor_Curve(edge.wrapped).Circle()
+    if not math.isclose(edge.Length(), 2*math.pi*circle.Radius(), rel_tol=1e-7, abs_tol=1e-7):
+        raise ValueError('Insert requires a complete circular rim')
+    point = np.array(circle.Location().Coord(), dtype=float)
+    normal = np.array(circle.Axis().Direction().Coord(), dtype=float)
+    return point, normal / np.linalg.norm(normal)
+
+
 def select(g,selection,kind):
     shape,context,digest=g
+    if kind == 'insert':
+        if not isinstance(selection,dict) or set(selection) not in ({'edge_ref'},{'edge_ref','document_sha256'}):
+            raise ValueError('Insert requires a native circular edge selection')
+        ref = selection['edge_ref']
+        if not isinstance(ref,dict) or ref.get('kind') != 'CIRCLE':
+            raise ValueError('Insert requires a circular edge')
+        if ('topology' not in ref or 'document_sha256' in selection) and selection.get('document_sha256') != digest:
+            raise ValueError('Circular edge document changed; reselect')
+        from .topology import resolve_persistent
+        try:
+            edge = resolve_persistent(shape.Edges(),ref,context)
+        except (KeyError,TypeError,ValueError,OverflowError) as exc:
+            raise ValueError('Native circular rim changed or is ambiguous; reselect') from exc
+        return circular_frame(edge)
     if not isinstance(selection,dict) or set(selection) not in ({'face_ref'},{'face_ref','document_sha256'}):
         raise ValueError('Invalid native face selection')
     ref=selection['face_ref']
