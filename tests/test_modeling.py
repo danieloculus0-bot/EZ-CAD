@@ -137,3 +137,42 @@ class Modeling(unittest.TestCase):
                 m['features'][1]['suppressed']=True
                 with self.assertRaisesRegex(ValueError,'earlier active feature'):
                     rebuild(m)
+
+    def test_shell_multiple_openings_and_empty_rejection(self):
+        import json
+        m=doc(dict(type='sketch',id='s',kind='rectangle',x=0,y=0,w=40,h=20),
+              dict(type='extrude',id='e',sketch='s',distance=10))
+        refs=[row['ref'] for row in preview(m)['face_meshes']
+              if row['ref']['topology']['role'] in (['mid','mid','min'],['mid','mid','max'])]
+        m['features'].append(dict(id='shell',type='shell',size=1,face_refs=refs))
+        for height in (10,15):
+            m['features'][1]['distance']=height
+            shape=rebuild(json.loads(json.dumps(m)))
+            self.assertTrue(shape.isValid())
+            self.assertAlmostEqual(shape.Volume(),(800-38*18)*height,places=5)
+        m['features'][-1]['face_refs']=[]
+        with self.assertRaisesRegex(ValueError,'Select at least one'):
+            rebuild(m)
+
+    def test_individual_fillet_radius_and_regeneration(self):
+        import json
+        m=doc(dict(type='sketch',id='s',kind='rectangle',x=0,y=0,w=40,h=20),
+              dict(type='extrude',id='e',sketch='s',distance=10))
+        refs=[r for r in preview(m)['edge_refs'] if r['topology']['role'][-1]=='mid'][:2]
+        m['features'].append(dict(id='fillet',type='fillet',fillet_mode='individual',
+                                  edge_refs=refs,edge_radii=[1,2],size=1))
+        for height in (10,15):
+            m['features'][1]['distance']=height
+            shape=rebuild(json.loads(json.dumps(m)))
+            self.assertTrue(shape.isValid())
+            self.assertAlmostEqual(shape.Volume(),800*height-height*5*(1-math.pi/4),places=5)
+        m['features'][-1]['edge_radii']=[1]
+        with self.assertRaisesRegex(ValueError,'one radius per edge'):
+            rebuild(m)
+
+    def test_chamfer_adjacency_receipts(self):
+        data=preview(doc(*block()))
+        for i,ref in enumerate(data['edge_refs']):
+            faces=[f for f in data['face_meshes'] if i in f['edge_indices']]
+            self.assertEqual(len(faces),2)
+            self.assertTrue(all(f['ref']['kind']=='PLANE' for f in faces))
