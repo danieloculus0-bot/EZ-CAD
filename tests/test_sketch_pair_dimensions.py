@@ -78,6 +78,32 @@ class SketchPairDimensionTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             solve_entities(e, [row, {**row, 'value': 8}])
 
+    def test_absolute_line_angle_and_length(self):
+        from ezcad.parameters import resolve
+        e = [[[0, 0], [8, 6]]]
+        length = {'type': 'length', 'a': 0, 'value': 25.4, 'parameter_id': 'l'}
+        angle = {'type': 'line_angle', 'a': 0, 'value': 270, 'parameter_id': 'a'}
+        fixed = {'type': 'fixed', 'a': 0, 'point_a': 'start', 'target': [0, 0]}
+        # Start near the intended branch; direction is not a modulo-180 angle.
+        for deg in (0, 45, 90, 180, 270, 359):
+            rad = math.radians(deg)
+            seed = [[[0, 0], [8*math.cos(rad), 8*math.sin(rad)]]]
+            solved, report = solve_entities(seed, [fixed, length, {**angle, 'value': deg}])
+            a, b = solved[0]
+            self.assertAlmostEqual(b[0]-a[0], 25.4*math.cos(rad), places=5)
+            self.assertAlmostEqual(b[1]-a[1], 25.4*math.sin(rad), places=5)
+            self.assertEqual(report['degrees_of_freedom'], 0)
+        with self.assertRaises(ValueError):
+            solve_entities(e, [{**angle, 'value': 360}])
+        doc = {'version': 1, 'units': 'in', 'features': [
+            {'id': 's', 'type': 'sketch', 'kind': 'regions',
+             'region_entities': e, 'region_constraints': [length, angle]}],
+            'parameters': {'direction': {'feature': 's',
+                'field': 'constraint/a/value', 'expression': '=360-90'}}}
+        resolved, receipt = resolve(doc)
+        self.assertEqual(receipt['direction']['mm'], 270)
+        self.assertEqual(resolved['features'][0]['region_constraints'][1]['value'], 270)
+
     def test_angle_both_orientations(self):
         for sign in (-1, 1):
             e = [[[0, 0], [10, 0]], [[20, 0], [25, sign*5]]]
