@@ -53,7 +53,55 @@ def native_circle_points(projected, rims):
     return result
 
 
-def point_targets(projected,transforms,display_mode,sketch=None,native=None):
+def native_prism_edges(model, pose, projected, mode):
+    """Feature-provenance roles for complete visible simple rectangular edges.
+
+    Opposite depth caps project to an equivalent 2D boundary. Only exact
+    surviving B-rep edges are eligible; never search for a nearest edge.
+    """
+    if mode=='wireframe' or set(pose)!={'part'}:
+        return {}
+    from .parameters import resolve
+    from .topology import prism_context, persistent_reference
+    resolved,_=resolve(model)
+    active=[f for f in resolved.get('features',[]) if not f.get('suppressed')]
+    if len(active)!=2 or active[0].get('kind')!='rectangle':
+        return {}
+    if any(active[0].get(k) for k in ('datum_ref','profile_ref','face_source',
+            'projected_edges','projection_profile','region_edge_source','region_projection_source')):
+        return {}
+    shape=pose['part']
+    context=prism_context(active,shape)
+    if not context or context['scheme']!='rect-extrusion-v1':
+        return {}
+    result={}
+    for view,axes in AXES.items():
+        indices=['XYZ'.index(axis) for axis in axes]
+        visible=set(_edges(projected,view))
+        matches={}
+        for edge in shape.Edges():
+            if edge.geomType()!='LINE':
+                continue
+            ref=persistent_reference(edge,context).get('topology')
+            if not ref or ref['scheme']!='rect-extrusion-v1':
+                continue
+            role=[ref['role'][i] for i in indices]
+            if role.count('mid')!=1:
+                continue
+            endpoints=[edge.positionAt(t).toTuple() for t in (0,1)]
+            sig=tuple(sorted(tuple(round(q[i],7) for i in indices) for q in endpoints))
+            if sig not in visible:
+                continue
+            identity={'scheme':'rect-projected-edge-v1','source':ref['source'],'role':role}
+            entries=matches.setdefault(sig,[])
+            if identity not in entries:
+                entries.append(identity)
+        result[view]={sig:entries[0] for sig,entries in matches.items()
+                      if len(entries)==1 and sum(entries[0] in other for other in matches.values())==1}
+    return result
+
+
+def point_targets(projected,transforms,display_mode,sketch=None,native=None,prisms=None):
     if display_mode=='wireframe':
         return []
     targets=[]
@@ -63,8 +111,10 @@ def point_targets(projected,transforms,display_mode,sketch=None,native=None):
         for edge in _edges(projected,view):
             for t,kind in ((0,'endpoint'),(.5,'midpoint'),(1,'endpoint')):
                 point=tuple(a+(b-a)*t for a,b in zip(*edge))
+                identity=(prisms or {}).get(view,{}).get(edge)
                 targets.append({'view':view,'edge':[list(p) for p in edge],'t':t,'kind':kind,
-                                'point':list(transforms[view](point))})
+                                'point':list(transforms[view](point)),
+                                **({'native_edge':identity} if identity else {})})
         for signature,points in sorted(_arcs(projected,view).items()):
             key=(native or {}).get(view,{}).get(signature)
             identity={'feature_id':key[0],'role':key[1]} if key else {}
@@ -80,7 +130,15 @@ def point_targets(projected,transforms,display_mode,sketch=None,native=None):
     return targets
 
 
-def _resolve(ref,edges,arcs=None,sketch=None,view=None,native=None):
+def _resolve(ref,edges,arcs=None,sketch=None,view=None,native=None,prisms=None):
+    if isinstance(ref,dict) and set(ref)=={'native_edge','t'}:
+        identity,t=ref['native_edge'],ref['t']
+        if not isinstance(identity,dict) or type(t) not in (int,float) or not math.isfinite(t) or not 0<=t<=1:
+            raise ValueError('Invalid native projected edge reference')
+        found=[sig for sig,key in (prisms or {}).get(view,{}).items() if key==identity]
+        if len(found)!=1 or found[0] not in edges:
+            raise ValueError('Stale or ambiguous native projected edge reference; reselect geometry')
+        return tuple(a+(b-a)*t for a,b in zip(*found[0]))
     if isinstance(ref,dict) and set(ref)=={'feature_id','role','t'}:
         fid,role,kind=ref['feature_id'],ref['role'],ref['t']
         if not isinstance(fid,str) or not fid or role not in ('bore','head') or kind not in (
@@ -256,7 +314,7 @@ def render_sketch(root,specs,projected,transforms,slots,mode):
     return entities
 
 
-def render_points(root,specs,projected,transforms,slots,mode,occupied,sketch=None,native=None):
+def render_points(root,specs,projected,transforms,slots,mode,occupied,sketch=None,native=None,prisms=None):
     if not isinstance(specs,list) or len(specs)>80:
         raise ValueError('Expected up to 80 projected point dimensions')
     if specs and mode=='wireframe':
@@ -270,7 +328,7 @@ def render_points(root,specs,projected,transforms,slots,mode,occupied,sketch=Non
             raise ValueError('Invalid or duplicate projected point dimension')
         edges=_edges(projected,view)
         arcs=_arcs(projected,view)
-        a,b=(_resolve(s.get(k),edges,arcs,sketch,view,native) for k in ('first','second'))
+        a,b=(_resolve(s.get(k),edges,arcs,sketch,view,native,prisms) for k in ('first','second'))
         def manual_ref(ref):
             if not isinstance(ref,dict) or set(ref)!={'sketch','t'}:
                 return False
@@ -280,11 +338,12 @@ def render_points(root,specs,projected,transforms,slots,mode,occupied,sketch=Non
         virtual=any(isinstance(s[k],dict) and isinstance(s[k].get('sketch'),str) and (sketch or {}).get(s[k]['sketch'],{}).get('kind')=='virtual_sharp' for k in ('first','second','vertex') if k in s)
         derived={ (sketch or {}).get(s[k].get('sketch'),{}).get('kind') for k in ('first','second','vertex') if isinstance(s.get(k),dict) and isinstance(s[k].get('sketch'),str)}
         associative=any(isinstance(s.get(k),dict) and 'feature_id' in s[k] for k in ('first','second','vertex'))
-        provenance=(' - NATIVE HOLE POINT' if associative else '')+(' - VIRTUAL SHARP' if virtual else '')+(' - CENTERLINE' if 'centerline' in derived else '')+(' - BOLT CIRCLE' if 'bolt_circle' in derived else '')+(' - MANUAL DRAWING POINT' if manual else '')
+        edge_associative=any(isinstance(s.get(k),dict) and 'native_edge' in s[k] for k in ('first','second','vertex'))
+        provenance=(' - NATIVE EDGE POINT' if edge_associative else '')+(' - NATIVE HOLE POINT' if associative else '')+(' - VIRTUAL SHARP' if virtual else '')+(' - CENTERLINE' if 'centerline' in derived else '')+(' - BOLT CIRCLE' if 'bolt_circle' in derived else '')+(' - MANUAL DRAWING POINT' if manual else '')
         if direction == 'angular':
             if s.get('notation','inline')!='inline':
                 raise ValueError('Angular dimensions support inline notation only')
-            vertex = _resolve(s.get('vertex'),edges,arcs,sketch,view,native)
+            vertex = _resolve(s.get('vertex'),edges,arcs,sketch,view,native,prisms)
             d = resolve_angle(vertex,a,b,s)
             render_angle(root,ident,view,d,list(map(transforms[view],(vertex,a,b))),s.get('at'),slots[view])
             occupied.add(ident)

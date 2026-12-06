@@ -40,6 +40,36 @@ class PointDimensionsTests(unittest.TestCase):
             execute(dict(request,format='DRAWING_PREVIEW'))
 
 
+    def test_native_prism_edge_points_follow_width_and_depth_revisions(self):
+        part=model()
+        part['features']=part['features'][:2]
+        request={'model':part,'drawing':{'scale':1}}
+        preview=execute(dict(request,format='DRAWING_PREVIEW'))
+        def edge(view,role):
+            return next(r['native_edge'] for r in preview['point_targets']
+                        if r['view']==view and r.get('native_edge',{}).get('role')==role)
+        def spec(ident,view,identity,direction,at):
+            return dict(id=ident,view=view,direction=direction,at=at,plus=.005,minus=.002,
+                        first=dict(native_edge=identity,t=0),second=dict(native_edge=identity,t=1))
+        request['drawing']['point_dimensions']=[
+            spec('width','TOP',edge('TOP',['mid','min']),'horizontal',[3,2.8]),
+            spec('depth','FRONT',edge('FRONT',['min','mid']),'vertical',[1,4.8])]
+        saved=copy.deepcopy(request['drawing'])
+        before=execute(dict(request,format='DRAWING_PREVIEW'))
+        self.assertEqual([d['nominal_text'] for d in before['dimensions']],['1.000','0.250'])
+        part['features'][0]['w']=38.1
+        part['features'][1]['distance']=12.7
+        after=execute(dict(request,format='DRAWING_PREVIEW'))
+        self.assertEqual([d['nominal_text'] for d in after['dimensions']],['1.500','0.500'])
+        self.assertEqual(request['drawing'],saved)
+        rows,_=native_rows(after)
+        self.assertEqual([(r['nominal'],r['lsl'],r['usl']) for r in rows],
+                         [(1.5,1.498,1.505),(.5,.498,.505)])
+        # A different extrusion is not the same drawing reference.
+        part['features'][1]['id']='replacement'
+        with self.assertRaisesRegex(ValueError,'Stale or ambiguous native projected edge'):
+            execute(dict(request,format='DRAWING_PREVIEW'))
+
     def test_native_hole_point_dimensions_regenerate_after_model_revision(self):
         part=model()
         part['features'][-1]['x']=-6.35

@@ -9,7 +9,7 @@ from .drawing_dimension_graphics import render_dimensions
 from .drawing_hole_dimensions import render_holes
 from .drawing_hole_locations import render_locations
 from .drawing_snap import snap_targets
-from .drawing_point_dimensions import point_targets, render_points, render_sketch, native_circle_points
+from .drawing_point_dimensions import point_targets, render_points, render_sketch, native_circle_points, native_prism_edges
 from .drawing_gdt import render_annotations
 from .drawing_bom import build_bom, bom_csv
 from .drawing_projection import project_edges
@@ -229,6 +229,7 @@ def render_sheet(model, posed_shapes, prior_items=None, scale=None, title='Assem
     native_rims={}
     hole_snaps=snap_targets(model,posed_shapes,projected,transforms,scale,display_mode,native_rims)
     native_points=native_circle_points(projected,native_rims)
+    prism_points=native_prism_edges(model,posed_shapes,projected,display_mode)
     drawing_sketch=[] if drawing_sketch is None else drawing_sketch
     sketch=render_sketch(root,drawing_sketch,projected,transforms,slots,display_mode)
     resolved_dims = render_dimensions(root, posed_shapes, dimensions if dimensions is not None else [], transforms, slots)
@@ -237,7 +238,7 @@ def render_sheet(model, posed_shapes, prior_items=None, scale=None, title='Assem
     resolved_dims += render_locations(root,model,posed_shapes,hole_locations if hole_locations is not None else [],
                                       projected,transforms,slots,{d['id'] for d in resolved_dims})
     resolved_dims += render_points(root,point_dimensions if point_dimensions is not None else [],
-                                   projected,transforms,slots,display_mode,{d['id'] for d in resolved_dims},sketch,native_points)
+                                   projected,transforms,slots,display_mode,{d['id'] for d in resolved_dims},sketch,native_points,prism_points)
     # Separate leader rail below front view. Anchors are real model vertices;
     # occlusion and leader crossing are not solved by this preview.
     anchors = sorted(bom['anchors'],key=lambda a:(a['point_mm'][0],a['component_id']))
@@ -292,7 +293,7 @@ def render_sheet(model, posed_shapes, prior_items=None, scale=None, title='Assem
     return {'svg':ET.tostring(root,encoding='unicode'), 'csv':bom_csv(bom['rows']),
             'item_ledger':bom['item_ledger'], 'scale':scale, 'sheet':sheet, 'title_block':block,
             'snap_targets':hole_snaps,
-            'point_targets':point_targets(projected,transforms,display_mode,sketch,native_points),
+            'point_targets':point_targets(projected,transforms,display_mode,sketch,native_points,prism_points),
             'dimensions':resolved_dims, 'annotations':gdt, 'display_mode':display_mode, 'section':section, 'detail':detail, 'break_view':break_view,
             'view_offsets':view_offsets, 'balloon_positions':custom, 'view_frames':view_frames, 'auxiliary_views':auxiliary_views, 'drawing_sketch':drawing_sketch,
             'projection':'sampled_wireframe_reference' if display_mode == 'wireframe' else 'brep_hidden_line'}
