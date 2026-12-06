@@ -12,6 +12,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   publish:
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     env:
@@ -50,8 +51,14 @@ jobs:
           sha256sum --check EZ-CAD-Setup-x64.exe.sha256
           jq -e '.strict_suite_passed==false and .internal_candidate_only==true and .known_experimental_failure_acknowledged==true and .tests_run==974 and (.errors|length)==0 and (.unexpected_successes|length)==0 and (.failures|length)==1 and .failures[0].test=="test_joint_camera.HeadPipeline.test_full_photo_pipeline_geometry_at_detector_noise"' bundled-test-receipt.json >/dev/null
       - name: Publish immutable public testing beta
+        env:
+          GH_TOKEN: ${{ secrets.EZCAD_RELEASE_TOKEN }}
         run: |
           set -euo pipefail
+          if [ -z "$GH_TOKEN" ]; then
+            echo '::error::Owner must configure EZCAD_RELEASE_TOKEN (repository-scoped Contents and Workflows write).'
+            exit 1
+          fi
           if gh release view "$TAG" --repo "$GH_REPO" >/dev/null 2>&1; then
             echo 'Release already exists; no assets overwritten.'
             exit 0
