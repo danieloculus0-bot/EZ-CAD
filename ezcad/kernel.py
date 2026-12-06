@@ -134,6 +134,7 @@ def rebuild(model, projection_receipts=None, holes=None):
     sketches = {}
     paths = {}
     construction_points = {}
+    construction_axes = {}
     projection_sources={}
     region_source_ids={f.get('region_edge_source') for f in features if f.get('region_edge_source') and not f.get('suppressed')}
     projection_states={}
@@ -172,6 +173,7 @@ def rebuild(model, projection_receipts=None, holes=None):
             if t == 'mesh_body':raise ValueError('Use hybrid preview/export for mesh documents')
             if t in ('datum_plane','datum_point','datum_axis'):
                 if t=='datum_point':construction_points[fid]=f['_construction']['position']
+                if t=='datum_axis':construction_axes[fid]=f['_construction']
                 continue
             if t == 'sketch':
                 if f.get('face_source'):
@@ -358,7 +360,7 @@ def rebuild(model, projection_receipts=None, holes=None):
                 for key in source_ids:
                     tool,op=dependency(tools,key,'Pattern or mirror source')
                     if op=='intersect':raise ValueError('Intersect cannot be repeated as an independent feature')
-                    sources.append((key,op,copies(f,tool)))
+                    sources.append((key,op,copies(f,tool,construction_axes)))
                 order={row['id']:index for index,row in enumerate(features[:i])}
                 sources.sort(key=lambda item:order[item[0]])
                 for instance in zip(*(row[2] for row in sources)):
