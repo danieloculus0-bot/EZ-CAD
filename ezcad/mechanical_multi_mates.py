@@ -23,10 +23,11 @@ def solve(by_id, spec, resolve):
         if not isinstance(v,list) or len(v)!=3:raise ValueError('Expected local XYZ datum')
         return np.array([num(x) for x in v])
     def datum(f,d,kind):
-        if isinstance(d,dict) and "face_ref" in d:
+        if isinstance(d,dict) and ("face_ref" in d or "edge_ref" in d):
             from .kernel import rebuild
             if f["id"] not in face_cache:face_cache[f["id"]]=geometry(f["document"],rebuild,resolve)
             return select(face_cache[f["id"]],d,kind)
+        if kind=='insert':raise ValueError('Insert requires native circular rims')
         if isinstance(d,str) and d in ('X','Y','Z'):
             return np.zeros(3),np.eye(3)['XYZ'.index(d)]
         if isinstance(d,str) and d in ('base','top'):
@@ -42,14 +43,17 @@ def solve(by_id, spec, resolve):
         return p,n/mag
     pairs=[]; graph={k:set() for k in by_id}; active=set()
     for row in rows:
-        if not isinstance(row,dict) or set(row)!={'kind','a','b','datum_a','datum_b','offset_mm'}:raise ValueError('Invalid simultaneous constraint')
+        fields={'kind','a','b','datum_a','datum_b','offset_mm'}
+        if not isinstance(row,dict) or set(row) not in (fields,fields|{'flip'}):raise ValueError('Invalid simultaneous constraint')
+        flip=row.get('flip',False)
+        if type(flip) is not bool or ('flip' in row and row['kind']!='insert'):raise ValueError('Flip applies to Insert only')
         a,b,kind=row['a'],row['b'],row['kind']
         if not isinstance(a,str) or not isinstance(b,str) or a==b or a not in by_id or b not in by_id:raise ValueError('Invalid constraint component pair')
-        if kind not in ('coaxial','mate','flush','parallel','perpendicular','point'):raise ValueError('Unknown simultaneous constraint')
+        if kind not in ('coaxial','mate','flush','parallel','perpendicular','point','insert'):raise ValueError('Unknown simultaneous constraint')
         offset=num(row['offset_mm'])
-        if kind not in ('mate','flush') and offset!=0:raise ValueError('Offset applies to planar constraints only')
+        if kind not in ('mate','flush','insert') and offset!=0:raise ValueError('Offset applies to planar or Insert constraints only')
         pa,da=datum(by_id[a],row['datum_a'],kind);pb,db=datum(by_id[b],row['datum_b'],kind)
-        pairs.append((kind,a,b,pa,da,pb,db,offset));graph[a].add(b);graph[b].add(a);active.update((a,b))
+        pairs.append((kind,a,b,pa,da,pb,db,offset,flip));graph[a].add(b);graph[b].add(a);active.update((a,b))
     reached=set(grounds);todo=list(grounds)
     while todo:
         a=todo.pop()
@@ -58,7 +62,7 @@ def solve(by_id, spec, resolve):
     free=sorted(active-set(grounds))
     if not free or len(free)>12:raise ValueError('Select one to twelve ungrounded constrained components')
     seed={k:(np.array([num(f.get(v,0)) for v in ('tx','ty','tz')]),Rotation.from_euler('xyz',[num(f.get(v,0)) for v in ('rx','ry','rz')],degrees=True)) for k,f in by_id.items()}
-    scale=max(1.,max(max(np.linalg.norm(pa),np.linalg.norm(pb),abs(off)) for _,_,_,pa,_,pb,_,off in pairs))
+    scale=max(1.,max(max(np.linalg.norm(pa),np.linalg.norm(pb),abs(off)) for _,_,_,pa,_,pb,_,off,_ in pairs))
     def poses(x,base):
         out=dict(base)
         for i,k in enumerate(free):
@@ -66,9 +70,11 @@ def solve(by_id, spec, resolve):
         return out
     def errors(p):
         blocks=[]
-        for kind,a,b,la,na,lb,nb,off in pairs:
+        for kind,a,b,la,na,lb,nb,off,flip in pairs:
             ta,ra=p[a];tb,rb=p[b];da=ra.apply(na);db=rb.apply(nb);delta=tb+rb.apply(lb)-ta-ra.apply(la)
-            if kind=='coaxial': ang=np.cross(da,db); pos=(delta-np.dot(delta,da)*da)
+            if kind=='insert':
+                ang=db-(-da if flip else da);pos=delta-off*da
+            elif kind=='coaxial': ang=np.cross(da,db); pos=(delta-np.dot(delta,da)*da)
             elif kind in ('mate','flush'):ang=db-(-da if kind=='mate' else da);pos=np.array([np.dot(delta,da)-off])
             elif kind=='parallel':ang=np.cross(da,db);pos=np.empty(0)
             elif kind=='perpendicular':ang=np.array([np.dot(da,db)]);pos=np.empty(0)
@@ -76,6 +82,19 @@ def solve(by_id, spec, resolve):
             blocks.append((pos,ang))
         return blocks
     def residual(x,base):return np.concatenate([np.r_[p/scale,a] for p,a in errors(poses(x,base))])
+    # An exactly reversed axis is a stationary point of the vector residual.
+    # Seed the opposite orientation explicitly for grounded face/rim pairs.
+    # Only the numerical starting pose changes; all rows still solve together.
+    for kind,a,b,pa,na,pb,nb,off,flip in pairs:
+        if kind not in ('insert','mate','flush') or (a in grounds)==(b in grounds):continue
+        moving=b if a in grounds else a
+        ta,ra=seed[a];tb,rb=seed[b]
+        da,db=ra.apply(na),rb.apply(nb);sign=-1 if kind=='mate' or (kind=='insert' and flip) else 1
+        if np.dot(da,db)*sign < -1+1e-8:
+            direction=db if moving==b else da
+            perpendicular=np.cross(direction,np.eye(3)[np.argmin(np.abs(direction))])
+            turn=Rotation.from_rotvec(perpendicular/np.linalg.norm(perpendicular)*math.pi)
+            t,r=seed[moving];seed[moving]=(t,turn*r)
     zero=np.zeros(6*len(free));sol=least_squares(lambda x:residual(x,seed),zero,max_nfev=300,ftol=1e-12,xtol=1e-12,gtol=1e-12)
     solved=poses(sol.x,seed);blocks=errors(solved)
     if not sol.success or any(np.linalg.norm(p)>1e-6 or np.linalg.norm(a)>1e-8 for p,a in blocks):
