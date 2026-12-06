@@ -53,6 +53,30 @@ try:
         assert abs(after['py']-before['py']-27)<.01,after
         before=camera();middle_drag(35,20,shift=True)
         assert camera()['b']!=before['b'],'Shift+middle did not orbit'
+        # Exercise continuous camera travel through both Euler poles using real
+        # mouse input, not injected orientation or a synthetic success receipt.
+        page.locator('[data-view=front]').click()
+        assert camera()['b'][2][1]<-.999999
+        pivot=page.evaluate('project(view.center).slice(0,2)')
+        for _ in range(4):middle_drag(0,98,shift=True)
+        assert camera()['b'][2][1]>.999,'Vertical orbit cannot reach back view'
+        assert page.evaluate('project(view.center).slice(0,2)')==pivot
+        for _ in range(4):middle_drag(0,98,shift=True)
+        assert camera()['b'][2][1]<-.999,'Vertical orbit cannot return to front'
+        for _ in range(8):middle_drag(98,0,shift=True)
+        assert camera()['b'][2][1]<-.999,'Horizontal orbit cannot complete a turn'
+        b=camera()['b']
+        assert all(abs(math.sqrt(sum(x*x for x in v))-1)<1e-9 for v in b)
+        assert all(abs(sum(x*y for x,y in zip(b[i],b[j])))<1e-9 for i,j in ((0,1),(0,2),(1,2)))
+        page.locator('[data-view=front]').click()
+        assert camera()['b'][2][1]<-.999999
+        middle_drag(30,0,shift=True)
+        assert camera()['b'][2][0]<0,'Rightward orbit direction incorrect'
+        page.locator('[data-view=front]').click()
+        middle_drag(0,30,shift=True)
+        assert camera()['b'][2][2]>0,'Downward orbit direction incorrect'
+        page.locator('[data-view=iso]').click()
+        assert page.evaluate('view.orientation===null'),'Preset did not reset free orientation'
         # A drag followed by a click must not fit; two actual clicks must fit.
         middle_drag(24,12);before=camera()
         page.mouse.click(x,y,button='middle')
