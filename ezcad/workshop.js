@@ -2086,8 +2086,8 @@ document.head.append(style);
 const menu=document.createElement('div');menu.id='ez_model_context';menu.hidden=true;menu.setAttribute('role','menu');menu.setAttribute('aria-label','Feature commands');document.body.append(menu);
 let returnId=null,renaming=false;
 const rows=()=>Array.from(tree.children).filter(n=>n.classList.contains('node'));
-function rowFor(id){const rs=rows();return rs.length===model.features.length?rs[model.features.findIndex(f=>f.id===id)]:null}
-function featureFor(row){const rs=rows();return rs.length===model.features.length?model.features[rs.indexOf(row)]:null}
+function rowFor(id){return rows().find(n=>n.dataset.featureId===id)||null}
+function featureFor(row){return model.features.find(f=>f.id===row.dataset.featureId)||null}
 function decorate(){for(const row of rows()){row.tabIndex=0;row.setAttribute('aria-haspopup','menu')}}
 decorate();new MutationObserver(()=>{decorate();if(!menu.hidden)close()}).observe(tree,{childList:true});
 function blocked(){
@@ -2127,6 +2127,7 @@ function open(row,x,y){
 }
 // Existing node click handlers clear draft. Intercept before those handlers.
 for(const event of ['click','dblclick'])tree.addEventListener(event,e=>{
+ if(e.target.closest('.browser-expand'))return;
  if(!e.target.closest('.node'))return;
  if(draft||renaming||$('status').textContent==='Regenerating geometry…'){
   e.preventDefault();e.stopImmediatePropagation();
@@ -2503,6 +2504,9 @@ style.textContent=`
     }catch(err){status(err.message,true);if(dimensionEditor===input){input.readOnly=false;input.select()}}});
     input.addEventListener('blur',()=>{if(dimensionEditor===input){creationQueue=[];closeEditor()}});
   }
+  const browserStyle=document.createElement('style');browserStyle.textContent='#tree .browser-expand{padding:0 2px;border:0;background:none;font-size:12px;min-width:14px}#tree .node[hidden]{display:none!important}#tree .sketch-draft-node{display:flex;align-items:center;gap:6px;padding:7px 8px;border:1px solid #506746;border-radius:4px;background:#293729;color:var(--accent);margin-top:4px}#tree small{margin-left:auto;font-size:10px;color:var(--muted)}';document.head.append(browserStyle);
+  const browserRender=renderForm;let browserKey="";
+  renderForm=function(){browserRender();const key=[draft?.id||"",draft?.type||"",model.features.length,selected||""].join("|");if(key!==browserKey){browserKey=key;renderTree()}};
   const baseEdit=edit;edit=function(f){baseEdit(f);if(draft?.type==='sketch'&&draft.region_entities?.length)$('multi_entity_start')?.click()};
   const baseDraw=draw;draw=function(){baseDraw();if(setup()){if(hoverFace){ctx.save();ctx.fillStyle='#70bfff55';const vs=hoverFace.vertices.map(p=>project(p));for(const tri of hoverFace.triangles){path(tri.map(i=>vs[i]));ctx.fill()}ctx.restore()}drawPlanes()}else{if(planes.length)c.style.cursor='';planes=[];hover=null;hoverFace=null}if(primitive())drawPrimitiveDimensions();else{labels=[];closeEditor();labelDrag=null;primitivePress=null;creationQueue=[]}};
   function stop(e){e.preventDefault();e.stopImmediatePropagation()}
