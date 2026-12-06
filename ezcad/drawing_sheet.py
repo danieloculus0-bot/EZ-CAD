@@ -9,7 +9,7 @@ from .drawing_dimension_graphics import render_dimensions
 from .drawing_hole_dimensions import render_holes
 from .drawing_hole_locations import render_locations
 from .drawing_snap import snap_targets
-from .drawing_point_dimensions import point_targets, render_points, render_sketch, native_circle_points, native_prism_edges, native_slot_points
+from .drawing_point_dimensions import point_targets, render_points, render_sketch, native_circle_points, native_prism_edges, native_slot_points, diagnose_point_references
 from .drawing_gdt import render_annotations
 from .drawing_bom import build_bom, bom_csv
 from .drawing_projection import project_edges
@@ -68,7 +68,7 @@ def normalize_auxiliary_views(items):
     return sorted(result,key=lambda a:a['slot'])
 
 
-def render_sheet(model, posed_shapes, prior_items=None, scale=None, title='Assembly', revision='', sheet='A', title_block=None, dimensions=None, annotations=None, display_mode='visible', section=None, detail=None, break_view=None, hole_dimensions=None, hole_locations=None, point_dimensions=None, view_offsets=None, balloon_positions=None, auxiliary_views=None, drawing_sketch=None):
+def render_sheet(model, posed_shapes, prior_items=None, scale=None, title='Assembly', revision='', sheet='A', title_block=None, dimensions=None, annotations=None, display_mode='visible', section=None, detail=None, break_view=None, hole_dimensions=None, hole_locations=None, point_dimensions=None, view_offsets=None, balloon_positions=None, auxiliary_views=None, drawing_sketch=None, diagnose_points=None):
     if scale is not None and (type(scale) not in (int, float) or not math.isfinite(scale) or scale <= 0):
         raise ValueError('Drawing scale must be a finite positive number or automatic')
     section = validate_section(section)
@@ -239,6 +239,7 @@ def render_sheet(model, posed_shapes, prior_items=None, scale=None, title='Assem
                                   projected,transforms,slots,scale,{d['id'] for d in resolved_dims})
     resolved_dims += render_locations(root,model,posed_shapes,hole_locations if hole_locations is not None else [],
                                       projected,transforms,slots,{d['id'] for d in resolved_dims})
+    point_issues=diagnose_point_references(diagnose_points,projected,display_mode,sketch,native_points,prism_points) if diagnose_points is not None else []
     resolved_dims += render_points(root,point_dimensions if point_dimensions is not None else [],
                                    projected,transforms,slots,display_mode,{d['id'] for d in resolved_dims},sketch,native_points,prism_points)
     # Separate leader rail below front view. Anchors are real model vertices;
@@ -296,6 +297,7 @@ def render_sheet(model, posed_shapes, prior_items=None, scale=None, title='Assem
             'item_ledger':bom['item_ledger'], 'scale':scale, 'sheet':sheet, 'title_block':block,
             'snap_targets':hole_snaps,
             'point_targets':point_targets(projected,transforms,display_mode,sketch,native_points,prism_points),
+            **({'point_reference_issues':point_issues} if diagnose_points is not None else {}),
             'dimensions':resolved_dims, 'annotations':gdt, 'display_mode':display_mode, 'section':section, 'detail':detail, 'break_view':break_view,
             'view_offsets':view_offsets, 'balloon_positions':custom, 'view_frames':view_frames, 'auxiliary_views':auxiliary_views, 'drawing_sketch':drawing_sketch,
             'projection':'sampled_wireframe_reference' if display_mode == 'wireframe' else 'brep_hidden_line'}

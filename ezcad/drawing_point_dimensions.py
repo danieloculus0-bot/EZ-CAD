@@ -393,6 +393,31 @@ def render_sketch(root,specs,projected,transforms,slots,mode):
     return entities
 
 
+def diagnose_point_references(specs,projected,mode,sketch=None,native=None,prisms=None):
+    """Resolve every witness independently using the same strict renderer resolver.
+
+    No geometry is reassigned and no partial dimension is manufactured.
+    This is a diagnostic-only receipt, including all failures rather than
+    stopping at the first one.
+    """
+    if not isinstance(specs,list) or len(specs)>80:
+        raise ValueError('Expected up to 80 projected point dimensions to diagnose')
+    issues=[]
+    for spec in specs:
+        if not isinstance(spec,dict) or not isinstance(spec.get('id'),str):
+            raise ValueError('Invalid projected point diagnostic specification')
+        view=spec.get('view')
+        fields=('vertex','first','second') if spec.get('direction')=='angular' else ('first','second')
+        for field in fields:
+            try:
+                if mode=='wireframe' or view not in AXES or view not in projected:
+                    raise ValueError('Parent view unavailable for exact point references')
+                _resolve(spec.get(field),_edges(projected,view),_arcs(projected,view),sketch,view,native,prisms)
+            except (ValueError,TypeError,KeyError) as exc:
+                issues.append({'id':spec['id'],'view':view,'field':field,'message':str(exc)})
+    return issues
+
+
 def render_points(root,specs,projected,transforms,slots,mode,occupied,sketch=None,native=None,prisms=None):
     if not isinstance(specs,list) or len(specs)>80:
         raise ValueError('Expected up to 80 projected point dimensions')

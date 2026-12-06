@@ -99,6 +99,25 @@ class PointDimensionsTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError,'Stale or ambiguous native hole point'):
             execute(dict(request,format='DRAWING_PREVIEW'))
 
+    def test_reference_diagnostics_identify_each_broken_field_without_exporting(self):
+        part=model()
+        part['features']=part['features'][:2]
+        request={'model':part,'drawing':{'scale':1}}
+        preview=execute(dict(request,format='DRAWING_PREVIEW'))
+        edge=next(t['edge'] for t in preview['point_targets'] if t['view']=='TOP' and t['kind']=='midpoint')
+        valid=dict(edge=edge,t=.25)
+        stale=dict(edge=[[100,100],[101,100]],t=0)
+        dims=[dict(id='linear',view='TOP',direction='aligned',first=valid,second=stale),
+              dict(id='angle',view='TOP',direction='angular',vertex=stale,first=stale,second=valid),
+              dict(id='valid',view='TOP',direction='horizontal',first=valid,second=dict(edge=edge,t=.75))]
+        result=execute(dict(request,format='DRAWING_PREVIEW',diagnose_points=dims))
+        self.assertEqual([(r['id'],r['field']) for r in result['point_reference_issues']],
+                         [('linear','second'),('angle','vertex'),('angle','first')])
+        self.assertEqual(result['dimensions'],[])
+        self.assertTrue(all('Stale projected edge' in r['message'] for r in result['point_reference_issues']))
+        with self.assertRaisesRegex(ValueError,'Reference diagnostics require a preview'):
+            execute(dict(request,format='INSPECTION_CSV',diagnose_points=dims))
+
     def test_native_slot_points_follow_length_width_rotation_and_reject_replacement(self):
         part=model()
         part['features']=part['features'][:2]

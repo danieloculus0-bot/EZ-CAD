@@ -699,11 +699,15 @@ try:
             direct.get_by_role('button',name='Drawing sheet editor').click()
         assert not broken.value.ok
         expect(e3.get_by_role('button',name='Export PDF',exact=True)).to_be_disabled()
+        expect(e3.locator('[data-drawing-source-state]')).to_contain_text('2 dimension(s), 4 broken point reference(s)')
+        expect(e3.locator('[data-broken-reference]')).to_have_count(2)
         with direct.expect_response(lambda r:'/api/drawing' in r.url and r.request.method=='POST') as repair_data:
-            e3.get_by_role('button',name='Repair dimension references',exact=True).click()
+            e3.locator('[data-broken-reference]').first.dblclick()
         assert repair_data.value.ok
         repair=e3.get_by_role('dialog',name='Repair dimension references')
         expect(repair).to_be_visible()
+        expect(repair.locator('[data-repair-issues] li')).to_have_count(4)
+        expect(repair.get_by_label('Reference to replace').locator('option:checked')).to_contain_text('BROKEN')
         # Cancelling is non-destructive and leaves export locked.
         repair.get_by_role('button',name='Cancel repair').click()
         expect(repair).to_have_count(0)
@@ -734,6 +738,7 @@ try:
             repair.get_by_role('button',name='Apply repaired references').click()
         assert repaired.value.ok
         expect(repair).to_have_count(0)
+        expect(e3.locator('[data-broken-reference]')).to_have_count(0)
         expect(e3.get_by_role('button',name='Export PDF',exact=True)).to_be_enabled()
         for old,new in zip(original_dims,repaired.value.request.post_data_json['drawing']['point_dimensions']):
             assert {k:v for k,v in old.items() if k not in ('first','second')}=={k:v for k,v in new.items() if k not in ('first','second')}
