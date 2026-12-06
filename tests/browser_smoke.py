@@ -216,6 +216,7 @@ try:
         page.locator('[data-tool="circle"]').click()
         page.locator('#f_r').fill('2');page.locator('#apply').click();ready()
         page.locator('[data-feature="path"]').click()
+        page.locator('#spatial_legacy_path').click()
         page.locator('#f_path').fill('[[0,0,0],[0,0,20],[15,0,40],[30,0,45]]')
         page.locator('#f_curve').select_option('spline');page.locator('#apply').click();ready()
         page.locator('[data-feature="sweep"]').click()
@@ -246,18 +247,51 @@ try:
                 if(ref.kind!=='LINE'||Math.abs(ref.measure-10)>1e-5||same(ref,draft.edge_refs[0]))continue;
                 const p=data.edges[i].map(v=>project(v));
                 const a=p[0],b=p.at(-1),x=(a[0]+b[0])/2,y=(a[1]+b[1])/2,z=(a[2]+b[2])/2;
-                if(z>=frontFace(x,y).z-Math.max(.2,1/view.zoom))return [x,y];
+                if(z>=frontFace(x,y).z-Math.max(.2,1/view.zoom))return [x,y,i];
             }
             return null;
         }""")
         assert hit is not None
         page.locator('#clear_refs').click()
         page.locator('#canvas').click(position={'x':hit[0],'y':hit[1]})
+        if page.locator('#nav_candidates').is_visible():
+            page.locator(f'[data-nav-candidate="edge:{hit[2]}"]').click()
         assert page.evaluate('draft.edge_refs.length')==1
+        assert page.evaluate('(i)=>same(draft.edge_refs[0],selectionGeometry().edge_refs[i])',hit[2])
         page.locator('#f_size').fill('2')
         page.locator('#apply').click();ready()
         assert abs(page.evaluate('mesh.properties.volume')-7980)<1e-5
         assert page.evaluate('selectionGeometry()===mesh')
+        # Hidden-edge hover and disambiguation in both edge-treatment commands.
+        page.evaluate("""async () => {
+            const s={id:'hidden_s',type:'sketch',name:'Base',kind:'rectangle',plane:'XY',offset:0,x:0,y:0,w:40,h:20};
+            const e={id:'hidden_e',type:'extrude',name:'Base extrusion',sketch:s.id,distance:10};
+            await commit({version:1,units:'mm',features:[s,e]},e.id);
+        }""")
+        page.locator('[data-view=top]').click();page.locator('#fit').click()
+        for command in ('fillet','chamfer'):
+            page.locator(f'[data-feature="{command}"]').click()
+            # Bottom and top straight edges coincide in this projection.
+            hit=page.evaluate("""() => {
+                const d=selectionGeometry(),i=d.edge_refs.findIndex(r=>r.topology?.role?.join(',')==='mid,min,min');
+                const top=d.edge_refs.findIndex(r=>r.topology?.role?.join(',')==='mid,min,max');
+                const p=project([0,-10,0]);return {i,top,x:p[0],y:p[1],basis:basis()};
+            }""")
+            assert hit['i']>=0 and hit['top']>=0
+            box=page.locator('#canvas').bounding_box()
+            page.mouse.move(box['x']+hit['x'],box['y']+hit['y'])
+            page.mouse.click(box['x']+hit['x'],box['y']+hit['y'])
+            page.locator('#nav_candidates').wait_for(state='visible')
+            assert page.locator(f'[data-nav-candidate="edge:{hit["top"]}"]').is_visible()
+            hidden=page.locator(f'[data-nav-candidate="edge:{hit["i"]}"]')
+            hidden.hover();hidden.click()
+            assert page.evaluate('(i)=>draft.edge_refs.length===1&&same(draft.edge_refs[0],selectionGeometry().edge_refs[i])',hit['i'])
+            assert page.evaluate('basis()')==hit['basis']
+            # Selecting the same hidden edge again toggles it off.
+            page.mouse.click(box['x']+hit['x'],box['y']+hit['y'])
+            hidden.click()
+            assert page.evaluate('draft.edge_refs.length')==0
+            page.locator('#cancel').click()
         # A real hybrid workflow must expose fresh geometry controls immediately
         # after a commit, not only after reselecting the feature in the tree.
         import base64, json, tempfile
