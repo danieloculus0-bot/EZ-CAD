@@ -3295,3 +3295,139 @@ style.textContent=`
         e.preventDefault();e.stopImmediatePropagation();button.click();
     });
 })();
+
+// Additional graphical dimension handles for the shared native preview.
+// One-sided extrusion remains owned by the existing #76 controller.
+// These handles only update ordinary Properties inputs, never rebuild or commit.
+function nativeExtentHandleSpecs(extent){
+    if(extent==='symmetric')return [
+        {id:'forward',field:'f_distance',sign:1,factor:2},
+        {id:'reverse',field:'f_distance',sign:-1,factor:2}];
+    if(extent==='two_sided')return [
+        {id:'forward',field:'f_distance',sign:1,factor:1},
+        {id:'reverse',field:'f_back_distance',sign:-1,factor:1}];
+    return [];
+}
+function nativeAngleCoordinates(p,center,u,v){
+    const det=u[0]*v[1]-u[1]*v[0];
+    if(Math.abs(det)<4)return null;
+    const x=p[0]-center[0],y=p[1]-center[1];
+    const a=(x*v[1]-y*v[0])/det,b=(u[0]*y-u[1]*x)/det;
+    if(Math.hypot(a,b)<.15)return null;
+    return Math.atan2(b,a)*180/Math.PI;
+}
+function nativeAngleDelta(previous,next){return ((next-previous+540)%360)-180}
+(()=>{
+    const host=c.closest('.viewport');if(!host)return;
+    let command=null,handles=[],gesture=null;
+    const active=()=>mode==='model'&&draft&&['extrude','revolve'].includes(draft.type);
+    function source(){
+        if(!active())return null;
+        const sk=model.features.find(x=>x.id===draft.sketch&&!x.suppressed);if(!sk)return null;
+        const data=committedGeometry(),resolved=data.sketch_frames?.[sk.id];
+        const frame=resolved?.normal&&resolved?.origin&&resolved?.x_dir&&resolved?.y_dir?resolved:currentConstructionFrame(sk);
+        if(!frame?.normal||!frame?.origin||!frame?.x_dir||!frame?.y_dir)return null;
+        return {sk:{...sk,...(resolved||{})},frame};
+    }
+    function world(frame,p){return frame.origin.map((x,i)=>x+p[0]*frame.x_dir[i]+p[1]*frame.y_dir[i])}
+    function extrusion(spec){
+        const src=source();if(!src)return null;
+        const {sk,frame}=src,origin=world(frame,[sk.x||0,sk.y||0]);
+        return nativeSignedAxis(origin,frame.normal.map(v=>v*spec.sign));
+    }
+    function revolution(){
+        const src=source();if(!src)return null;
+        const {sk,frame}=src,ref=draft.axis_ref;
+        let a=[0,0],b=[0,1];
+        if(ref){
+            let rows=ref.kind==='construction'?sk.region_construction:ref.kind==='entity'?sk.region_entities:null;
+            if(ref.kind==='polygon'&&sk.points?.length)rows=sk.points.map((p,i)=>[p,sk.points[(i+1)%sk.points.length]]);
+            const row=rows?.[ref.index];if(!Array.isArray(row)||row.length!==2||!row.every(p=>Array.isArray(p)&&p.length===2&&p.every(Number.isFinite)))return null;
+            [a,b]=row;
+        }
+        const dx=b[0]-a[0],dy=b[1]-a[1],n=Math.hypot(dx,dy);if(n<1e-7)return null;
+        const axis=[dx/n,dy/n],radial=[axis[1],-axis[0]],p=[sk.x||0,sk.y||0];
+        const t=(p[0]-a[0])*axis[0]+(p[1]-a[1])*axis[1];
+        const centerWorld=world(frame,[a[0]+t*axis[0],a[1]+t*axis[1]]);
+        const radius=55/Math.max(.02,view.zoom),center=project(centerWorld);
+        const u=project(centerWorld.map((x,i)=>x+radius*(radial[0]*frame.x_dir[i]+radial[1]*frame.y_dir[i])));
+        const v=project(centerWorld.map((x,i)=>x-radius*frame.normal[i]));
+        const U=[u[0]-center[0],u[1]-center[1]],V=[v[0]-center[0],v[1]-center[1]];
+        if(Math.abs(U[0]*V[1]-U[1]*V[0])<80)return null;
+        return {center,u:U,v:V};
+    }
+    function read(spec){const field=$(spec.field);if(!field||field.disabled)return NaN;const raw=field.value.trim();return raw.startsWith('=')?NaN:spec.angular?Number(raw):parseLength(raw)}
+    function write(spec,value){
+        const field=$(spec.field);if(!field)return;
+        field.value=String(Number((spec.angular?value:value/lengthScale()).toPrecision(12)));
+        field.dispatchEvent(new Event('input',{bubbles:true}));
+    }
+    function desired(){
+        if(!active())return [];
+        if(draft.type==='revolve')return [{id:'angle',field:'f_angle',angular:true}];
+        return nativeExtentHandleSpecs($('f_extent')?.value||draft.extent||'one_side');
+    }
+    function position(){
+        for(const {spec,node} of handles){
+            const n=read(spec),g=spec.angular?revolution():extrusion(spec);
+            let p=null;
+            if(g&&Number.isFinite(n)&&n>0&&!pendingDocumentCommit){
+                if(spec.angular){
+                    const rad=n*Math.PI/180;p=[g.center[0]+Math.cos(rad)*g.u[0]+Math.sin(rad)*g.v[0],g.center[1]+Math.cos(rad)*g.u[1]+Math.sin(rad)*g.v[1]];
+                }else if(g.n>=.0025)p=[g.a[0]+n/spec.factor*g.dx,g.a[1]+n/spec.factor*g.dy];
+            }
+            node.hidden=!p||(!gesture&&(p[0]<20||p[0]>W()-20||p[1]<14||p[1]>H()-14));node.style.display=node.hidden?'none':'block';
+            if(node.hidden)continue;
+            node.style.left=Math.max(20,Math.min(W()-20,p[0]))+'px';node.style.top=Math.max(14,Math.min(H()-14,p[1]))+'px';
+            node.textContent=spec.angular?Number(n.toPrecision(6))+'°':(spec.id==='reverse'?'− ':'+ ')+Number((n/spec.factor/lengthScale()).toPrecision(6))+' '+lengthUnit();
+            if(spec.angular){
+                let old=null;for(let i=0;i<=72;i++){const t=i*Math.PI/36,q=[g.center[0]+Math.cos(t)*g.u[0]+Math.sin(t)*g.v[0],g.center[1]+Math.cos(t)*g.u[1]+Math.sin(t)*g.v[1]];if(old)line(old,q,'#69c4ed',1);old=q}
+                line(g.center,p,'#bcf36b',2);
+            }else line(g.a,p,'#bcf36b',1.5);
+        }
+    }
+    function reset(){gesture=null;for(const h of handles)h.node.remove();handles=[];command=null}
+    function sync(){
+        const specs=desired(),signature=specs.map(x=>x.id+':'+x.factor).join(',');
+        if(command?.f===draft&&command?.signature===signature)return;
+        reset();if(!specs.length)return;command={f:draft,signature};
+        for(const spec of specs){
+            const node=document.createElement('button');node.type='button';node.id='native_extent_'+spec.id+'_handle';
+            node.setAttribute('aria-label',spec.angular?'Drag revolution angle':'Drag '+spec.id+' extrusion extent');
+            node.title=spec.angular?'Drag angle; enter exact degrees in Properties':'Drag extent; enter exact distance in Properties';
+            node.style.cssText='position:absolute;z-index:13;transform:translate(-50%,-50%);padding:4px 7px;border-radius:12px;background:#bcf36b;color:#172021;border:1px solid #e3ffbd;cursor:grab;touch-action:none;white-space:nowrap;font-size:11px';
+            host.append(node);handles.push({spec,node});
+            node.addEventListener('pointerdown',e=>{
+                const g=spec.angular?revolution():extrusion(spec),start=read(spec);if(e.button!==0||!g||!Number.isFinite(start)||start<=0||pendingDocumentCommit)return;
+                if(!spec.angular&&g.n<.0025)return;
+                const angle=spec.angular?nativeAngleCoordinates(loc(e),g.center,g.u,g.v):null;if(spec.angular&&angle===null)return;
+                e.preventDefault();e.stopPropagation();gesture={f:draft,id:e.pointerId,g,start,raw:$(spec.field).value,x:e.clientX,y:e.clientY,angle,total:start};
+                node.setPointerCapture(e.pointerId);node.style.cursor='grabbing';
+            });
+            node.addEventListener('pointermove',e=>{
+                const h=gesture;if(!h||h.id!==e.pointerId||h.f!==draft)return;
+                e.preventDefault();e.stopPropagation();
+                if(spec.angular){
+                    const a=nativeAngleCoordinates(loc(e),h.g.center,h.g.u,h.g.v);if(a===null)return;
+                    h.total=Math.max(.001,Math.min(360,h.total+nativeAngleDelta(h.angle,a)));h.angle=a;write(spec,h.total);
+                }else{
+                    const n=nativeSignedDragDistance(h.g,h.start/spec.factor,e.clientX-h.x,e.clientY-h.y);
+                    if(n!==null)write(spec,Math.max(.00001,n*spec.factor));
+                }
+            });
+            function end(e,cancelled=false){
+                const h=gesture;if(!h||h.id!==e.pointerId)return;
+                gesture=null;node.style.cursor='grab';
+                if(cancelled&&draft===h.f){const field=$(spec.field);field.value=h.raw;field.dispatchEvent(new Event('input',{bubbles:true}))}
+                draw();
+            }
+            node.addEventListener('pointerup',e=>end(e));node.addEventListener('pointercancel',e=>end(e,true));node.addEventListener('lostpointercapture',e=>end(e,true));
+            node.addEventListener('keydown',e=>{
+                if(e.key==='Escape'&&gesture){e.preventDefault();e.stopPropagation();end({pointerId:gesture.id},true)}
+                else if(e.key==='Escape'||e.key==='Enter'){e.preventDefault();e.stopPropagation();$(e.key==='Enter'?'apply':'cancel')?.click()}
+            });
+        }
+    }
+    const before=renderForm;renderForm=function(){const result=before();sync();return result};
+    const oldDraw=draw;draw=function(){oldDraw();sync();position()};
+})();
