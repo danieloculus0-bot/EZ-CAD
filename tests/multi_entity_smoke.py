@@ -187,6 +187,24 @@ try:
             page.wait_for_function("!draft && model.features.length===7",timeout=20000)
             assert page.evaluate('model.features.at(-1).additional_sources')==['boss']
             assert abs(page.evaluate('mesh.properties.volume')-(80000+4*(256-16*math.pi)))<.02
+        # Native point loft from one section and a real construction point.
+        for kind,area in [('rectangle',200),('circle',25*math.pi)]:
+            page.evaluate("""async(kind)=>await commit({version:1,units:'in',features:[
+                {id:'profile',name:'Loft profile',type:'sketch',kind,plane:'XY',x:0,y:0,w:20,h:10,r:5,offset:0},
+                {id:'apex',name:'Apex point',type:'datum_point',position:[0,0,12]}
+            ]},'profile')""",kind)
+            page.locator('[data-feature="loft"]').click()
+            page.locator('#f_loft_point').select_option('')
+            page.locator('#f_ruled').select_option('yes')
+            page.locator('[data-view=iso]').click()
+            page.locator('#fit').click()
+            page.locator('#loft_pick_point').click()
+            page.mouse.click(*model_screen([0,0,12]))
+            assert page.locator('#f_loft_point').input_value()=='apex'
+            page.locator('#apply').click()
+            page.wait_for_function("!draft && model.features.length===3",timeout=20000)
+            assert abs(page.evaluate('mesh.properties.volume')-area*12/3)<.02
+            assert page.evaluate('model.features.at(-1).point_ref')=='apex'
         print('PASS graphical line, tangent drag, closed region and extrusion')
 finally:
     server.terminate();server.wait(timeout=10)
