@@ -2138,6 +2138,7 @@ for(const event of ['click','dblclick'])tree.addEventListener(event,e=>{
 },true);
 tree.addEventListener('contextmenu',e=>{const row=e.target.closest('.node');if(!row)return;e.preventDefault();e.stopPropagation();open(row,e.clientX,e.clientY)});
 tree.addEventListener('keydown',e=>{
+ if(e.target.closest('.browser-expand'))return; // Preserve native keyboard activation of the expand button.
  const row=e.target.closest('.node');if(!row)return;
  if(e.key==='ContextMenu'||(e.shiftKey&&e.key==='F10')){e.preventDefault();e.stopImmediatePropagation();const p=row.getBoundingClientRect();open(row,p.left+12,p.bottom)}
  else if(e.key==='Enter'||e.key===' '){e.preventDefault();e.stopImmediatePropagation();if(!blocked())row.click()}
