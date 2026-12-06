@@ -306,11 +306,11 @@ def move_copy(shape, feature):
         raise ValueError('Copy overlaps its source')
     return cq.Compound.makeCompound([shape,result])
 
-def extrusion_solid(wp, feature, shape=None, context=None):
-    """Build one exact prism across the selected sketch plane.
+def extrusion_extent(plane, feature, shape=None, context=None):
+    """Resolve a signed prism distance, rear translation and taper.
 
-    Legacy signed one-sided depth remains unchanged. Symmetric distance is
-    total thickness; two-sided distances are positive extents on each side.
+    The plane is the actual profile workplane, not a global XY assumption.
+    Keep all termination validation identical for single and multiple regions.
     """
     mode=feature.get('extent','one_side')
     taper=val(feature.get('taper',0))
@@ -320,7 +320,7 @@ def extrusion_solid(wp, feature, shape=None, context=None):
     if mode=='one_side':
         d=val(feature['distance'])
         if d==0:raise ValueError('Extrusion distance cannot be zero')
-        return wp.extrude(d,combine=False,taper=taper).val()
+        return d,0,taper
     if mode in ('through_all','to_face'):
         if shape is None:raise ValueError('Termination requires existing native solid geometry')
         if mode=='through_all':
@@ -328,24 +328,24 @@ def extrusion_solid(wp, feature, shape=None, context=None):
             from itertools import product
             from .topology import _bounds
             lo,hi=_bounds(shape)
-            normal=wp.plane.zDir
+            normal=plane.zDir
             direction=feature.get('direction','forward')
             if direction not in ('forward','reverse','both'):raise ValueError('Unknown Through All direction')
-            values=[(cq.Vector(*xyz)-wp.plane.origin).dot(normal) for xyz in product(*zip(lo,hi))]
+            values=[(cq.Vector(*xyz)-plane.origin).dot(normal) for xyz in product(*zip(lo,hi))]
             margin=1.0
             front=max(0,max(values)+margin)
             back=max(0,-min(values)+margin)
-            if direction=='forward':return wp.extrude(pos(front),combine=False).val()
-            if direction=='reverse':return wp.extrude(-pos(back),combine=False).val()
-            return wp.extrude(pos(front+back),combine=False).val().translate(normal.multiply(-back))
+            if direction=='forward':return pos(front),0,0
+            if direction=='reverse':return -pos(back),0,0
+            return pos(front+back),back,0
         from .topology import resolve_persistent
         face=resolve_persistent(shape.Faces(),feature.get('termination_face'),context)
-        if face.geomType()!='PLANE' or abs(abs(face.normalAt().dot(wp.plane.zDir))-1)>1e-7:
+        if face.geomType()!='PLANE' or abs(abs(face.normalAt().dot(plane.zDir))-1)>1e-7:
             raise ValueError('To Face requires a planar face parallel to the sketch')
-        d=(face.Center()-wp.plane.origin).dot(wp.plane.zDir)
+        d=(face.Center()-plane.origin).dot(plane.zDir)
         if abs(d)<1e-6:raise ValueError('Termination face lies on the sketch plane')
-        # Explicit planar extension, not a claim of arbitrary curved-face trimming.
-        return wp.extrude(val(d),combine=False).val()
+        # Planar extension only, not arbitrary curved-face trimming.
+        return val(d),0,0
     if mode=='symmetric':
         d=pos(feature['distance'])
         back=d/2
@@ -355,7 +355,14 @@ def extrusion_solid(wp, feature, shape=None, context=None):
         d=pos(front+back)
     else:
         raise ValueError('Unknown extrusion extent')
-    return wp.extrude(d,combine=False).val().translate(wp.plane.zDir.multiply(-back))
+    return d,back,0
+
+def extrusion_solid(wp, feature, shape=None, context=None):
+    """Build one exact prism, preserving legacy signed depth semantics."""
+    distance,back,taper=extrusion_extent(wp.plane,feature,shape,context)
+    solid=wp.extrude(distance,combine=False,taper=taper).val()
+    return solid.translate(wp.plane.zDir.multiply(-back)) if back else solid
+
 
 def unequal_chamfer(shape, edge, face, size, second):
     """Exact two-distance chamfer with explicit adjacent planar reference face."""
