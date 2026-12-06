@@ -43,11 +43,38 @@ try:
         page.locator('[data-feature="extrude"]').click();apply()
         assert abs(volume()-2000)<.02
         page.get_by_text('Sketch 1',exact=True).dblclick()
+        # A committed solid must remain visible and aligned to the active sketch.
+        # Check actual canvas pixels, not just the presence of mesh data.
+        def reference_pixels():
+            return page.evaluate("""()=>{const im=ctx.getImageData(0,0,c.width,c.height).data;
+                let count=0;for(let i=0;i<im.length;i+=4)if(im[i+3]>=120 &&
+                    im[i+2]>im[i] && im[i+1]>im[i] && im[i]>45)count++;return count}""")
+        assert page.evaluate("mode==='sketch' && mesh.triangles.length>0")
+        assert reference_pixels()>100,'Solid disappeared while reopening sketch'
         box=page.locator('#canvas').bounding_box()
         corner=page.evaluate('sketchProject([10,5])');target=page.evaluate('sketchProject([15,5])')
         page.mouse.move(box['x']+corner[0],box['y']+corner[1]);page.mouse.down();page.mouse.move(box['x']+target[0],box['y']+target[1],steps=5);page.mouse.up()
         assert abs(float(page.locator('#f_w').input_value())-30)<.3
         page.locator('#finish_sketch').click();ready();assert abs(volume()-3000)<60
+        committed=page.evaluate("JSON.stringify(model)")
+        page.locator('#new_sketch').click()
+        page.locator('#setup_on_face').click()
+        face_point=page.evaluate("""()=>{for(const face of mesh.face_meshes||[]){
+            if(face.ref.kind!=='PLANE')continue;
+            for(const tri of face.triangles){const pts=tri.map(i=>project(face.vertices[i]));
+                const p=[0,1].map(i=>pts.reduce((sum,v)=>sum+v[i],0)/3);
+                if(p[0]<0||p[0]>W()||p[1]<0||p[1]>H())continue;
+                const hit=frontFace(...p,mesh).hit;if(hit&&same(hit.ref,face.ref))return p;
+            }}return null}""")
+        assert face_point is not None
+        page.mouse.click(box['x']+face_point[0],box['y']+face_point[1])
+        assert page.evaluate("mode==='sketch' && !!draft.sketch_face && !!draft.face_source")
+        assert reference_pixels()>100,'Solid disappeared on entering a face sketch'
+        page.locator('[data-profile=circle]').click()
+        assert reference_pixels()>100,'Solid disappeared when choosing a profile'
+        assert page.evaluate("JSON.stringify(model)")==committed
+        page.locator('#cancel_sketch').click()
+        assert page.evaluate("mode==='model' && JSON.stringify(model)")==committed
         page.on('dialog',lambda d:d.accept());page.locator('#new').click();ready();page.evaluate("model.units='mm'")
         page.locator('#new_sketch').click();page.locator('[data-plane="XY"]').click();page.locator('[data-profile="polygon"]').click()
         for pt in [[0,0],[20,.5],[20.5,10],[.5,10.5],[.2,.2]]:
