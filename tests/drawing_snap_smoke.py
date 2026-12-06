@@ -690,6 +690,55 @@ try:
         assert direct_again.value.ok
         expect(locator).to_have_count(0)
         expect(e3.locator('[data-point-dimension]')).to_have_count(2)
+        # Replace the native slot-cut feature, making both dimensions stale.
+        e3.get_by_role('button',name='Edit source model',exact=True).click()
+        replacement=json.loads(json.dumps(revised))
+        replacement['features'][-1]['id']='replacement-slot'
+        assert direct.evaluate('(m)=>commit(m,null)',replacement)
+        with direct.expect_response(lambda r:'/api/drawing' in r.url and r.request.method=='POST') as broken:
+            direct.get_by_role('button',name='Drawing sheet editor').click()
+        assert not broken.value.ok
+        expect(e3.get_by_role('button',name='Export PDF',exact=True)).to_be_disabled()
+        with direct.expect_response(lambda r:'/api/drawing' in r.url and r.request.method=='POST') as repair_data:
+            e3.get_by_role('button',name='Repair dimension references',exact=True).click()
+        assert repair_data.value.ok
+        repair=e3.get_by_role('dialog',name='Repair dimension references')
+        expect(repair).to_be_visible()
+        # Cancelling is non-destructive and leaves export locked.
+        repair.get_by_role('button',name='Cancel repair').click()
+        expect(repair).to_have_count(0)
+        expect(e3.get_by_role('button',name='Export PDF',exact=True)).to_be_disabled()
+        with direct.expect_response(lambda r:'/api/drawing' in r.url and r.request.method=='POST') as repair_data:
+            e3.get_by_role('button',name='Repair dimension references',exact=True).click()
+        assert repair_data.value.ok
+        targets=repair_data.value.json()['point_targets']
+        repair_svg=repair.locator('[data-repair-projection]')
+        original_dims=native['point_dimensions']
+        for i,spec in enumerate(original_dims):
+            repair.get_by_label('Dimension to repair').select_option(spec['id'])
+            for key in ('first','second'):
+                repair.get_by_label('Reference to replace').select_option(key)
+                old=spec[key]
+                target=next(t for t in targets if t.get('native_slot',{}).get('end')==old['native_slot']['end']
+                            and t['kind']==old['t'])
+                xy=repair_svg.evaluate('(s,p)=>{const q=new DOMPoint(...p).matrixTransform(s.getScreenCTM());return [q.x,q.y]}',target['point'])
+                direct.mouse.click(*xy)
+            if i==0:
+                # One repaired dimension is insufficient; full validation
+                # rejects the transaction and the remaining repair can continue.
+                with direct.expect_response(lambda r:'/api/drawing' in r.url and r.request.method=='POST') as partial:
+                    repair.get_by_role('button',name='Apply repaired references').click()
+                assert not partial.value.ok
+                expect(repair.get_by_role('status')).to_contain_text('Repair not accepted')
+        with direct.expect_response(lambda r:'/api/drawing' in r.url and r.request.method=='POST') as repaired:
+            repair.get_by_role('button',name='Apply repaired references').click()
+        assert repaired.value.ok
+        expect(repair).to_have_count(0)
+        expect(e3.get_by_role('button',name='Export PDF',exact=True)).to_be_enabled()
+        for old,new in zip(original_dims,repaired.value.request.post_data_json['drawing']['point_dimensions']):
+            assert {k:v for k,v in old.items() if k not in ('first','second')}=={k:v for k,v in new.items() if k not in ('first','second')}
+            assert all(new[k]['native_slot']['extrusion']=='replacement-slot' for k in ('first','second'))
+        assert [d['nominal_text'] for d in repaired.value.json()['dimensions']]==['1.500','1.125']
         direct.close()
         browser.close()
         print('PASS: real browser rim, point and angular snapping, edit, Escape, physical labels, explicit setup and SVG export')

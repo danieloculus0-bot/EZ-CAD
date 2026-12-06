@@ -620,6 +620,90 @@ async function openEditor(initial=null){
       }]]);
     }
   }
+  function pointReference(r){
+    return r.sketch?{sketch:r.sketch,t:r.t}:r.feature_id?{feature_id:r.feature_id,role:r.role,t:r.t}:
+      r.native_edge?{native_edge:r.native_edge,t:r.t}:r.native_slot?{native_slot:r.native_slot,t:r.t}:
+      r.arc?{arc:r.arc,t:r.t}:{edge:r.edge,t:r.t};
+  }
+  async function repairPointReferences(){
+    if(busy||closed||dragging||!last||!pointDimensions.length||overlay.querySelector('[data-reference-repair]'))return;
+    const eligible=pointDimensions.filter(d=>d.direction!=='circle_diameter');
+    if(!eligible.length){note.textContent='No supported point or angular dimensions to repair';return;}
+    cancelSnap();closeMenu();busy=true;syncHistory();
+    let data;
+    try{
+      // Omit only projected point dimensions. Never replace the real drawing
+      // with this incomplete preview or allow it into manufacturing exports.
+      data=await (await call('DRAWING_PREVIEW',{...options(),point_dimensions:[]})).json();
+      if(closed)return;
+    }catch(err){note.textContent='Cannot prepare repair geometry: '+err.message;return;}
+    finally{busy=false;syncHistory();}
+    const parsed=new DOMParser().parseFromString(data.svg,'image/svg+xml');
+    if(parsed.querySelector('parsererror')){note.textContent='Invalid repair projection';return;}
+    const staged=clone(pointDimensions);
+    const dialog=document.createElement('dialog');dialog.dataset.referenceRepair='true';
+    dialog.setAttribute('aria-label','Repair dimension references');
+    dialog.style.cssText='width:min(95vw,1100px);max-height:95vh;background:#20282c;color:#eee;border:1px solid #617568;border-radius:6px;padding:12px;overflow:auto';
+    const heading=document.createElement('h3');heading.textContent='Repair dimension references';
+    const info=document.createElement('p');info.textContent='Select a dimension and the reference to replace, then click its new point on the current geometry. Other settings are retained.';
+    const controls=document.createElement('div');controls.style.cssText='display:flex;gap:8px;flex-wrap:wrap;align-items:center';
+    const dim=document.createElement('select');dim.setAttribute('aria-label','Dimension to repair');
+    for(const d of eligible){const o=document.createElement('option');o.value=d.id;o.textContent=d.view+' · '+d.direction+' · '+d.id;dim.append(o);}
+    const field=document.createElement('select');field.setAttribute('aria-label','Reference to replace');
+    const message=document.createElement('p');message.setAttribute('role','status');
+    const svg=document.importNode(parsed.documentElement,true);svg.style.cssText='display:block;width:100%;height:auto;background:white;cursor:crosshair';
+    svg.dataset.repairProjection='true';svg.setAttribute('aria-label','Current source geometry for reference repair');
+    const layer=document.createElementNS(NS,'g');layer.dataset.repairSnapOverlay='true';svg.append(layer);
+    const pending=new Set();
+    const active=()=>staged.find(d=>d.id===dim.value);
+    const keys=d=>d.direction==='angular'?['vertex','first','second']:['first','second'];
+    function targets(){return (data.point_targets||[]).filter(r=>r.view===active().view);}
+    function drawTargets(){
+      layer.replaceChildren();
+      const current=active(),ref=current[field.value];
+      for(const r of targets()){
+        const marker=document.createElementNS(NS,'circle');
+        marker.setAttribute('cx',r.point[0]);marker.setAttribute('cy',r.point[1]);marker.setAttribute('r','.035');
+        marker.setAttribute('stroke','#147fbc');marker.setAttribute('stroke-width','.012');
+        marker.setAttribute('fill',canonical(pointReference(r))===canonical(ref)?'#e09b12':'#e6f5ff');
+        marker.setAttribute('pointer-events','none');layer.append(marker);
+      }
+      apply.disabled=!pending.size;
+      message.textContent=pending.size+' dimension(s) staged. Select a replacement point in '+current.view+'.';
+    }
+    function fields(){
+      field.replaceChildren();
+      for(const k of keys(active())){const o=document.createElement('option');o.value=k;o.textContent=k==='vertex'?'Angle vertex':k==='first'?'First witness point':'Second witness point';field.append(o);}
+      drawTargets();
+    }
+    function selectPoint(e){
+      if(e.button!==0||busy)return;
+      const matrix=svg.getScreenCTM();if(!matrix)return;
+      const q=new DOMPoint(e.clientX,e.clientY).matrixTransform(matrix.inverse());
+      const hits=targets().map(r=>({r,d:Math.hypot(r.point[0]-q.x,r.point[1]-q.y)})).sort((a,b)=>a.d-b.d);
+      const radius=12/Math.max(.001,Math.hypot(matrix.a,matrix.b));
+      if(!hits.length||hits[0].d>radius){message.textContent='Select a visible snap marker.';return;}
+      // Coincident endpoints are common at corners. Prefer a persistent
+      // reference, then retain the existing deterministic projection order.
+      const coincident=hits.filter(h=>Math.hypot(h.r.point[0]-hits[0].r.point[0],h.r.point[1]-hits[0].r.point[1])<1e-7);
+      const r=(coincident.find(h=>h.r.native_edge||h.r.native_slot||h.r.feature_id)||hits[0]).r;
+      const d=active();d[field.value]=pointReference(r);pending.add(d.id);drawTargets();
+    }
+    const apply=btn('Apply repaired references',async()=>{
+      if(busy||!pending.size)return;
+      apply.disabled=cancel.disabled=dim.disabled=field.disabled=true;
+      const ok=await refresh(block,sheet,dimensions,ledger,annotations,scale,displayMode,section,detail,breakView,
+        holeDimensions,holeLocations,staged,!sourceStale);
+      if(ok){dialog.close();note.textContent='Drawing references repaired; review and save.';}
+      else{message.textContent='Repair not accepted: '+note.textContent+'. Repair remaining references and retry.';apply.disabled=cancel.disabled=dim.disabled=field.disabled=false;}
+    });
+    const cancel=btn('Cancel repair',()=>dialog.close());
+    dialog.addEventListener('cancel',e=>{if(busy)e.preventDefault();});
+    dialog.addEventListener('close',()=>dialog.remove(),{once:true});
+    controls.append(dim,field,apply,cancel);dialog.append(heading,info,controls,message,svg);overlay.append(dialog);
+    dim.onchange=fields;field.onchange=drawTargets;svg.addEventListener('click',selectPoint);
+    fields();dialog.showModal();
+  }
   function pointDialog(id=null,requestedDirection=null,circleId=null){
     if(!last||busy||closed)return;
     cancelSnap();closeMenu();
@@ -687,7 +771,7 @@ async function openEditor(initial=null){
       else{
         cancelSnap();
         try{const tol=toleranceInput(old,angular);if(!tol){note.textContent='Dimension cancelled';return;}
-          const ref=r=>r.sketch?{sketch:r.sketch,t:r.t}:r.feature_id?{feature_id:r.feature_id,role:r.role,t:r.t}:r.native_edge?{native_edge:r.native_edge,t:r.t}:r.native_slot?{native_slot:r.native_slot,t:r.t}:r.arc?{arc:r.arc,t:r.t}:{edge:r.edge,t:r.t};
+          const ref=pointReference;
           const d={id:id||(globalThis.crypto?.randomUUID?.()||'point-'+Date.now()),view:first.view,first:ref(first),second:ref(second),direction,at:p,...(angular?{vertex:ref(vertex)}:{}),...tol};
           refresh(block,sheet,dimensions,ledger,annotations,scale,displayMode,section,detail,breakView,holeDimensions,holeLocations,[...pointDimensions.filter(v=>v.id!==id),d]);
         }catch(err){note.textContent=err.message;}return;
@@ -1156,7 +1240,7 @@ async function openEditor(initial=null){
   }
   const close=()=>dispose();
   function suspend(){
-    if(busy||dragging||closed)return;
+    if(busy||dragging||closed||overlay.querySelector('[data-reference-repair]'))return;
     cancelSnap();closeMenu();
     overlay.querySelector('[data-tolerance-editor]')?.remove();
     suspended=true;workspace.unmount();
@@ -1185,7 +1269,7 @@ async function openEditor(initial=null){
   const dimensionTools=[btn('Add dimension',()=>dimensionDialog()),btn('Point dimension',()=>pointDialog()),btn('Angular dimension',()=>pointDialog(null,'angular')),btn('Hole diameter',()=>holeDialog()),btn('Grouped hole callout',()=>beginHoleGroup()),btn('Manufacturing hole callout',()=>beginSnap('manufacturing')),btn('Hole radius',()=>beginSnap('radius')),btn('Hole location / spacing',()=>locationDialog())];
   const annotationTools=[btn('GD&T frame',()=>gdtDialog('frame')),btn('Datum',()=>gdtDialog('datum')),btn('Manufacturing note',()=>gdtDialog('note')),btn('General tolerances',()=>gdtDialog('general_tolerance')),btn('Surface finish',()=>gdtDialog('surface_finish'))];
   const template=btn('Save template',saveTemplate),save=btn('Save drawing setup',()=>saveSetup()),nativeSave=btn('Save native drawing',()=>saveSetup(true)),load=btn('Load template / setup',()=>loadInput.click()),closeButton=btn('Close',close);
-  const editSource=btn('Edit source model',suspend),retrySource=btn('Regenerate drawing',()=>{if(!busy&&!closed)refresh();});
+  const editSource=btn('Edit source model',suspend),retrySource=btn('Regenerate drawing',()=>{if(!busy&&!closed)refresh();}),repairSource=btn('Repair dimension references',repairPointReferences);
   const outputs=[btn('Export SVG',()=>exportFile('ANSI_'+sheet+'_SVG')),btn('Export PDF',()=>exportFile('ANSI_'+sheet+'_PDF')),btn('Export DXF',()=>exportFile('ANSI_'+sheet+'_DXF')),btn('Export BOM CSV',()=>exportFile('BOM_CSV')),btn('Export inspection CSV',()=>exportFile('INSPECTION_CSV')),btn('Export native FAI',()=>exportFile('FAIR_NATIVE_ZIP'))];
   const fitButton=btn('Fit sheet',fitSheet),zoomIn=btn('Zoom in',()=>{const r=paper.getBoundingClientRect();zoomAt(1.25,r.x+r.width/2,r.y+r.height/2)}),zoomOut=btn('Zoom out',()=>{const r=paper.getBoundingClientRect();zoomAt(.8,r.x+r.width/2,r.y+r.height/2)});
   workspace.group('Place Views',[sectionBtn,detailBtn,breakBtn,multiSection,multiDetail,removeSection,removeDetail,removeBreak,clearAux,resetViews],['◫','◉','≋','◫','◉','×','×','×','×','↺']);
@@ -1193,13 +1277,13 @@ async function openEditor(initial=null){
   workspace.group('Annotate',annotationTools,['⌖','▣','≡','±','⌯']);
   const sketchToolbar=document.createElement('div');sketchToolbar.dataset.drawingSketchToolbar='true';sketchToolbar.setAttribute('role','toolbar');sketchToolbar.setAttribute('aria-label','Drawing sketch');
   workspace.group('Sketch',[btn('Sketch point',()=>beginDrawingSketch('point')),btn('Construction line',()=>beginDrawingSketch('line')),btn('Virtual sharp',()=>beginDrawingSketch('virtual_sharp')),btn('Centerline',()=>beginDrawingSketch('centerline')),btn('Bolt circle',()=>beginDrawingSketch('bolt_circle')),btn('Construction circle',()=>beginDrawingSketch('construction_circle')),btn('Circle diameter',()=>pointDialog(null,'circle_diameter')),constructionButton],['·','╱','∠','┄','◎','◌','⌀','◉'],sketchToolbar);
-  workspace.group('Sheet & View',[toggle,resetBalloons,fitButton,zoomIn,zoomOut,undoBtn,redoBtn,editSource,retrySource],['▤','↺','⛶','⊕','⊖','↶','↷','▱','↺']);
+  workspace.group('Sheet & View',[toggle,resetBalloons,fitButton,zoomIn,zoomOut,undoBtn,redoBtn,editSource,retrySource,repairSource],['▤','↺','⛶','⊕','⊖','↶','↷','▱','↺','⌖']);
   workspace.group('File & Export',[nativeSave,save,load,template,...outputs,closeButton],['▣','▣','▱','▤','⇩','⇩','⇩','⇩','⇩','⇩','×']);
   const item=(b,key='')=>[b.textContent,key,()=>b.click(),b.disabled];
   workspace.menus={
     File:()=>[item(load,'Ctrl+O'),item(nativeSave,'Ctrl+S'),item(save),item(template),null,...outputs.map(b=>item(b)),null,item(closeButton,'Ctrl+W')],
     Edit:()=>[item(undoBtn,'Ctrl+Z'),item(redoBtn,'Ctrl+Y')],
-    View:()=>[item(fitButton),item(zoomIn),item(zoomOut),item(resetViews),item(toggle),item(editSource),item(retrySource)],
+    View:()=>[item(fitButton),item(zoomIn),item(zoomOut),item(resetViews),item(toggle),item(editSource),item(retrySource),item(repairSource)],
     Tools:()=>[...dimensionTools,...annotationTools].map(b=>item(b)),
     Help:()=>[['Drawing controls','',()=>alert('Wheel: zoom. Middle mouse: pan. Double-click a dimension or browser annotation to edit. Save drawing setup explicitly.')]]
   };
@@ -1208,7 +1292,7 @@ async function openEditor(initial=null){
   workspace.close=close;
   workspace.footer.append(savedState);
   overlay.append(logoInput,loadInput,menu);overlay.addEventListener('click',e=>{if(!menu.contains(e.target))closeMenu();});
-  overlay.addEventListener('keydown',e=>{e.stopPropagation();if(e.key==='Escape'){if(menu.style.display!=='none')closeMenu();else close();return;}if((e.ctrlKey||e.metaKey)&&!e.altKey&&!e.target.closest('input,textarea,select,[contenteditable=true],form')&&!snapSession){const key=e.key.toLowerCase();if(key==='z'||key==='y'){e.preventDefault();if(key==='y'||e.shiftKey)restoreHistory(redoHistory,undoHistory);else restoreHistory(undoHistory,redoHistory);}}});
+  overlay.addEventListener('keydown',e=>{e.stopPropagation();if(e.key==='Escape'){if(overlay.querySelector('[data-reference-repair]'))return;if(menu.style.display!=='none')closeMenu();else close();return;}if((e.ctrlKey||e.metaKey)&&!e.altKey&&!e.target.closest('input,textarea,select,[contenteditable=true],form')&&!snapSession){const key=e.key.toLowerCase();if(key==='z'||key==='y'){e.preventDefault();if(key==='y'||e.shiftKey)restoreHistory(redoHistory,undoHistory);else restoreHistory(undoHistory,redoHistory);}}});
   if(!workspace.mount()){observer.disconnect();return;}sessions.set(owner.id,{resume,dispose});window.addEventListener('beforeunload',guardUnload);syncHistory();
   if(initial){if(!await applySetup(initial)){const error=note.textContent;dispose();status('Drawing not opened: '+error,true);}}
   else await refresh();
