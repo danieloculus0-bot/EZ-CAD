@@ -426,3 +426,32 @@ def grouped_fillet(shape, assignments):
     if not result.isValid() or len(result.Solids())!=1 or not 0<result.Volume()<shape.Volume():
         raise ValueError('Independent-radius fillet produced invalid geometry')
     return result
+
+
+def grouped_fillet(shape, assignments):
+    """Apply individually specified constant radii in one native OCCT operation.
+
+    A tangent contour is indivisible: different radii on the same contour are
+    rejected instead of letting the last assignment silently replace another.
+    """
+    from OCP.BRepFilletAPI import BRepFilletAPI_MakeFillet
+    if not 1<=len(assignments)<=100:
+        raise ValueError('Select 1–100 edges for individual radii')
+    maker=BRepFilletAPI_MakeFillet(shape.wrapped)
+    seen=[]
+    for edge,radius in assignments:
+        radius=pos(radius)
+        if any(edge.isSame(previous) for previous in seen):
+            raise ValueError('Individual fillet edges must be distinct')
+        seen.append(edge)
+        if maker.Contour(edge.wrapped):
+            raise ValueError('Selected edges share a tangent contour; select one edge per contour')
+        maker.Add(radius,edge.wrapped)
+        if not maker.Contour(edge.wrapped):
+            raise ValueError('Selected edge cannot form a fillet contour')
+    maker.Build()
+    if not maker.IsDone():raise ValueError('Individual-radius fillet failed; reduce radii or change edge selection')
+    result=cq.Shape.cast(maker.Shape())
+    if not result.isValid() or len(result.Solids())!=len(shape.Solids()) or result.Volume()<=1e-9:
+        raise ValueError('Individual-radius fillet produced invalid solid geometry')
+    return result
