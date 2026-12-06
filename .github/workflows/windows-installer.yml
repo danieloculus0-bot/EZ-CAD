@@ -116,6 +116,9 @@ jobs:
           $ErrorActionPreference='Stop'
           $sha=$env:GITHUB_SHA
           $tag="bootstrap-preview-$($sha.Substring(0,12))"
+          if($env:GITHUB_REF -eq 'refs/heads/main' -and ((git log -1 --format=%B) -join "`n") -match '\[beta-release:85\]'){
+            $tag="windows-beta-$($sha.Substring(0,12))"
+          }
           python -m installer.split_payloads --build build --license LICENSE --output dist/bootstrap --version $sha --tag $tag
           if($LASTEXITCODE){throw 'Split payload packaging failed'}
           $manifest=Get-Content -Raw dist/bootstrap/EZ-CAD-manifest.json | ConvertFrom-Json
@@ -175,6 +178,14 @@ jobs:
         with:
           name: EZ-CAD-Windows-x64
           path: dist
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/download-artifact@v4
+        with:
+          name: EZ-CAD-Bootstrap-candidate
+          path: dist
       - name: Publish qualified Windows installer
         env:
           GH_TOKEN: ${{ github.token }}
@@ -189,22 +200,42 @@ jobs:
           # A beta tag requires an explicit release merge and the exact qualified
           # PR tree. Ordinary main pushes retain the development-preview path.
           message=$(gh api "repos/$GH_REPO/commits/$GITHUB_SHA" --jq '.commit.message')
-          if [[ "$message" == *"[beta-release]"* ]]; then
-            pr=$(gh api "repos/$GH_REPO/pulls/9")
-            jq -e --arg sha "$GITHUB_SHA" '.merged == true and .merge_commit_sha == $sha and .base.ref == "main" and .head.ref == "release/beta-2026-12-04"' <<< "$pr" >/dev/null
+          if [[ "$message" == *"[beta-release:85]"* || "$message" == *"[beta-release]"* ]]; then
+            if [[ "$message" == *"[beta-release:85]"* ]]; then
+              pr_number=85
+              candidate_branch="integration/human-cad-assembly-first"
+              workflows="ci.yml windows-installer.yml drawing-native-fair.yml drawing-snap-browser.yml triposr-acceptance.yml drawing-rib-benchmark.yml sheet-step-ui.yml"
+            else
+              pr_number=9
+              candidate_branch="release/beta-2026-12-04"
+              workflows="ci.yml windows-installer.yml drawing-native-fair.yml drawing-snap-browser.yml triposr-acceptance.yml"
+            fi
+            pr=$(gh api "repos/$GH_REPO/pulls/$pr_number")
+            jq -e --arg sha "$GITHUB_SHA" --arg branch "$candidate_branch" '.merged == true and .merge_commit_sha == $sha and .base.ref == "main" and .head.ref == $branch' <<< "$pr" >/dev/null
             candidate=$(jq -r '.head.sha' <<< "$pr")
             candidate_tree=$(gh api "repos/$GH_REPO/git/commits/$candidate" --jq '.tree.sha')
             main_tree=$(gh api "repos/$GH_REPO/git/commits/$GITHUB_SHA" --jq '.tree.sha')
             [[ "$candidate_tree" == "$main_tree" ]] || { echo "Qualified tree differs from main"; exit 1; }
-            for workflow in ci.yml windows-installer.yml drawing-native-fair.yml drawing-snap-browser.yml triposr-acceptance.yml; do
+            for workflow in $workflows; do
               runs=$(gh api "repos/$GH_REPO/actions/workflows/$workflow/runs?head_sha=$candidate&event=pull_request&per_page=100")
-              jq -e --arg sha "$candidate" '[.workflow_runs[] | select(.head_sha==$sha and .head_branch=="release/beta-2026-12-04" and .event=="pull_request")] | sort_by(.run_number,.run_attempt) | last | .status=="completed" and .conclusion=="success"' <<< "$runs" >/dev/null || { echo "Candidate check not green: $workflow"; exit 1; }
+              jq -e --arg sha "$candidate" --arg branch "$candidate_branch" '[.workflow_runs[] | select(.head_sha==$sha and .head_branch==$branch and .event=="pull_request")] | sort_by(.run_number,.run_attempt) | last | .status=="completed" and .conclusion=="success"' <<< "$runs" >/dev/null || { echo "Candidate check not green: $workflow"; exit 1; }
             done
             tag="windows-beta-$short_sha"
             if gh release view "$tag" >/dev/null 2>&1; then echo "Beta already published; immutable assets retained."; exit 0; fi
+            if [[ "$pr_number" == 85 ]]; then
+              # All asset names and SHA-256 values must match the exact release
+              # tag, immutable manifest and verified main build.
+              cd ..
+              python -m installer.verify_release dist --tag "$tag" --version "$GITHUB_SHA"
+              cd dist
+              gh release create "$tag" EZ-CAD-Setup-x64.exe EZ-CAD-Setup-x64.exe.sha256 EZ-CAD-Bootstrap.exe EZ-CAD-Bootstrap.exe.sha256 EZ-CAD-manifest.json EZ-CAD-manifest.json.sha256 EZ-CAD-application.zip EZ-CAD-runtime.zip \
+                --target "$GITHUB_SHA" --title "EZ-CAD 0.4.1 BETA (Windows x64)" --prerelease --latest=false \
+                --notes "Owner-approved consolidated beta from qualified candidate $candidate, exact main commit $GITHUB_SHA. CAD/browser, assembly, drawing/FAIR, STEP sheet development, real-weight CPU inference and Windows package gates passed. Full installer and bootstrap assets; unsigned executables. Optional local model weights separately provisioned. General-purpose topology naming, full forward sheet metal modeling and real-world reconstruction fidelity remain under development."
+            else
             gh release create "$tag" EZ-CAD-Setup-x64.exe EZ-CAD-Setup-x64.exe.sha256 \
               --target "$GITHUB_SHA" --title "EZ-CAD 0.4.0 BETA (Windows x64)" --prerelease --latest=false \
               --notes "BETA from qualified candidate $candidate, exact main commit $GITHUB_SHA. CAD/browser, drawings/FAIR, drawing snapping, real-weight CPU inference and Windows package gates passed. Full offline installer; optional local AI engines and weights separately provisioned. Unsigned installer. Human Reconstruction is a core BETA workflow; local landmark and foreground models require provisioning, and exact real-person likeness is not established. Hosted incremental updates, general-purpose topology naming, and real-world reconstruction fidelity remain under development."
+            fi
           else
             if gh release view "$tag" >/dev/null 2>&1; then echo "Preview already published; immutable assets retained."; exit 0; fi
             gh release create "$tag" EZ-CAD-Setup-x64.exe EZ-CAD-Setup-x64.exe.sha256 \

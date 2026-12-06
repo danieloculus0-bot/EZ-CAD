@@ -1,5 +1,7 @@
 name: Rib bracket drawing benchmark
 on:
+  pull_request:
+    branches: [main]
   push:
     branches: [fix/human-manufacturing-drawings]
   workflow_dispatch:
@@ -7,6 +9,7 @@ permissions:
   contents: read
 jobs:
   native-rib:
+    if: github.event_name != 'pull_request' || github.head_ref == 'integration/human-cad-assembly-first'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -21,6 +24,7 @@ jobs:
       - run: python -m unittest discover -s tests -p test_drawing_point_dimensions.py -v
         if: always()
   browser-rib:
+    if: github.event_name != 'pull_request' || github.head_ref == 'integration/human-cad-assembly-first'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -32,6 +36,7 @@ jobs:
       - run: python -m playwright install --with-deps chromium
       - run: python tests/drawing_rib_benchmark_smoke.py
   browser-snap:
+    if: github.event_name != 'pull_request' || github.head_ref == 'integration/human-cad-assembly-first'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:

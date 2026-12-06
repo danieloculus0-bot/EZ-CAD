@@ -21,7 +21,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   real-cpu:
-    if: github.event_name != 'pull_request' || startsWith(github.head_ref, 'release/beta-') || startsWith(github.head_ref, 'co/chatgpt-consolidation-')
+    if: github.event_name != 'pull_request' || startsWith(github.head_ref, 'release/beta-') || startsWith(github.head_ref, 'co/chatgpt-consolidation-') || github.head_ref == 'integration/human-cad-assembly-first'
     runs-on: ubuntu-22.04
     timeout-minutes: 60
     env:
