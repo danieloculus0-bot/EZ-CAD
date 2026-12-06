@@ -2694,7 +2694,22 @@ style.textContent=`
             const cylinder=document.createElement('button');cylinder.type='button';cylinder.id='pattern_pick_'+key+'_cylinder';cylinder.textContent='Pick cylindrical face';
             const selectedNote=document.createElement('p');selectedNote.id='pattern_'+key+'_geometry_note';
             const clear=document.createElement('button');clear.type='button';clear.textContent='Clear solid reference';clear.id='pattern_clear_'+key+'_geometry';
-            panel.append(edge,cylinder,selectedNote,clear);
+            const reverse=document.createElement('button');reverse.type='button';reverse.id='pattern_reverse_'+key;reverse.textContent='Reverse direction';
+            reverse.onclick=()=>{
+                const input=$(key==='second_axis'?'pattern_second_spacing':f.type==='circular_pattern'?'f_angle':'f_spacing');
+                if(!input||input.disabled)return;
+                const raw=input.value.trim();
+                if(raw.startsWith('=')){
+                    if(!raw.slice(1).trim())return;
+                    input.value='=-('+raw.slice(1)+')';
+                }else{
+                    const n=input.dataset.length==='1'?parseLength(raw):Number(raw);
+                    if(!raw||!Number.isFinite(n)||n===0){status('Enter a valid nonzero pattern distance or angle',true);return}
+                    input.value=String(Number((input.dataset.length==='1'?-n/lengthScale():-n).toPrecision(14)));
+                }
+                input.dispatchEvent(new Event('input',{bubbles:true}));draw();
+            };
+            panel.append(edge,cylinder,selectedNote,clear,reverse);
             label.after(panel);
             const sync=()=>{
                 const enabled=key==='axis'||!!$('pattern_second_direction')?.checked;
