@@ -24,7 +24,51 @@ try:
         page.locator('#sample').click();ready()
         assert page.locator('#count').inner_text()=='5'
         assert page.locator('#solids').inner_text()=='1'
+        # Navigation must operate on the real canvas without changing the document.
+        original_model=page.evaluate('JSON.stringify(model)')
+        box=page.locator('#canvas').bounding_box()
+        x=box['x']+box['width']*.42;y=box['y']+box['height']*.43
+        def camera():
+            return page.evaluate('({zoom:view.zoom,px:view.px,py:view.py,b:basis()})')
+        def middle_drag(dx,dy,shift=False):
+            page.mouse.move(x,y)
+            if shift:page.keyboard.down('Shift')
+            page.mouse.down(button='middle')
+            page.mouse.move(x+dx,y+dy)
+            page.mouse.up(button='middle')
+            if shift:page.keyboard.up('Shift')
+        # Off-center wheel zoom preserves the world point under the pointer.
+        local=[x-box['x'],y-box['y']]
+        anchor=page.evaluate("""([x,y])=>{const b=basis(),u=(x-W()/2-view.px)/view.zoom,v=(H()/2+view.py-y)/view.zoom;
+            return view.center.map((c,i)=>c+u*b[0][i]+v*b[1][i])}""",local)
+        before=camera()
+        page.mouse.move(x,y);page.mouse.wheel(0,-120)
+        page.wait_for_function('(z)=>view.zoom>z',arg=before['zoom'])
+        screen=page.evaluate('(p)=>project(p)',anchor)
+        assert math.hypot(screen[0]-local[0],screen[1]-local[1])<.01,screen
+        # Consecutive drags are never misclassified as a double-middle click.
+        before=camera();middle_drag(28,15);middle_drag(25,12)
+        after=camera()
+        assert abs(after['px']-before['px']-53)<.01,after
+        assert abs(after['py']-before['py']-27)<.01,after
+        before=camera();middle_drag(35,20,shift=True)
+        assert camera()['b']!=before['b'],'Shift+middle did not orbit'
+        # A drag followed by a click must not fit; two actual clicks must fit.
+        middle_drag(24,12);before=camera()
+        page.mouse.click(x,y,button='middle')
+        assert camera()==before,'Drag followed by click unexpectedly fit'
+        page.wait_for_timeout(350)
+        page.mouse.dblclick(x,y,button='middle')
+        assert abs(camera()['px'])<.01 and abs(camera()['py'])<.01,'Double middle did not fit'
+        assert page.evaluate('JSON.stringify(model)')==original_model
         page.get_by_text('Sketch 1 · Plate',exact=True).dblclick()
+        # Navigation remains available during an active 2D sketch edit.
+        sketch_before=page.evaluate('JSON.stringify(draft)')
+        before=camera();middle_drag(20,10)
+        assert abs(camera()['px']-before['px']-20)<.01
+        page.mouse.move(x,y);before=camera();page.mouse.wheel(0,-120)
+        page.wait_for_function('(z)=>view.zoom>z',arg=before['zoom'])
+        assert page.evaluate('JSON.stringify(draft)')==sketch_before
         page.locator('#f_w').fill('100');page.locator('#apply').click();ready()
         assert '100' in page.locator('#bounds').inner_text()
         page.locator('#undo').click();ready()
