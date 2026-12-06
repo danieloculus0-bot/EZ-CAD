@@ -2060,6 +2060,7 @@ window.addEventListener('click',e=>{
     const f=draft;if(e.target!==c||e.button!==0||mode!=='model'||!f)return;
     const term=f.type==='extrude'&&f.extent==='to_face'&&extentFacePick===f,chamfer=f.type==='chamfer'&&f.chamfer_mode==='two_distance'&&e.shiftKey;
     if(!term&&!chamfer)return;
+    if(term&&(keyMode||e.shiftKey||e.ctrlKey||e.metaKey||e.altKey))return;
     e.preventDefault();e.stopImmediatePropagation();
     if(model.features.some(x=>x.id===f.id)&&selectionGeometry()===mesh){status('Reselect on input body first',true);return}
     const face=frontFace(...loc(e)).hit;
@@ -2069,6 +2070,7 @@ window.addEventListener('click',e=>{
         if(!frame?.normal||!face.plane_frame?.normal||Math.abs(Math.abs(dot(frame.normal,face.plane_frame.normal))-1)>1e-7){
             status('Select a planar face parallel to the sketch',true);return;
         }
+        if(Math.abs(dot(sub(face.plane_frame.origin,frame.origin),frame.normal))<1e-6){status('Termination face lies on the sketch plane',true);return}
         f.termination_face=copy(face.ref);extentFacePick=null;$('termination_note').textContent='Termination face selected';
         $('termination_note').dispatchEvent(new Event('input',{bubbles:true}));
     }
