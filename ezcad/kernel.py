@@ -151,7 +151,12 @@ def materialize_part_datums(model, source_cache=None):
             raise ValueError('Straight edge requires two distinct endpoints')
         return vertices
 
-    return materialize(features, resolve_face, resolve_edge, resolve_native_face, resolve_native_edge)
+    def project_native(row,index,plane):
+        from .projection import project_edges
+        shape,context=source_shape(row,index)
+        return project_edges(shape,context,[row['ref']],plane)[0]
+
+    return materialize(features, resolve_face, resolve_edge, resolve_native_face, resolve_native_edge, project_native)
 
 def rebuild(model, projection_receipts=None, holes=None, *, _datum_sources=None, _datum_receipt=None):
     """Regenerate the model. ``holes``, if a dict, receives each hole
@@ -265,7 +270,10 @@ def rebuild(model, projection_receipts=None, holes=None, *, _datum_sources=None,
                 sketches[fid] = f
                 continue
             if t == 'path':
-                path_points(f)
+                if f.get('path_space')!='world' or f.get('path'):
+                    path_points(f)
+                elif not f.get('_spatial_projected'):
+                    raise ValueError('3D sketch has no geometry')
                 paths[fid] = f
                 continue
             if t in ('extrude', 'revolve', 'sweep', 'loft'):
@@ -513,7 +521,7 @@ def preview(model, before_feature=None, history_before=None):
     from .datum import frame
     datums=[{'id':key,'plane':base,'offset':distance,**frame(p)} for key,(base,distance,p) in planes.items()]
     construction=[{'id':f['id'],**f['_construction']} for f in resolved_features if '_construction' in f]
-    spatial_paths=[{'id':f['id'],'points':f['path'],'vertex_ids':[row['id'] for row in f['path_sources']]} for f in resolved_features if f.get('type')=='path' and f.get('path_space')=='world' and not f.get('suppressed')]
+    spatial_paths=[{'id':f['id'],'points':f['path'],'vertex_ids':[row['id'] for row in f['path_sources']],'projected':f.get('_spatial_projected',[])} for f in resolved_features if f.get('type')=='path' and f.get('path_space')=='world' and not f.get('suppressed')]
     frames={key:{k:f[k] for k in ('plane','offset','kind','x','y','w','h','r','points') if k in f}
             for key,f in sketch_frames.items()}
     for key,receipt in projections.items():
