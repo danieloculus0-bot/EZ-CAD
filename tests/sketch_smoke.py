@@ -217,6 +217,35 @@ try:
         assert page.evaluate("Math.abs(draft.region_entities[1].circle[2]-14)<1e-6")
         page.locator('#finish_sketch').click();ready()
         assert page.evaluate("Object.values(model.parameters||{}).some(r=>r.expression==='=source_dia*2')")
+        # Share one consumed sketch without copying its native definition.
+        page.evaluate("""async()=>await commit({version:1,units:'mm',features:[
+            {id:'shared_s',type:'sketch',name:'Reusable profile',kind:'rectangle',plane:'XY',x:0,y:0,w:20,h:10,offset:0},
+            {id:'shared_e',type:'extrude',name:'First extrusion',sketch:'shared_s',distance:10,operation:'join'}
+        ]},null)""");ready()
+        tree=page.locator('#tree')
+        profile=tree.locator('[data-feature-id=shared_s][data-browser-role=definition]')
+        assert profile.get_attribute('data-parent-feature-id')=='shared_e'
+        profile.click(button='right')
+        page.get_by_role('menuitem',name='Share sketch',exact=True).click();ready()
+        assert profile.get_attribute('data-parent-feature-id') is None
+        assert tree.locator('[data-feature-id=shared_s][data-browser-role=reference]').count()==1
+        assert page.evaluate("model.features[0].browser_shared===true")
+        profile.click(button='right')
+        page.get_by_role('menuitem',name='Extrude this sketch',exact=True).click()
+        page.locator('#f_distance').fill('-5')
+        page.locator('#apply').click();ready()
+        assert page.evaluate("model.features.filter(f=>f.type==='sketch').length===1 && model.features.filter(f=>f.type==='extrude').every(f=>f.sketch==='shared_s')")
+        assert tree.locator('[data-feature-id=shared_s][data-browser-role=reference]').count()==2
+        assert abs(volume()-3000)<.02
+        # Edit the one definition through its second feature alias.
+        tree.locator('[data-feature-id=shared_s][data-browser-role=reference]').last.dblclick()
+        page.locator('#f_w').fill('30');page.locator('#finish_sketch').click();ready()
+        assert abs(volume()-4500)<.02
+        assert tree.locator('[data-feature-id=shared_s][data-browser-role=definition]').count()==1
+        # Round-trip the native document and recheck the persistent share metadata.
+        page.evaluate("async()=>await commit(JSON.parse(JSON.stringify(model)),null)");ready()
+        assert page.evaluate("model.features[0].browser_shared===true")
+        assert tree.locator('[data-feature-id=shared_s][data-browser-role=reference]').count()==2
         # All three origin planes must be separately clickable from the same isometric view.
         for expected,world in [('XY',[-.5,-.5,0]),('XZ',[.5,0,.5]),('YZ',[0,.5,.5])]:
             page.locator('#new_sketch').click()
