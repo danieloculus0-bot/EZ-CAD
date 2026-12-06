@@ -364,6 +364,7 @@ try:
              'source_link':{'document_id':'1'*32,'filename':'Leg.EZpt'}}]}
         sub_bytes=json.dumps(nested_sub).encode()
         # Avoid accumulating tabs from unrelated benchmarks.
+        page.once('dialog',lambda d:d.accept())
         page.reload()
         ready()
         new_native('assembly')
@@ -375,8 +376,7 @@ try:
             apply()
         assert abs(volume()-2)<1e-6
         root_ids=page.evaluate('model.features.map(f=>f.id)')
-        for root_id in root_ids:
-            path_json=json.dumps([root_id],separators=(',',':'))
+        for _ in root_ids:
             page.locator('#tree .ez-occurrence-toggle').filter(has_text='▸').first.click()
         rows=page.locator('#tree .ez-occurrence-row')
         assert rows.count()==2
