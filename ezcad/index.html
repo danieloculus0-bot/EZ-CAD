@@ -1409,7 +1409,7 @@ function moveMixedHandle(loop,handle,p){
   function applyPick(kind,items){
     if(mode!=='model'||!items.length)return;
     try{
-      if(['datum','datum_edge','datum_point','datum_curve','datum_curved_face'].includes(kind)){
+      if(['datum','datum_edge','datum_point','datum_curve','datum_curved_face','spatial_inspect_point','spatial_path_point'].includes(kind)){
         const callback=session.callback,item=items[0],data=session.data;reset();draw();callback(['datum','datum_curved_face'].includes(kind)?item.face:item,data);return;
       }
       if(kind==='normal'){
@@ -1437,9 +1437,9 @@ function moveMixedHandle(loop,handle,p){
     reset();session={kind:'datum',model,draft,data:selectionGeometry(),callback};
     say('Click a planar face; use Select through for hidden faces');draw();
   };
-  window.ezcadPickDatumGeometry=(kind,callback)=>{
-    reset();session={kind,model,draft,data:selectionGeometry(),callback};
-    say(kind==='datum_point'?'Click a construction point or straight-edge endpoint':kind==='datum_curve'?'Click the desired position along a native edge':kind==='datum_curved_face'?'Click a curved face':'Click a straight edge; select through for hidden geometry');draw();
+  window.ezcadPickDatumGeometry=(kind,callback,options=null)=>{
+    reset();session={kind,model,draft,data:selectionGeometry(),callback,options};
+    say(kind==='spatial_path_point'?'Click on the selected plane or snap to a native point':kind==='spatial_inspect_point'?'Click a native or 3D sketch point':kind==='datum_point'?'Click a construction point or straight-edge endpoint':kind==='datum_curve'?'Click the desired position along a native edge':kind==='datum_curved_face'?'Click a curved face':'Click a straight edge; select through for hidden geometry');draw();
   };
   window.ezcadCancelGeometryPick=callback=>{
     if(session?.callback===callback){reset();draw()}
@@ -1458,7 +1458,7 @@ function moveMixedHandle(loop,handle,p){
     if(kind==='datum_curved_face'){
       return selectThrough?faces.filter(f=>!f.face.plane_frame):faces[0]&&!faces[0].face.plane_frame?[faces[0]]:[];
     }
-    if(kind==='datum_point'){
+    if(['datum_point','spatial_inspect_point','spatial_path_point'].includes(kind)){
       const points=[];
       const add=(p,item)=>{
         const q=project(p),distance=Math.hypot(x-q[0],y-q[1]);
@@ -1468,6 +1468,16 @@ function moveMixedHandle(loop,handle,p){
       };
       for(const f of data.construction||[])if(f.kind==='point')add(f.position,{key:'point:'+f.id,label:'Construction point',point_ref:f.id});
       for(const [i,ends] of (data.edge_endpoints||[]).entries())for(const [endpoint,p] of ends.entries())add(p,{key:'endpoint:'+i+':'+endpoint,label:'Edge '+(i+1)+' endpoint',i,endpoint});
+      if(kind!=='datum_point'){
+        for(const path of data.spatial_paths||[]){
+          if(path.id===draft?.id)continue;
+          for(const [i,p] of path.points.entries())add(p,{key:'path:'+path.id+':'+path.vertex_ids[i],label:'3D sketch point '+(i+1),path_ref:path.id,path_vertex:path.vertex_ids[i]});
+        }
+      }
+      if(kind==='spatial_path_point'&&!points.length){
+        const candidate=session.options?.planeHit?.(x,y);
+        if(candidate)points.push(candidate);
+      }
       return points.sort((a,b)=>selectThrough?b.z-a.z||a.distance-b.distance:a.distance-b.distance||b.z-a.z).slice(0,selectThrough?Infinity:1);
     }
     if(kind==='zoom'||kind==='datum_edge'||kind==='datum_curve'){
@@ -1528,10 +1538,11 @@ function moveMixedHandle(loop,handle,p){
       else applyPick(session.kind,[items[0]]);
     }
   };
+  const kindOfMovingPoint=item=>item?.key==='free-plane-point';
   c.addEventListener('pointermove',e=>{
     if(!valid()||drag||e.buttons||!menu.hidden)return;
     const next=hits(...loc(e))[0]||null;
-    if(next?.key!==hover?.key){hover=next;draw()}
+    if(next?.key!==hover?.key||kindOfMovingPoint(next)){hover=next;draw()}
   });
   c.addEventListener('pointerleave',()=>{if(valid()&&menu.hidden&&hover){hover=null;draw()}});
   const baseDraw=draw;
@@ -1796,7 +1807,7 @@ function moveMixedHandle(loop,handle,p){
       draw();
     }
     function arm(){
-      if(alive(s)&&s.points.length<count)window.ezcadPickDatumGeometry('datum_point',s.pick);
+      if(alive(s)&&s.points.length<count)window.ezcadPickDatumGeometry('spatial_inspect_point',s.pick);
     }
     s.pick=(item)=>{
       if(!alive(s)||s.points.length>=count)return;
@@ -1826,6 +1837,148 @@ function moveMixedHandle(loop,handle,p){
     for(const [i,p] of pts.entries()){
       ctx.fillStyle='#ffcf70';ctx.beginPath();ctx.arc(p[0],p[1],4,0,2*Math.PI);ctx.fill();
       ctx.font='12px Segoe UI';ctx.fillText(String(i+1),p[0]+8,p[1]-8);
+    }
+    ctx.restore();
+  };
+})();
+</script>
+<script id="spatial-sketch-script">
+(function(){
+  const isWorld=f=>f?.type==='path'&&f.path_space==='world';
+  const originFrames={
+    XY:{origin:[0,0,0],x_dir:[1,0,0],y_dir:[0,1,0],normal:[0,0,1]},
+    XZ:{origin:[0,0,0],x_dir:[1,0,0],y_dir:[0,0,1],normal:[0,-1,0]},
+    YZ:{origin:[0,0,0],x_dir:[0,1,0],y_dir:[0,0,1],normal:[1,0,0]}
+  };
+  // The orthographic camera ray intersects the selected plane. Store the
+  // plane-local UV point, not a frozen world point or a screen coordinate.
+  function intersectPlaneRay(ray,dir,frame){
+    const d=dot(dir,frame.normal);
+    if(Math.abs(d)<1e-7)return null;
+    const t=dot(sub(frame.origin,ray),frame.normal)/d;
+    const world=ray.map((v,i)=>v+t*dir[i]),q=sub(world,frame.origin);
+    const local=[dot(q,frame.x_dir),dot(q,frame.y_dir),0];
+    if(local.some(v=>!Number.isFinite(v)||Math.abs(v)>1e6))return null;
+    return {world,local};
+  }
+  window.ezcadIntersectSketchPlane=intersectPlaneRay;
+  let session=null,revision=0;
+  function clear(){
+    const s=session;session=null;revision++;
+    if(s)window.ezcadCancelGeometryPick(s.pick);
+  }
+  const valid=s=>s&&session===s&&draft===s.f&&model===s.base&&mode==='model'&&s.panel?.isConnected;
+  function frameFor(s){
+    if(s.plane.startsWith('origin:'))return originFrames[s.plane.slice(7)];
+    return mesh.datums?.find(d=>d.id===s.plane.slice(6));
+  }
+  function planeHit(s,x,y){
+    const frame=frameFor(s);if(!frame)return null;
+    const b=basis(),u=(x-W()/2-view.px)/view.zoom,v=(H()/2+view.py-y)/view.zoom;
+    const ray=view.center.map((p,i)=>p+u*b[0][i]+v*b[1][i]);
+    const hit=intersectPlaneRay(ray,b[2],frame);if(!hit)return null;
+    const {world,local}=hit;
+    const ref=s.plane.startsWith('origin:')?{origin_plane:s.plane.slice(7)}:{datum_ref:s.plane.slice(6)};
+    return {kind:'point',key:'free-plane-point',label:'Point on sketch plane',points:[world],z:project(world)[2],distance:0,plane_source:{...ref,position:local}};
+  }
+  function candidate(f){
+    const next=copy(model),i=next.features.findIndex(x=>x.id===f.id);
+    if(i<0)next.features.push(copy(f));else next.features[i]=copy(f);
+    return next;
+  }
+  async function preview(s){
+    const serial=++revision;
+    s.checked=false;
+    if(!valid(s))return;
+    $('apply').disabled=true;
+    $('spatial_sketch_count').textContent=s.f.path_sources.length+' vertices';
+    $('spatial_sketch_remove').disabled=!s.f.path_sources.length;
+    const note=$('spatial_sketch_note');
+    if(s.f.path_sources.length<2){note.textContent='Pick at least two distinct points';draw();return}
+    note.textContent='Checking exact 3D sketch…';
+    try{
+      const data=await build(candidate(s.f));
+      if(!valid(s)||revision!==serial)return;
+      const path=data.spatial_paths?.find(p=>p.id===s.f.id);
+      if(!path||path.points.length!==s.f.path_sources.length)throw Error('Missing exact 3D sketch receipt');
+      s.world=path.points;s.checked=true;
+      const total=s.world.slice(1).reduce((sum,p,i)=>sum+Math.hypot(...sub(p,s.world[i])),0);
+      note.textContent='Live 3D sketch · '+Number((total/lengthScale()).toPrecision(8))+' '+lengthUnit()+' total length';
+      $('apply').disabled=false;draw();
+    }catch(e){if(valid(s)&&revision===serial){note.textContent=e.message;draw()}}
+  }
+  function arm(s){
+    if(valid(s))window.ezcadPickDatumGeometry('spatial_path_point',s.pick,{planeHit:(x,y)=>planeHit(s,x,y)});
+  }
+  const previousStart=startFeature;
+  startFeature=function(type){
+    if(type!=='path')return previousStart(type);
+    if(draft){status('Finish or cancel the active command first',true);return}
+    if(model.features.some(f=>!f.suppressed&&['component','mesh_body','sheet_face','faceted_brep'].includes(f.type))){status('3D sketches currently support native part documents',true);return}
+    draft={id:uid(),type:'path',name:'3D Sketch '+(model.features.filter(f=>f.type==='path').length+1),path_space:'world',path_sources:[],curve:'polyline'};
+    mode='model';renderForm();draw();
+  };
+  const previousRender=renderForm;
+  renderForm=function(){
+    if(!isWorld(draft)){clear();previousRender();return}
+    const f=draft,host=$('form'),old=session;
+    if(old?.f!==f)clear();
+    const earlier=earlierFeatures(f),opts=[['origin:XY','Top'],['origin:XZ','Front'],['origin:YZ','Right'],...earlier.filter(x=>x.type==='datum_plane').map(x=>['datum:'+x.id,x.name])];
+    const s=old?.f===f?old:{f,base:model,plane:'origin:XY',world:copy(mesh.spatial_paths?.find(p=>p.id===f.id)?.points||[]),pick:null,checked:false};
+    if(!opts.some(x=>x[0]===s.plane))s.plane='origin:XY';
+    session=s;
+    $('vlabel').textContent='3D SKETCH · MODEL SPACE';
+    $('hint').textContent='Pick points on the selected plane or snap to native geometry. Orbit and pan normally.';
+    host.innerHTML='<h3>'+escape(f.name)+'</h3><div id="spatial_sketch_panel"><p>Draw connected 3D line segments. Change the drawing plane at any point.</p>'+select('Drawing plane','spatial_sketch_plane',opts,s.plane)+'<div class="actions"><button id="spatial_sketch_normal">Look at plane</button><button id="spatial_sketch_pick">Draw line / pick point</button><button id="spatial_sketch_remove">Remove last point</button></div><p id="spatial_sketch_count"></p><p id="spatial_sketch_note" aria-live="polite"></p><div class="actions"><button class="primary" id="apply" disabled>Finish 3D Sketch</button><button id="cancel">Cancel</button></div></div>';
+    s.panel=$('spatial_sketch_panel');
+    s.pick=(item,data)=>{
+      if(!valid(s))return;
+      if(f.path_sources.length>=200){status('Maximum 200 points',true);return}
+      const p=item.points?.[0];if(!p)return;
+      if(s.world.length&&Math.hypot(...sub(p,s.world.at(-1)))<1e-7){status('Choose a distinct next point',true);arm(s);return}
+      let row;
+      if(item.plane_source)row=copy(item.plane_source);
+      else if(item.path_ref){
+        if(!earlierFeatures(f).some(x=>x.id===item.path_ref)){status('Choose a point on an earlier 3D sketch',true);arm(s);return}
+        row={path_ref:item.path_ref,path_vertex:item.path_vertex};
+      }else if(item.point_ref){
+        if(!earlierFeatures(f).some(x=>x.id===item.point_ref)){status('Choose an earlier construction point',true);arm(s);return}
+        row={point_ref:item.point_ref};
+      }else{
+        if(!earlierFeatures(f).some(x=>x.id===data.projection_source)||!data.edge_refs?.[item.i]){status('Choose an endpoint on earlier native solid geometry',true);arm(s);return}
+        row={source:data.projection_source,ref:copy(data.edge_refs[item.i]),endpoint:item.endpoint};
+      }
+      f.path_sources.push({id:uid(),...row});s.world.push([...p]);preview(s);draw();arm(s);
+    };
+    $('spatial_sketch_plane').onchange=()=>{s.plane=$('spatial_sketch_plane').value;draw();arm(s)};
+    $('spatial_sketch_normal').onclick=()=>{const frame=frameFor(s);if(frame){view.orientation=cameraDirectionBasis(frame.normal);view.roll=0;draw();arm(s)}};
+    $('spatial_sketch_pick').onclick=()=>arm(s);
+    $('spatial_sketch_remove').onclick=()=>{f.path_sources.pop();s.world.pop();preview(s);draw();arm(s)};
+    $('apply').onclick=()=>{if(valid(s)&&s.checked){window.ezcadCancelGeometryPick(s.pick);apply(copy(f))}};
+    $('cancel').onclick=()=>{clear();cancel()};
+    preview(s);arm(s);
+  };
+  const oldDraw=draw;
+  draw=function(){
+    oldDraw();
+    if(mode!=='model')return;
+    const s=session;
+    const renderPath=(pts,color)=>{
+      const q=pts.map(p=>project(p));
+      for(let i=1;i<q.length;i++)line(q[i-1],q[i],color,2);
+      ctx.fillStyle=color;
+      for(const p of q){ctx.beginPath();ctx.arc(p[0],p[1],3.5,0,2*Math.PI);ctx.fill()}
+    };
+    ctx.save();
+    for(const p of mesh.spatial_paths||[])if(p.id!==draft?.id)renderPath(p.points,selected===p.id?'#bcf36b':'#62cce0');
+    if(valid(s)){
+      const frame=frameFor(s);
+      if(frame){
+        const r=Math.max(10,...(mesh.properties?.bounds||[60]))*.6;
+        const corners=[[-1,-1],[1,-1],[1,1],[-1,1]].map(([u,v])=>project(frame.origin.map((a,i)=>a+r*(u*frame.x_dir[i]+v*frame.y_dir[i]))));
+        ctx.beginPath();corners.forEach((p,i)=>i?ctx.lineTo(p[0],p[1]):ctx.moveTo(p[0],p[1]));ctx.closePath();ctx.fillStyle='#62cce015';ctx.strokeStyle='#62cce050';ctx.fill();ctx.stroke();
+      }
+      renderPath(s.world,'#bcf36b');
     }
     ctx.restore();
   };
