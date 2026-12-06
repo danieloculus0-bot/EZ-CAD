@@ -348,7 +348,12 @@ def materialize(features, resolve_face=None, resolve_edge=None, resolve_native_f
                 raise ValueError('3D sketch requires 2–200 points or projected reference edges')
             if f.get('curve','polyline')!='polyline':
                 raise ValueError('Graphical 3D sketches currently support straight segments')
-            world=[];vertex_ids=set();endpoint_dof=[]
+            closed=f.get('path_closed',False)
+            if type(closed) is not bool:
+                raise ValueError('Invalid 3D sketch closure state')
+            if not closed and 'closing_length' in f:
+                raise ValueError('Closing length requires a closed 3D sketch')
+            world=[];vertex_ids=set();endpoint_dof=[];frames=[]
             for row in sources:
                 if not isinstance(row,dict) or not isinstance(row.get('id'),str) or not row['id'] or row['id'] in vertex_ids:
                     raise ValueError('3D sketch vertices require unique persistent IDs')
@@ -370,7 +375,8 @@ def materialize(features, resolve_face=None, resolve_edge=None, resolve_native_f
                     local=plane.toLocalCoords(p)
                     p=plane.toWorldCoords((local.x,local.y,0))
                 dof=2 if 'position' in row else 0
-                if 'segment_constraint' in row:
+                frames.append(plane_source(row,index) if 'position' in row else None)
+                if 'segment_constraint' in row and not closed:
                     constraint=row['segment_constraint']
                     if not world or 'position' not in row or row.get('path_ref') or 'project_plane' in row:
                         raise ValueError('Driving 3D segment constraints require a free endpoint after an earlier vertex')
@@ -384,6 +390,11 @@ def materialize(features, resolve_face=None, resolve_edge=None, resolve_native_f
                         j=matches[0];reference=world[j]-world[j-1]
                     p,dof=solve_spatial_segment(world[-1],p,plane_source(row,index),constraint,reference,True)
                 world.append(p);endpoint_dof.append(dof)
+            if closed:
+                from .spatial_closed import solve_closed_path
+                world,network_dof=solve_closed_path(sources,world,frames,f.get('closing_length'))
+                f['_spatial_network_dof']=network_dof
+                endpoint_dof=[]
             f['_spatial_endpoint_dof']=endpoint_dof
             f['path']=[list(p.toTuple()) for p in world]
             from .advanced import path_points
