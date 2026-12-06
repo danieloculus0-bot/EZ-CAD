@@ -474,7 +474,74 @@ def _edge_index(edges):
     return find
 
 
-def _tapered_holes(faces, edges, skin, b_side, kinds, t):
+def _loop_polygon(wire, origin, e1, e2, n=96):
+    from shapely.geometry import Polygon
+    pts = []
+    for e in wire.Edges():
+        k = max(2, n if e.geomType() != 'LINE' else 2)
+        for i in range(k):
+            p = _v(e.positionAt(i / k).toTuple())
+            r = _sub(p, origin)
+            pts.append((_dot(r, e1), _dot(r, e2)))
+    poly = Polygon(pts)
+    return poly if poly.is_valid else poly.buffer(0)
+
+
+def _island(faces, edges, find, fi, wire, side, skin, b_side, opposite, t, solid, n):
+    """Measure a forming feature whose sheet-side loop is ``wire``."""
+    from shapely.ops import unary_union
+    pl = _analytic(faces[fi])[1]
+    o = _v(pl.Location().Coord())
+    e1 = _unit(_v(pl.XAxis().Direction().XYZ().Coord()))
+    e2 = _cross(n, e1)
+    a_poly = _loop_polygon(wire, o, e1, e2)
+    b_wires, b_area = [], 0.0
+    for bf in opposite.get(fi, ()):
+        for w in faces[bf].innerWires():
+            bp = _loop_polygon(w, o, e1, e2)
+            if bp.intersects(a_poly):
+                b_wires.append((bf, w, bp))
+    region = set(side)
+    for bf, w, _ in b_wires:
+        b_area += _area(cq.Face.makeFromWires(w))
+        queue = []
+        for e in w.Edges():
+            ei = find(e)
+            for g in edges[ei][1] if ei is not None else ():
+                if g not in skin and g not in b_side and g not in region:
+                    region.add(g)
+                    queue.append(g)
+        while queue:
+            f = queue.pop()
+            for e in faces[f].Edges():
+                ei = find(e)
+                for g in edges[ei][1] if ei is not None else ():
+                    if g not in skin and g not in b_side and g not in region:
+                        region.add(g)
+                        queue.append(g)
+    foot = unary_union([a_poly] + [bp for _, _, bp in b_wires])
+    if foot.geom_type != 'Polygon' or foot.interiors:
+        raise ValueError('irregular footprint')
+    # material inside the footprint prism, limited to the feature's extent
+    hs = [0.0, -t]
+    for f in region:
+        bb = faces[f].BoundingBox()
+        for x in (bb.xmin, bb.xmax):
+            for y in (bb.ymin, bb.ymax):
+                for z in (bb.zmin, bb.zmax):
+                    hs.append(_dot(_sub((x, y, z), o), n))
+    lo, hi = min(hs) - 1e-3, max(hs) + 1e-3
+    ring = [_add(_add(o, _mul(e1, x)), _add(_mul(e2, y), _mul(n, lo))) for x, y in list(foot.exterior.coords)[:-1]]
+    face = cq.Face.makeFromWires(cq.Wire.makePolygon([cq.Vector(*p) for p in ring], close=True))
+    prism = cq.Solid.extrudeLinear(face, cq.Vector(*_mul(n, hi - lo)))
+    inside = solid.intersect(prism).Volume()
+    return {'kind': 'island', 'face': fi, 'a_loop': [find(e) for e in wire.Edges()],
+            'b_loop': sorted({find(e) for _, w, _ in b_wires for e in w.Edges()}), 'side': sorted(region),
+            'a_area': _area(cq.Face.makeFromWires(wire)), 'b_area': b_area, 'footprint_area': foot.area,
+            'inside_mm3': inside, 'height_mm': (max(hs), min(hs))}
+
+
+def _tapered_holes(faces, edges, skin, b_side, kinds, t, solid=None, opposite=None):
     """Countersunk / chamfered / tapered holes in planar sheet walls.
 
     Returns (holes, issues).  Each hole records the sheet-side loop, the
@@ -521,6 +588,26 @@ def _tapered_holes(faces, edges, skin, b_side, kinds, t):
                     straight = False
             if straight:
                 continue
+            # forming feature or hole?  A hole has no material on the normal
+            # line through its opening; a dimple/emboss/louver does.
+            region_faces = set(side)
+            probe = None
+            if solid is not None:
+                pl = _analytic(faces[fi])[1]
+                o = _v(pl.Location().Coord())
+                e1 = _unit(_v(pl.XAxis().Direction().XYZ().Coord()))
+                e2 = _cross(n, e1)
+                poly = _loop_polygon(wire, o, e1, e2)
+                rp = poly.representative_point()
+                start = _add(_add(o, _mul(e1, rp.x)), _add(_mul(e2, rp.y), _mul(n, 1e4)))
+                probe = [h for h in _ray_hits(solid, start, _mul(n, -1), faces) if h[1] in region_faces]
+            if probe:
+                try:
+                    holes.append(_island(faces, edges, find, fi, wire, side, skin, b_side, opposite or {}, t, solid, n))
+                except Exception:
+                    issues.append({'code': 'forming_feature_unresolved', 'face': fi,
+                                   'message': 'Forming feature footprint could not be measured'})
+                continue
             b_edges = sorted({ei for f in side for e in faces[f].Edges() for ei in [find(e)]
                               if ei is not None and any(g in b_side for g in edges[ei][1])})
             try:
@@ -541,12 +628,12 @@ def _tapered_holes(faces, edges, skin, b_side, kinds, t):
             except Exception:
                 issues.append({'code': 'irregular_hole', 'face': fi, 'message': 'Tapered hole could not be closed into a cavity'})
                 continue
-            holes.append({'face': fi, 'a_loop': loop, 'b_loop': b_edges, 'side': sorted(side),
+            holes.append({'kind': 'hole', 'face': fi, 'a_loop': loop, 'b_loop': b_edges, 'side': sorted(side),
                           'cavity_mm3': vol, 'a_area': _area(a_face), 'b_area': _area(b_face)})
     return holes, issues
 
 
-def recognize(solid, fixed_face=None, rips=(), thickness_tol=None, sharp=False):
+def recognize(solid, fixed_face=None, rips=(), thickness_tol=None, sharp=False, forming=False):
     """Recognise sheet topology.  Returns a dict used by :func:`develop`.
 
     ``sharp``: also join walls across concave sharp edges (inside R=0); the
@@ -603,6 +690,8 @@ def recognize(solid, fixed_face=None, rips=(), thickness_tol=None, sharp=False):
         for b, ei in adj.get(a, []):
             if ei in rips or b in skin:
                 continue
+            if forming and _surface_kind(faces[b]) not in ('plane', 'cylinder', 'cone'):
+                continue                      # tangent-blended forming feature: island
             skin.add(b)
             order.append(b)
             parent[b] = (a, ei)
@@ -677,10 +766,16 @@ def recognize(solid, fixed_face=None, rips=(), thickness_tol=None, sharp=False):
             mid_area += (_area(f) + _area(fb)) / 2
             b_expected += _area(fb)
     # tapered holes: exact cavity volume instead of a straight prism
-    holes, hole_issues = _tapered_holes(faces, edges, skin, b_side, kinds, t)
+    holes, hole_issues = _tapered_holes(faces, edges, skin, b_side, kinds, t, solid, opposite)
     issues += hole_issues
-    hole_vol = sum(h['a_area'] * t - h['cavity_mm3'] for h in holes)
+    hole_vol = sum(h['a_area'] * t - h['cavity_mm3'] for h in holes if h['kind'] == 'hole')
+    hole_vol += sum(h['inside_mm3'] - t * (h['footprint_area'] - h['a_area']) for h in holes if h['kind'] == 'island')
     b_expected += sum(h['a_area'] - h['b_area'] for h in holes)
+    islands = [h for h in holes if h['kind'] == 'island']
+    if islands and not forming:
+        issues.append({'code': 'forming_feature', 'faces': sorted({f for h in islands for f in h['side']}), 'count': len(islands),
+                       'message': 'Forming features (dimple/emboss/louver) have no exact flat shape; set forming="footprint" '
+                                  'to keep their footprint as flat material with a FORM layer tool mark'})
     # sharp joints: corner material beyond inside-mold-line area x t
     corner_vol, corner_b = 0.0, 0.0
     used_joints = {ei for i, pr in parent.items() if pr and pr[1] in joints for ei in [pr[1]]}
@@ -1338,8 +1433,21 @@ def flatten(rec, maps):
 
     # tapered holes: cut the through profile, note the surface profile
     notes, hole_delta = [], 0.0
+    forms = []
     for h in rec.get('holes', []):
         m = maps[h['face']]
+        if h['kind'] == 'island':
+            a_ents = [e for e in ents if e['edge'] in h['a_loop'] and e['face'] == h['face']]
+            ents = [e for e in ents if not (e['edge'] in h['a_loop'] and e['face'] == h['face'])]
+            outline = list(a_ents)
+            for ei in h['b_loop']:
+                e = _entity_for(edges[ei][0], m, 'plane')
+                e['edge'], e['face'] = ei, h['face']
+                outline.append(e)
+            hole_delta += h['a_area']
+            forms.append({'type': 'forming', 'entities': outline, 'footprint_area_mm2': h['footprint_area'],
+                          'height_mm': h['height_mm']})
+            continue
         a_ents = [e for e in ents if e['edge'] in h['a_loop'] and e['face'] == h['face']]
         b_ents = []
         for ei in h['b_loop']:
@@ -1359,6 +1467,7 @@ def flatten(rec, maps):
                       'through_diameter_mm': through[0] if through else None,
                       'cavity_mm3': h['cavity_mm3']})
     rec['hole_notes'] = notes
+    rec['form_notes'] = forms
 
     # per-face developed polygons -> overlap proof
     polys, area_sum = [], 0.0
@@ -1430,7 +1539,7 @@ def _r(p, nd=7):
 # --------------------------------------------------------------------------
 # public pipeline
 DEFAULTS = {'fixed_face': 'auto', 'k_factor': 0.5, 'bend_table': [], 'overrides': {}, 'rips': [], 'output_units': None,
-            'sharp_bend_radius': None}
+            'sharp_bend_radius': None, 'forming': 'refuse'}
 
 
 def _settings_mm(s, out_unit):
@@ -1480,7 +1589,9 @@ def _run(raw: bytes, settings=None):
         raise SheetMetalError('Output units must be "in" or "mm"')
     solid = load_step(raw)
     table, ov, sharp_r = _settings_mm(s, out_unit)
-    rec = recognize(solid, s['fixed_face'], s['rips'], sharp=sharp_r is not None)
+    if s.get('forming') not in ('refuse', 'footprint'):
+        raise SheetMetalError('forming must be "refuse" or "footprint"')
+    rec = recognize(solid, s['fixed_face'], s['rips'], sharp=sharp_r is not None, forming=s['forming'] == 'footprint')
     maps, bends = develop(rec, s['k_factor'], table, ov, sharp_r)
     ents, blank, exact = flatten(rec, maps)
     return _report(raw, unit, out_unit, s, rec, bends, ents, blank, exact)
@@ -1497,7 +1608,8 @@ def recognize_only(raw: bytes, settings=None):
 def _recognize_only(raw: bytes, settings=None):
     s = {**DEFAULTS, **(settings or {})}
     solid = load_step(raw)
-    rec = recognize(solid, s['fixed_face'], s['rips'], sharp=s.get('sharp_bend_radius') is not None)
+    rec = recognize(solid, s['fixed_face'], s['rips'], sharp=s.get('sharp_bend_radius') is not None,
+                    forming=s.get('forming') == 'footprint')
     unit = detect_step_unit(raw)
     sc = 1 / UNIT_MM[unit]
     return {'source_units': unit, 'thickness': rec['thickness'] * sc,
@@ -1546,9 +1658,12 @@ def _report(raw, unit, out_unit, s, rec, bends, ents, blank, exact):
         'thickness': rec['thickness'] * sc,
         'switched_to_inner_side': rec['switched_to_inner'],
         'blank': {'bounds': [minx * sc, miny * sc, maxx * sc, maxy * sc], 'width': (maxx - minx) * sc,
-                  'height': (maxy - miny) * sc, 'area': exact * sc * sc, 'cutouts': len(interiors),
+                  'height': (maxy - miny) * sc, 'area': exact * sc * sc, 'cutouts': len(interiors) - len(rec.get('form_notes', [])),
                   'outer_perimeter': blank.exterior.length * sc},
         'bends': bl, 'entities': [scale_ent(e) for e in ents],
+        'form_features': [{'type': f['type'], 'footprint_area': f['footprint_area_mm2'] * sc * sc,
+                           'height': [x * sc for x in f['height_mm']],
+                           'entities': [scale_ent(e) for e in f['entities']]} for f in rec.get('form_notes', [])],
         'hole_features': [{'type': h['type'], 'side': h['side'],
                            'surface_diameter': None if h['surface_diameter_mm'] is None else h['surface_diameter_mm'] * sc,
                            'through_diameter': None if h['through_diameter_mm'] is None else h['through_diameter_mm'] * sc,
@@ -1576,6 +1691,7 @@ def write_dxf(result, path, bend_notes=True, tangent_lines=False):
     doc.layers.add('BEND_TANGENT', color=8, linetype='DOTTED')
     doc.layers.add('BEND_NOTES', color=4)
     doc.layers.add('COUNTERSINK', color=6, linetype='DASHED')
+    doc.layers.add('FORM', color=5, linetype='DASHDOT')
     m = doc.modelspace()
     for e in result['entities']:
         if e['type'] == 'line':
@@ -1593,6 +1709,12 @@ def write_dxf(result, path, bend_notes=True, tangent_lines=False):
         else:
             m.add_lwpolyline(e['points'], dxfattribs={'layer': 'CUT'})
     u = '"' if result['units'] == 'in' else ' mm'
+    for ff in result.get('form_features', []):
+        for e in ff['entities']:
+            if e['type'] == 'circle':
+                m.add_circle(e['center'], e['radius'], dxfattribs={'layer': 'FORM'})
+            else:
+                m.add_lwpolyline(_sample(e) if e['type'] == 'arc' else e['points'], dxfattribs={'layer': 'FORM'})
     for hf in result.get('hole_features', []):
         for e in hf['surface_entities']:
             if e['type'] == 'circle':
@@ -1617,7 +1739,9 @@ def write_dxf(result, path, bend_notes=True, tangent_lines=False):
             (x0, y0), (x1, y1) = b['centerline']
             ang = math.degrees(math.atan2(y1 - y0, x1 - x0))
             txt = f"{b['direction']} {b['angle_deg']:.1f}° R{b['inside_radius']:.4g}{u}"
-            m.add_text(txt, height=h, rotation=ang, dxfattribs={'layer': 'BEND_NOTES'}).set_placement(((x0 + x1) / 2, (y0 + y1) / 2))
+            seg = math.hypot(x1 - x0, y1 - y0)
+            hb = max(min(h, seg / (0.75 * len(txt) + 2)), 1e-3)   # text fits along its bend line
+            m.add_text(txt, height=hb, rotation=ang, dxfattribs={'layer': 'BEND_NOTES'}).set_placement(((x0 + x1) / 2, (y0 + y1) / 2))
     with tempfile.TemporaryDirectory(dir=target.parent) as tmp:
         staged = Path(tmp) / 'flat.dxf'
         doc.saveas(staged)

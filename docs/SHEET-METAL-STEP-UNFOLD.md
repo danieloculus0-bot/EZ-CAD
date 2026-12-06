@@ -26,6 +26,7 @@ and Inventor with *Convert to Sheet Metal → Unfold*.
 | Performance: 542-face enclosure with 504 holes: STEP read 4.5 s (OCC), recognition incl. hole analysis 1.8 s, development + verification 0.5 s | Measured | manual benchmark |
 | **Sharp inside corners (R=0, solid-modelled parts)**: opt-in `sharp_bend_radius`; concave sharp line edges join walls; inside-mold-line development flat = ΣL_in + BA − 2R·tan(θ/2); sharp or radius-t outer corners proven by corner-volume accounting; automatically develops from the inner side when an outer face is chosen; refuses radii whose strip would go negative | Done | `SharpCorners` |
 | **Countersunk / chamfered / tapered holes** in planar walls: exact cavity volume (side faces + caps sewn into a solid); DXF cuts the through profile and puts the surface profile on a `COUNTERSINK` layer with a NEAR/FAR SIDE note; correct from any stationary face | Done | `TaperedHoles` |
+| **Forming features** (dimples, embosses, louver footprints): detected as islands (a loop with material on its normal line); refused by default (`forming_feature`); opt-in `forming: "footprint"` keeps the footprint as flat material, draws the tool mark on a `FORM` layer, and keeps the volume proof via footprint-prism intersection; tangent-blended forms are excluded from the developable skin | Done | `FormingFeatures` |
 | Split cylinder faces merged into one bend; interrupted bend lines reported per segment | Done | `test_holes_slots_and_window_across_bend_preserved` |
 | BA = θ(R + K t); global K, K-by-R/t table (interpolated), exact BA table rows, per-bend K or BA override | Done | `test_per_bend_override_and_bend_table`, `test_k_factor_variation_changes_blank_exactly` |
 | Bend deduction and outside setback reported (θ < 180°) | Done | bracket test |
@@ -65,9 +66,9 @@ to about 1e-9 in.
   planned: approximate development, clearly labelled, with a strain report.
 - **Tapered holes crossing a bend** and chamfered outer edges (deburr
   chamfers along the outline) are still refused by the volume proof.
-- **Forming tools / louvers** are refused (volume proof). Planned: recognise a
-  forming feature as an island, remove it, develop the base sheet, and put its
-  footprint plus a centre mark on a `FORM` DXF layer.
+- **Louvers (lanced forms)**: footprint mode keeps the footprint as material,
+  but the lance cut is not yet put on the CUT layer; tooling defines it.
+  Forming features that cross a bend are refused.
 - **Sharp-cornered closed boxes** (corner seams where sharp walls meet each
   other) are refused (`sharp_corner_seam`). Needs a corner-treatment rule
   (which wall owns the t×t corner: butt, overlap or gap) plus vertex-cube

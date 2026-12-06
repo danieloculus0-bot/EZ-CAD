@@ -157,11 +157,16 @@ def sharp_bracket(t=2.0):
     return a.fuse(b).clean().Solids()[0]
 
 
-def dimpled_plate(t=1.0):
-    """A sheet with a spherical forming feature: nondevelopable."""
-    s = cq.Solid.makeBox(60, 60, t)
-    dome = cq.Solid.makeSphere(10, Vector(30, 30, -6))
-    s = s.fuse(dome).cut(cq.Solid.makeSphere(10 - t, Vector(30, 30, -6))).clean()
+def dimpled_plate(t=1.0, ro=10.0, zc=6.0, size=60.0):
+    """Plate (z in [-t, 0]) with a pressed spherical dimple: a cap shell of
+    wall thickness t hanging below an opening in the top surface."""
+    plate = cq.Solid.makeBox(size, size, t, Vector(0, 0, -t))
+    c = Vector(size / 2, size / 2, zc)
+    below = cq.Solid.makeBox(size, size, 50, Vector(0, 0, -50))
+    outer = cq.Solid.makeSphere(ro, c, angleDegrees1=-90).intersect(below)
+    inner = cq.Solid.makeSphere(ro - t, c, angleDegrees1=-90).intersect(cq.Solid.makeBox(size, size, 50, Vector(0, 0, -50 + 1e-9)))
+    s = plate.fuse(outer).cut(inner).clean()
+    assert s.isValid() and len(s.Solids()) == 1
     return s.Solids()[0]
 
 
@@ -284,5 +289,17 @@ def countersunk_bracket(side='near', r=2.5, rc=4.0, t=2.0):
     else:
         csk = cq.Solid.makeCone(rc + 0.5, 0, rc + 0.5, Vector(x, y, -t - 0.5), Vector(0, 0, 1))
     s = s.cut(through).cut(csk).clean()
+    assert s.isValid() and len(s.Solids()) == 1
+    return s.Solids()[0]
+
+
+def dimpled_bracket(t=2.0, ro=8.0, zc=4.0):
+    """Bracket with a pressed dimple in its base wall (z in [-t, 0])."""
+    s = bracket(L1=40, L2=30, R=3, t=t, W=50)
+    c = Vector(18, 25, zc)
+    below = cq.Solid.makeBox(30, 40, 30, Vector(3, 5, -30))
+    outer = cq.Solid.makeSphere(ro, c, angleDegrees1=-90).intersect(below)
+    inner = cq.Solid.makeSphere(ro - t, c, angleDegrees1=-90).intersect(cq.Solid.makeBox(30, 40, 30, Vector(3, 5, -30 + 1e-9)))
+    s = s.fuse(outer).cut(inner).clean()
     assert s.isValid() and len(s.Solids()) == 1
     return s.Solids()[0]

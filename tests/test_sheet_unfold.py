@@ -243,6 +243,33 @@ class TaperedHoles(unittest.TestCase):
             self.assertEqual(sum(e.dxftype() == 'CIRCLE' for e in doc.modelspace() if e.dxf.layer == 'CUT'), 1)
 
 
+class FormingFeatures(unittest.TestCase):
+    """Opt-in footprint flats for dimples/embosses: material kept, FORM tool mark."""
+
+    def test_dimple_footprint_from_both_sides(self):
+        raw = F.step_bytes(F.dimpled_plate(t=1, ro=10, zc=6, size=60))
+        solid = U.load_step(raw)
+        faces, _ = U._topology(solid)
+        for fixed in sorted(range(len(faces)), key=lambda i: -U._area(faces[i]))[:2]:
+            r = U.run(raw, {'forming': 'footprint', 'fixed_face': fixed})
+            self.assertAlmostEqual(r['blank']['area'], 3600, places=6)
+            self.assertEqual(r['blank']['cutouts'], 0)
+            (ff,) = r['form_features']
+            # footprint = top opening (inner sphere, r^2 = 9^2-6^2) U bottom ring (outer, r^2 = 10^2-7^2)
+            self.assertAlmostEqual(ff['footprint_area'], math.pi * (100 - 49), delta=0.01 * math.pi * 51)
+            self.assertLess(r['checks']['volume_relative_error'], 1e-3)
+        with tempfile.TemporaryDirectory() as d:
+            doc = ezdxf.readfile(U.write_dxf(r, Path(d) / 'dimple.dxf'))
+            self.assertEqual(sorted(e.dxftype() for e in doc.modelspace() if e.dxf.layer == 'FORM'), ['CIRCLE', 'CIRCLE'])
+            self.assertFalse(any(e.dxftype() == 'CIRCLE' for e in doc.modelspace() if e.dxf.layer == 'CUT'))
+
+    def test_dimple_on_bent_part(self):
+        r = run(F.dimpled_bracket(), forming='footprint', k_factor=.5)
+        BA = math.pi / 2 * (3 + .5 * 2)
+        self.assertAlmostEqual(r['blank']['area'], 50 * (70 + BA), places=6)
+        self.assertEqual((len(r['bends']), len(r['form_features'])), (1, 1))
+
+
 class SharpCorners(unittest.TestCase):
     """Solid-modelled parts with inside R=0 corners (SolidWorks 'Insert Bends' case)."""
 
@@ -308,8 +335,8 @@ class RefusesInaccurateBlanks(unittest.TestCase):
     def test_sharp_zero_radius_bend(self):
         self.assertIn('volume_mismatch', self.codes(F.sharp_bracket()))
 
-    def test_nondevelopable_forming(self):
-        self.assertIn('volume_mismatch', self.codes(F.dimpled_plate()))
+    def test_forming_feature_refused_by_default(self):
+        self.assertIn('forming_feature', self.codes(F.dimpled_plate()))
 
     def test_multiple_bodies(self):
         import cadquery as cq
