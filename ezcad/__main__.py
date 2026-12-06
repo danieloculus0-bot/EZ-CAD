@@ -244,12 +244,15 @@ class Handler(BaseHTTPRequestHandler):
                     if model.get('assembly_mates'):
                         from .persistent_mates import refresh_mates
                         model=refresh_mates(model)
+                    if model.get('component_patterns'):
+                        from .component_patterns import refresh_patterns
+                        model=refresh_patterns(model)
                     if model.get('hardware_mates'):
                         from .hardware import refresh_hardware
                         model=refresh_hardware(model)
                     geometry_model={k:v for k,v in model.items() if k not in ('hardware_mates','assembly_mates','closed_loop')}
                     result = preview(geometry_model, before_feature=data.get('before_feature'), history_before=data.get('history_before'))
-                    if model.get('hardware_mates') or model.get('assembly_mates') or model.get('closed_loop'):
+                    if model.get('hardware_mates') or model.get('assembly_mates') or model.get('closed_loop') or model.get('component_patterns'):
                         result['resolved_model']=model
                     self.send(200, json.dumps(result).encode(), 'application/json')
                 elif self.path == '/api/gear':
