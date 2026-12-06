@@ -65,8 +65,8 @@ def normalize_view_alignment(layout):
         result['angle']=layout['angle']
     if 'visible' in layout:
         visible=layout['visible']
-        if not isinstance(visible,list) or not visible or any(v not in VIEWS for v in visible) or len(set(visible))!=len(visible) or layout['base'] not in visible:
-            raise ValueError('Flexible layout requires its base view and unique supported orientations')
+        if not isinstance(visible,list) or any(v not in VIEWS for v in visible) or len(set(visible))!=len(visible) or (visible and layout['base'] not in visible):
+            raise ValueError('Flexible layout requires unique supported orientations and a base view when nonempty')
         result['visible']=[v for v in VIEWS if v in visible]
     return result
 
@@ -117,7 +117,7 @@ def render_sheet(model, posed_shapes, prior_items=None, scale=None, title='Assem
         raise ValueError('Remove legacy auxiliary view before using multiple auxiliary views')
     view_offsets = normalize_view_offsets(view_offsets)
     view_alignment = normalize_view_alignment(view_alignment)
-    if view_offsets and any(v is not None for v in (section, detail, break_view)):
+    if view_offsets and any(v is not None for v in (section, detail, break_view)) and not (section and view_alignment and 'visible' in view_alignment):
         raise ValueError('Reset view positions before creating section, detail or break views')
     if sum(v is not None for v in (section, detail, break_view)) > 1:
         raise ValueError('Section, detail and break share the fourth view slot; choose one')
@@ -128,9 +128,16 @@ def render_sheet(model, posed_shapes, prior_items=None, scale=None, title='Assem
     sw, sh = SIZES[sheet]
     is_assembly = any(f.get('type')=='component' and not f.get('suppressed') for f in model.get('features', []))
     flexible=view_alignment is not None and 'visible' in view_alignment
-    if flexible and (is_assembly or section or detail or break_view or auxiliary_views):
-        raise ValueError('Flexible placement currently supports part drawings without auxiliary views')
+    if flexible and (is_assembly or detail or break_view or auxiliary_views):
+        raise ValueError('Flexible placement currently supports part drawings and a single section view')
+    if flexible and section and 'ISO' in view_alignment['visible']:
+        raise ValueError('Remove the isometric view before placing a section in its reserved area')
     active_views=set(view_alignment['visible']) if flexible else set(VIEWS)
+    if flexible and section:
+        parent={'FRONT':'TOP','RIGHT':'TOP','TOP':'FRONT'}[section['view']]
+        if parent not in active_views:
+            raise ValueError('Place the parent view before creating its section')
+        active_views.add('SECTION A-A')
     bom = build_bom(model, posed_shapes, prior_items) if is_assembly else {'rows': [], 'anchors': [], 'item_ledger': {}}
     if not is_assembly and (set(posed_shapes) != {'part'} or prior_items):
         raise ValueError('Part drawings require a single rebuilt part and no BOM ledger')
@@ -216,7 +223,7 @@ def render_sheet(model, posed_shapes, prior_items=None, scale=None, title='Assem
         if not flexible:
             limit = min(limit, (w-.4)*25.4/max(hi[0]-lo[0],1e-9),
                         (h-.7)*25.4/max(hi[1]-lo[1],1e-9))
-        elif name in active_views:
+        elif name in active_views or not active_views:
             limit=min(limit,(sw-.9)*25.4/max(hi[0]-lo[0],1e-9),(sh-2.55)*25.4/max(hi[1]-lo[1],1e-9))
         projected[name] = (visible,hidden,lo,hi)
     # For an explicit assembly scale, distribute the available column width
