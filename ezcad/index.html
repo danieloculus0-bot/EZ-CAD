@@ -109,7 +109,7 @@ async function evaluateSketchDimension(f,field,raw,current,factor=1,angular=fals
   if(!raw)value=current;
   const constraintId=field.split("/")[1],constraint=f.region_constraints?.find(c=>c.parameter_id===constraintId);
   const absoluteAngle=["line_angle","construction_angle"].includes(constraint?.type);
-  const allowZero=absoluteAngle||["distance_x","distance_y","point_line_distance"].includes(constraint?.type);
+  const allowZero=absoluteAngle||["distance_x","distance_y","point_line_distance","parallel_distance"].includes(constraint?.type);
   const valid=v=>Number.isFinite(v)&&(allowZero?v>=0:v>1e-6)&&(angular?v<(absoluteAngle?360:180):v<=1e6);
   const expression=raw&&!Number.isFinite(value)?(raw.startsWith("=")?raw:"="+raw):"";
   if(!expression&&!valid(value))throw Error(allowZero?"Enter a nonnegative positional dimension":"Enter a valid positive dimension");
@@ -882,7 +882,7 @@ function expandSketchPatterns(entities,patterns){
     if(!Number.isFinite(value)||value<=0)return null;
     return session.constraints.find(c=>c.type===type&&c.a===i)||{type,a:i,value,parameter_id:uid()};
   }
-  const dimensionTypes=["length","radius","distance","distance_x","distance_y","point_line_distance","centerline_diameter","angle","line_angle","construction_length","construction_angle"];
+  const dimensionTypes=["length","radius","distance","distance_x","distance_y","point_line_distance","parallel_distance","centerline_diameter","angle","line_angle","construction_length","construction_angle"];
   const constructionDimension=row=>["construction_length","construction_angle"].includes(row.type);
   const dimensionEntity=row=>constructionDimension(row)?session.construction[row.axis_index]:(session.dragPreview||session.entities)[row.a];
   function pointRoles(e){return Array.isArray(e)?[["start",e[0]],["end",e[1]]]:e.circle?[["center",e.circle.slice(0,2)]]:[["start",e.arc[0]],["end",e.arc[2]]]}
@@ -924,6 +924,18 @@ function expandSketchPatterns(entities,patterns){
     dimFirst=null;dimPending={session,row:existingDimension(row),position:p,placementOnly:true};
     status("Place diameter across the centerline, then enter the full diameter");draw();
   }
+  function parallelSpacing(a,b,p){
+    const first=session.entities[a],second=session.entities[b];
+    if(a===b||!Array.isArray(first)||!Array.isArray(second))throw Error("Select two distinct straight lines");
+    const signed=lineFoot(second[0],first).signed,row={type:"parallel_distance",a,b,value:Math.abs(signed),side:signed<0?-1:1,parameter_id:uid()};
+    dimFirst=null;dimPending={session,row:existingDimension(row),position:p,placementOnly:true};
+    status("Place the perpendicular spacing dimension");draw();
+  }
+  function parallelLines(a,b){
+    if(!Array.isArray(a)||!Array.isArray(b))return false;
+    const u=a[1].map((v,i)=>v-a[0][i]),v=b[1].map((x,i)=>x-b[0][i]),n=Math.hypot(...u)*Math.hypot(...v);
+    return n>1e-9&&Math.abs(u[0]*v[1]-u[1]*v[0])/n<1e-5;
+  }
   function pointLineDimension(hit,index,p){
     if(!hit||hit.a===index||!Array.isArray(session.entities[index]))throw Error("Select a point and a separate straight line");
     const {signed}=lineFoot(hit.q,session.entities[index]),row={type:"point_line_distance",a:hit.a,b:index,point_a:hit.role,value:Math.abs(signed),side:signed<0?-1:1,parameter_id:uid()};
@@ -948,6 +960,7 @@ function expandSketchPatterns(entities,patterns){
       if(!dimFirst){dimFirst=pickDimensionPoint(p);status("Select a dashed construction centerline");draw();return}
       centerlineDimension(dimFirst,pickCenterline(p),p);return;
     }
+    if(dimMode==="parallel_distance"){const i=pick(p);if(!Array.isArray(session.entities[i]))throw Error("Select a straight line");if(!dimFirst){dimFirst={a:i};session.selectedEntity=i;status("Select the second parallel line");draw();return}parallelSpacing(dimFirst.a,i,p);return}
     if(dimMode==="point_line_distance"){
       if(!dimFirst){dimFirst=pickDimensionPoint(p);status("Select a straight line for perpendicular distance");draw();return}
       pointLineDimension(dimFirst,pick(p),p);return;
@@ -975,6 +988,7 @@ function expandSketchPatterns(entities,patterns){
       let i=-1;try{i=pick(p)}catch{}const first=dimPending.row.a;
       if(pointHit&&pointHit.a!==first){pointLineDimension(pointHit,first,p);return}
       if(i!==first&&Array.isArray(session.entities[i])){
+        if(parallelLines(session.entities[first],session.entities[i])){parallelSpacing(first,i,p);return}
         dimPending=null;dimFirst={a:first};dimMode="angle";try{pairDimension(p)}finally{dimMode="general"}return
       }
     }
@@ -983,14 +997,14 @@ function expandSketchPatterns(entities,patterns){
     let i;try{i=pick(p)}catch(err){const axis=pickCenterline(p,true);if(axis===null)throw err;startConstructionDimension(axis,p);return}const row=dimRow(i);if(!row)throw Error("Select sketch geometry");
     const existing=session.constraints.find(c=>c.parameter_id===row.parameter_id);
     if(existing){editDimension(row,sketchProject(p));return}
-    dimPending={session,row,position:p};session.selectedEntity=i;status("Click to place dimension, or select a second line for an angle");draw();
+    dimPending={session,row,position:p};session.selectedEntity=i;status("Click to place dimension, or select a second line for angle or spacing");draw();
   }
   function dimOffsets(){return session.feature.region_dimension_positions??=(Object.create(null))}
   function dimHit(e){const [x,y]=loc(e);return session.annotations.find(v=>v.dimension&&x>=v.x&&x<=v.x+v.w&&y>=v.y&&y<=v.y+v.h)}
   function dimArrow(a,b){const dx=b[0]-a[0],dy=b[1]-a[1],n=Math.hypot(dx,dy)||1,u=[dx/n,dy/n];for(const k of [-1,1])line(a,[a[0]+7*u[0]+k*3*u[1],a[1]+7*u[1]-k*3*u[0]],"#b9e6f6",1)}
   function drawDimension(row,e,i,pending=false){
-    const centerline=row.type==="centerline_diameter",perpendicular=centerline||row.type==="point_line_distance",pair=perpendicular||row.type.startsWith("distance"),angular=["angle","line_angle","construction_angle"].includes(row.type);
-    const pa=pair?dimensionPoint(row.a,row.point_a):null,ref=centerline?(session.construction[row.axis_index]||row.axis):(session.dragPreview||session.entities)[row.b];
+    const centerline=row.type==="centerline_diameter",parallel=row.type==="parallel_distance",perpendicular=centerline||parallel||row.type==="point_line_distance",pair=perpendicular||row.type.startsWith("distance"),angular=["angle","line_angle","construction_angle"].includes(row.type);
+    const pa=parallel&&Array.isArray(e)?e[0]:pair?dimensionPoint(row.a,row.point_a):null,ref=centerline?(session.construction[row.axis_index]||row.axis):(session.dragPreview||session.entities)[row.b];
     const foot=perpendicular&&pa&&Array.isArray(ref)?lineFoot(pa,ref).foot:null;
     const pb=foot?(centerline?foot.map((v,k)=>2*v-pa[k]):foot):pair&&!perpendicular?dimensionPoint(row.b,row.point_b):null;
     const mid=pair&&pa&&pb?[(pa[0]+pb[0])/2,(pa[1]+pb[1])/2]:Array.isArray(e)?[(e[0][0]+e[1][0])/2,(e[0][1]+e[1][1])/2]:e.circle?[e.circle[0]+e.circle[2],e.circle[1]]:e.arc[1],q=sketchProject(mid);
@@ -1052,7 +1066,7 @@ function expandSketchPatterns(entities,patterns){
   function closeDimEditor(){const old=dimEditor;dimEditor=null;dimEditing=null;old?.remove()}
   function editDimension(row,screen,position){
     closeDimEditor();const s=session,e=dimensionEntity(row),factor=row.type==="radius"&&e?.circle?2:1,angular=["angle","line_angle","construction_angle"].includes(row.type);
-    const input=document.createElement("input");input.id="sketch_inline_dimension";input.type="text";input.setAttribute("aria-label",angular?"Angle":factor===2||row.type==="centerline_diameter"?"Diameter":row.type==="radius"?"Radius":row.type==="point_line_distance"?"Perpendicular distance":"Length");
+    const input=document.createElement("input");input.id="sketch_inline_dimension";input.type="text";input.setAttribute("aria-label",angular?"Angle":factor===2||row.type==="centerline_diameter"?"Diameter":row.type==="radius"?"Radius":row.type==="point_line_distance"?"Perpendicular distance":row.type==="parallel_distance"?"Parallel spacing":"Length");
     const field="constraint/"+row.parameter_id+"/value";
     input.value=dimensionInputValue(field,row.value,factor,angular);styleDimensionInput(input);
     dimEditing={row,position:position||dimOffsets()[row.parameter_id],references:{}};document.body.append(input);dimEditor=input;draw();input.focus();input.select();
@@ -1204,8 +1218,8 @@ function expandSketchPatterns(entities,patterns){
     for(const [id,t] of [["entity_line","line"],["entity_circle","circle"],["entity_rect","rectangle"],["entity_arc","arc"],["entity_trim","trim"],["entity_extend","extend"],["entity_dimension","dimension"],["entity_drag","drag"],["entity_fillet","fillet"],["entity_chamfer","chamfer"],["entity_offset","offset"],["entity_mirror","mirror"],["entity_construction","construction"],["entity_to_construction","to_construction"],["entity_to_profile","to_profile"],["entity_chain_offset","chain_offset"],["entity_group_mirror","group_mirror"],["entity_rect_pattern","rect_pattern"],["entity_circ_pattern","circ_pattern"]]){$(id).classList.toggle("active",s.tool===t);$(id).onclick=()=>selectTool(t);$(id).disabled=s.busy}
     if(s.tool==="to_construction"||s.tool==="to_profile")$("hint").textContent=s.tool==="to_construction"?"Select a free solid sketch line to make construction geometry":"Select a free dashed construction line to make profile geometry";
     const dimModes=document.createElement("div");dimModes.className="actions";
-    for(const [mode,label] of [["general","General Dimension"],["single","Length / Ø / R"],["distance","Point distance"],["distance_x","Horizontal distance"],["distance_y","Vertical distance"],["point_line_distance","Point to line"],["centerline_diameter","Centerline Ø"],["construction_length","Construction length"],["construction_angle","Construction angle"],["angle","Angle"]]){
-      const b=document.createElement("button");b.id="dim_mode_"+mode;b.textContent=label;b.classList.toggle("active",s.tool==="dimension"&&dimMode===mode);b.disabled=s.busy;b.onclick=()=>{selectTool("dimension");dimMode=mode;renderForm();status(mode==="angle"?"Select two lines":mode==="point_line_distance"?"Select a point, then a straight line":mode==="centerline_diameter"?"Select a profile point, then a dashed construction centerline":mode.startsWith("construction_")?"Select a dashed construction line":mode==="single"?"Select a line, circle or arc":mode==="general"?"Select geometry or two points":"Select two endpoints or circle centers");draw()};dimModes.append(b);
+    for(const [mode,label] of [["general","General Dimension"],["single","Length / Ø / R"],["distance","Point distance"],["distance_x","Horizontal distance"],["distance_y","Vertical distance"],["point_line_distance","Point to line"],["parallel_distance","Parallel spacing"],["centerline_diameter","Centerline Ø"],["construction_length","Construction length"],["construction_angle","Construction angle"],["angle","Angle"]]){
+      const b=document.createElement("button");b.id="dim_mode_"+mode;b.textContent=label;b.classList.toggle("active",s.tool==="dimension"&&dimMode===mode);b.disabled=s.busy;b.onclick=()=>{selectTool("dimension");dimMode=mode;renderForm();status(mode==="angle"?"Select two lines":mode==="point_line_distance"?"Select a point, then a straight line":mode==="parallel_distance"?"Select two straight lines":mode==="centerline_diameter"?"Select a profile point, then a dashed construction centerline":mode.startsWith("construction_")?"Select a dashed construction line":mode==="single"?"Select a line, circle or arc":mode==="general"?"Select geometry or two points":"Select two endpoints or circle centers");draw()};dimModes.append(b);
     }
     $("entity_dimension").parentElement.after(dimModes);dimModes.hidden=s.tool!=="dimension";
     $("entity_count").textContent=s.entities.length+" entities · "+s.tool+(s.report?" · "+s.report.degrees_of_freedom+" local DOF":"");
