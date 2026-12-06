@@ -15,7 +15,7 @@ permissions:
   contents: read
 concurrency:
   group: windows-installer-${{ github.ref }}
-  cancel-in-progress: false
+  cancel-in-progress: ${{ github.ref == 'refs/heads/co/navigation-spacemouse-hotfix' }}
 jobs:
   build:
     runs-on: windows-latest
@@ -318,14 +318,15 @@ jobs:
           path: dist
       - name: Verify exact qualified installer and publish separate navigation beta
         env:
-          GH_${{ secrets.EZCAD_RELEASE_TOKEN }}: TOKEN
+          GH_TOKEN: ${{ secrets.EZCAD_RELEASE_TOKEN }}
+          QUALIFICATION_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: |
           set -euo pipefail
           test "$GH_REPO" = danieloculus0-bot/EZ-CAD
           test -n "$GH_TOKEN"
           for i in $(seq 1 40); do
-            state=$(gh api "repos/$GH_REPO/actions/workflows/navigation-hotfix.yml/runs?head_sha=$GITHUB_SHA&event=push" --jq '.workflow_runs | sort_by(.run_number) | last | if .==null then "pending" elif .status!="completed" then "pending" else .conclusion end')
+            state=$(GH_TOKEN="$QUALIFICATION_TOKEN" gh api "repos/$GH_REPO/actions/workflows/navigation-hotfix.yml/runs?head_sha=$GITHUB_SHA&event=push" --jq '.workflow_runs | sort_by(.run_number) | last | if .==null then "pending" elif .status!="completed" then "pending" else .conclusion end')
             case "$state" in success) break;; pending) sleep 15;; *) echo "Navigation gate failed: $state"; exit 1;; esac
           done
           test "$state" = success
