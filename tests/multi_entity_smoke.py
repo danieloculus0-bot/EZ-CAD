@@ -187,6 +187,35 @@ try:
             page.wait_for_function("!draft && model.features.length===7",timeout=20000)
             assert page.evaluate('model.features.at(-1).additional_sources')==['boss']
             assert abs(page.evaluate('mesh.properties.volume')-(80000+4*(256-16*math.pi)))<.02
+        # Pick a native offset rotation axis graphically, then regenerate
+        # from its edited parent points without replacing the pattern reference.
+        page.evaluate("""async()=>await commit({version:1,units:'in',features:[
+            {id:'base',name:'Pattern profile',type:'sketch',kind:'rectangle',plane:'XY',x:0,y:0,w:100,h:80},
+            {id:'plate',name:'Pattern plate',type:'extrude',sketch:'base',distance:10},
+            {id:'hole',name:'Pattern hole',type:'hole',plane:'XY',x:10,y:0,offset:10,diameter:6,depth:10,hole_kind:'plain',start:'plane',extent:'distance'},
+            {id:'p0',name:'Axis start',type:'datum_point',position:[5,0,0]},
+            {id:'p1',name:'Axis end',type:'datum_point',position:[5,0,20]},
+            {id:'ax',name:'Offset rotation axis',type:'datum_axis',start_ref:'p0',end_ref:'p1',start:[5,0,0],end:[5,0,20]}
+        ]},'hole')""")
+        page.locator('[data-view=iso]').click();page.locator('#fit').click()
+        page.locator('[data-work=circular_pattern]').click()
+        page.locator('#f_source').select_option('hole')
+        page.locator('#f_count').fill('4');page.locator('#f_angle').fill('360')
+        page.locator('#pattern_pick_axis').click()
+        page.mouse.move(*model_screen([5,0,10]));page.mouse.click(*model_screen([5,0,10]))
+        assert page.locator('#pattern_axis_ref').input_value()=='ax'
+        assert page.locator('#f_axis').is_disabled()
+        page.locator('#apply').click()
+        page.wait_for_function("!draft && model.features.length===7",timeout=20000)
+        assert page.evaluate("model.features.at(-1).axis_ref")=='ax'
+        assert abs(page.evaluate('mesh.properties.volume')-(80000-360*math.pi))<.02
+        for name in ('Axis start','Axis end'):
+            page.locator('#tree').get_by_text(name,exact=True).dblclick()
+            page.locator('#f_position0').fill('0')
+            page.locator('#apply').click()
+            page.wait_for_function('!draft',timeout=20000)
+        assert page.evaluate('model.features.at(-1).axis_ref')=='ax'
+        assert abs(page.evaluate('mesh.properties.volume')-(80000-360*math.pi))<.02
         # Native point loft from one section and a real construction point.
         for kind,area in [('rectangle',200),('circle',25*math.pi)]:
             page.evaluate("""async(kind)=>await commit({version:1,units:'in',features:[
