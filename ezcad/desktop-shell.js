@@ -272,6 +272,8 @@ $('component_file').onchange=async()=>{
         }
         if(!linked&&!confirm('This legacy part has no persistent identity. Insert an embedded copy instead?'))return;
         if(linked)source=resolveSourceTree(source);
+        const existing=model.features.find(f=>f.source_link?.document_id===source.document_id&&linked);
+        if(existing&&fingerprint(existing.document)!==fingerprint(source))throw Error('Refresh linked occurrences before placing this updated definition');
         // Validate proposed hierarchy before displaying an insertion draft.
         const trial=copy(model);trial.features.push({id:'pending-occurrence',type:'component',document:source,...(linked?{source_link:{document_id:source.document_id,filename:sourceName}}:{})});
         resolveSourceTree(trial,new Map(),false);
@@ -317,6 +319,55 @@ async function openDefinition(path){
         status('Opened cached source definition; save explicitly to update a file');
     }
 }
+// Extend the shared model browser with disclosure rows, not a second tree.
+const occurrenceDisclosure=new Map();
+const treeStyle=document.createElement('style');
+treeStyle.textContent='#tree .ez-occurrence-branch{margin-left:14px;border-left:1px solid #48545b;padding-left:5px}#tree .ez-occurrence-row{display:flex;align-items:center;gap:4px;min-width:0;padding:2px 0}#tree .ez-occurrence-label{flex:1;text-align:left;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;padding:3px 4px;background:transparent;border:0}#tree .ez-occurrence-toggle{flex:none;padding:2px 5px;font-size:11px}#tree .ez-occurrence-row small{color:var(--muted);font-size:10px}';
+document.head.append(treeStyle);
+function disclosureKey(path){return JSON.stringify([model.document_id||active.id,...path])}
+function isExpanded(path){return occurrenceDisclosure.get(disclosureKey(path))===true}
+function toggleDisclosure(path){occurrenceDisclosure.set(disclosureKey(path),!isExpanded(path));renderTree()}
+function disclosure(path,name){
+    const button=document.createElement('button');button.type='button';button.className='ez-occurrence-toggle';
+    button.textContent=isExpanded(path)?'▾':'▸';button.setAttribute('aria-expanded',String(isExpanded(path)));
+    button.setAttribute('aria-label','Expand or collapse '+name);button.dataset.occurrencePath=JSON.stringify(path);
+    button.onclick=e=>{e.stopPropagation();if(blocked())return;toggleDisclosure(path);
+        [...$('tree').querySelectorAll('.ez-occurrence-toggle')].find(b=>b.dataset.occurrencePath===JSON.stringify(path))?.focus()};
+    button.ondblclick=e=>e.stopPropagation();
+    button.onkeydown=e=>{if(e.key===' '||e.key==='Enter')e.stopPropagation()};
+    return button;
+}
+function occurrenceBranch(doc,parentPath){
+    const branch=document.createElement('div');branch.className='ez-occurrence-branch';
+    for(const f of doc.features.filter(x=>x.type==='component')){
+        const path=[...parentPath,f.id],name=f.name||f.id,nested=f.document?.document_kind==='assembly';
+        const row=document.createElement('div');row.className='ez-occurrence-row';row.dataset.occurrencePath=JSON.stringify(path);
+        if(nested)row.append(disclosure(path,name));
+        const label=document.createElement('button');label.type='button';label.className='ez-occurrence-label';
+        label.textContent=(f.grounded?'⚓ ':'')+name;label.title=path.join(' / ')+' · '+(f.source_link?'Open source definition':'Embedded part');
+        label.disabled=!f.source_link;label.onclick=()=>openDefinition(path);row.append(label);
+        if(f.source_link){
+            const locate=document.createElement('button');locate.type='button';locate.textContent='…';locate.className='ez-occurrence-toggle';
+            locate.setAttribute('aria-label','Locate source for '+name);locate.onclick=()=>requestRelink(path);row.append(locate);
+        }
+        if(f.suppressed)row.style.opacity='.55';
+        branch.append(row);
+        if(nested&&isExpanded(path))branch.append(occurrenceBranch(f.document,path));
+    }
+    return branch;
+}
+const baseOccurrenceTree=renderTree;
+renderTree=function(){
+    baseOccurrenceTree();
+    if(model.document_kind!=='assembly')return;
+    const tree=$('tree'),rows=[...tree.children].filter(n=>n.classList.contains('node'));
+    for(const [i,f] of model.features.entries()){
+        if(f.type!=='component'||f.document?.document_kind!=='assembly')continue;
+        const row=rows.find(n=>n.dataset.featureId===f.id)||rows[i];if(!row)continue;
+        const path=[f.id];row.prepend(disclosure(path,f.name||f.id));
+        if(isExpanded(path))row.after(occurrenceBranch(f.document,path));
+    }
+};
 const previousRenderForm=renderForm;
 renderForm=function(){
     previousRenderForm();
