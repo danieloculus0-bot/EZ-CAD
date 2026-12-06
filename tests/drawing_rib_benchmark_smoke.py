@@ -40,11 +40,21 @@ try:
         with page.expect_response(lambda r:'/api/drawing' in r.url and r.request.method=='POST') as hidden:
             editor.get_by_label('Drawing display mode').select_option('hidden')
         assert hidden.value.ok
-        frame=hidden.value.json()['view_frames']['TOP']
+        with page.expect_response(lambda r:'/api/drawing' in r.url and r.request.method=='POST') as first:
+            editor.get_by_role('button',name='First-angle projection',exact=True).click()
+        assert first.value.ok
+        frames=first.value.json()['view_frames']
+        assert frames['TOP']['center'][1]>frames['FRONT']['center'][1]
+        assert frames['RIGHT']['center'][0]<frames['FRONT']['center'][0]
+        expect(editor.locator('[data-projection-standard=first]')).to_be_visible()
+        with page.expect_response(lambda r:'/api/drawing' in r.url and r.request.method=='POST') as third:
+            editor.get_by_role('button',name='Third-angle projection',exact=True).click()
+        assert third.value.ok
+        frame=third.value.json()['view_frames']['TOP']
         editor.get_by_role('button',name='Section A-A',exact=True).click()
         editor.get_by_label('Section direction').select_option('FRONT')
         # Select the native midpoint of the plate's vertical TOP-view edge.
-        target=next(t for t in hidden.value.json()['point_targets'] if t['view']=='TOP' and
+        target=next(t for t in third.value.json()['point_targets'] if t['view']=='TOP' and
                     t['kind']=='midpoint' and abs(t['point'][1]-frame['origin'][1])<1e-6)
         xy=svg.evaluate('(s,p)=>{const q=new DOMPoint(...p).matrixTransform(s.getScreenCTM());return [q.x,q.y]}',target['point'])
         page.mouse.move(*xy)

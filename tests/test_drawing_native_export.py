@@ -18,6 +18,31 @@ def model():
 
 
 class NativeDrawingExportTests(unittest.TestCase):
+    def test_first_angle_projection_order_and_unmodified_model_geometry(self):
+        part=model()
+        original=copy.deepcopy(part)
+        def preview(layout):
+            return execute({'model':part,'format':'DRAWING_PREVIEW','drawing':{'scale':1,'display_mode':'hidden','view_alignment':layout}})
+        third=preview(None)
+        first=preview({'base':'FRONT','breaks':[],'angle':'first'})
+        self.assertEqual(third['projection_angle'],'third')
+        self.assertEqual(first['projection_angle'],'first')
+        for result in (third,first):
+            frames=result['view_frames'];a,b,c=(frames[v] for v in ('FRONT','TOP','RIGHT'))
+            self.assertAlmostEqual(a['origin'][0],b['origin'][0],places=6)
+            self.assertAlmostEqual(a['origin'][1],c['origin'][1],places=6)
+            sign=1 if result['projection_angle']=='first' else -1
+            self.assertGreater(sign*(b['center'][1]-a['center'][1]),0)
+            self.assertGreater(sign*(a['center'][0]-c['center'][0]),0)
+            root=ET.fromstring(result['svg'])
+            self.assertIsNotNone(root.find(".//*[@data-projection-standard='"+result['projection_angle']+"']"))
+        for v in ('TOP','FRONT','RIGHT'):
+            for key in ('min_in','max_in'):
+                self.assertEqual(first['view_frames'][v][key],third['view_frames'][v][key])
+        self.assertEqual(part,original)
+        with self.assertRaisesRegex(ValueError,'Projection angle'):
+            preview({'base':'FRONT','breaks':[],'angle':'invalid'})
+
     def test_native_ellipse_dxf_trim_and_orientation(self):
         import math
         import cadquery as cq

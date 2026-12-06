@@ -258,6 +258,7 @@ async function openEditor(initial=null){
       const svg=document.importNode(parsed.documentElement,true);
       section=data.section??null;detail=data.detail??null;breakView=data.break_view??null;removeBreak.disabled=!breakView;breakBtn.textContent=breakView?'Edit break view':'Break view';removeDetail.disabled=!detail;detailBtn.textContent=detail?'Edit detail B':'Detail B';removeSection.disabled=!section;sectionBtn.textContent=section?'Edit section A-A':'Section A-A';displayMode=data.display_mode;modeSelect.value=displayMode;scale=nextScale;scaleSelect.value=scale===null?'auto':String(scale);block=data.title_block;sheet=data.sheet;ledger=data.item_ledger;dimensions=clone(nextDimensions);holeDimensions=clone(nextHoles);holeLocations=clone(nextLocations);pointDimensions=clone(nextPoints);viewOffsets=clone(data.view_offsets||{});viewAlignment=clone(data.view_alignment??null);balloonPositions=clone(data.balloon_positions||{});auxiliaryViews=clone(data.auxiliary_views||[]);drawingSketch=clone(data.drawing_sketch||[]);annotations=clone(data.annotations||nextAnnotations);last=data;
       select.value=sheet;toggle.textContent=block.visible?'Suppress title block':'Show title block';
+      projectionBtn.textContent=data.projection_angle==='first'?'Third-angle projection':'First-angle projection';
       referenceIssues=[];holeIssues=[];
       const stage=document.createElement('div');stage.className='workspace-stage';stage.append(svg);paper.replaceChildren(stage);sizeSheet();attach(svg);renderBrowser(data);
       if(recordHistory&&previous&&canonical(previous)!==canonical(setup())){remember(undoHistory,previous);redoHistory.length=0;}
@@ -1340,6 +1341,17 @@ async function openEditor(initial=null){
     const next={...(viewAlignment||{base:'FRONT',breaks:[]}),visible:['TOP','FRONT','RIGHT','ISO']};
     moveViews(alignedOffsets(viewOffsets,next),next);
   }
+  function changeProjectionAngle(){
+    if(busy||closed||sourceStale||!last||dragging)return;
+    // Paper-space witness labels and manual annotations cannot be translated
+    // safely when the entire orthographic arrangement is rearranged.
+    if(pointDimensions.length||holeDimensions.length||holeLocations.length||annotations.length||drawingSketch.length||Object.keys(balloonPositions).length||section||detail||breakView||auxiliaryViews.length||viewAlignment?.visible||Object.keys(viewOffsets).length){
+      note.textContent='Choose projection angle before placing drawing annotations, auxiliary views or custom view positions';return;
+    }
+    const angle=last.projection_angle==='first'?'third':'first';
+    const layout={base:viewAlignment?.base||'FRONT',breaks:[],angle};
+    refresh(block,sheet,dimensions,ledger,annotations,scale,displayMode,section,detail,breakView,holeDimensions,holeLocations,pointDimensions,true,{},balloonPositions,auxiliaryViews,drawingSketch,layout);
+  }
   function beginViewPlacement(kind){
     if(busy||closed||dragging||sourceStale||!last)return;
     if(section||detail||breakView){note.textContent='Remove the auxiliary view before placing orthographic views';return;}
@@ -1359,7 +1371,7 @@ async function openEditor(initial=null){
       let layout=kind==='base'?{...viewAlignment,base:parent,breaks:[]}:(viewAlignment||{base:parent,breaks:[]});
       let view=parent;
       if(kind==='projected'){
-        const c=frames[parent].center,dx=p[0]-c[0],dy=p[1]-c[1];
+        const c=frames[parent].center,sign=layout.angle==='first'?-1:1,dx=(p[0]-c[0])*sign,dy=(p[1]-c[1])*sign;
         if(parent==='FRONT')view=Math.abs(dx)>Math.abs(dy)?(dx>0?'RIGHT':null):(dy<0?'TOP':null);
         else if(parent==='TOP')view=dy>0?'FRONT':null;
         else view=dx<0?'FRONT':null;
@@ -1383,7 +1395,7 @@ async function openEditor(initial=null){
     }
     function redraw(p){
       layer.replaceChildren();const t=target(p);
-      if(!t){note.textContent='Choose a supported third-angle direction: TOP above FRONT, RIGHT to its right.';return null;}
+      if(!t){note.textContent=last.projection_angle==='first'?'First-angle: TOP below FRONT, RIGHT to its left.':'Third-angle: TOP above FRONT, RIGHT to its right.';return null;}
       for(const view of (t.layout.visible||orthographic)){
         const old=viewOffsets[view]||[0,0],next=t.offsets[view]||[0,0],dx=next[0]-old[0],dy=next[1]-old[1];
         if(view!==t.view&&Math.hypot(dx,dy)<1e-8)continue;
@@ -1661,6 +1673,7 @@ async function openEditor(initial=null){
     const field=document.createElement('label');field.className='field';const caption=document.createElement('span');caption.textContent=label;field.append(caption,control);sheetProps.append(field);
   }
   const baseViewBtn=btn('Place base view',()=>beginViewPlacement('base')),projectedViewBtn=btn('Place projected view',()=>beginViewPlacement('projected'));
+  const projectionBtn=btn('First-angle projection',changeProjectionAngle);
   const flexibleBtn=btn('Flexible sheet layout',enableFlexibleLayout),isoViewBtn=btn('Place isometric view',()=>{if(viewAlignment?.visible)beginViewPlacement('iso');else note.textContent='Enable flexible sheet layout first';});
   const resetViews=btn('Reset view positions',()=>moveViews(alignedOffsets({},viewAlignment))),resetBalloons=btn('Reset BOM balloons',()=>moveBalloon(null,null));
   const multiSection=btn('Add section (multi)',()=>beginAuxiliary('section',true)),multiDetail=btn('Add detail (multi)',()=>beginAuxiliary('detail',true)),inclinedView=btn('Inclined auxiliary view',beginInclinedAuxiliary),clearAux=btn('Clear auxiliary views',()=>changeAuxiliary([]));
@@ -1670,7 +1683,7 @@ async function openEditor(initial=null){
   const editSource=btn('Edit source model',suspend),retrySource=btn('Regenerate drawing',()=>{if(!busy&&!closed)refresh();}),repairSource=btn('Repair dimension references',()=>repairPointReferences()),repairHoles=btn('Repair hole references',()=>repairHoleReferences()),repairAux=btn('Repair auxiliary source',repairAuxiliarySource);
   const outputs=[btn('Export SVG',()=>exportFile('ANSI_'+sheet+'_SVG')),btn('Export PDF',()=>exportFile('ANSI_'+sheet+'_PDF')),btn('Export DXF',()=>exportFile('ANSI_'+sheet+'_DXF')),btn('Export BOM CSV',()=>exportFile('BOM_CSV')),btn('Export inspection CSV',()=>exportFile('INSPECTION_CSV')),btn('Export native FAI',()=>exportFile('FAIR_NATIVE_ZIP'))];
   const fitButton=btn('Fit sheet',fitSheet),zoomIn=btn('Zoom in',()=>{const r=paper.getBoundingClientRect();zoomAt(1.25,r.x+r.width/2,r.y+r.height/2)}),zoomOut=btn('Zoom out',()=>{const r=paper.getBoundingClientRect();zoomAt(.8,r.x+r.width/2,r.y+r.height/2)});
-  workspace.group('Place Views',[baseViewBtn,projectedViewBtn,flexibleBtn,isoViewBtn,sectionBtn,detailBtn,breakBtn,multiSection,multiDetail,inclinedView,removeSection,removeDetail,removeBreak,clearAux,resetViews],['◫','◫','▤','◫','◫','◉','≋','◫','◉','◫','×','×','×','×','↺']);
+  workspace.group('Place Views',[baseViewBtn,projectedViewBtn,projectionBtn,flexibleBtn,isoViewBtn,sectionBtn,detailBtn,breakBtn,multiSection,multiDetail,inclinedView,removeSection,removeDetail,removeBreak,clearAux,resetViews],['◫','◫','◫','▤','◫','◫','◉','≋','◫','◉','◫','×','×','×','×','↺']);
   workspace.group('Dimension',dimensionTools,['↔','↔','∠','⌀','◎','⌴','R','⊕']);
   workspace.group('Annotate',annotationTools,['⌖','▣','≡','±','⌯']);
   const sketchToolbar=document.createElement('div');sketchToolbar.dataset.drawingSketchToolbar='true';sketchToolbar.setAttribute('role','toolbar');sketchToolbar.setAttribute('aria-label','Drawing sketch');

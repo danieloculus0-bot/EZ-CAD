@@ -52,13 +52,17 @@ def normalize_view_alignment(layout):
     """Explicit third-angle links; None retains legacy independently moved views."""
     if layout is None:
         return None
-    if (not isinstance(layout,dict) or not {'base','breaks'}<=set(layout) or set(layout)-{'base','breaks','visible'}
+    if (not isinstance(layout,dict) or not {'base','breaks'}<=set(layout) or set(layout)-{'base','breaks','visible','angle'}
             or layout['base'] not in ('TOP','FRONT','RIGHT')
             or not isinstance(layout['breaks'],list)
             or any(v not in ('TOP','RIGHT') for v in layout['breaks'])
             or len(set(layout['breaks']))!=len(layout['breaks'])):
         raise ValueError('Invalid orthographic view alignment')
     result={'base':layout['base'],'breaks':sorted(layout['breaks'])}
+    if 'angle' in layout:
+        if layout['angle'] not in ('first','third'):
+            raise ValueError('Projection angle must be first or third')
+        result['angle']=layout['angle']
     if 'visible' in layout:
         visible=layout['visible']
         if not isinstance(visible,list) or not visible or any(v not in VIEWS for v in visible) or len(set(visible))!=len(visible) or layout['base'] not in visible:
@@ -70,13 +74,14 @@ def normalize_view_alignment(layout):
 def validate_view_alignment(layout,frames):
     if layout is None:
         return
+    first=layout.get('angle')=='first'
     for view,axis in (('TOP',0),('RIGHT',1)):
         if view not in layout['breaks'] and view in frames and 'FRONT' in frames:
             if abs(frames[view]['origin'][axis]-frames['FRONT']['origin'][axis])>1e-5:
-                raise ValueError('Third-angle view alignment must be maintained: '+view)
-            if (view=='TOP' and frames[view]['center'][1]>=frames['FRONT']['center'][1]
-                    or view=='RIGHT' and frames[view]['center'][0]<=frames['FRONT']['center'][0]):
-                raise ValueError('Invalid third-angle projected view placement: '+view)
+                raise ValueError('Orthographic view alignment must be maintained: '+view)
+            delta=(frames[view]['center'][1]-frames['FRONT']['center'][1]) if view=='TOP' else (frames['FRONT']['center'][0]-frames[view]['center'][0])
+            if (first and delta<=0) or (not first and delta>=0):
+                raise ValueError('Invalid '+('first' if first else 'third')+'-angle projected view placement: '+view)
 
 
 def normalize_auxiliary_views(items):
@@ -150,6 +155,13 @@ def render_sheet(model, posed_shapes, prior_items=None, scale=None, title='Assem
     rowh = (sh-3.3)/2
     slots = {'TOP': (.45,.65,leftw,rowh), 'FRONT': (.45,.65+rowh+.55,leftw,rowh),
              'RIGHT': (.70+leftw,.65+rowh+.55,rightw,rowh), 'ISO': (.70+leftw,.65,rightw,rowh)}
+    first_angle=bool(view_alignment and view_alignment.get('angle')=='first')
+    if first_angle:
+        # The physical view bases never change; only their positions on paper.
+        slots={'TOP':(.70+rightw,.65+rowh+.55,leftw,rowh),
+               'FRONT':(.70+rightw,.65,leftw,rowh),
+               'RIGHT':(.45,.65,rightw,rowh),
+               'ISO':(.45,.65+rowh+.55,rightw,rowh)}
     projected = {}
     limit = math.inf
     views = dict(VIEWS)
@@ -374,6 +386,7 @@ def render_sheet(model, posed_shapes, prior_items=None, scale=None, title='Assem
         text(split+.12,sh-1.65,'Balloon anchors: occlusion not checked',.08)
     else:
         text(.45,sh-1.65,{'visible':'VISIBLE EDGES','hidden':'HIDDEN EDGES DASHED','wireframe':'WIREFRAME REFERENCE - Occlusion not resolved'}[display_mode],.10)
+    text(.45,.43,'FIRST-ANGLE PROJECTION' if first_angle else 'THIRD-ANGLE PROJECTION',.10,data_projection_standard='first' if first_angle else 'third')
     block = render_title_block(root, title_block if title_block is not None else
                                default_block(title,revision,scale,sheet),sw-.5,sh-.25,scale=scale,sheet=sheet)
     gdt = render_annotations(root, annotations if annotations is not None else [], sw, sh)
@@ -386,6 +399,7 @@ def render_sheet(model, posed_shapes, prior_items=None, scale=None, title='Assem
             **({'point_reference_issues':point_issues} if diagnose_points is not None else {}),
             'dimensions':resolved_dims, 'annotations':gdt, 'display_mode':display_mode, 'section':section, 'detail':detail, 'break_view':break_view,
             'view_offsets':view_offsets, 'view_alignment':view_alignment, 'balloon_positions':custom, 'view_frames':view_frames, 'auxiliary_views':auxiliary_views, 'inclined_view_receipts':inclined_receipts, 'drawing_sketch':drawing_sketch,
+            'projection_angle':'first' if first_angle else 'third',
             'projection':'sampled_wireframe_reference' if display_mode == 'wireframe' else 'brep_hidden_line'}
 
 

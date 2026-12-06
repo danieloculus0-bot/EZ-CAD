@@ -6,7 +6,7 @@ import time
 import urllib.request
 from pathlib import Path
 from xml.etree import ElementTree as ET
-from playwright.sync_api import sync_playwright
+from playwright.sync_api import sync_playwright, expect
 
 ROOT=Path(__file__).resolve().parents[1]
 PORT=18772
