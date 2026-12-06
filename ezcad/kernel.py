@@ -33,6 +33,7 @@ def sketch_workplane(s):
 def profile(s):
     wp=sketch_workplane(s)
     kind = s['kind']
+    if kind == 'open_line':raise ValueError('Open sketch cannot form a closed solid profile; use Rib')
     if kind == 'spline':
         from .sketch_spline import spline_profile
         return spline_profile(wp,s.get('spline_poles'))
@@ -207,6 +208,10 @@ def rebuild(model, projection_receipts=None, holes=None):
                         f=materialize_constrained_regions(f)
                     validate_regions(f)
                     sketch_workplane(f)
+                elif f.get('kind')=='open_line':
+                    from .advanced import open_line
+                    open_line(f)
+                    sketch_workplane(f)
                 else:
                     profile(f)
                 if projection_receipts is not None and fid not in projection_receipts:
@@ -265,6 +270,12 @@ def rebuild(model, projection_receipts=None, holes=None):
             elif t in ('rib','web'):
                 from .modeling import reinforcement
                 from .datum import offset_plane
+                if f.get('sketch'):
+                    from .advanced import open_line
+                    source=dependency(sketches,f['sketch'],'Reinforcement sketch')
+                    plane=sketch_workplane(source).plane
+                    shape=reinforcement(shape,plane,{**f,'segments':[open_line(source)]})
+                    continue
                 if f.get('datum_ref'):
                     _,_,plane=dependency(datum_planes,f['datum_ref'],'Reinforcement plane')
                     if not any(x['id']==f['datum_ref'] and not x.get('suppressed') for x in features[:i]):
