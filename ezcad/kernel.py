@@ -131,13 +131,19 @@ def materialize_part_datums(model, source_cache=None):
             cache[source]=(shape,prism_context(receipt['materialized'][0],shape))
         return cache[source]
 
-    def resolve_face(row,index):
+    def resolve_native_face(row,index):
         shape,context=source_shape(row,index)
-        return face_frame(resolve_persistent(shape.Faces(),row['ref'],context))
+        return resolve_persistent(shape.Faces(),row['ref'],context)
+
+    def resolve_native_edge(row,index):
+        shape,context=source_shape(row,index)
+        return resolve_persistent(shape.Edges(),row['ref'],context)
+
+    def resolve_face(row,index):
+        return face_frame(resolve_native_face(row,index))
 
     def resolve_edge(row,index):
-        shape,context=source_shape(row,index)
-        edge=resolve_persistent(shape.Edges(),row['ref'],context)
+        edge=resolve_native_edge(row,index)
         if edge.geomType()!='LINE':
             raise ValueError('Select a straight native edge')
         vertices=sorted((v.Center() for v in edge.Vertices()),key=lambda v:tuple(round(x,8) for x in v.toTuple()))
@@ -145,7 +151,7 @@ def materialize_part_datums(model, source_cache=None):
             raise ValueError('Straight edge requires two distinct endpoints')
         return vertices
 
-    return materialize(features, resolve_face, resolve_edge)
+    return materialize(features, resolve_face, resolve_edge, resolve_native_face, resolve_native_edge)
 
 def rebuild(model, projection_receipts=None, holes=None, *, _datum_sources=None, _datum_receipt=None):
     """Regenerate the model. ``holes``, if a dict, receives each hole
@@ -533,6 +539,7 @@ def preview(model, before_feature=None, history_before=None):
     edges = []
     edge_refs = []
     edge_endpoints = []
+    edge_curve_samples = []
     face_meshes = []
     for face in shape.Faces():
         v,t = face.tessellate(0.12, 0.15)
@@ -544,8 +551,12 @@ def preview(model, before_feature=None, history_before=None):
     for e in shape.Edges():
         edge_refs.append(persistent_reference(e, context))
         edge_endpoints.append(sorted((list(v.Center().toTuple()) for v in e.Vertices()),key=lambda p:tuple(round(x,8) for x in p)) if e.geomType()=='LINE' else [])
-        pts, _ = e.sample(2 if e.geomType() == 'LINE' else 36)
+        pts, params = e.sample(2 if e.geomType() == 'LINE' else 36)
         edges.append([list(p.toTuple()) for p in pts])
+        curve=e._geomAdaptor()
+        first,last=curve.FirstParameter(),curve.LastParameter()
+        fractions=[max(0.,min(1.,(p-first)/(last-first))) for p in params] if last>first else []
+        edge_curve_samples.append({'fractions':fractions,'closed':bool(e.IsClosed())})
     callouts = []
     if holes and not model.get('sheet_flat_view') and not surface:
         try:
@@ -553,7 +564,7 @@ def preview(model, before_feature=None, history_before=None):
             callouts = model_callouts(model, shape, holes)
         except Exception:
             callouts = []
-    return {'hole_callouts':callouts,'surface_document':surface,'projected_geometry':projected,'projection_source':source_id,'construction':construction,'datums':datums,'sketch_frames':frames,'conversions':conversions,'sheet':sheet_info(model) if sheet else None,'sheet_flat_view':bool(model.get('sheet_flat_view')), 'vertices': [list(v.toTuple()) for v in verts], 'triangles': [list(t) for t in faces], 'edges': edges, 'edge_refs': edge_refs, 'edge_endpoints': edge_endpoints, 'face_meshes': face_meshes,
+    return {'hole_callouts':callouts,'surface_document':surface,'projected_geometry':projected,'projection_source':source_id,'construction':construction,'datums':datums,'sketch_frames':frames,'conversions':conversions,'sheet':sheet_info(model) if sheet else None,'sheet_flat_view':bool(model.get('sheet_flat_view')), 'vertices': [list(v.toTuple()) for v in verts], 'triangles': [list(t) for t in faces], 'edges': edges, 'edge_refs': edge_refs, 'edge_endpoints': edge_endpoints, 'edge_curve_samples': edge_curve_samples, 'face_meshes': face_meshes,
             'properties': {'volume': sum(s.Volume() for s in shape.Solids()) if surface else shape.Volume(), 'area': shape.Area(), 'solids': len(shape.Solids()),
                            'bounds': [bb.xlen, bb.ylen, bb.zlen], 'center': list(bb.center.toTuple())}}
 
