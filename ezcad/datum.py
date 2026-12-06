@@ -95,7 +95,7 @@ def tangent_face_plane(face,edge,fraction):
     n=face.normalAt(p)
     return plane_with_normal(p,n,t)
 
-def materialize(features, resolve_face=None, resolve_edge=None, resolve_native_face=None, resolve_native_edge=None):
+def materialize(features, resolve_face=None, resolve_edge=None, resolve_native_face=None, resolve_native_edge=None, project_native=None):
     planes, sketches, out = {}, {}, []
     points,axes,spatial_paths={},{},{}
     def earlier(mapping,key,label):
@@ -243,8 +243,11 @@ def materialize(features, resolve_face=None, resolve_edge=None, resolve_native_f
             planes[f['id']]=(base,parent+offset,p)
         elif typ=='path' and f.get('path_space')=='world':
             sources=f.get('path_sources')
-            if not isinstance(sources,list) or not 2<=len(sources)<=200:
-                raise ValueError('3D sketch requires 2–200 points')
+            projections=f.get('projected_sources',[])
+            if not isinstance(projections,list) or len(projections)>100:
+                raise ValueError('3D sketch supports up to 100 projected edges')
+            if not isinstance(sources,list) or len(sources)>200 or len(sources)==1 or not (sources or projections):
+                raise ValueError('3D sketch requires 2–200 points or projected reference edges')
             if f.get('curve','polyline')!='polyline':
                 raise ValueError('Graphical 3D sketches currently support straight segments')
             world=[];vertex_ids=set()
@@ -271,7 +274,28 @@ def materialize(features, resolve_face=None, resolve_edge=None, resolve_native_f
                 world.append(p)
             f['path']=[list(p.toTuple()) for p in world]
             from .advanced import path_points
-            path_points(f)
+            if world:
+                path_points(f)
+            projected=[];used=set()
+            for row in projections:
+                if not isinstance(row,dict) or not isinstance(row.get('id'),str) or not row['id'] or row['id'] in used:
+                    raise ValueError('Projected edges require unique persistent IDs')
+                used.add(row['id'])
+                if project_native is None:
+                    raise ValueError('Select an earlier native edge for projection')
+                plane=plane_source(row.get('project_plane'),index)
+                curve=project_native(row,index,plane)
+                def world_point(p):
+                    return list(plane.toWorldCoords((p[0],p[1],0)).toTuple())
+                record={'id':row['id'],'kind':curve['kind']}
+                if 'points' in curve:
+                    record['points']=[world_point(p) for p in curve['points']]
+                else:
+                    record['center']=world_point(curve['center'])
+                    record['u']=list((plane.xDir*curve['u'][0]+plane.yDir*curve['u'][1]).toTuple())
+                    record['v']=list((plane.xDir*curve['v'][0]+plane.yDir*curve['v'][1]).toTuple())
+                projected.append(record)
+            f['_spatial_projected']=projected
             spatial_paths[f['id']]={row['id']:p for row,p in zip(sources,world)}
         elif typ=='sketch':
             ref=f.get('datum_ref')
