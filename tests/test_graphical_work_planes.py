@@ -407,3 +407,63 @@ class GraphicalWorkPlanes(unittest.TestCase):
         self.assertAlmostEqual(math.hypot(*p),10)
         for actual,expected in zip(p,[10*x for x in frame['y_dir']]):
             self.assertAlmostEqual(actual,expected)
+
+    def test_spatial_equations_and_relative_segment_constraints(self):
+        import math
+        doc={'version':1,'units':'in','features':[
+            {'id':'p','type':'path','path_space':'world','path_sources':[
+                {'id':'a','origin_plane':'XY','position':[0,0,0]},
+                {'id':'b','origin_plane':'XY','position':[20,0,0],
+                 'segment_constraint':{'from':'a','direction':'+X','length':25.4}},
+                {'id':'c','origin_plane':'XY','position':[20,30,0],
+                 'segment_constraint':{'from':'b','direction':'perpendicular','reference':'b','length':50.8}},
+                {'id':'d','origin_plane':'XY','position':[50,50,0],
+                 'segment_constraint':{'from':'c','direction':'angle','reference':'b','angle':60,'length':25.4}}]}],
+            'parameters':{
+                'base_len':{'feature':'p','field':'spatial/b/length','expression':'1'},
+                'leg_len':{'feature':'p','field':'spatial/c/length','expression':'base_len*2'},
+                'angle_len':{'feature':'p','field':'spatial/d/length','expression':'leg_len/2'}}}
+        for base_len in (1.,1.5):
+            doc['parameters']['base_len']['expression']=str(base_len)
+            before=json.dumps(doc,sort_keys=True)
+            path=preview(doc)['spatial_paths'][0]
+            a,b,c,d=path['points']
+            L=base_len*25.4
+            self.assertAlmostEqual(math.dist(a,b),L)
+            self.assertAlmostEqual(math.dist(b,c),2*L)
+            self.assertAlmostEqual(math.dist(c,d),L)
+            self.assertAlmostEqual(b[0],L)
+            self.assertAlmostEqual(c[0],b[0])
+            self.assertAlmostEqual(c[1],2*L)
+            self.assertAlmostEqual((d[0]-c[0])/L,.5)
+            self.assertEqual(path['endpoint_dof'],[2,0,0,0])
+            self.assertEqual(json.dumps(doc,sort_keys=True),before)
+        bad=json.loads(json.dumps(doc))
+        bad['parameters']['base_len']['expression']='leg_len'
+        with self.assertRaisesRegex(ValueError,'Circular dimension'):
+            preview(bad)
+        bad=json.loads(json.dumps(doc))
+        bad['features'][0]['path_sources'][2]['segment_constraint']['reference']='d'
+        with self.assertRaisesRegex(ValueError,'earlier reference segment'):
+            preview(bad)
+
+    def test_relative_spatial_solver_branches_and_mobility(self):
+        import math
+        from cadquery import Vector, Plane
+        from ezcad.datum import solve_spatial_segment
+        origin=Vector(0,0,0);plane=Plane.named('XY');ref=Vector(1,0,0)
+        for direction,angle in [('parallel',0),('antiparallel',180),('perpendicular',90),('angle',45)]:
+            for sign in (-1,1):
+                p,dof=solve_spatial_segment(origin,Vector(4,sign*4,0),plane,
+                    {'direction':direction,'angle':angle,'length':10},ref,True)
+                self.assertAlmostEqual(p.Length,10)
+                self.assertAlmostEqual(p.normalized().dot(ref),math.cos(math.radians(angle)))
+                self.assertEqual(dof,0)
+                if direction in ('perpendicular','angle'):self.assertGreater(p.y*sign,0)
+        p,dof=solve_spatial_segment(origin,Vector(3,4,0),plane,
+            {'direction':'perpendicular','length':10},Vector(0,0,1),True)
+        self.assertEqual(dof,1)
+        self.assertAlmostEqual(p.Length,10)
+        with self.assertRaisesRegex(ValueError,'conflict'):
+            solve_spatial_segment(origin,Vector(3,4,0),plane,
+                {'direction':'parallel','length':10},Vector(0,0,1),True)
