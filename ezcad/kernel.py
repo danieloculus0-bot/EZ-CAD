@@ -274,15 +274,17 @@ def rebuild(model, projection_receipts=None, holes=None):
                     from .advanced import open_line
                     source=dependency(sketches,f['sketch'],'Reinforcement sketch')
                     plane=sketch_workplane(source).plane
-                    shape=reinforcement(shape,plane,{**f,'segments':[open_line(source)]})
-                    continue
-                if f.get('datum_ref'):
+                    f={**f,'segments':[open_line(source)]}
+                    offset=0
+                elif f.get('datum_ref'):
                     _,_,plane=dependency(datum_planes,f['datum_ref'],'Reinforcement plane')
                     if not any(x['id']==f['datum_ref'] and not x.get('suppressed') for x in features[:i]):
                         raise ValueError('Reinforcement plane must precede the feature')
+                    offset=f.get('offset',0)
                 else:
                     plane=cq.Plane.named(PLANES[f.get('plane','XY')])
-                shape=reinforcement(shape,offset_plane(plane,f.get('offset',0)),f)
+                    offset=f.get('offset',0)
+                shape=reinforcement(shape,offset_plane(plane,offset),f)
             elif t == 'emboss':
                 from .modeling import planar_emboss
                 s=dependency(sketches,f.get('sketch'),'Emboss sketch')
