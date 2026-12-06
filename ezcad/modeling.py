@@ -39,10 +39,36 @@ def hole_tool(f):
     elif kind!='plain': raise ValueError('Unsupported hole type')
     return tool
 
-def copies(f,tool,construction_axes=None):
+def pattern_geometry_axis(obj):
+    """Extract an exact line or cylinder axis, with deterministic sign."""
+    if isinstance(obj,cq.Edge) and obj.geomType()=='LINE':
+        origin=obj.Center()
+        direction=obj.endPoint()-obj.startPoint()
+    elif isinstance(obj,cq.Face) and obj.geomType()=='CYLINDER':
+        from OCP.BRepAdaptor import BRepAdaptor_Surface
+        ax=BRepAdaptor_Surface(obj.wrapped).Cylinder().Axis()
+        p,d=ax.Location(),ax.Direction()
+        origin=cq.Vector(p.X(),p.Y(),p.Z())
+        direction=cq.Vector(d.X(),d.Y(),d.Z())
+    else:
+        raise ValueError('Pattern axis requires a straight edge or cylindrical face')
+    if direction.Length<1e-9:raise ValueError('Degenerate pattern axis')
+    direction=direction.normalized()
+    v=direction.toTuple()
+    # Stable sign even if OCCT reverses edge orientation.
+    if next(x for x in v if abs(x)>1e-8)<0:direction=direction.multiply(-1)
+    return {'origin':list(origin.toTuple()),'direction':list(direction.toTuple())}
+
+
+def copies(f,tool,construction_axes=None,geometry_axes=None):
     t=f['type']; axes=construction_axes or {}
     def reference(which,default):
         key=f.get(which+'_ref')
+        if f.get(which+'_geometry') is not None:
+            if key:raise ValueError('Choose one pattern axis reference')
+            if which not in (geometry_axes or {}):raise ValueError('Pattern geometry axis is missing; reselect it')
+            row=geometry_axes[which]
+            return tuple(row['origin']),tuple(row['direction'])
         if not key:return (0,0,0),axis(f.get(which,default))
         if not isinstance(key,str) or key not in axes:
             raise ValueError('Pattern axis must identify an earlier active construction axis; restore or reselect it')
@@ -50,7 +76,7 @@ def copies(f,tool,construction_axes=None):
         return tuple(row['origin']),tuple(row['direction'])
     origin,a=reference('axis','X')
     if t=='mirror':
-        if f.get('axis_ref'):raise ValueError('Mirror requires a principal plane')
+        if f.get('axis_ref') or f.get('axis_geometry'):raise ValueError('Mirror requires a principal plane')
         return [tool.mirror(a,tuple(v*val(f.get('offset',0)) for v in a))]
     count=val(f['count'])
     if not count.is_integer() or not 2<=count<=100: raise ValueError('Pattern count must be integer 2–100')
