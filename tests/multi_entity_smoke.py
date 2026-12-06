@@ -463,8 +463,12 @@ try:
             window.transactionBuild=build;
             window.transactionWaiters=[];
             build=async next=>{
+                // Only delay a submitted document transaction. On the
+                // integrated branch, non-committing preview builds must
+                // remain free to finish independently.
+                const submitted=!!pendingDocumentCommit;
                 const receipt=await window.transactionBuild(next);
-                await new Promise(resolve=>window.transactionWaiters.push(resolve));
+                if(submitted)await new Promise(resolve=>window.transactionWaiters.push(resolve));
                 return receipt;
             };
         }""")
