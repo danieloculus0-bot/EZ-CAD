@@ -15,8 +15,9 @@ function bary(a,b,c,x,y){const den=(b[1]-c[1])*(a[0]-c[0])+(c[0]-b[0])*(a[1]-c[1
 function frontFace(x,y,data=selectionGeometry()){let z=-Infinity,hit=null;for(const f of data.face_meshes||[]){const vs=f.vertices.map(v=>project(v));for(const t of f.triangles){const d=bary(...t.map(i=>vs[i]),x,y);if(d>z){z=d;hit=f}}}return {z,hit}}
 function same(a,b){
     if(!a||!b)return false;
+    if(JSON.stringify(a)===JSON.stringify(b))return true;
     const x=a.topology,y=b.topology;
-    if(!x&&!y)return JSON.stringify(a)===JSON.stringify(b);
+    if(!x&&!y)return false;
     if(!x||!y||a.kind!==b.kind||x.scheme!==y.scheme||!['rect-extrusion-v1','circle-extrusion-v1'].includes(x.scheme))return false;
     if(!x.source||!y.source||!Array.isArray(x.role)||!Array.isArray(y.role)||x.role.length!==y.role.length)return false;
     const fields=['sketch','extrusion','plane','direction'];
@@ -2748,7 +2749,7 @@ style.textContent=`
       if(!box.hidden){
         f.edge_radii=(f.edge_refs||[]).map((_,i)=>f.edge_radii?.[i]??f.size);
         (f.edge_refs||[]).forEach((r,i)=>{
-          const row=document.createElement('div');row.innerHTML=field('Edge '+(i+1)+' radius','individual_radius_'+i,f.edge_radii[i]);
+          const row=document.createElement('div'),id='individual_radius_'+i;lengthFieldIds.add(id);row.innerHTML=field('Edge '+(i+1)+' radius',id,f.edge_radii[i]);
           const input=row.querySelector('input');input.dataset.length='1';input.value=displayLength(f.edge_radii[i]);
           input.oninput=()=>{const v=parseLength(input.value);if(Number.isFinite(v))f.edge_radii[i]=v;else f.edge_radii[i]=null};
           row.onpointerenter=()=>{const data=selectionGeometry(),idx=data.edge_refs.findIndex(x=>same(x,r));if(idx>=0){hover={i:idx,hidden:false};draw()}};
