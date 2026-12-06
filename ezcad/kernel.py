@@ -360,6 +360,26 @@ def rebuild(model, projection_receipts=None, holes=None):
                 tools[fid] = (solid, 'join')
             elif t == 'hole':
                 from .hole_extent import hole_solid
+                if f.get('center_ref') is not None:
+                    ref=f['center_ref']
+                    if not isinstance(ref,dict):raise ValueError('Invalid hole center reference')
+                    s=dependency(sketches,ref.get('sketch'),'Hole center sketch')
+                    index=ref.get('index')
+                    if s.get('kind')=='circle' and index==0:
+                        center=[number(s['x']),number(s['y'])]
+                    else:
+                        entities=s.get('region_entities',[])
+                        if type(index) is not int or not 0<=index<len(entities) or not isinstance(entities[index],dict) or 'circle' not in entities[index]:
+                            raise ValueError('Linked hole center missing; reselect sketch circle')
+                        center=[number(v) for v in entities[index]['circle'][:2]]
+                    plane=sketch_workplane(s).plane
+                    world=plane.toWorldCoords((*center,0))
+                    candidates=[(name,cq.Plane.named(name)) for name in PLANES]
+                    matches=[(name,p) for name,p in candidates if p.zDir.dot(plane.zDir)>1-1e-7]
+                    if len(matches)!=1:raise ValueError('Linked hole sketch requires a supported principal-plane normal')
+                    name,target=matches[0]
+                    f={**f,'plane':name,'x':world.dot(target.xDir),'y':world.dot(target.yDir),
+                       'offset':world.dot(target.zDir),'start':'surface'}
                 resolved_hole, solid = hole_solid(f, shape)
                 if holes is not None:
                     holes[fid] = resolved_hole
