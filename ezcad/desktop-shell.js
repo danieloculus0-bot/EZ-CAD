@@ -50,6 +50,10 @@ const spacer=document.createElement('div');spacer.className='spacer';quick.appen
 const sessionNote=document.createElement('span');sessionNote.className='tag';sessionNote.textContent='EXPLICIT SAVE';quick.append(sessionNote);
 const empty=()=>({version:1,units:'in',features:[]});
 const fingerprint=m=>JSON.stringify(m);
+// Explicit native document kinds coexist with legacy, untyped .ezcad files.
+const nativeKind=name=>/\.ezasm$/i.test(name)?'assembly':/\.ezpt$/i.test(name)?'part':null;
+$('file').accept='.ezcad,.json,.EZpt,.EZasm';
+$('component_file').accept='.ezcad,.json,.EZpt,.EZasm';
 const documents=[{id:uid(),name:documentName,saved:fingerprint(model),model:null}];
 let active=documents[0], pending=0, changing=false, menuOpen=null;
 const recent=[]; // Only explicitly opened or saved documents, never autosaved drafts.
@@ -95,6 +99,9 @@ async function openTab(next,name,source=null){
     if(!next||next.version!==1||!Array.isArray(next.features)||!['in','mm',undefined].includes(next.units)){
         status('Invalid native CAD document',true);return false;
     }
+    const fileKind=nativeKind(name);
+    if(fileKind&&next.document_kind&&fileKind!==next.document_kind){status('Filename does not match the native document type',true);return false}
+    if(fileKind&&!next.document_kind)next={...next,document_kind:fileKind};
     const reuse=pristine();
     if(!reuse&&documents.length>=12){status('Close a document before opening another (12 tab limit)',true);return false}
     changing=true;refresh();
@@ -112,6 +119,7 @@ async function openTab(next,name,source=null){
     }finally{changing=false;refresh()}
 }
 function newTab(){return openTab(empty(),'Untitled part')}
+function newNativeTab(kind){return openTab({...empty(),document_kind:kind},'Untitled '+kind)}
 function openFile(){if(!blocked())$('file').click()}
 async function readFile(file,name=file.name){
     if(blocked())return;
@@ -137,15 +145,15 @@ function closeTab(doc){
     install(documents[Math.min(index,documents.length-1)]);
 }
 function nativeName(name){
-    const clean=String(name).trim().replace(/\.(ezcad|json)$/i,'');
+    const clean=String(name).trim().replace(/\.(ezcad|json|ezpt|ezasm)$/i,'');
     if(!clean||/[<>:"/\\|?*\x00-\x1f]/.test(clean)||clean.endsWith('.')||clean.length>180)throw Error('Enter a valid document filename');
     if (/^(?:CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(?:\.|$)/i.test(clean)||clean.endsWith(' '))throw Error('Choose a Windows-compatible document filename');
-    return clean+'.ezcad';
+    return clean+(model.document_kind==='assembly'?'.EZasm':model.document_kind==='part'?'.EZpt':'.ezcad');
 }
 function saveDocument(as=false){
     if(blocked())return false;
     try{
-        let name=documentName==='Untitled part'?'part.ezcad':nativeName(documentName);
+        let name=nativeName(documentName==='Untitled part'?'part':documentName==='Untitled assembly'?'assembly':documentName);
         if(as){
             const value=prompt('Save native CAD document as',name);
             if(value===null)return false;name=nativeName(value);
@@ -170,6 +178,9 @@ redo=async function(){if(blocked()||!future.length)return;await coreRedo();refre
 save=()=>saveDocument(false);
 $('new').onclick=newTab;$('open').onclick=openFile;$('save').onclick=save;
 $('file').onchange=()=>{const input=$('file'),file=input.files[0];input.value='';if(file)readFile(file)};
+$('add_component').addEventListener('click',e=>{
+    if(model.document_kind==='part'){e.preventDefault();e.stopImmediatePropagation();status('Create a New Assembly to place components',true)}
+},true);
 $('undo').onclick=undo;$('redo').onclick=redo;
 $('qa_undo').onclick=undo;$('qa_redo').onclick=redo;$('qa_fit').onclick=()=>fit();
 function command(id){return ()=>{if(!blocked())$(id)?.click()}}
@@ -204,7 +215,10 @@ function menu(label,items){
     });
 }
 menu('File',()=>[
-    ['New','Ctrl+N',newTab,false,'ez_file_new'],['Open…','Ctrl+O',openFile,false,'ez_file_open'],
+    ['New','Ctrl+N',newTab,false,'ez_file_new'],
+    ['New Part','',()=>newNativeTab('part'),false,'ez_file_new_part'],
+    ['New Assembly','',()=>newNativeTab('assembly'),false,'ez_file_new_assembly'],
+    ['Open…','Ctrl+O',openFile,false,'ez_file_open'],
     ['Save','Ctrl+S',()=>saveDocument(),false,'ez_file_save'],['Save As…','Ctrl+Shift+S',()=>saveDocument(true),false,'ez_file_save_as'],
     ['Close Document','Ctrl+W',()=>closeTab(active),false,'ez_file_close'],null,
     ['Export…','',command('export')],['Drawing…','',command('drawing')],null,
