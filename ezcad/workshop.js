@@ -2540,11 +2540,11 @@ style.textContent=`
 
 // Native Extrude / Revolve: in-canvas entry and exact, non-committing kernel preview.
 (function(){
-  let command=null,preview=null,epoch=0,timer=null,widget=null,editor=null,note=null,reverse=null;
+  let command=null,preview=null,epoch=0,timer=null,widget=null,editor=null,note=null,reverse=null,handle=null,gesture=null;
   const host=c.closest('.viewport');
   const enabled=()=>mode==='model'&&draft&&['extrude','revolve'].includes(draft.type);
   const fieldId=()=>draft?.type==='extrude'?'f_distance':'f_angle';
-  function remove(){clearTimeout(timer);++epoch;command=null;preview=null;widget?.remove();widget=editor=note=reverse=null}
+  function remove(){clearTimeout(timer);++epoch;command=null;preview=null;gesture=null;widget?.remove();handle?.remove();widget=editor=note=reverse=handle=null}
   function schedule(){
     clearTimeout(timer);const serial=++epoch,f=draft,base=model,revision=requestId;preview=null;
     if(!enabled()||!widget){draw();return}
@@ -2561,6 +2561,25 @@ style.textContent=`
       }catch(e){if(serial===epoch&&draft===f&&model===base){note.textContent=e.message;draw()}}
     },240);
   }
+  function extrusionAxis(){
+    const f=draft,sk=model.features.find(x=>x.id===f?.sketch),frame=mesh.sketch_frames?.[sk?.id]||(sk&&currentConstructionFrame(sk));
+    if(!frame?.origin||!frame.normal||!frame.x_dir||!frame.y_dir)return null;
+    const x=Number.isFinite(sk.x)?sk.x:0,y=Number.isFinite(sk.y)?sk.y:0;
+    const origin=frame.origin.map((v,i)=>v+x*frame.x_dir[i]+y*frame.y_dir[i]);
+    const a=project(origin),b=project(origin.map((v,i)=>v+frame.normal[i]));
+    const dx=b[0]-a[0],dy=b[1]-a[1],n=dx*dx+dy*dy;
+    return {a,dx,dy,n,origin,normal:frame.normal};
+  }
+  function canDrag(){
+    const field=$(fieldId());
+    return enabled()&&draft.type==='extrude'&&(draft.extent||'one_side')==='one_side'&&field&&!field.disabled&&Number.isFinite(parseLength(field.value));
+  }
+  function setDragDistance(mm){
+    const field=$(fieldId());if(!field||!Number.isFinite(mm))return;
+    // The display is rounded; the geometry and submitted value use the same precision.
+    field.value=String(Number((mm/lengthScale()).toPrecision(10)));editor.value=field.value;
+    field.dispatchEvent(new Event('input',{bubbles:true}));
+  }
   function position(){
     if(!widget||!enabled())return;
     const f=draft,sk=model.features.find(x=>x.id===f.sketch),frame=mesh.sketch_frames?.[sk?.id]||(sk&&currentConstructionFrame(sk));
@@ -2569,6 +2588,18 @@ style.textContent=`
       const d=f.type==='extrude'&&Number.isFinite(f.distance)?f.distance:0;
       const x=Number.isFinite(sk.x)?sk.x:0,y=Number.isFinite(sk.y)?sk.y:0;
       p=project(frame.origin.map((v,i)=>v+x*frame.x_dir[i]+y*frame.y_dir[i]+d*frame.normal[i]));
+    }
+    const axis=canDrag()?extrusionAxis():null;
+    if(handle){
+      handle.hidden=!axis||axis.n<.0025;handle.style.display=handle.hidden?'none':'grid';
+      if(!handle.hidden){
+        const d=gesture?.f===f?gesture.current:parseLength($(fieldId()).value);
+        const x=axis.a[0]+d*axis.dx,y=axis.a[1]+d*axis.dy;
+        const visible=x>=12&&x<=W()-12&&y>=12&&y<=H()-12;
+        handle.hidden=!visible&&!gesture;handle.style.display=handle.hidden?'none':'grid';
+        handle.style.left=(Math.max(12,Math.min(W()-12,x))-13)+'px';handle.style.top=(Math.max(12,Math.min(H()-12,y))-13)+'px';
+        handle.style.transform='rotate('+Math.atan2(axis.dy,axis.dx)+'rad)';
+      }
     }
     widget.style.left=Math.max(5,Math.min(W()-widget.offsetWidth-5,p[0]+14))+'px';
     widget.style.top=Math.max(5,Math.min(H()-widget.offsetHeight-5,p[1]-38))+'px';
@@ -2587,6 +2618,25 @@ style.textContent=`
       reverse=document.createElement('button');reverse.type='button';reverse.textContent='Reverse';reverse.onclick=()=>{const field=$(fieldId());if(!field||draft!==f)return;const raw=field.value.trim();const n=parseLength(raw);field.value=raw.startsWith('=')?'=-('+raw.slice(1)+')':String(-n/lengthScale());field.dispatchEvent(new Event('input',{bubbles:true}));editor.value=field.value;editor.focus();editor.select()};
       note=document.createElement('small');note.style.cssText='width:100%;overflow-wrap:anywhere;color:#b5c8cf';note.setAttribute('role','status');
       widget.append(editor,reverse,note);host.append(widget);
+      handle=document.createElement('button');handle.id='native_extrude_handle';handle.type='button';handle.setAttribute('aria-label','Drag extrusion distance');handle.title='Drag along the sketch normal; use the dimension field for exact entry';
+      handle.style.cssText='position:absolute;z-index:13;width:26px;height:26px;padding:0;border-radius:13px;background:#bcf36b;color:#172021;border:1px solid #e3ffbd;cursor:grab;touch-action:none;display:grid;place-items:center';
+      handle.textContent='➤';host.append(handle);
+      handle.addEventListener('pointerdown',e=>{
+        if(e.button!==0||!canDrag())return;const axis=extrusionAxis();if(!axis||axis.n<.0025)return;
+        e.preventDefault();e.stopPropagation();const value=parseLength($(fieldId()).value);
+        gesture={f:draft,id:e.pointerId,x:e.clientX,y:e.clientY,axis,start:value,current:value};handle.setPointerCapture(e.pointerId);handle.style.cursor='grabbing';
+      });
+      handle.addEventListener('pointermove',e=>{
+        const g=gesture;if(!g||g.id!==e.pointerId||draft!==g.f)return;e.preventDefault();e.stopPropagation();
+        const delta=((e.clientX-g.x)*g.axis.dx+(e.clientY-g.y)*g.axis.dy)/g.axis.n;
+        const value=g.start+delta;if(!Number.isFinite(value)||Math.abs(value)>1e6)return;
+        g.current=Math.abs(value)<1e-5?(value<0?-1e-5:1e-5):value;setDragDistance(g.current);
+      });
+      function end(e,cancel=false){const g=gesture;if(!g||g.id!==e.pointerId)return;e.preventDefault();e.stopPropagation();gesture=null;handle.style.cursor='grab';if(cancel&&draft===g.f)setDragDistance(g.start);else draw()}
+      handle.addEventListener('pointerup',e=>end(e));handle.addEventListener('pointercancel',e=>end(e,true));
+      handle.addEventListener('lostpointercapture',e=>{if(gesture?.id===e.pointerId)end(e,true)});
+      handle.addEventListener('keydown',e=>{if(e.key==='Escape'&&gesture){const g=gesture;gesture=null;handle.style.cursor='grab';setDragDistance(g.start);e.preventDefault();e.stopPropagation()}});
+
     }
     if(document.activeElement!==editor)editor.value=field.value;
     editor.disabled=field.disabled||['through_all','to_face'].includes(f.extent);
@@ -2607,6 +2657,7 @@ style.textContent=`
     if(preview&&enabled()&&preview.f===draft&&preview.base===model){
       const saved=mesh;mesh=preview.data;try{originalDraw()}finally{mesh=saved}
     }else originalDraw();
+    if(handle&&!handle.hidden&&canDrag()){const a=extrusionAxis(),d=gesture?.current??parseLength($(fieldId()).value);if(a&&a.n>=.0025){const p=[a.a[0]+d*a.dx,a.a[1]+d*a.dy];line(a.a,p,'#bcf36b',1.5)}}
     position();
   };
 })();
