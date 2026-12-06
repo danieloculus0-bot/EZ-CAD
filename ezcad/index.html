@@ -742,7 +742,7 @@ function expandSketchPatterns(entities,patterns){
         .finally(()=>{if(active()&&session===s){s.busy=false;s.report=null;scheduleDof();renderForm();draw()}});
     }
   }
-  function clearChain(){closeLineEntry();session.anchor=null;session.tangent=null;session.arcPoints=[];session.press=null;session.preview=null;session.chainSource=null;session.relationPick=null;session.dragPoint=null;session.dragPreview=null;session.cornerPick=null;session.group=[];session.patternEdit=null}
+  function clearChain(){closeLineEntry();session.relationHover=null;session.anchor=null;session.tangent=null;session.arcPoints=[];session.press=null;session.preview=null;session.chainSource=null;session.relationPick=null;session.dragPoint=null;session.dragPreview=null;session.cornerPick=null;session.group=[];session.patternEdit=null}
   function selectTool(tool){if(!active()||session.busy)return;dimPending=null;dimFirst=null;dimMode="general";closeDimEditor();clearChain();session.selectedEntity=null;session.tool=tool;renderForm();draw()}
   function point(e,orthogonal=false){return sketchSnap(sketchUnproject(...loc(e)),[...session.entities,...session.construction,...session.projected],8/view.zoom,session.anchor,orthogonal&&!e.altKey)}
   function segment(p){return [session.anchor,p]}
@@ -984,6 +984,22 @@ function expandSketchPatterns(entities,patterns){
     if(dimEditing?.row.parameter_id===row.parameter_id&&dimEditor)positionDimensionInput(dimEditor,box);
     return box;
   }
+  // Anchor relationship badges to the participating geometry, not a list index.
+  function relationAnchor(row,e){
+    const entities=session.dragPreview||session.entities,other=entities[row.b];
+    const midpoint=v=>Array.isArray(v)?[(v[0][0]+v[1][0])/2,(v[0][1]+v[1][1])/2]:v.circle?v.circle.slice(0,2):v.arc[1];
+    const getPoint=(v,role)=>v&&pointRoles(v).find(([name])=>name===role)?.[1];
+    const a=getPoint(e,row.point_a||"start"),b=getPoint(other,row.point_b||"start");
+    if(["fixed","projected_point"].includes(row.type)&&a)return a;
+    if(row.type==="coincident"&&a&&b)return [(a[0]+b[0])/2,(a[1]+b[1])/2];
+    if(row.type==="concentric")return getPoint(e,"center")||midpoint(e);
+    if(row.type==="tangent"&&a&&b)return [(a[0]+b[0])/2,(a[1]+b[1])/2];
+    return midpoint(e);
+  }
+  function relationBadgeHit(event){
+    const [x,y]=loc(event);
+    return session.annotations.find(v=>!v.dimension&&x>=v.x&&x<=v.x+v.w&&y>=v.y&&y<=v.y+v.h)
+  }
   function closeDimEditor(){const old=dimEditor;dimEditor=null;dimEditing=null;old?.remove()}
   function editDimension(row,screen,position){
     closeDimEditor();const s=session,e=s.entities[row.a],factor=row.type==="radius"&&e.circle?2:1,angular=["angle","line_angle"].includes(row.type);
@@ -1029,16 +1045,17 @@ function expandSketchPatterns(entities,patterns){
     previousDraw();if(!active()){closeDimEditor();dimPending=null;dimGesture=null;updateDofDisplay();return}updateDofDisplay();
     ctx.save();ctx.setLineDash([6,4]);session.construction.forEach((e,i)=>strokeEntity(e,session.mirrorAxis==="c"+i?"#ffb85c":"#9ca3af"));ctx.restore();ctx.save();ctx.setLineDash([3,3]);session.projected.forEach((e,i)=>{strokeEntity(e,"#d4a5ff");const p=Array.isArray(e)?[(e[0][0]+e[1][0])/2,(e[0][1]+e[1][1])/2]:e.circle?[e.circle[0]+e.circle[2],e.circle[1]]:e.arc[1];const q=sketchProject(p);ctx.fillStyle="#d4a5ff";ctx.fillText("P"+(i+1),q[0]+5,q[1]-5)});ctx.restore();
     try{const seeds=session.dragPreview||session.entities;for(const e of expandSketchPatterns(seeds,session.patterns).slice(seeds.length))strokeEntity(e,"#68d5b5")}catch{}
-    session.annotations=[];(session.dragPreview||session.entities).forEach((e,i)=>{strokeEntity(e,session.group.includes(i)||i===session.cornerPick||i===session.selectedEntity?"#ffb85c":session.report?.fixed_entities?.[i]?"#bcf36b":"#59c5ff");const p=Array.isArray(e)?[(e[0][0]+e[1][0])/2,(e[0][1]+e[1][1])/2]:e.circle?[e.circle[0]+e.circle[2],e.circle[1]]:e.arc[1];const q=sketchProject(p);ctx.fillStyle="#e1ffb1";ctx.fillText(String(i+1),q[0]+4,q[1]-5)});
+    const highlighted=session.constraints[session.relationHover];
+    session.annotations=[];(session.dragPreview||session.entities).forEach((e,i)=>{strokeEntity(e,highlighted&&[highlighted.a,highlighted.b].includes(i)||session.group.includes(i)||i===session.cornerPick||i===session.selectedEntity?"#ffb85c":session.report?.fixed_entities?.[i]?"#bcf36b":"#59c5ff");const p=Array.isArray(e)?[(e[0][0]+e[1][0])/2,(e[0][1]+e[1][1])/2]:e.circle?[e.circle[0]+e.circle[2],e.circle[1]]:e.arc[1];const q=sketchProject(p);ctx.fillStyle="#e1ffb1";ctx.fillText(String(i+1),q[0]+4,q[1]-5)});
     session.constraints.forEach((row,i)=>{
       const e=(session.dragPreview||session.entities)[row.a];if(!e)return;
       const p=Array.isArray(e)?[(e[0][0]+e[1][0])/2,(e[0][1]+e[1][1])/2]:e.circle?[e.circle[0]+e.circle[2],e.circle[1]]:e.arc[1];
       if(dimensionTypes.includes(row.type)){drawDimension(row,e,i);return}
-      const q=sketchProject(p),label=dimensionLabel(row,lengthScale(),lengthUnit()),rect=placeSketchLabel(q,ctx.measureText(label).width+10,16,W(),H(),session.annotations);
+      const q=sketchProject(relationAnchor(row,e)),label=dimensionLabel(row,lengthScale(),lengthUnit()),rect=placeSketchLabel(q,Math.max(20,ctx.measureText(label).width+10),19,W(),H(),session.annotations);
       if(!rect)return;
       const {x,y,w,h}=rect;
       line(q,[x+w/2,y+h/2],"#82959b",.8);
-      ctx.fillStyle="#172021";ctx.fillRect(x,y,w,h);ctx.fillStyle="#e1ffb1";ctx.fillText(label,x+5,y+12);
+      ctx.fillStyle=session.relationHover===i?"#4a3b27":"#172021";ctx.fillRect(x,y,w,h);ctx.strokeStyle=session.relationHover===i?"#ffb85c":"#637c86";ctx.lineWidth=.8;ctx.strokeRect(x+.5,y+.5,w-1,h-1);ctx.fillStyle="#e1ffb1";ctx.fillText(label,x+5,y+13);
       session.annotations.push({i,...rect});
     });
     if(dimPending?.session===session){const row=dimPending.row;drawDimension(row,session.entities[row.a],-1,true)}
@@ -1375,6 +1392,7 @@ function expandSketchPatterns(entities,patterns){
   window.addEventListener("pointermove",e=>{
     if(!active()||session.busy||e.target!==c||keyMode||drag)return;
     consume(e);const s=session;
+    const badge=relationBadgeHit(e);s.relationHover=badge?.i??null;
     if(dimGesture?.session===s){const xy=loc(e);if(Math.hypot(xy[0]-dimGesture.start[0],xy[1]-dimGesture.start[1])>4)dimGesture.moved=true;if(dimGesture.moved){dimOffsets()[dimGesture.row.parameter_id]=sketchUnproject(...xy);draw()}return}
     if(dimPending?.session===s){dimPending.position=sketchUnproject(...loc(e));inferPointPair(dimPending.position);draw();return}
     const a=s.anchor,p=point(e,s.tool==="line"&&!s.press?.fromAnchor);s.preview=null;
