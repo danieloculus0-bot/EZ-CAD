@@ -55,15 +55,27 @@ try:
         assert summary.inner_text()=='0 of 2 profiles selected'
         left=page.locator('[data-region-id="left"]')
         right=page.locator('[data-region-id="right"]')
-        left.click()
+        page.locator('[data-view=top]').click()
+        page.locator('#fit').click()
+        def model_screen(point):
+            box=page.locator('#canvas').bounding_box()
+            x,y=page.evaluate('(p)=>project(p).slice(0,2)',point)
+            return box['x']+x,box['y']+y
+        # Actual model viewport selection, not the Properties SVG.
+        page.mouse.move(*model_screen([12.7,12.7,0]))
+        page.mouse.click(*model_screen([12.7,12.7,0]))
         assert summary.inner_text()=='1 of 2 profiles selected'
         assert page.evaluate('draft.region_ids')==['left']
+        assert page.locator('#form input[type=checkbox][value=left]').is_checked()
         checkbox=page.locator('#form input[type=checkbox][value=right]')
         checkbox.focus();checkbox.press('Space')
         assert summary.inner_text()=='2 of 2 profiles selected'
-        right.click()
+        page.mouse.click(*model_screen([63.5,12.7,0]))
         assert page.evaluate('draft.region_ids')==['left']
         left.click()
+        assert summary.inner_text()=='0 of 2 profiles selected'
+        # Empty viewport space must not select anything.
+        page.mouse.click(*model_screen([38.1,12.7,0]))
         assert summary.inner_text()=='0 of 2 profiles selected'
         page.locator('#apply').click()
         assert page.evaluate('!!draft && model.features.length===1')
@@ -73,6 +85,29 @@ try:
         page.wait_for_function("!draft && model.features.length===2",timeout=20000)
         assert page.evaluate('model.features[1].region_ids')==['left','right']
         assert abs(page.evaluate('mesh.properties.volume')/25.4**3-1)<1e-6
+
+        # A ring with a hole and a separate island inside it: the hole is
+        # empty space, and clicking the island does not toggle the ring.
+        page.evaluate("""async()=>await commit({version:1,units:'in',features:[
+            {id:'ring',name:'Ring and island',type:'sketch',kind:'regions',plane:'XY',offset:0,
+             regions:[{id:'ring',outer:{circle:[0,0,25.4]},holes:[{circle:[0,0,15.24]}]},
+                      {id:'island',outer:{circle:[0,0,5.08]},holes:[]}]}
+        ]},'ring')""")
+        page.wait_for_function("!draft && model.features.length===1 && model.features[0].id==='ring'")
+        page.locator('[data-feature="extrude"]').click()
+        page.locator('[data-view=top]').click()
+        page.locator('#fit').click()
+        page.mouse.click(*model_screen([10,0,0]))
+        assert page.evaluate('draft.region_ids')==[]
+        page.mouse.click(*model_screen([0,0,0]))
+        assert page.evaluate('draft.region_ids')==['island']
+        page.mouse.click(*model_screen([20,0,0]))
+        assert page.evaluate('draft.region_ids')==['ring','island']
+        page.locator('[data-view=front]').click()
+        page.mouse.click(*model_screen([20,0,0]))
+        assert page.evaluate('draft.region_ids')==['ring','island']
+        page.locator('#cancel').click()
+        assert page.evaluate('!draft && model.features.length===1')
         assert not errors,errors
         print('PASS graphical line, tangent drag, closed region and extrusion')
 finally:
