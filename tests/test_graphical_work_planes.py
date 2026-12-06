@@ -508,3 +508,49 @@ class GraphicalWorkPlanes(unittest.TestCase):
         self.assertAlmostEqual(wire.Length(),12)
         self.assertTrue(wire.IsClosed())
         self.assertEqual(len(wire.Edges()),3)
+
+    def test_coupled_open_path_between_native_anchors(self):
+        import math
+        doc={'version':1,'units':'mm','features':[
+            {'id':'left','type':'datum_point','position':[0,0,0]},
+            {'id':'right','type':'datum_point','position':[6,0,0]},
+            {'id':'p','type':'path','path_space':'world','path_solver':'coupled',
+             'path_sources':[
+                {'id':'a','point_ref':'left'},
+                {'id':'b','origin_plane':'XY','position':[3,3,0],
+                 'segment_constraint':{'from':'a','length':5}},
+                {'id':'c','point_ref':'right','segment_constraint':{'from':'b','length':5}}]}],
+            'parameters':{'span':{'feature':'p','field':'spatial/c/length','expression':'5'}}}
+        for sign in (-1,1):
+            doc['features'][2]['path_sources'][1]['position']=[3,sign*3,0]
+            for target in (5,5.2,4.5,5):
+                doc['parameters']['span']['expression']=str(target)
+                before=json.dumps(doc,sort_keys=True)
+                path=preview(doc)['spatial_paths'][0]
+                a,b,c=path['points']
+                self.assertEqual(a,[0,0,0])
+                self.assertEqual(c,[6,0,0])
+                self.assertFalse(path['closed'])
+                self.assertEqual(path['network_dof'],0)
+                self.assertAlmostEqual(math.dist(a,b),5,places=6)
+                self.assertAlmostEqual(math.dist(b,c),target,places=6)
+                self.assertGreater(b[1]*sign,0)
+                self.assertEqual(json.dumps(doc,sort_keys=True),before)
+                self.assertEqual(set(path['seed_positions']),{'b'})
+                doc['features'][2]['path_sources'][1]['position']=path['seed_positions']['b']
+        doc['parameters']['span']['expression']='12'
+        with self.assertRaisesRegex(ValueError,'conflict|converge'):
+            preview(doc)
+
+    def test_coupled_open_relative_direction_at_fixed_endpoint(self):
+        from cadquery import Plane, Vector as V
+        from ezcad.spatial_closed import solve_spatial_network
+        rows=[{'id':'a'},{'id':'b','segment_constraint':{'from':'a','direction':'+X','length':3}},
+              {'id':'c','segment_constraint':{'from':'b','direction':'perpendicular','reference':'b'}}]
+        p,dof=solve_spatial_network(rows,[V(0,0,0),V(2.5,.2,0),V(3,4,0)],[None,Plane.named('XY'),None])
+        self.assertAlmostEqual(p[1].x,3,places=6)
+        self.assertAlmostEqual(p[1].y,0,places=6)
+        self.assertEqual(dof,0)
+        rows[2]['segment_constraint']={'from':'b','direction':'+U'}
+        with self.assertRaisesRegex(ValueError,'Local direction'):
+            solve_spatial_network(rows,p,[None,Plane.named('XY'),None])
