@@ -224,7 +224,7 @@ def rebuild(model, projection_receipts=None, holes=None):
                 if t == 'loft':
                     solid = loft_solid([dependency(sketches, k, 'Loft section') for k in f['sections']], profile, f.get('ruled', False))
                 elif t == 'extrude':
-                    from .modeling import extrusion_solid
+                    from .modeling import extrusion_solid, extrusion_extent
                     context=None
                     if f.get('extent')=='to_face':
                         prefix=features[:i]
@@ -233,18 +233,11 @@ def rebuild(model, projection_receipts=None, holes=None):
                         context=prism_context(prefix,shape)
                     if source_sketch.get('kind')=='regions':
                         from .regions import extrude_regions
-                        if f.get('taper',0) or f.get('extent','one_side') in ('to_face','through_all'):
-                            raise ValueError('Selected regions currently support one-sided, symmetric and two-sided untapered extrusion')
-                        extent=f.get('extent','one_side')
-                        if extent=='one_side':
-                            distance=number(f['distance']);back=0
-                        elif extent=='symmetric':
-                            distance=positive(f['distance']);back=distance/2
-                        elif extent=='two_sided':
-                            back=positive(f['back_distance']);distance=positive(f['distance'])+back
-                        else:raise ValueError('Unknown extrusion extent')
+                        plane=sketch_workplane(source_sketch).plane
+                        distance,back,taper=extrusion_extent(plane,f,shape,context)
+                        if taper:raise ValueError('Selected regions currently require untapered extrusion')
                         solid=extrude_regions(source_sketch,f.get('region_ids'),distance)
-                        if back:solid=solid.translate(sketch_workplane(source_sketch).plane.zDir.multiply(-back))
+                        if back:solid=solid.translate(plane.zDir.multiply(-back))
                     else:
                         solid=extrusion_solid(wp,f,shape,context)
                 elif t == 'sweep':
