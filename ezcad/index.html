@@ -2009,6 +2009,14 @@ function moveMixedHandle(loop,handle,p){
     const editor=dimensionEditor;dimensionEditor=null;
     editor?.input.remove();
   }
+  function removeDirection(s,id){
+    if(!valid(s))return;
+    const row=s.f.path_sources.find(r=>r.id===id),constraint=row?.segment_constraint;
+    if(!constraint||constraint.direction==='free')return;
+    if(constraint.length==null)delete row.segment_constraint;
+    else{constraint.direction='free';delete constraint.reference;delete constraint.angle}
+    s.segmentVertex=id;preview(s);
+  }
   function dimensionLabel(s,i){
     const row=s.f.path_sources[i],constraint=row.segment_constraint,named=binding(s,row.id);
     const actual=Math.hypot(...sub(s.world[i],s.world[i-1]));
@@ -2062,14 +2070,15 @@ function moveMixedHandle(loop,handle,p){
         dimensionLayer.append(button);
       }
       button.textContent=dimensionLabel(s,i);
-      button.title=row.position?'Double-click to edit driving length':'Fixed reference length';
+      button.title=row.position?'Double-click to edit driving length; right-click to remove direction relation':'Fixed reference length';
+      button.oncontextmenu=e=>{e.preventDefault();e.stopPropagation();removeDirection(s,id)};
       button.style.left=x+'px';button.style.top=y+'px';
       button.style.color=row.segment_constraint?'#bcf36b':'#c5d2d9';
       button.style.borderColor=id===s.segmentVertex?'#ffcf70':'#50636e';
       button.style.visibility=dimensionEditor?.id===id?'hidden':'visible';
       if(dimensionEditor?.id===id){dimensionEditor.input.style.left=button.style.left;dimensionEditor.input.style.top=button.style.top}
     }
-    for(const button of dimensionLayer.querySelectorAll('button'))if(!seen.has(button.dataset.spatialDimension))button.remove();
+    for(const button of dimensionLayer.querySelectorAll('button[data-spatial-dimension]'))if(!seen.has(button.dataset.spatialDimension))button.remove();
     if(dimensionEditor&&!seen.has(dimensionEditor.id))closeDimensionEditor();
   }
   function clear(){
@@ -2133,7 +2142,7 @@ function moveMixedHandle(loop,handle,p){
     }
     const actual=i>0&&s.world[i]&&s.world[i-1]?Math.hypot(...sub(s.world[i],s.world[i-1])):null;
     $('spatial_segment_readout').textContent=actual==null?'':(free?'Current length: ':'Reference length (snapped endpoint): ')+displayLength(actual)+' '+lengthUnit();
-    $('spatial_dof').textContent=s.checked&&s.dof?.length===rows.length?'Local endpoint DOF: '+s.dof.reduce((a,b)=>a+b,0)+(i>0?' · selected endpoint '+s.dof[i]:''):'Local endpoint DOF: awaiting exact preview';
+    $('spatial_dof').textContent=s.f.path_closed?(s.checked&&Number.isInteger(s.networkDof)?'Coupled numerical DOF: '+s.networkDof:'Coupled numerical DOF: awaiting exact preview'):s.checked&&s.dof?.length===rows.length?'Local endpoint DOF: '+s.dof.reduce((a,b)=>a+b,0)+(i>0?' · selected endpoint '+s.dof[i]:''):'Local endpoint DOF: awaiting exact preview';
   }
   async function preview(s){
     const serial=++revision;
@@ -2141,7 +2150,11 @@ function moveMixedHandle(loop,handle,p){
     if(!valid(s))return;
     $('apply').disabled=true;
     $('spatial_sketch_count').textContent=s.f.path_sources.length+' vertices';
-    $('spatial_sketch_remove').disabled=!s.f.path_sources.length;
+    $('spatial_sketch_remove').disabled=!s.f.path_sources.length||!!s.f.path_closed;
+    $('spatial_close_path').disabled=s.f.path_sources.length<3;
+    $('spatial_close_path').checked=!!s.f.path_closed;
+    $('spatial_closure_controls').hidden=!s.f.path_closed;
+    $('spatial_closing_length').value=s.f.closing_length==null?'':displayLength(s.f.closing_length);
     $('spatial_projected_count').textContent=s.f.projected_sources.length+' projected reference edge(s)';
     $('spatial_remove_projection').disabled=!s.f.projected_sources.length;
     const last=s.f.path_sources.at(-1),free=last?.segment_constraint?null:last?.position;
@@ -2161,8 +2174,10 @@ function moveMixedHandle(loop,handle,p){
       if(!valid(s)||revision!==serial)return;
       const path=data.spatial_paths?.find(p=>p.id===s.f.id);
       if(!path||path.points.length!==s.f.path_sources.length||path.projected?.length!==s.f.projected_sources.length)throw Error('Missing exact 3D sketch receipt');
-      s.world=path.points;s.projected=path.projected;s.dof=path.endpoint_dof;s.checked=true;syncSegment(s,true);
-      const total=s.world.slice(1).reduce((sum,p,i)=>sum+Math.hypot(...sub(p,s.world[i])),0);
+      s.world=path.points;s.projected=path.projected;s.dof=path.endpoint_dof;s.networkDof=path.network_dof;s.checked=true;syncSegment(s,true);
+      const closing=path.closed?Math.hypot(...sub(s.world[0],s.world.at(-1))):0;
+      const total=closing+s.world.slice(1).reduce((sum,p,i)=>sum+Math.hypot(...sub(p,s.world[i])),0);
+      $('spatial_closing_actual').textContent=path.closed?'Closing length: '+Number(displayLength(closing).toPrecision(8))+' '+lengthUnit():'';
       note.textContent='Live 3D sketch · '+Number((total/lengthScale()).toPrecision(8))+' '+lengthUnit()+' total length'+(path.projected.length?' · '+path.projected.length+' projected reference edge(s)':'');
       $('apply').disabled=false;draw();
     }catch(e){if(valid(s)&&revision===serial){note.textContent=e.message;draw()}}
@@ -2177,6 +2192,7 @@ function moveMixedHandle(loop,handle,p){
       if(!ok||!valid(s))return;
       if($('spatial_history_input'))$('spatial_history_input').disabled=true;
     }
+    if(s.f.path_closed&&!s.edgeMode){window.ezcadCancelGeometryPick(s.pick);return}
     if(valid(s))window.ezcadPickDatumGeometry(s.edgeMode?'datum_curve':s.project?'spatial_inspect_point':'spatial_path_point',s.pick,{planeHit:(x,y)=>planeHit(s,x,y)});
   }
   const previousStart=startFeature;
@@ -2184,7 +2200,7 @@ function moveMixedHandle(loop,handle,p){
     if(type!=='path')return previousStart(type);
     if(draft){status('Finish or cancel the active command first',true);return}
     if(model.features.some(f=>!f.suppressed&&['component','mesh_body','sheet_face','faceted_brep'].includes(f.type))){status('3D sketches currently support native part documents',true);return}
-    draft={id:uid(),type:'path',name:'3D Sketch '+(model.features.filter(f=>f.type==='path').length+1),path_space:'world',path_sources:[],projected_sources:[],curve:'polyline'};
+    draft={id:uid(),type:'path',name:'3D Sketch '+(model.features.filter(f=>f.type==='path').length+1),path_space:'world',path_sources:[],projected_sources:[],path_closed:false,curve:'polyline'};
     mode='model';renderForm();draw();
   };
   const previousRender=renderForm;
@@ -2198,8 +2214,20 @@ function moveMixedHandle(loop,handle,p){
     session=s;
     $('vlabel').textContent='3D SKETCH · MODEL SPACE';
     $('hint').textContent='Pick points on the selected plane or snap to native geometry. Orbit and pan normally.';
-    host.innerHTML='<h3>'+escape(f.name)+'</h3><div id="spatial_sketch_panel"><p>Draw connected 3D line segments. Change the drawing plane at any point.</p>'+(!model.features.some(x=>x.id===f.id)&&!f.path_sources.length&&!f.projected_sources.length?'<button id="spatial_legacy_path">Local sweep path / spline</button>':'')+(model.features.some(x=>x.id===f.id)?'<button id="spatial_history_input">Show input geometry</button>':'')+select('Drawing plane','spatial_sketch_plane',opts,s.plane)+'<div class="actions"><button id="spatial_sketch_normal">Look at plane</button><button id="spatial_sketch_pick">Draw line / pick point</button><button id="spatial_sketch_remove">Remove last point</button></div><div class="actions"><button id="spatial_project_edge">Project geometry</button><button id="spatial_remove_projection">Remove last projection</button></div><p id="spatial_projected_count"></p><label><input id="spatial_project" type="checkbox"> Project native point onto drawing plane</label><div id="spatial_precision" hidden><p>Exact last free point on its source plane ('+lengthUnit()+')</p><label>Local U <input id="spatial_u" type="text"></label><label>Local V <input id="spatial_v" type="text"></label><button id="spatial_set_point">Set exact position</button></div><div id="spatial_segment_controls" hidden><h4>Segment constraints</h4><label>Segment <select id="spatial_segment"></select></label><p id="spatial_segment_readout"></p><label>Driving length ('+lengthUnit()+') <input id="spatial_segment_length" type="text" placeholder="Free or =equation"></label><label>Dimension name (optional) <input id="spatial_segment_name" type="text" placeholder="d1"></label><label>Direction <select id="spatial_segment_direction"><option value="free">Free bearing</option><option value="parallel">Parallel to segment</option><option value="antiparallel">Opposite to segment</option><option value="perpendicular">Perpendicular to segment</option><option value="angle">Angle to segment</option>'+['X','Y','Z','U','V'].flatMap(axis=>['+','-'].map(sign=>'<option value="'+sign+axis+'">'+sign+axis+(axis==='U'||axis==='V'?' (endpoint plane)':' (global)')+'</option>')).join('')+'</select></label><label id="spatial_reference_row" hidden>Earlier segment <select id="spatial_segment_reference"></select></label><label id="spatial_angle_row" hidden>Angle (degrees) <input id="spatial_segment_angle" type="number" min="0" max="180" step="any"></label><p id="spatial_dof" aria-live="polite"></p><div class="actions"><button id="spatial_set_segment">Set constraint</button><button id="spatial_clear_segment">Clear constraint</button></div><p>Driving dimensions move only a free endpoint on its selected plane. Native snaps remain fixed.</p></div><p id="spatial_sketch_count"></p><p id="spatial_sketch_note" aria-live="polite"></p><div class="actions"><button class="primary" id="apply" disabled>Finish 3D Sketch</button><button id="cancel">Cancel</button></div></div>';
+    host.innerHTML='<h3>'+escape(f.name)+'</h3><div id="spatial_sketch_panel"><p>Draw connected 3D line segments. Change the drawing plane at any point.</p>'+(!model.features.some(x=>x.id===f.id)&&!f.path_sources.length&&!f.projected_sources.length?'<button id="spatial_legacy_path">Local sweep path / spline</button>':'')+(model.features.some(x=>x.id===f.id)?'<button id="spatial_history_input">Show input geometry</button>':'')+select('Drawing plane','spatial_sketch_plane',opts,s.plane)+'<div class="actions"><button id="spatial_sketch_normal">Look at plane</button><button id="spatial_sketch_pick">Draw line / pick point</button><button id="spatial_sketch_remove">Remove last point</button></div><label><input id="spatial_close_path" type="checkbox"> Close path</label><div id="spatial_closure_controls" hidden><label>Closing edge driving length ('+lengthUnit()+') <input id="spatial_closing_length" type="text" placeholder="Free"></label><button id="spatial_set_closing">Set closing length</button><p id="spatial_closing_actual"></p><p>Closed paths solve all free plane points together, up to 40 vertices.</p></div><div class="actions"><button id="spatial_project_edge">Project geometry</button><button id="spatial_remove_projection">Remove last projection</button></div><p id="spatial_projected_count"></p><label><input id="spatial_project" type="checkbox"> Project native point onto drawing plane</label><div id="spatial_precision" hidden><p>Exact last free point on its source plane ('+lengthUnit()+')</p><label>Local U <input id="spatial_u" type="text"></label><label>Local V <input id="spatial_v" type="text"></label><button id="spatial_set_point">Set exact position</button></div><div id="spatial_segment_controls" hidden><h4>Segment constraints</h4><label>Segment <select id="spatial_segment"></select></label><p id="spatial_segment_readout"></p><label>Driving length ('+lengthUnit()+') <input id="spatial_segment_length" type="text" placeholder="Free or =equation"></label><label>Dimension name (optional) <input id="spatial_segment_name" type="text" placeholder="d1"></label><label>Direction <select id="spatial_segment_direction"><option value="free">Free bearing</option><option value="parallel">Parallel to segment</option><option value="antiparallel">Opposite to segment</option><option value="perpendicular">Perpendicular to segment</option><option value="angle">Angle to segment</option>'+['X','Y','Z','U','V'].flatMap(axis=>['+','-'].map(sign=>'<option value="'+sign+axis+'">'+sign+axis+(axis==='U'||axis==='V'?' (endpoint plane)':' (global)')+'</option>')).join('')+'</select></label><label id="spatial_reference_row" hidden>Earlier segment <select id="spatial_segment_reference"></select></label><label id="spatial_angle_row" hidden>Angle (degrees) <input id="spatial_segment_angle" type="number" min="0" max="180" step="any"></label><p id="spatial_dof" aria-live="polite"></p><div class="actions"><button id="spatial_set_segment">Set constraint</button><button id="spatial_clear_segment">Clear constraint</button></div><p>Driving dimensions move only a free endpoint on its selected plane. Native snaps remain fixed.</p></div><p id="spatial_sketch_count"></p><p id="spatial_sketch_note" aria-live="polite"></p><div class="actions"><button class="primary" id="apply" disabled>Finish 3D Sketch</button><button id="cancel">Cancel</button></div></div>';
     s.panel=$('spatial_sketch_panel');
+    $('spatial_close_path').onchange=()=>{
+      if($('spatial_close_path').checked&&f.path_sources.length>40){$('spatial_close_path').checked=false;status('Closed paths support up to 40 vertices',true);return}
+      f.path_closed=$('spatial_close_path').checked;
+      if(!f.path_closed)delete f.closing_length;
+      preview(s);arm(s);
+    };
+    $('spatial_set_closing').onclick=()=>{
+      const raw=$('spatial_closing_length').value.trim(),value=raw?parseLength(raw):null;
+      if(value!==null&&(!Number.isFinite(value)||value<=1e-6||value>1e6)){status('Enter a positive closing length',true);return}
+      if(value===null)delete f.closing_length;else f.closing_length=value;
+      preview(s);
+    };
     $('spatial_segment').onchange=()=>{s.segmentVertex=$('spatial_segment').value;syncSegment(s);draw()};
     $('spatial_segment_direction').onchange=()=>syncRelation(s);
     $('spatial_set_segment').onclick=()=>{
@@ -2217,7 +2245,7 @@ function moveMixedHandle(loop,handle,p){
       let relation={};
       if(relativeDirections.includes(direction)){
         const reference=$('spatial_segment_reference').value,angleRaw=$('spatial_segment_angle').value.trim(),angle=Number(angleRaw);
-        if(!reference||target===null){status('Relative direction needs an earlier segment and driving length',true);return}
+        if(!reference||(!f.path_closed&&target===null)){status('Relative direction needs an earlier segment; open paths also need a driving length',true);return}
         if(direction==='angle'&&(!angleRaw||!Number.isFinite(angle)||angle<0||angle>180)){status('Enter an angle from 0 to 180 degrees',true);return}
         relation={reference,...(direction==='angle'?{angle}:{})};
       }
@@ -2275,6 +2303,7 @@ function moveMixedHandle(loop,handle,p){
         f.projected_sources.push({id:uid(),source:data.projection_source,ref:copy(ref),project_plane:plane});
         preview(s);arm(s);return;
       }
+      if(f.path_closed){status('Open the path before adding more vertices',true);return}
       if(f.path_sources.length>=200){status('Maximum 200 points',true);return}
       let p=item.points?.[0];if(!p)return;
       let row;
@@ -2310,9 +2339,10 @@ function moveMixedHandle(loop,handle,p){
     oldDraw();
     if(mode!=='model'){renderDimensions(null);return}
     const s=session;
-    const renderPath=(pts,color)=>{
+    const renderPath=(pts,color,closed=false)=>{
       const q=pts.map(p=>project(p));
       for(let i=1;i<q.length;i++)line(q[i-1],q[i],color,2);
+      if(closed&&q.length>=3)line(q.at(-1),q[0],color,2);
       ctx.fillStyle=color;
       for(const p of q){ctx.beginPath();ctx.arc(p[0],p[1],3.5,0,2*Math.PI);ctx.fill()}
     };
@@ -2328,7 +2358,7 @@ function moveMixedHandle(loop,handle,p){
       }
       ctx.restore();
     }
-    for(const p of selectionGeometry().spatial_paths||[])if(p.id!==draft?.id){renderPath(p.points,selected===p.id?'#bcf36b':'#62cce0');drawProjected(p.projected)}
+    for(const p of selectionGeometry().spatial_paths||[])if(p.id!==draft?.id){renderPath(p.points,selected===p.id?'#bcf36b':'#62cce0',p.closed);drawProjected(p.projected)}
     if(valid(s)){
       const frame=frameFor(s);
       if(frame){
@@ -2336,7 +2366,7 @@ function moveMixedHandle(loop,handle,p){
         const corners=[[-1,-1],[1,-1],[1,1],[-1,1]].map(([u,v])=>project(frame.origin.map((a,i)=>a+r*(u*frame.x_dir[i]+v*frame.y_dir[i]))));
         ctx.beginPath();corners.forEach((p,i)=>i?ctx.lineTo(p[0],p[1]):ctx.moveTo(p[0],p[1]));ctx.closePath();ctx.fillStyle='#62cce015';ctx.strokeStyle='#62cce050';ctx.fill();ctx.stroke();
       }
-      renderPath(s.world,'#bcf36b');drawProjected(s.projected);
+      renderPath(s.world,'#bcf36b',s.f.path_closed);drawProjected(s.projected);
       for(let i=1;i<s.world.length;i++){
         const row=s.f.path_sources[i],constraint=row?.segment_constraint;
         if(!row||(!constraint&&row.id!==s.segmentVertex))continue;
