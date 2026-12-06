@@ -186,3 +186,50 @@ class GraphicalWorkPlanes(unittest.TestCase):
             tangent_face_plane(wall,unrelated,.5)
         with self.assertRaisesRegex(ValueError,'curved face'):
             tangent_face_plane(cap,ring,.5)
+
+    def test_world_sketch_associative_plane_and_vertex_sources(self):
+        doc=base();data=preview(doc)
+        r=refs(doc)
+        top=next(v for v in data['edge_refs'] if v['topology']['role']==['mid','min','max'])
+        doc['features'] += [
+            datum('plane','face_offset',[r['mid','mid','max']],5),
+            {'id':'path1','type':'path','path_space':'world','curve':'polyline','path_sources':[
+                {'id':'v1','origin_plane':'XY','position':[0,0,0]},
+                {'id':'v2','datum_ref':'plane','position':[3,4,0]},
+                {'id':'v3','source':'e','ref':top,'endpoint':0}]},
+            {'id':'path2','type':'path','path_space':'world','curve':'polyline','path_sources':[
+                {'id':'w1','path_ref':'path1','path_vertex':'v2'},
+                {'id':'w2','origin_plane':'XZ','position':[60,50,0]}]}]
+        for height in (10,20):
+            doc=json.loads(json.dumps(doc))
+            doc['features'][1]['distance']=height
+            paths={p['id']:p for p in preview(doc)['spatial_paths']}
+            a,b=paths['path1'],paths['path2']
+            self.assertEqual(a['vertex_ids'],['v1','v2','v3'])
+            self.assertAlmostEqual(a['points'][1][2],height+5)
+            self.assertAlmostEqual(a['points'][2][2],height)
+            self.assertEqual(b['points'][0],a['points'][1])
+            self.assertEqual(b['points'][1],[60,0,50])
+        doc['features'][-1]['path_sources'][0]['path_vertex']='missing'
+        with self.assertRaisesRegex(ValueError,'earlier active'):
+            preview(doc)
+
+    def test_world_path_without_solid_and_legacy_local_compatibility(self):
+        from ezcad.advanced import path_points,path_wire
+        import cadquery as cq
+        path={'id':'p','type':'path','path_space':'world','curve':'polyline','path_sources':[
+            {'id':'a','origin_plane':'XY','position':[0,0,0]},
+            {'id':'b','origin_plane':'XZ','position':[0,12,0]},
+            {'id':'c','origin_plane':'YZ','position':[4,12,0]}]}
+        doc={'version':1,'units':'in','features':[path]}
+        receipt=preview(doc)
+        self.assertEqual(receipt['spatial_paths'][0]['points'],[[0,0,0],[0,0,12],[0,4,12]])
+        self.assertIsNone(receipt['properties'])
+        world={'path_space':'world','path':receipt['spatial_paths'][0]['points']}
+        self.assertAlmostEqual(path_wire(cq.Plane.named('XY'),world).Length(),16)
+        local={'path':[[0,0,0],[0,0,12],[0,4,12]]}
+        self.assertAlmostEqual(path_wire(cq.Plane.named('XY'),local).Length(),16)
+        with self.assertRaisesRegex(ValueError,'local Z'):
+            path_points({'path':[[0,0,0],[1,0,0]]})
+        with self.assertRaisesRegex(ValueError,'profile origin'):
+            path_wire(cq.Plane.named('YZ'),world)
