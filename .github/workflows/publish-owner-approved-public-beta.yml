@@ -1,0 +1,71 @@
+name: Publish owner-approved public testing beta
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/publish-owner-approved-public-beta.yml']
+  workflow_dispatch:
+permissions:
+  contents: write
+  actions: read
+concurrency:
+  group: owner-approved-beta-c9f89b6bdff8
+  cancel-in-progress: false
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      SOURCE: c9f89b6bdff882f828d505e617d7f3923a4e6514
+      BUILT: 588c06aa5c38d97093af3e19e0d9c26fccc6f4de
+      RUN_ID: '47596437581'
+      TAG: windows-beta-c9f89b6bdff8
+    steps:
+      - name: Verify exact tested artifact provenance
+        run: |
+          set -euo pipefail
+          test "$GH_REPO" = 'danieloculus0-bot/EZ-CAD'
+          run=$(gh api "repos/$GH_REPO/actions/runs/$RUN_ID")
+          jq -e --arg sha "$SOURCE" '.head_sha==$sha and .event=="pull_request" and .status=="completed" and .conclusion=="success"' <<< "$run" >/dev/null
+          source_tree=$(gh api "repos/$GH_REPO/git/commits/$SOURCE" --jq '.tree.sha')
+          built_tree=$(gh api "repos/$GH_REPO/git/commits/$BUILT" --jq '.tree.sha')
+          test "$source_tree" = "$built_tree"
+          jobs=$(gh api "repos/$GH_REPO/actions/runs/$RUN_ID/jobs")
+          jq -e '[.jobs[] | select(.id==145914402760 and .conclusion=="success") | .steps[] | select(.name=="Install and exercise packaged CAD runtime" and .conclusion=="success")] | length==1' <<< "$jobs" >/dev/null
+          for spec in '15965433945:EZ-CAD-INTERNAL-TESTED-Windows-x64' '15965746004:bundled-test-qualification'; do
+            id=${spec%%:*}; name=${spec#*:}
+            gh api "repos/$GH_REPO/actions/artifacts/$id" | jq -e --arg name "$name" --arg sha "$SOURCE" --argjson run "$RUN_ID" '.name==$name and .expired==false and .workflow_run.id==$run and .workflow_run.head_sha==$sha' >/dev/null
+          done
+      - name: Download exact tested installer and qualification receipt
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          gh run download "$RUN_ID" --repo "$GH_REPO" --name EZ-CAD-INTERNAL-TESTED-Windows-x64 --dir dist
+          gh run download "$RUN_ID" --repo "$GH_REPO" --name bundled-test-qualification --dir dist
+          cd dist
+          sed -i 's/\r$//' EZ-CAD-Setup-x64.exe.sha256
+          grep -Eq '^[a-fA-F0-9]{64}  EZ-CAD-Setup-x64\.exe$' EZ-CAD-Setup-x64.exe.sha256
+          test "$(wc -l < EZ-CAD-Setup-x64.exe.sha256)" -eq 1
+          sha256sum --check EZ-CAD-Setup-x64.exe.sha256
+          jq -e '.strict_suite_passed==false and .internal_candidate_only==true and .known_experimental_failure_acknowledged==true and .tests_run==974 and (.errors|length)==0 and (.unexpected_successes|length)==0 and (.failures|length)==1 and .failures[0].test=="test_joint_camera.HeadPipeline.test_full_photo_pipeline_geometry_at_detector_noise"' bundled-test-receipt.json >/dev/null
+      - name: Publish immutable public testing beta
+        run: |
+          set -euo pipefail
+          if gh release view "$TAG" --repo "$GH_REPO" >/dev/null 2>&1; then
+            echo 'Release already exists; no assets overwritten.'
+            exit 0
+          fi
+          cat > /tmp/ezcad-beta-notes.md <<'EOF'
+          ## EZ-CAD 0.4.0 public testing beta
+          Owner-approved beta for real-world usability testing, not a production-qualified CAD release.
+
+          **Download:** EZ-CAD-Setup-x64.exe is the full Windows x64 installer. Unsigned; SHA-256 receipt included. Optional AI model weights are provisioned separately.
+
+          **Verified:** Windows installer compilation, bootstrap interface, Start menu shortcut, staged installation/update/rollback, installed CAD geometry, local human model provisioning and installed acceptance, and uninstallation passed in [Windows build 47596437581](https://github.com/danieloculus0-bot/EZ-CAD/actions/runs/47596437581). The later dedicated drawing snap browser check also passed, on a separate candidate revision.
+
+          **Known limitations:** The bundled suite ran 974 tests with three skips and one experimental photo-reconstruction accuracy failure (1.544 mm versus a 1.3 mm target). Full qualification has not passed. OCR and 3MF interoperability have skipped coverage. Reconstruction fidelity, complex assemblies, advanced mesh operations, CAM and FEA are still being tested; real-person likeness is not independently established.
+
+          **Provenance:** source c9f89b6bdff882f828d505e617d7f3923a4e6514; tested PR merge 588c06aa5c38d97093af3e19e0d9c26fccc6f4de; identical source tree required by publication workflow. Exact tested binary and original test receipt retained. No claim that later changes are included.
+          EOF
+          gh release create "$TAG" dist/EZ-CAD-Setup-x64.exe dist/EZ-CAD-Setup-x64.exe.sha256 dist/bundled-test-receipt.json --repo "$GH_REPO" --target "$SOURCE" --title "EZ-CAD 0.4.0 BETA (Windows x64)" --prerelease --latest=false --notes-file /tmp/ezcad-beta-notes.md
