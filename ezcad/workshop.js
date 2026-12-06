@@ -1987,15 +1987,19 @@ renderForm=function(){
     if(f.type==='fillet'){
         host.insertAdjacentHTML('beforeend',select('Radius mode','fillet_mode',[['constant','Constant radius'],['variable','Variable radius (linear)'],['individual','Individual edge radii']],f.fillet_mode||'constant')+field('End radius','f_end_radius',f.end_radius??f.size)+'<label><input type="checkbox" id="flip_radius" '+(f.flip_radius?'checked':'')+'> Flip radius direction</label><p>Variable mode requires a single picked straight edge. Radius direction follows the kernel contour; use Flip to reverse.</p>');
         const sync=()=>{$('f_end_radius').disabled=$('fillet_mode').value!=='variable';$('f_end_radius').closest('.field').hidden=$('f_end_radius').disabled};
-        $('fillet_mode').onchange=()=>{f.fillet_mode=$('fillet_mode').value;sync()};
+        const syncFillet=()=>{f.fillet_mode=$('fillet_mode').value;f.flip_radius=$('flip_radius').checked;if(f.fillet_mode==='variable')f.end_radius=readNumeric('f_end_radius');sync()};
+        for(const id of ['fillet_mode','flip_radius','f_end_radius'])$(id).oninput=syncFillet;
+        $('fillet_mode').onchange=syncFillet;
         const old=$('apply').onclick;
-        $('apply').onclick=()=>{f.fillet_mode=$('fillet_mode').value;f.flip_radius=$('flip_radius').checked;if(f.fillet_mode==='variable'){f.end_radius=readNumeric('f_end_radius');if(!Number.isFinite(f.end_radius)){status('Invalid end radius',true);return}}old()};
-        sync();
+        $('apply').onclick=()=>{syncFillet();if(f.fillet_mode==='variable'&&(!Number.isFinite(f.end_radius)||f.end_radius<=0)){status('Enter a positive end radius',true);return}old()};
+        syncFillet();
     }
     if(f.type==='shell'){
         host.insertAdjacentHTML('beforeend',select('Thickness direction','shell_direction',[['inward','Inward'],['outward','Outward']],f.shell_direction||'inward')+select('Corner style','shell_join',[['arc','Round'],['intersection','Sharp']],f.shell_join||'arc')+'<p id="shell_multi_note">Click opening faces to toggle multiple. </p>');
         const sync=()=>{$('shell_multi_note').textContent=(f.face_refs?.length||0)+' opening faces selected. Click to toggle.'};
-        const old=$('apply').onclick;$('apply').onclick=()=>{f.shell_direction=$('shell_direction').value;f.shell_join=$('shell_join').value;old()};
+        const syncShell=()=>{f.shell_direction=$('shell_direction').value;f.shell_join=$('shell_join').value};
+        $('shell_direction').oninput=syncShell;$('shell_join').oninput=syncShell;syncShell();
+        const old=$('apply').onclick;$('apply').onclick=()=>{syncShell();old()};
         const clear=$('clear_refs');if(clear){const oldClear=clear.onclick;clear.onclick=()=>{delete f.face_refs;oldClear()}}
         sync();
     }
@@ -2079,8 +2083,11 @@ renderForm=function(){
             $('f_second_size').closest('.field').hidden=!unequal;
             $('chamfer_face_note').textContent=unequal?(f.chamfer_face?'Reference face selected.':'Select one edge, then Shift-click its adjacent planar face.'):'';
         }
-        $('chamfer_mode').onchange=()=>{f.chamfer_mode=$('chamfer_mode').value;refreshChamfer()};
+        const syncChamfer=()=>{f.chamfer_mode=$('chamfer_mode').value;f.second_size=readNumeric('f_second_size');refreshChamfer()};
+        $('chamfer_mode').oninput=syncChamfer;
+        $('chamfer_mode').onchange=syncChamfer;
         $('f_second_size').oninput=()=>{f.second_size=readNumeric('f_second_size')};
+        syncChamfer();
         const old=$('apply').onclick;
         $('apply').onclick=()=>{if(f.chamfer_mode==='two_distance')f.second_size=readNumeric('f_second_size');old()};
         refreshChamfer();
@@ -3020,4 +3027,21 @@ style.textContent=`
   const prior=showMesh;showMesh=function(data,doFit=false){prior(data,doFit);refresh()};
   const render=renderForm;renderForm=function(){const result=render();refresh();return result};
   refresh();
+})();
+
+// The ordinary Properties fields and focused canvas share the native feature
+// transaction. Do not intercept sketch commands, popup menus, or the separate
+// in-canvas dimension editor supplied by the shared preview controller.
+(()=>{
+    const commands=new Set(['extrude','revolve','hole','fillet','chamfer','shell','loft','sweep','rib','linear_pattern','circular_pattern']);
+    window.addEventListener('keydown',e=>{
+        if(e.defaultPrevented||e.isComposing||e.repeat||e.ctrlKey||e.altKey||e.metaKey||e.shiftKey||mode!=='model'||!commands.has(draft?.type))return;
+        const target=e.target,field=$('form').contains(target)&&target.tagName==='INPUT'&&['text','number','search'].includes(target.type);
+        const canvas=target===c;
+        if(!field&&!canvas)return;
+        if(e.key!=='Enter'&&e.key!=='Escape')return;
+        const button=$(e.key==='Enter'?'apply':'cancel');
+        if(!button||button.disabled)return;
+        e.preventDefault();e.stopImmediatePropagation();button.click();
+    });
 })();
