@@ -2006,7 +2006,9 @@ renderForm();draw();
 
 /* Precise advanced native extent and chamfer controls. */
 const advancedNativeRender=renderForm;
+let extentFacePick=null;
 renderForm=function(){
+    if(extentFacePick!==draft)extentFacePick=null;
     advancedNativeRender();
     const f=draft;if(!f)return;
     const host=$('form');
@@ -2025,9 +2027,18 @@ renderForm=function(){
             $('termination_note').textContent=face?(f.termination_face?'Termination face selected':'Pick a visible parallel planar face'):through?'Cut through the current solid bounds in the chosen direction.':'';
         }
         $('extrude_taper').oninput=()=>{f.taper=readNumeric('extrude_taper')};
-        $('extent_direction').onchange=()=>{f.direction=$('extent_direction').value};
-        $('f_extent').addEventListener('input',()=>{if($('f_extent').value!=='one_side'){f.taper=0;$('extrude_taper').value='0'}refreshExtent()});
-        $('extent_pick_face').onclick=async()=>{if(model.features.some(x=>x.id===f.id))await loadSelectionInput(f);if(draft===f)status('Click a visible parallel planar face')};
+        $('extent_direction').oninput=()=>{f.direction=$('extent_direction').value};
+        $('f_extent').addEventListener('input',()=>{if($('f_extent').value!=='one_side'){f.taper=0;$('extrude_taper').value='0'}if($('f_extent').value!=='to_face')extentFacePick=null;refreshExtent()});
+        $('extent_pick_face').onclick=async()=>{
+            extentFacePick=null;
+            if(model.features.some(x=>x.id===f.id)){
+                await loadSelectionInput(f);
+                if(selectionGeometry()===mesh)return;
+            }
+            if(draft===f&&f.extent==='to_face'){
+                extentFacePick=f;status('Click a visible parallel planar face');
+            }
+        };
         refreshExtent();
     }
     if(f.type==='chamfer'){
@@ -2047,13 +2058,20 @@ renderForm=function(){
 };
 window.addEventListener('click',e=>{
     const f=draft;if(e.target!==c||e.button!==0||mode!=='model'||!f)return;
-    const term=f.type==='extrude'&&f.extent==='to_face',chamfer=f.type==='chamfer'&&f.chamfer_mode==='two_distance'&&e.shiftKey;
+    const term=f.type==='extrude'&&f.extent==='to_face'&&extentFacePick===f,chamfer=f.type==='chamfer'&&f.chamfer_mode==='two_distance'&&e.shiftKey;
     if(!term&&!chamfer)return;
     e.preventDefault();e.stopImmediatePropagation();
     if(model.features.some(x=>x.id===f.id)&&selectionGeometry()===mesh){status('Reselect on input body first',true);return}
     const face=frontFace(...loc(e)).hit;
     if(face?.ref?.kind!=='PLANE'){status('Select a visible planar face',true);return}
-    if(term){f.termination_face=copy(face.ref);$('termination_note').textContent='Termination face selected'}
+    if(term){
+        const sk=model.features.find(x=>x.id===f.sketch),frame=sk&&(mesh.sketch_frames?.[sk.id]||currentConstructionFrame(sk));
+        if(!frame?.normal||!face.plane_frame?.normal||Math.abs(Math.abs(dot(frame.normal,face.plane_frame.normal))-1)>1e-7){
+            status('Select a planar face parallel to the sketch',true);return;
+        }
+        f.termination_face=copy(face.ref);extentFacePick=null;$('termination_note').textContent='Termination face selected';
+        $('termination_note').dispatchEvent(new Event('input',{bubbles:true}));
+    }
     else{f.chamfer_face=copy(face.ref);$('chamfer_face_note').textContent='Reference face selected'}
     status('Planar face selected');draw();
 },true);
