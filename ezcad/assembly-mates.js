@@ -109,8 +109,8 @@ function renderMateMotion(s,d){
     const modes=[];
     if(m.translation_directions.length===1)modes.push(['translation','Translate ('+lengthUnit()+')']);
     if(m.rotation_axes.length===1)modes.push(['rotation','Rotate (degrees)']);
-    if(!modes.length)return;
-    panel.hidden=false;const title=document.createElement('h3');title.textContent='Sampled motion preview';panel.append(title);
+    if(!modes.length&&!d.joint_candidate)return;
+    panel.hidden=false;const title=document.createElement('h3');title.textContent=modes.length?'Sampled motion preview':'Rigid placement';panel.append(title);
     const pick=document.createElement('select');pick.id='mate_motion_kind';pick.setAttribute('aria-label','Motion type');
     for(const [k,label] of modes){const o=document.createElement('option');o.value=k;o.textContent=label;pick.append(o)}
     const amount=document.createElement('input');amount.id='mate_motion_amount';amount.type='number';amount.step='any';amount.value='0';amount.setAttribute('aria-label','Motion amount');
@@ -118,26 +118,27 @@ function renderMateMotion(s,d){
     const hint=document.createElement('p');hint.textContent='Drag a movable component along its visible translation direction, or enter a movement. Motion is solved at sampled poses, not continuously collision-certified.';
     const result=document.createElement('p');result.id='mate_motion_result';result.setAttribute('role','status');
     if(d.motion)result.textContent=d.motion.interfering_samples+' of '+d.motion.frames.length+' sampled poses interfere';
-    panel.append(pick,amount,run,hint,result);
+    if(modes.length)panel.append(pick,amount,run,hint);
+    panel.append(result);
     const joint=d.joint_candidate;
     if(!joint)return;
-    const note=document.createElement('p');note.textContent='Detected joint candidate: '+joint.kind;panel.append(note);
+    const note=document.createElement('p');note.textContent='Detected joint candidate: '+(joint.kind==='fixed'?'Rigid':joint.kind);panel.append(note);
     if(!joint.convertible)return;
     const rel=s.next.mechanical_relationships;
     if(s.next.features.length!==2||s.next.parameters&&Object.keys(s.next.parameters).length||rel?.axes?.length||rel?.dimensions?.length||rel?.placements?.length)return;
-    const cylindrical=joint.kind==='cylindrical',unit=joint.kind==='slider'?lengthUnit():'degrees';
-    const labels=cylindrical?['Translation minimum ('+lengthUnit()+')','Translation maximum ('+lengthUnit()+')','Rotation minimum (degrees)','Rotation maximum (degrees)']:['Minimum ('+unit+')','Maximum ('+unit+')'];
+    const rigid=joint.kind==='fixed',cylindrical=joint.kind==='cylindrical',unit=joint.kind==='slider'?lengthUnit():'degrees';
+    const labels=rigid?[]:cylindrical?['Translation minimum ('+lengthUnit()+')','Translation maximum ('+lengthUnit()+')','Rotation minimum (degrees)','Rotation maximum (degrees)']:['Minimum ('+unit+')','Maximum ('+unit+')'];
     const bounds=labels.map(label=>{const input=document.createElement('input');input.type='number';input.step='any';input.placeholder=label;input.setAttribute('aria-label','Joint '+label.toLowerCase());panel.append(input);return input});
-    const convert=document.createElement('button');convert.id='mate_convert_joint';convert.textContent='Preview native '+joint.kind+' joint';
-    const warning=document.createElement('p');warning.textContent='Conversion replaces the active mate constraints with a native joint at this zero pose. Enter travel limits containing zero; applying is explicit.';
+    const convert=document.createElement('button');convert.id='mate_convert_joint';convert.textContent='Preview native '+(rigid?'rigid':joint.kind)+' joint';
+    const warning=document.createElement('p');warning.textContent='Conversion replaces the active mate constraints with a native joint at this zero pose. '+(rigid?'Rigid placement has no remaining travel. ':'Enter travel limits containing zero. ')+'Applying is explicit.';
     convert.onclick=async()=>{
         if(!mateSessionActive(s)||s.busy||!s.next||bounds.some(b=>!b.value.trim()))return;
         const factor=joint.kind==='slider'||cylindrical?lengthScale():1;
-        const lo=cylindrical?{translation_mm:Number(bounds[0].value)*factor,rotation_deg:Number(bounds[2].value)}:Number(bounds[0].value)*factor,hi=cylindrical?{translation_mm:Number(bounds[1].value)*factor,rotation_deg:Number(bounds[3].value)}:Number(bounds[1].value)*factor;
+        const lo=rigid?0:cylindrical?{translation_mm:Number(bounds[0].value)*factor,rotation_deg:Number(bounds[2].value)}:Number(bounds[0].value)*factor,hi=rigid?0:cylindrical?{translation_mm:Number(bounds[1].value)*factor,rotation_deg:Number(bounds[3].value)}:Number(bounds[1].value)*factor;
         s.busy=true;const serial=++s.serial;convert.disabled=true;run.disabled=true;$('mate_apply').disabled=true;$('mate_reset').disabled=true;
         result.textContent='Checking joint conversion…';
         try{
-            const data=await generationCall({operation:'mechanical_joint_conversion',model:copy(s.next),joint:{kind:joint.kind,min:lo,max:hi,samples:cylindrical?3:11}});
+            const data=await generationCall({operation:'mechanical_joint_conversion',model:copy(s.next),joint:{kind:joint.kind,min:lo,max:hi,samples:rigid?1:cylindrical?3:11}});
             if(!mateSessionActive(s)||serial!==s.serial)return;
             s.next=data.model;s.previewFaces=[];s.mobility=[];s.interferences=[];showMesh(data.mesh);
             $('mate_diagnostics').replaceChildren();panel.replaceChildren();const summary=document.createElement('p');
