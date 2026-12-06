@@ -95,10 +95,13 @@ try:
         def click_sketch(pt):
             x,y=page.evaluate('(p)=>sketchProject(p)',pt);page.mouse.click(box['x']+x,box['y']+y)
         click_sketch([0,0]);click_sketch([10,0])
+        page.wait_for_function("document.querySelector('#sketch_dof').textContent==='3 DOF remaining'")
         page.keyboard.press('d');click_sketch([10,0]);click_sketch([23,12])
         inline=page.locator('#sketch_inline_dimension');inline.wait_for();inline.fill('24');inline.press('Enter')
         page.wait_for_function("draft.region_constraints?.some(c=>c.type==='radius' && Math.abs(c.value-12)<1e-6)")
+        page.wait_for_function("document.querySelector('#sketch_dof').textContent==='2 DOF remaining'")
         page.locator('#finish_sketch').click();ready()
+        assert page.locator('#sketch_dof').is_hidden()
         assert page.evaluate("model.features.at(-1).region_constraints.some(c=>c.type==='radius' && Math.abs(c.value-12)<1e-6)")
         # Drive distances and angles on independent geometry using the actual annotation editor.
         page.locator('#new').click();ready();page.evaluate("model.units='mm'")
