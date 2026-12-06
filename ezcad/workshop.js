@@ -2777,6 +2777,28 @@ style.textContent=`
     };
 })();
 
+// Reuse the sketch editor's curve samplers; this is selection geometry only.
+function nativeSectionOutlines(sk){
+    const x=sk.x||0,y=sk.y||0,w=sk.w,h=sk.h,rotation=(sk.rotation||0)*Math.PI/180;
+    const transform=p=>[x+p[0]*Math.cos(rotation)-p[1]*Math.sin(rotation),y+p[0]*Math.sin(rotation)+p[1]*Math.cos(rotation)];
+    let paths=[];
+    if(sk.kind==='rectangle'&&w>0&&h>0)paths=[[[x-w/2,y-h/2],[x+w/2,y-h/2],[x+w/2,y+h/2],[x-w/2,y+h/2]]];
+    else if(sk.kind==='circle'&&sk.r>0)paths=[sampledRegionLoop({circle:[x,y,sk.r]})];
+    else if(sk.kind==='ellipse'&&w>0&&h>0)paths=[sampledRegionLoop({ellipse:[x,y,w/2,h/2,sk.rotation||0]})];
+    else if(sk.kind==='slot'&&w>h&&h>0){
+        const r=h/2,c=(w-h)/2,p=[];
+        for(let i=0;i<=32;i++){const a=-Math.PI/2+i*Math.PI/32;p.push([c+r*Math.cos(a),r*Math.sin(a)])}
+        for(let i=0;i<=32;i++){const a=Math.PI/2+i*Math.PI/32;p.push([-c+r*Math.cos(a),r*Math.sin(a)])}
+        paths=[p.map(transform)];
+    }else if(sk.kind==='spline'&&sk.spline_poles?.length>=4)paths=[samplePeriodicSpline(sk.spline_poles)];
+    else if(sk.kind==='polygon'&&sk.points?.length>=3)paths=[sk.points,...(sk.holes||[])];
+    else if(sk.kind==='regions'){
+        for(const row of sk.regions||[])for(const loop of [row.outer,...(row.holes||[])]){
+            try{if(loop)paths.push(sampledRegionLoop(loop))}catch{}
+        }
+    }
+    return paths.filter(p=>Array.isArray(p)&&p.length>=3&&p.every(q=>Array.isArray(q)&&q.length===2&&q.every(Number.isFinite)));
+}
 // Graphical section selection uses the existing native sketch IDs and
 // resolved frame receipts. The projected outlines are only hit affordances.
 (()=>{
@@ -2791,16 +2813,7 @@ style.textContent=`
             const raw=model.features.find(x=>x.id===opt.value),resolved=data.sketch_frames?.[raw.id],sk={...raw,...(resolved||{})};
             const frame=resolved?.origin&&resolved.normal?resolved:currentConstructionFrame(raw);
             if(!frame?.origin||!frame.x_dir||!frame.y_dir)continue;
-            let paths=[];
-            if(['rectangle','slot','ellipse','circle'].includes(sk.kind)){
-                const x=sk.x||0,y=sk.y||0;
-                if(sk.kind==='rectangle'&&sk.w>0&&sk.h>0)paths=[[[x-sk.w/2,y-sk.h/2],[x+sk.w/2,y-sk.h/2],[x+sk.w/2,y+sk.h/2],[x-sk.w/2,y+sk.h/2]]];
-                else if(sk.kind==='circle'&&sk.r>0||sk.kind==='ellipse'&&sk.w>0&&sk.h>0){
-                    const a=sk.kind==='circle'?sk.r:sk.w/2,b=sk.kind==='circle'?sk.r:sk.h/2;
-                    paths=[Array.from({length:64},(_,i)=>[x+a*Math.cos(i*Math.PI/32),y+b*Math.sin(i*Math.PI/32)])];
-                }
-            }else if(sk.kind==='polygon'&&sk.points?.length>=3)paths=[sk.points];
-            else if(sk.kind==='regions')paths=(sk.regions||[]).map(row=>row.points||row.outer).filter(p=>Array.isArray(p)&&p.length>=3&&p.every(q=>Array.isArray(q)&&q.length===2&&q.every(Number.isFinite)));
+            const paths=nativeSectionOutlines(sk);
             for(const path of paths){const pts=path.concat([path[0]]).map(p=>project(frame.origin.map((v,i)=>v+p[0]*frame.x_dir[i]+p[1]*frame.y_dir[i])));rows.push({id:raw.id,pts})}
         }
         return rows;
@@ -3553,4 +3566,67 @@ function nativeAngleDelta(previous,next){return ((next-previous+540)%360)-180}
     }
     const before=renderForm;renderForm=function(){const result=before();sync();return result};
     const oldDraw=draw;draw=function(){oldDraw();sync();position()};
+})();
+
+// Drag intermediate radius-law stations along the exact straight contour.
+function nativeStationPosition(start,delta,axis,flip,lower,upper){
+    if(!axis||axis.n<4||!Number.isFinite(start)||!delta.every(Number.isFinite))return null;
+    const u=start+(flip?-1:1)*(delta[0]*axis.dx+delta[1]*axis.dy)/axis.n;
+    if(!Number.isFinite(u)||upper-lower<=.0002)return null;
+    return Math.max(lower+.0001,Math.min(upper-.0001,u));
+}
+(()=>{
+    const host=c.closest('.viewport');if(!host)return;
+    let command=null,nodes=[],gesture=null;
+    const active=()=>mode==='model'&&draft?.type==='fillet'&&draft.fillet_mode==='variable'&&draft.edge_refs?.length===1;
+    function axis(){
+        if(!active()||pendingDocumentCommit)return null;
+        if(model.features.some(f=>f.id===draft.id)&&!hasSelectionInput())return null;
+        const data=selectionGeometry(),idx=data.edge_refs?.findIndex(r=>same(r,draft.edge_refs[0]));
+        const ends=data.fillet_station_axes?.[idx];if(!ends||ends.length!==2)return null;
+        const a=project(ends[0]),b=project(ends[1]),dx=b[0]-a[0],dy=b[1]-a[1];
+        return {a,b,dx,dy,n:dx*dx+dy*dy,data};
+    }
+    function write(i,u){
+        const input=$('fillet_station_position_'+i);if(!input)return;
+        input.value=String(Number((u*100).toPrecision(12)));input.dispatchEvent(new Event('input',{bubbles:true}));draw();
+    }
+    function reset(){gesture=null;nodes.forEach(n=>n.remove());nodes=[];command=null}
+    function sync(){
+        const rows=active()?draft.radius_stations||[]:[];
+        if(!rows.length){reset();return}
+        if(command!==draft||nodes.length!==rows.length){
+            reset();command=draft;
+            rows.forEach((row,i)=>{
+                const n=document.createElement('button');n.type='button';n.id='native_fillet_station_'+i;
+                n.setAttribute('aria-label','Drag radius station '+(i+1));n.style.cssText='position:absolute;z-index:14;transform:translate(-50%,-50%);padding:3px 6px;border-radius:9px;background:#bcf36b;color:#172021;border:1px solid #e3ffbd;font-size:11px;cursor:grab;touch-action:none;white-space:nowrap';
+                host.append(n);nodes.push(n);
+                n.addEventListener('pointerdown',e=>{
+                    const a=axis(),r=draft?.radius_stations?.[i];if(e.button!==0||!a||a.n<4||!Number.isFinite(r?.position))return;
+                    e.preventDefault();e.stopPropagation();n.focus({preventScroll:true});
+                    gesture={f:draft,id:e.pointerId,i,a,x:e.clientX,y:e.clientY,start:r.position,flip:!!draft.flip_radius,lower:draft.radius_stations[i-1]?.position??0,upper:draft.radius_stations[i+1]?.position??1};
+                    n.setPointerCapture(e.pointerId);
+                });
+                n.addEventListener('pointermove',e=>{
+                    const g=gesture;if(!g||g.id!==e.pointerId||g.f!==draft||g.a.data!==selectionGeometry())return;
+                    e.preventDefault();e.stopPropagation();
+                    const u=nativeStationPosition(g.start,[e.clientX-g.x,e.clientY-g.y],g.a,g.flip,g.lower,g.upper);if(u!==null)write(i,u);
+                });
+                const end=(e,restore=false)=>{const g=gesture;if(!g||g.id!==e.pointerId)return;gesture=null;if(restore&&draft===g.f)write(i,g.start);draw()};
+                n.addEventListener('pointerup',e=>end(e));n.addEventListener('pointercancel',e=>end(e,true));n.addEventListener('lostpointercapture',e=>end(e,true));
+                n.addEventListener('keydown',e=>{if(e.key==='Escape'&&gesture){e.preventDefault();e.stopPropagation();end({pointerId:gesture.id},true)}else if(e.key==='Enter'||e.key==='Escape'){e.preventDefault();e.stopPropagation();$(e.key==='Enter'?'apply':'cancel')?.click()}});
+            });
+        }
+        const a=axis();
+        nodes.forEach((n,i)=>{
+            const r=rows[i],u=draft.flip_radius?1-r.position:r.position;
+            const valid=a&&a.n>=4&&Number.isFinite(r.position)&&r.position>0&&r.position<1;
+            n.hidden=!valid;n.style.display=valid?'block':'none';if(!valid)return;
+            const x=a.a[0]+a.dx*u,y=a.a[1]+a.dy*u;
+            n.style.left=x+'px';n.style.top=y+'px';
+            n.textContent=Number((r.position*100).toPrecision(5))+'% · '+(Number.isFinite(r.radius)?Number((r.radius/lengthScale()).toPrecision(6))+' '+lengthUnit():'Invalid radius');
+            n.title='Drag position along the edge; edit radius in Properties';
+        });
+    }
+    const previous=draw;draw=function(){previous();sync()};
 })();
