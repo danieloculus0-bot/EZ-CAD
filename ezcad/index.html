@@ -1603,8 +1603,17 @@ function expandSketchPatterns(entities,patterns){
         append({circle:[...a,radius]},null,allowAuto);
       }else{
         if(Math.abs(p[0]-a[0])<1e-6||Math.abs(p[1]-a[1])<1e-6)return;
-        const corners=[a,[p[0],a[1]],p,[a[0],p[1]]];
-        const next=[...s.entities,...corners.map((q,i)=>[q,corners[(i+1)%4]])];replaceEntities(next,s.auto&&allowAuto?inferEntityRelations(next,s.entities.length):[]);
+        // Rectangle is an explicit shape tool: retain its topology and right
+        // angles even with loose inference. Only external snaps are optional.
+        const start=s.entities.length,corners=[a,[p[0],a[1]],p,[a[0],p[1]]];
+        const lines=corners.map((q,i)=>[q,corners[(i+1)%4]]),next=[...s.entities,...lines],rows=[];
+        for(let i=0;i<4;i++){
+          rows.push({type:i%2?"vertical":"horizontal",a:start+i});
+          rows.push({type:"coincident",a:start+i,b:start+(i+1)%4,point_a:"end",point_b:"start"});
+        }
+        if(s.auto&&allowAuto)rows.push(...inferEntityRelations(next,start).filter(row=>row.type==="coincident"&&row.a<start&&row.b>=start));
+        if(next.length>100||s.constraints.length+rows.length>200)throw Error("Sketch entity or constraint limit exceeded");
+        replaceEntities(next,rows,true);
       }
       clearChain();
     }
