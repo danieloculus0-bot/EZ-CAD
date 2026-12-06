@@ -412,7 +412,27 @@ try:
         assert page.evaluate('model.features.map(f=>f.id)')==root_ids
         page.locator('#tree .ez-occurrence-toggle').first.click()
         assert page.locator('#tree .ez-occurrence-row').count()==1
+        # Pattern a linked subassembly using its ordinary context menu.
+        page.locator('#tree .node').first.click(button='right')
+        page.locator('#ez_model_context [data-command=component_pattern]').click()
+        page.locator('#cp_nx').fill('2')
+        page.locator('#cp_ny').fill('2')
+        page.locator('#cp_dx').fill('12')
+        page.locator('#cp_dy').fill('8')
+        page.locator('#cp_apply').click()
+        page.wait_for_function("model.features.filter(f=>f.pattern_owner).length===3")
+        ready()
+        assert abs(volume()-10)<1e-6
+        generated=page.evaluate("model.features.filter(f=>f.pattern_owner).map(f=>f.id)")
+        page.locator('#tree .node').first.click(button='right')
+        page.locator('#ez_model_context [data-command=edit_pattern_0]').click()
+        page.locator('#cp_dx').fill('14')
+        page.locator('#cp_apply').click()
+        page.wait_for_function("model.component_patterns[0].dx===355.6")
+        ready()
+        assert page.evaluate("model.features.filter(f=>f.pattern_owner).map(f=>f.id)")==generated
+        assert abs(volume()-10)<1e-6
         assert not errors, errors
-        browser.close();print('PASS: workshop, graphical Insert and nested linked source round trip')
+        browser.close();print('PASS: workshop, nested linked assembly and associative component pattern')
 finally:
     server.terminate();server.wait(timeout=10)
