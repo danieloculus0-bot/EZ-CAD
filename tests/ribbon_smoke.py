@@ -60,6 +60,10 @@ try:
         assert page.locator('[data-cad-tab=sketch]').get_attribute('aria-selected')=='true'
         assert page.locator('.cad-ribbon .tool:not([hidden])').first.get_attribute('id')=='new_sketch'
         assert page.locator('[data-tool=center_rectangle]').is_visible()
+        assert page.locator('#ribbon_sketch_dimension .cad-title').inner_text()=='Dimension'
+        assert page.locator('#ribbon_sketch_dimension svg').inner_html()!=page.locator('#ribbon_project_geometry svg').inner_html()
+        assert page.locator('[data-tool=rectangle] svg').inner_html()!=page.locator('[data-tool=center_rectangle] svg').inner_html()
+        assert page.locator('#native_rib svg').inner_html()!=page.locator('#native_web svg').inner_html()
         page.locator('[data-tool=rectangle]').click()
         page.locator('#f_w').fill('80');page.locator('#f_h').fill('40');page.locator('#finish_sketch').click()
         page.wait_for_function("document.querySelector('#status').textContent==='Geometry regenerated'")
