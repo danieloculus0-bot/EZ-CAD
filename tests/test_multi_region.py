@@ -133,6 +133,10 @@ class MultiRegion(unittest.TestCase):
                     height=abs(distance)
                     end=20-2*height*math.tan(math.radians(angle))
                     expected=2*height*(400+20*end+end*end)/3
+                    # OCCT's outward draft uses circular joins at convex corners.
+                    if angle<0:
+                        delta=height*math.tan(math.radians(angle))
+                        expected-=2*(4-math.pi)*delta*delta*height/3
                     shape=rebuild(m)
                     self.assertTrue(shape.isValid())
                     self.assertEqual(len(shape.Solids()),2)
