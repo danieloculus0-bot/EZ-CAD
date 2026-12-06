@@ -27,8 +27,32 @@ jobs:
           python-version: '3.12.10'
           architecture: x64
       - run: choco install innosetup --no-progress -y
-      - shell: pwsh
-        run: ./installer/build-windows.ps1
+      - name: Build bundled Windows installer
+        shell: pwsh
+        env:
+          INTERNAL_PACKAGE: "${{ github.event_name == 'pull_request' && github.base_ref == 'release/beta-2026-12-04' && github.head_ref == 'co/chatgpt-beta-package-qualification-20261205' }}"
+        run: |
+          if($env:INTERNAL_PACKAGE -eq 'true'){
+            ./installer/build-windows.ps1 -InternalCandidate
+          }else{
+            ./installer/build-windows.ps1
+          }
+      - name: Preserve bundled test receipt
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: bundled-test-qualification
+          path: build/bundled-test-receipt.json
+          if-no-files-found: warn
+      - name: Archive internal test installer before installed acceptance
+        if: ${{ github.event_name == 'pull_request' && github.base_ref == 'release/beta-2026-12-04' && github.head_ref == 'co/chatgpt-beta-package-qualification-20261205' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: EZ-CAD-INTERNAL-UNQUALIFIED-Windows-x64
+          path: |
+            dist/EZ-CAD-Setup-x64.exe
+            build/bundled-test-receipt.json
+          if-no-files-found: error
       - name: Build standalone Windows bootstrap
         shell: pwsh
         run: |
@@ -128,7 +152,7 @@ jobs:
           "$hash  EZ-CAD-manifest.json" | Set-Content -Encoding ascii 'dist/bootstrap/EZ-CAD-manifest.json.sha256'
       - uses: actions/upload-artifact@v4
         with:
-          name: EZ-CAD-Bootstrap-candidate
+          name: ${{ github.event_name == 'pull_request' && github.head_ref == 'co/chatgpt-beta-package-qualification-20261205' && 'EZ-CAD-INTERNAL-Bootstrap-candidate' || 'EZ-CAD-Bootstrap-candidate' }}
           path: |
             dist/bootstrap/EZ-CAD-Bootstrap.exe
             dist/bootstrap/EZ-CAD-Bootstrap.exe.sha256
@@ -139,7 +163,7 @@ jobs:
           if-no-files-found: error
       - uses: actions/upload-artifact@v4
         with:
-          name: EZ-CAD-Windows-x64
+          name: ${{ github.event_name == 'pull_request' && github.head_ref == 'co/chatgpt-beta-package-qualification-20261205' && 'EZ-CAD-INTERNAL-TESTED-Windows-x64' || 'EZ-CAD-Windows-x64' }}
           path: |
             dist/EZ-CAD-Setup-x64.exe
             dist/EZ-CAD-Setup-x64.exe.sha256
