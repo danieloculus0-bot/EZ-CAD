@@ -57,7 +57,7 @@ td input{width:64px}
   </section>
   <section><h3>Material &amp; bends</h3>
     <label>K-factor <input type="number" id="k" value="0.5" min="0" max="1" step="0.01"></label>
-    <label>Output units <select id="units"><option value="">Same as STEP</option><option value="in">inch</option><option value="mm">mm</option></select></label>
+    <label>Output units <select id="units"><option value="in" selected>inch</option><option value="mm">mm</option><option value="">Same as STEP</option></select></label>
     <label>Sharp-corner radius <input type="number" id="sharp" placeholder="off" min="0" step="any"></label>
     <label>Forming features <select id="forming"><option value="refuse">Refuse</option><option value="footprint">Footprint</option></select></label>
     <label>Bend table (CSV) <span><button id="tblBtn" type="button">Load…</button><input type="file" id="tblFile" accept=".csv,.txt,.tsv"></span></label>
@@ -107,7 +107,7 @@ $("open").onclick=()=>$("stepFile").click();
 $("openDoc").onclick=()=>$("docFile").click();
 $("stepFile").onchange=async e=>{
   const f=e.target.files[0];e.target.value=""; if(!f)return;
-  if(!/\.(step|stp)$/i.test(f.name)||f.size>8000000){status("Select a STEP/STP file no larger than 8 MB.",true);return}if(!allowReplace())return;$("recognize").disabled=$("develop").disabled=$("all").disabled=true;S.name=f.name;$("file").textContent=f.name;S.b64=b64(await f.arrayBuffer());S.fixed=null;S.body=null;S.doc=null;S.overrides={};S.autoFixed=null;S.mesh=null;S.table=null;S.saved=null;draw();$("rips").value="";$("tblInfo").textContent="";
+  if(!/\.(step|stp)$/i.test(f.name)||f.size>8000000){status("Select a STEP/STP file no larger than 8 MB.",true);return}if(!allowReplace())return;$("recognize").disabled=$("develop").disabled=$("all").disabled=true;S.name=f.name;$("file").textContent=f.name;S.b64=b64(await f.arrayBuffer());S.fixed=null;S.body=null;S.doc=null;S.overrides={};S.autoFixed=null;S.mesh=null;S.table=null;S.saved=null;draw();$("rips").value="";$("tblInfo").textContent="";$("k").value="0.5";$("units").value="in";$("sharp").value="";$("forming").value="refuse";
   $("fixedLbl").textContent="Automatic";clearResult();status("Reading STEP…");
   try{S.mesh=await api({operation:"mesh",source_b64:S.b64}); if(S.mesh.error)throw new Error(S.mesh.error);
     status(`${S.mesh.faces.length} faces · ${S.mesh.bodies} bod${S.mesh.bodies===1?"y":"ies"} · ${S.mesh.units}`);fit();draw();$("recognize").disabled=$("develop").disabled=false;$("all").disabled=S.mesh.bodies<2;
@@ -164,7 +164,7 @@ function showResult(){
    <td>${n(b.angle_deg,3)}</td><td>${n(b.inside_radius)}</td><td><input type="number" step="0.01" min="0" max="1" data-b="${b.id}" value="${b.k_factor??""}" placeholder="table"></td>
    <td>${n(b.allowance)}</td><td>${n(b.bend_deduction)}</td><td>${n(b.length)}</td><td>${b.allowance_source}</td></tr>`).join("");
   document.querySelectorAll("td input[data-b]").forEach(inp=>inp.onchange=()=>{
-    const id=inp.dataset.b,v=Number(inp.value);if(inp.value!==""&&(!Number.isFinite(v)||v<0||v>1)){status("K-factor must be between 0 and 1.",true);return}if(inp.value==="")delete S.overrides[id];else S.overrides[id]={k_factor:v};invalidate("Bend override changed; Flatten again.")});
+    const id=inp.dataset.b,v=Number(inp.value);if(inp.value!==""&&(!Number.isFinite(v)||v<0||v>1)){inp.value=S.overrides[id]?.k_factor??"";status("K-factor must be between 0 and 1.",true);return}if(inp.value==="")delete S.overrides[id];else S.overrides[id]={k_factor:v};invalidate("Bend override changed; Flatten again.")});
   drawFlat(r);$("dxf").disabled=$("save").disabled=false;
 }
 $("dxf").onclick=async()=>{
@@ -263,7 +263,7 @@ for(const id of ["stepFile","docFile","tblFile"]){const c=$(id);c.onchange=guard
 for(const id of ["recognize","develop","dxf","all"]){const c=$(id);c.onclick=guarded(c.onclick)}
 const originalSave=$("save").onclick;$("save").onclick=()=>{if(S.busy||!S.doc||$("save").disabled)return;originalSave();S.saved=fingerprint();notify()};
 window.EZSheetPage={state:()=>({busy:S.busy,dirty:dirty(),file:S.name,status:$("status").textContent,canOpen:!S.busy,canFlatten:!$("develop").disabled,canRecognize:!$("recognize").disabled,canSave:!$("save").disabled,canExport:!$("dxf").disabled,canBatch:!$("all").disabled,canFit:!!S.mesh}),command:id=>{if(S.busy)return;if(id==="fit"){if(S.mesh){fit();draw()}return}const b=$(id);if(b&&!b.disabled)b.click()}};
-if(window.parent!==window)document.body.classList.add("embedded");
+if(window.parent!==window){document.body.classList.add("embedded");document.addEventListener("keydown",e=>{if(!(e.ctrlKey||e.metaKey)||e.altKey||S.busy)return;const id={o:"open",s:"save"}[e.key.toLowerCase()];if(id){e.preventDefault();window.EZSheetPage.command(id)}else if(e.key.toLowerCase()==="w"){e.preventDefault();window.parent.EZWorkspace?.active?.close?.()}})}
 addEventListener("resize",draw);draw();notify();
 </script>
 </body>
