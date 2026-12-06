@@ -2105,6 +2105,7 @@ function open(row,x,y){
  }
  command('edit','Edit feature',()=>edit(model.features.find(a=>a.id===f.id)));
  command('rename','Rename',()=>rename(f.id));
+ window.ezAssemblyOccurrenceCommands?.(f,command);
  command('suppress',f.suppressed?'Unsuppress':'Suppress',()=>$('suppress')?.click());
  if(f.type==='sketch'&&!f.suppressed){
   command('extrude','Extrude this sketch',()=>startFeature('extrude'));
