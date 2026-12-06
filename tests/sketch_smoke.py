@@ -307,6 +307,19 @@ try:
         page.locator('#f_w').fill('40');page.locator('#finish_sketch').click();ready()
         assert abs(volume()-6000)<.02
         assert page.evaluate("model.features.map(f=>f.id)")==identities
+        # Convert a free line to construction, undo, and convert back.
+        page.locator('#new').click();ready();page.evaluate("model.units='mm'")
+        page.locator('#new_sketch').click();page.locator('[data-plane=XY]').click()
+        page.locator('#multi_entity_start').click();page.locator('#entity_line').click()
+        click_sketch([-20,-15]);click_sketch([20,-15]);page.locator('#entity_end').click()
+        page.locator('#entity_to_construction').click();click_sketch([0,-15])
+        assert page.evaluate("draft.region_entities.length===0 && draft.region_construction.length===1")
+        page.locator('#entity_undo').click()
+        assert page.evaluate("draft.region_entities.length===1 && draft.region_construction.length===0")
+        page.locator('#entity_to_construction').click();click_sketch([0,-15])
+        page.locator('#entity_to_profile').click();click_sketch([0,-15])
+        assert page.evaluate("draft.region_entities.length===1 && draft.region_construction.length===0")
+        page.locator('#cancel_sketch').click()
         # All three origin planes must be separately clickable from the same isometric view.
         for expected,world in [('XY',[-.5,-.5,0]),('XZ',[.5,0,.5]),('YZ',[0,.5,.5])]:
             page.locator('#new_sketch').click()
