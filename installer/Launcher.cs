@@ -79,9 +79,11 @@ static class Launcher {
                     BackColor = Color.FromArgb(23,28,32), ForeColor = Color.White, FormBorderStyle = FormBorderStyle.FixedDialog,
                     MaximizeBox = false, Icon = new Icon(Path.Combine(root,"ezcad.ico")) };
                 var title = new Label { Text = "EZ-CAD  |  Local workspace", Left = 20, Top = 18, Width = 340, Height = 25, Font = new Font("Segoe UI", 14, FontStyle.Bold), ForeColor = Color.FromArgb(188,243,107) };
-                var info = new Label { Text = "CAD engine running. Closing this launcher stops the workspace.", Left = 20, Top = 50, Width = 335, Height = 36 };
-                var launch = new Button { Text = "Open workspace", Left = 20, Top = 98, Width = 160, Height = 33, ForeColor = Color.Black };
-                var exit = new Button { Text = "Exit EZ-CAD", Left = 190, Top = 98, Width = 150, Height = 33, ForeColor = Color.Black };
+                var info = new Label { Text = "CAD engine running. Closing this launcher stops the workspace.", Left = 20, Top = 50, Width = 335, Height = 36, ForeColor = Color.White, BackColor = Color.Transparent };
+                var launch = new Button { Text = "Open workspace", Left = 20, Top = 98, Width = 160, Height = 33, ForeColor = Color.FromArgb(24,33,19), BackColor = Color.FromArgb(188,243,107), FlatStyle = FlatStyle.Flat, UseVisualStyleBackColor = false };
+                var exit = new Button { Text = "Exit EZ-CAD", Left = 190, Top = 98, Width = 150, Height = 33, ForeColor = Color.White, BackColor = Color.FromArgb(48,58,64), FlatStyle = FlatStyle.Flat, UseVisualStyleBackColor = false };
+                launch.FlatAppearance.BorderColor = Color.FromArgb(188,243,107);
+                exit.FlatAppearance.BorderColor = Color.FromArgb(110,126,136);
                 launch.Click += (s,e) => open(); exit.Click += (s,e) => form.Close();
                 form.Controls.AddRange(new Control[] { title, info, launch, exit });
                 open(); Application.Run(form);
