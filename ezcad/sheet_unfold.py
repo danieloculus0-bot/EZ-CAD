@@ -1947,7 +1947,76 @@ def _report(raw, unit, out_unit, s, rec, bends, ents, blank, exact):
 
 # --------------------------------------------------------------------------
 # DXF
-def write_dxf(result, path, bend_notes=True, tangent_lines=False):
+def contours(entities, tol=None):
+    """Chain cut entities into closed loops of (x, y, bulge) vertices.
+
+    Lines and polylines contribute straight spans; arcs become exact bulges
+    (bulge = tan(sweep/4), positive counter-clockwise).  Full circles stay
+    circles.  Raises if any chain does not close, so a CAM-ready file is
+    never written with an open contour.
+    """
+    pts = [p for e in entities for p in (e.get('points') or [])]
+    span = max((max(p[0] for p in pts) - min(p[0] for p in pts)) if pts else 1.0,
+               (max(p[1] for p in pts) - min(p[1] for p in pts)) if pts else 1.0)
+    tol = tol or 1e-6 * max(span, 1.0)
+    circles = [e for e in entities if e['type'] == 'circle']
+    segs = []
+    for e in entities:
+        if e['type'] == 'circle':
+            continue
+        if e['type'] == 'arc':
+            c = e['center']
+            a, mid, b = e['points']
+            sa, sm, sb = (math.atan2(p[1] - c[1], p[0] - c[0]) for p in (a, mid, b))
+            ccw = _arc_ccw(sa, sm, sb)
+            sweep = (sb - sa) % (2 * math.pi) if ccw else -((sa - sb) % (2 * math.pi))
+            segs.append({'start': a, 'end': b, 'verts': [(a, math.tan(sweep / 4))]})
+        else:
+            p = e['points']
+            segs.append({'start': p[0], 'end': p[-1], 'verts': [(q, 0.0) for q in p[:-1]]})
+    used = [False] * len(segs)
+    loops = []
+
+    def close(p, q):
+        return math.dist(p, q) <= tol
+    for i in range(len(segs)):
+        if used[i]:
+            continue
+        used[i] = True
+        verts = list(segs[i]['verts'])
+        start, cur = segs[i]['start'], segs[i]['end']
+        while not close(cur, start):
+            for j in range(len(segs)):
+                if used[j]:
+                    continue
+                if close(segs[j]['start'], cur):
+                    verts += segs[j]['verts']
+                    cur = segs[j]['end']
+                    used[j] = True
+                    break
+                if close(segs[j]['end'], cur):           # traverse reversed
+                    rv = _reverse_verts(segs[j])
+                    verts += rv
+                    cur = segs[j]['start']
+                    used[j] = True
+                    break
+            else:
+                raise SheetMetalError('Cut geometry does not close into contours', [{'code': 'open_contour', 'at': list(cur)}])
+        loops.append(verts)
+    return loops, circles
+
+
+def _reverse_verts(seg):
+    """Vertices of a segment traversed end -> start (bulges negate and shift)."""
+    v = seg['verts']
+    pts = [p for p, _ in v] + [seg['end']]
+    bul = [b for _, b in v]
+    pts = pts[::-1]
+    bul = [-b for b in bul[::-1]]
+    return [(pts[k], bul[k]) for k in range(len(bul))]
+
+
+def write_dxf(result, path, bend_notes=True, tangent_lines=False, closed_contours=False):
     """Manufacturing DXF: CUT profile, BEND_UP/BEND_DOWN centre lines, notes."""
     import ezdxf
     import os
@@ -1963,7 +2032,14 @@ def write_dxf(result, path, bend_notes=True, tangent_lines=False):
     doc.layers.add('COUNTERSINK', color=6, linetype='DASHED')
     doc.layers.add('FORM', color=5, linetype='DASHDOT')
     m = doc.modelspace()
-    for e in result['entities']:
+    loops = None
+    if closed_contours:
+        loops, circles = contours(result['entities'])
+        for lp in loops:
+            m.add_lwpolyline([(p[0], p[1], 0, 0, b) for p, b in lp], format='xyseb', close=True, dxfattribs={'layer': 'CUT'})
+        for e in circles:
+            m.add_circle(e['center'], e['radius'], dxfattribs={'layer': 'CUT'})
+    for e in ([] if closed_contours else result['entities']):
         if e['type'] == 'line':
             m.add_line(e['points'][0], e['points'][1], dxfattribs={'layer': 'CUT'})
         elif e['type'] == 'circle':
@@ -2018,7 +2094,10 @@ def write_dxf(result, path, bend_notes=True, tangent_lines=False):
         doc.saveas(staged)
         chk = ezdxf.readfile(staged)
         cut = [x for x in chk.modelspace() if x.dxf.layer == 'CUT']
-        if len(cut) != len(result['entities']):
+        expected = (len(loops) + len(circles)) if closed_contours else len(result['entities'])
+        if closed_contours and len(loops) + len(circles) != 1 + result['blank']['cutouts']:
+            raise SheetMetalError('Contour count does not match blank outline plus cut-outs')
+        if len(cut) != expected:
             raise SheetMetalError('DXF verification failed: cut geometry count mismatch')
         if sum(x.dxf.layer in ('BEND_UP', 'BEND_DOWN') for x in chk.modelspace()) != sum(len(b.get('segments', [1])) for b in result['bends']):
             raise SheetMetalError('DXF verification failed: bend line count mismatch')
@@ -2120,7 +2199,8 @@ def execute(data):
         if op == 'dxf':
             res = run(raw, settings) if raw is not None else regenerate(data['document'], None, settings)['result']
             with tempfile.TemporaryDirectory() as d:
-                p = write_dxf(res, Path(d) / 'flat.dxf', tangent_lines=bool(data.get('tangent_lines')))
+                p = write_dxf(res, Path(d) / 'flat.dxf', tangent_lines=bool(data.get('tangent_lines')),
+                              closed_contours=bool(data.get('closed_contours')))
                 return {'dxf_b64': base64.b64encode(p.read_bytes()).decode('ascii'), 'filename': 'flat-pattern.dxf',
                         'units': res['units'], 'bends': len(res['bends'])}
     except SheetMetalError as exc:
@@ -2138,6 +2218,7 @@ def main(argv=None):
     ap.add_argument('--units', choices=['in', 'mm'], default=None)
     ap.add_argument('--rip', type=int, action='append', default=[])
     ap.add_argument('--tangent-lines', action='store_true')
+    ap.add_argument('--contours', action='store_true', help='write closed LWPOLYLINE contours (CAM-ready)')
     ap.add_argument('--document', default=None, help='also write native .ezflat document')
     a = ap.parse_args(argv)
     raw = Path(a.step).read_bytes()
@@ -2149,7 +2230,7 @@ def main(argv=None):
         print(json.dumps({'error': str(exc), 'issues': exc.issues}, indent=1, default=str))
         return 2
     out = a.output or str(Path(a.step).with_suffix('.flat.dxf'))
-    write_dxf(res, out, tangent_lines=a.tangent_lines)
+    write_dxf(res, out, tangent_lines=a.tangent_lines, closed_contours=a.contours)
     if a.document:
         save_document(make_document(raw, st, a.step), a.document)
     print(json.dumps({'dxf': out, 'units': res['units'], 'thickness': res['thickness'], 'blank': res['blank'],

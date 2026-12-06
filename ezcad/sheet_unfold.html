@@ -66,6 +66,7 @@ td input{width:64px}
   <section><h3>Result</h3><div id="summary" class="hint">—</div></section>
   <section><h3>Export</h3>
     <label><span>Bend tangent lines</span><input type="checkbox" id="tangent"></label>
+    <label><span>Closed contours (CAM)</span><input type="checkbox" id="contours" checked></label>
     <div class="row"><button id="dxf" disabled>Flat DXF</button><button id="save" disabled>Save .ezflat</button></div>
   </section>
 </aside>
@@ -157,8 +158,8 @@ function showResult(){
   drawFlat(r);$("dxf").disabled=$("save").disabled=false;
 }
 $("dxf").onclick=async()=>{
-  try{const d=S.b64?await api({operation:"dxf",source_b64:S.b64,settings:settings(),tangent_lines:$("tangent").checked})
-                  :await api({operation:"dxf",document:S.doc,tangent_lines:$("tangent").checked});
+  try{const d=S.b64?await api({operation:"dxf",source_b64:S.b64,settings:settings(),tangent_lines:$("tangent").checked,closed_contours:$("contours").checked})
+                  :await api({operation:"dxf",document:S.doc,tangent_lines:$("tangent").checked,closed_contours:$("contours").checked});
     if(d.error)throw new Error(d.error);
     const bin=Uint8Array.from(atob(d.dxf_b64),c=>c.charCodeAt(0));
     download((S.name||"part").replace(/\.(step|stp)$/i,"")+"-flat.dxf",new Blob([bin],{type:"application/dxf"}));status(`DXF exported (${d.units}, ${d.bends} bend lines)`);

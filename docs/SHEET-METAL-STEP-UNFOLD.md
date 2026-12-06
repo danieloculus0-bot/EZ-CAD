@@ -38,6 +38,7 @@ and Inventor with *Convert to Sheet Metal → Unfold*.
 | Refusals: variable thickness, R=0 sharp bends, forming or nondevelopable features, extra bodies, flat overlap, disconnected blank, bend-to-bend without a flat | Done (first four tested) | `RefusesInaccurateBlanks` |
 | Proofs before output: volume = t × mid-surface area (0.2 %), opposite-side area (0.5 %), developed outline area = exact developed area (0.5 %), no overlapping material | Done | built into `recognize` / `flatten` |
 | DXF: `CUT`, `BEND_UP`/`BEND_DOWN` centre lines, optional `BEND_TANGENT`, `BEND_NOTES` ("UP 90.0° R0.125""); $INSUNITS in/mm; staged, re-read and verified before replacing the target | Done | `DxfAndDocument` |
+| CAM-ready option `closed_contours`: cut geometry chained into closed LWPOLYLINE loops with exact arc bulges (circles stay circles); refuses to write open contours; loop count = 1 + cut-outs (the GUI defaults to it) | Done | `test_closed_contours_for_cam` |
 | Native `.ezflat` document: embedded original STEP (SHA-256 guarded, never modified), settings, result; reopen, change K and regenerate | Done | `test_native_document_save_reopen_and_edit` |
 | Native round trip: fold with EZ-CAD `sheetmetal.build`, STEP, unfold → same developed length, area, BA, directions as the native flat pattern | Done | `NativeRoundTrip` |
 | HTTP API `POST /api/sheet-unfold` (`recognize`, `develop`, `regenerate`, `dxf`) | Done | `HttpRoute` |

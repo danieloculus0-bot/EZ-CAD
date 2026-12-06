@@ -429,6 +429,21 @@ class DxfAndDocument(unittest.TestCase):
             self.assertAlmostEqual(ext.size.x, r['blank']['width'], places=6)
             self.assertAlmostEqual(ext.size.y, r['blank']['height'], places=6)
 
+    def test_closed_contours_for_cam(self):
+        from ezdxf import path
+        from shapely.geometry import Polygon
+        for shape in (F.bracket_with_cutouts(), F.cone_bend(), F.countersunk_bracket('near')):
+            r = run(shape, k_factor=.5)
+            with tempfile.TemporaryDirectory() as d:
+                doc = ezdxf.readfile(U.write_dxf(r, Path(d) / 'c.dxf', closed_contours=True))
+            cut = [e for e in doc.modelspace() if e.dxf.layer == 'CUT']
+            self.assertEqual(len(cut), 1 + r['blank']['cutouts'])
+            self.assertTrue(all(e.closed for e in cut if e.dxftype() == 'LWPOLYLINE'))
+            self.assertEqual({e.dxftype() for e in cut} - {'LWPOLYLINE', 'CIRCLE'}, set())
+            areas = sorted(((Polygon([(v.x, v.y) for v in path.make_path(e).flattening(1e-4)]).area if e.dxftype() == 'LWPOLYLINE'
+                             else math.pi * e.dxf.radius ** 2) for e in cut), reverse=True)
+            self.assertAlmostEqual(areas[0] - sum(areas[1:]), r['blank']['area'], delta=1e-4 * r['blank']['area'])
+
     def test_inch_dxf(self):
         s = F.bracket(L1=2 * 25.4, L2=1.5 * 25.4, R=.125 * 25.4, t=.0747 * 25.4, W=2 * 25.4)
         r = run(s, unit='in')
