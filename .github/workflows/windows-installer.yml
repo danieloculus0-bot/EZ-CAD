@@ -174,14 +174,14 @@ jobs:
           done
           echo "Exact-head CAD verification did not finish; refusing publication"
           exit 1
-      - uses: actions/download-artifact@v4
-        with:
-          name: EZ-CAD-Windows-x64
-          path: dist
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
+      - uses: actions/download-artifact@v4
+        with:
+          name: EZ-CAD-Windows-x64
+          path: dist
       - uses: actions/download-artifact@v4
         with:
           name: EZ-CAD-Bootstrap-candidate
