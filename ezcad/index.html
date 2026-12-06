@@ -760,12 +760,12 @@ function expandSketchPatterns(entities,patterns){
   // geometry selection; explicit modes remain available for ambiguous cases.
   function generalDimension(p){
     const pointHit=pickDimensionPoint(p,true);
-    if(dimFirst){if(pointHit){dimMode="distance";pairDimension(p);dimMode="general";return}
+    if(dimFirst){if(pointHit){dimMode="distance";try{pairDimension(p)}finally{dimMode="general"}return}
       dimFirst=null;throw Error("Select a second endpoint or circle center")}
-    if(dimPending?.row.type==="length"){
-      const i=pick(p),first=dimPending.row.a;
+    if(dimPending?.row.type==="length"&&!dimPending.placementOnly){
+      let i=-1;try{i=pick(p)}catch{}const first=dimPending.row.a;
       if(i!==first&&Array.isArray(session.entities[i])){
-        dimPending=null;dimFirst={a:first};dimMode="angle";pairDimension(p);dimMode="general";return
+        dimPending=null;dimFirst={a:first};dimMode="angle";try{pairDimension(p)}finally{dimMode="general"}return
       }
     }
     if(!dimPending&&pointHit){dimFirst=pointHit;session.selectedEntity=pointHit.a;status("Select second point");draw();return}
