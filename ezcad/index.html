@@ -91,7 +91,7 @@ async function evaluateSketchDimension(f,field,raw,current,factor=1,angular=fals
   raw=raw.trim();const named=raw.match(/^([A-Za-z][A-Za-z0-9_]{0,31})\s*=\s*(.+)$/);if(named){if(table[named[1]]&&named[1]!==name)throw Error('Parameter name already exists');if(old&&old[0]!==named[1])throw Error('Rename existing parameters in Parameters');name=named[1];raw=named[2].trim()}let value=angular?Number(raw.replace(/°$/,"")):parseLength(raw)/factor;
   if(!raw)value=current;
   const constraintId=field.split("/")[1],constraint=f.region_constraints?.find(c=>c.parameter_id===constraintId);
-  const allowZero=["distance_x","distance_y"].includes(constraint?.type);
+  const allowZero=["distance_x","distance_y","point_line_distance"].includes(constraint?.type);
   const valid=v=>Number.isFinite(v)&&(allowZero?v>=0:v>1e-6)&&(angular?v<180:v<=1e6);
   const expression=raw&&!Number.isFinite(value)?(raw.startsWith("=")?raw:"="+raw):"";
   if(!expression&&!valid(value))throw Error(allowZero?"Enter a nonnegative positional dimension":"Enter a valid positive dimension");
@@ -739,7 +739,7 @@ function expandSketchPatterns(entities,patterns){
     if(!Number.isFinite(value)||value<=0)return null;
     return session.constraints.find(c=>c.type===type&&c.a===i)||{type,a:i,value,parameter_id:uid()};
   }
-  const dimensionTypes=["length","radius","distance","distance_x","distance_y","angle"];
+  const dimensionTypes=["length","radius","distance","distance_x","distance_y","point_line_distance","angle"];
   function pointRoles(e){return Array.isArray(e)?[["start",e[0]],["end",e[1]]]:e.circle?[["center",e.circle.slice(0,2)]]:[["start",e.arc[0]],["end",e.arc[2]]]}
   function dimensionPoint(i,role){return pointRoles((session.dragPreview||session.entities)[i]).find(x=>x[0]===role)?.[1]}
   function pickDimensionPoint(p,optional=false){
@@ -747,7 +747,38 @@ function expandSketchPatterns(entities,patterns){
     if(!hits.length&&!optional)throw Error("Click an endpoint or circle center");
     return hits[0];
   }
+  function lineFoot(p,line){
+    const [a,b]=line,dx=b[0]-a[0],dy=b[1]-a[1],n=Math.hypot(dx,dy);
+    if(n<1e-9)throw Error("Select a nondegenerate line");
+    const t=((p[0]-a[0])*dx+(p[1]-a[1])*dy)/(n*n);
+    return {foot:[a[0]+t*dx,a[1]+t*dy],signed:(dx*(p[1]-a[1])-dy*(p[0]-a[0]))/n};
+  }
+  function existingDimension(row){
+    return session.constraints.find(c=>c.type===row.type&&c.a===row.a&&c.b===row.b&&c.point_a===row.point_a&&c.point_b===row.point_b)||row;
+  }
+  function pointLineDimension(hit,index,p){
+    if(!hit||hit.a===index||!Array.isArray(session.entities[index]))throw Error("Select a point and a separate straight line");
+    const {signed}=lineFoot(hit.q,session.entities[index]),row={type:"point_line_distance",a:hit.a,b:index,point_a:hit.role,value:Math.abs(signed),side:signed<0?-1:1,parameter_id:uid()};
+    dimFirst=null;dimPending={session,row:existingDimension(row),position:p,placementOnly:true};
+    status("Click to place perpendicular distance, then enter a value");draw();
+  }
+  function inferPointPair(p){
+    if(!dimPending?.inferPair)return;
+    const raw=dimPending.inferPair,a=dimensionPoint(raw.a,raw.point_a),b=dimensionPoint(raw.b,raw.point_b);
+    if(!a||!b)return;
+    const A=sketchProject(a),B=sketchProject(b),P=sketchProject(p),margin=6;
+    const outsideX=P[0]<Math.min(A[0],B[0])-margin||P[0]>Math.max(A[0],B[0])+margin;
+    const outsideY=P[1]<Math.min(A[1],B[1])-margin||P[1]>Math.max(A[1],B[1])+margin;
+    const dx=b[0]-a[0],dy=b[1]-a[1];
+    const type=outsideY&&!outsideX?"distance_x":outsideX&&!outsideY?"distance_y":"distance";
+    const value=type==="distance_x"?Math.abs(dx):type==="distance_y"?Math.abs(dy):Math.hypot(dx,dy);
+    dimPending.row=existingDimension({...raw,type,value,side:(type==="distance_x"?dx:dy)<0?-1:1});
+  }
   function pairDimension(p){
+    if(dimMode==="point_line_distance"){
+      if(!dimFirst){dimFirst=pickDimensionPoint(p);status("Select a straight line for perpendicular distance");draw();return}
+      pointLineDimension(dimFirst,pick(p),p);return;
+    }
     const angle=dimMode==="angle",hit=angle?{a:pick(p)}:pickDimensionPoint(p);
     if(angle&&!Array.isArray(session.entities[hit.a]))throw Error("Select a straight line");
     if(!dimFirst){dimFirst=hit;session.selectedEntity=hit.a;status(angle?"Select the second line":"Select the second point");draw();return}
@@ -756,23 +787,25 @@ function expandSketchPatterns(entities,patterns){
     const row={type:angle?"angle":dimMode,a:first.a,b:hit.a,parameter_id:uid()};
     if(angle){const a=session.entities[first.a],b=session.entities[hit.a],u=[a[1][0]-a[0][0],a[1][1]-a[0][1]],v=[b[1][0]-b[0][0],b[1][1]-b[0][1]],theta=Math.atan2(u[0]*v[1]-u[1]*v[0],u[0]*v[0]+u[1]*v[1]);row.value=Math.abs(theta)*180/Math.PI;row.side=theta<0?-1:1;if(row.value<.0001||row.value>179.9999)row.value=90}
     else{row.point_a=first.role;row.point_b=hit.role;const dx=hit.q[0]-first.q[0],dy=hit.q[1]-first.q[1];row.value=dimMode==="distance_x"?Math.abs(dx):dimMode==="distance_y"?Math.abs(dy):Math.hypot(dx,dy);row.side=(dimMode==="distance_x"?dx:dy)<0?-1:1;if(row.value<1e-6&&dimMode==="distance")throw Error("Select distinct points, or use horizontal or vertical distance for zero separation")}
-    const old=session.constraints.find(c=>c.type===row.type&&c.a===row.a&&c.b===row.b&&c.point_a===row.point_a&&c.point_b===row.point_b);
-    dimFirst=null;dimPending={session,row:old||row,position:p,placementOnly:true};status("Click to place dimension, then enter a value");draw();
+    dimFirst=null;dimPending={session,row:existingDimension(row),position:p,placementOnly:true};status("Click to place dimension, then enter a value");draw();
   }
   // General Dimension infers line length, radius, point pairs or angle from
   // geometry selection; explicit modes remain available for ambiguous cases.
   function generalDimension(p){
     const pointHit=pickDimensionPoint(p,true);
-    if(dimFirst){if(pointHit){dimMode="distance";try{pairDimension(p)}finally{dimMode="general"}return}
-      dimFirst=null;throw Error("Select a second endpoint or circle center")}
+    if(dimFirst){
+      if(pointHit){const first=dimFirst;dimMode="distance";try{pairDimension(p);if(dimPending){dimPending.inferPair={a:first.a,b:pointHit.a,point_a:first.role,point_b:pointHit.role,parameter_id:uid()};status("Place above/below for horizontal, beside for vertical, or diagonally for aligned distance")}}finally{dimMode="general"}return}
+      const i=pick(p);pointLineDimension(dimFirst,i,p);return;
+    }
     if(dimPending?.row.type==="length"&&!dimPending.placementOnly){
       let i=-1;try{i=pick(p)}catch{}const first=dimPending.row.a;
+      if(pointHit&&pointHit.a!==first){pointLineDimension(pointHit,first,p);return}
       if(i!==first&&Array.isArray(session.entities[i])){
         dimPending=null;dimFirst={a:first};dimMode="angle";try{pairDimension(p)}finally{dimMode="general"}return
       }
     }
     if(!dimPending&&pointHit){dimFirst=pointHit;session.selectedEntity=pointHit.a;status("Select second point");draw();return}
-    if(dimPending){const row=dimPending.row,screen=sketchProject(p);dimPending=null;editDimension(row,screen,p);draw();return}
+    if(dimPending){inferPointPair(p);const row=dimPending.row,screen=sketchProject(p);dimPending=null;editDimension(row,screen,p);draw();return}
     const i=pick(p),row=dimRow(i);if(!row)throw Error("Select sketch geometry");
     const existing=session.constraints.find(c=>c.parameter_id===row.parameter_id);
     if(existing){editDimension(row,sketchProject(p));return}
@@ -782,8 +815,9 @@ function expandSketchPatterns(entities,patterns){
   function dimHit(e){const [x,y]=loc(e);return session.annotations.find(v=>v.dimension&&x>=v.x&&x<=v.x+v.w&&y>=v.y&&y<=v.y+v.h)}
   function dimArrow(a,b){const dx=b[0]-a[0],dy=b[1]-a[1],n=Math.hypot(dx,dy)||1,u=[dx/n,dy/n];for(const k of [-1,1])line(a,[a[0]+7*u[0]+k*3*u[1],a[1]+7*u[1]-k*3*u[0]],"#b9e6f6",1)}
   function drawDimension(row,e,i,pending=false){
-    const pair=row.type.startsWith("distance"),angular=row.type==="angle";
-    const pa=pair?dimensionPoint(row.a,row.point_a):null,pb=pair?dimensionPoint(row.b,row.point_b):null;
+    const perpendicular=row.type==="point_line_distance",pair=perpendicular||row.type.startsWith("distance"),angular=row.type==="angle";
+    const pa=pair?dimensionPoint(row.a,row.point_a):null,ref=(session.dragPreview||session.entities)[row.b];
+    const pb=perpendicular&&pa&&Array.isArray(ref)?lineFoot(pa,ref).foot:pair&&!perpendicular?dimensionPoint(row.b,row.point_b):null;
     const mid=pair&&pa&&pb?[(pa[0]+pb[0])/2,(pa[1]+pb[1])/2]:Array.isArray(e)?[(e[0][0]+e[1][0])/2,(e[0][1]+e[1][1])/2]:e.circle?[e.circle[0]+e.circle[2],e.circle[1]]:e.arc[1],q=sketchProject(mid);
     const pos=pending?(dimPending?.position||dimEditing?.position):dimOffsets()[row.parameter_id];
     const target=pos?sketchProject(pos):[q[0]+24,q[1]-26];
@@ -796,6 +830,12 @@ function expandSketchPatterns(entities,patterns){
       const alpha=Math.atan2(u[1],u[0]),delta=Math.atan2(cross(u,v),u[0]*v[0]+u[1]*v[1]);
       const radius=Math.max(25,Math.min(Math.max(W(),H()),Math.hypot(target[0]-origin[0],target[1]-origin[1]))),at=t=>[origin[0]+radius*Math.cos(t),origin[1]+radius*Math.sin(t)];
       const start=at(alpha),end=at(alpha+delta);line(origin,start,"#b9e6f6",1);line(origin,end,"#b9e6f6",1);ctx.strokeStyle="#b9e6f6";ctx.lineWidth=1;ctx.beginPath();ctx.arc(...origin,radius,alpha,alpha+delta,delta<0);ctx.stroke();dimArrow(start,at(alpha+delta*.1));dimArrow(end,at(alpha+delta*.9));const m=at(alpha+delta/2);target[0]=m[0];target[1]=m[1];
+    }else if(perpendicular&&pa&&pb){
+      const a=sketchProject(pa),b=sketchProject(pb),r0=sketchProject(ref[0]),r1=sketchProject(ref[1]),dx=r1[0]-r0[0],dy=r1[1]-r0[1],n=Math.hypot(dx,dy)||1,u=[dx/n,dy/n];
+      const d=(target[0]-q[0])*u[0]+(target[1]-q[1])*u[1],aa=a.map((v,k)=>v+d*u[k]),bb=b.map((v,k)=>v+d*u[k]);
+      line(a,aa,"#b9e6f6",1);line(b,bb,"#b9e6f6",1);line(aa,bb,"#b9e6f6",1);
+      if(Math.hypot(aa[0]-bb[0],aa[1]-bb[1])>1){dimArrow(aa,bb);dimArrow(bb,aa)}else{const p=[aa[0]-12*u[1],aa[1]+12*u[0]],q=[aa[0]+12*u[1],aa[1]-12*u[0]];line(p,q,"#b9e6f6",1);dimArrow(aa,p);dimArrow(bb,q)}
+      target[0]=(aa[0]+bb[0])/2;target[1]=(aa[1]+bb[1])/2;
     }else if(pair||Array.isArray(e)){
       if(pair&&(!pa||!pb))return;
       const a=sketchProject(pair?pa:e[0]),b=sketchProject(pair?pb:e[1]);
@@ -817,7 +857,7 @@ function expandSketchPatterns(entities,patterns){
   function closeDimEditor(){const old=dimEditor;dimEditor=null;dimEditing=null;old?.remove()}
   function editDimension(row,screen,position){
     closeDimEditor();const s=session,e=s.entities[row.a],factor=row.type==="radius"&&e.circle?2:1,angular=row.type==="angle";
-    const input=document.createElement("input");input.id="sketch_inline_dimension";input.type="text";input.setAttribute("aria-label",angular?"Angle":factor===2?"Diameter":row.type==="radius"?"Radius":"Length");
+    const input=document.createElement("input");input.id="sketch_inline_dimension";input.type="text";input.setAttribute("aria-label",angular?"Angle":factor===2?"Diameter":row.type==="radius"?"Radius":row.type==="point_line_distance"?"Perpendicular distance":"Length");
     const field="constraint/"+row.parameter_id+"/value";
     input.value=dimensionInputValue(field,row.value,factor,angular);styleDimensionInput(input);
     dimEditing={row,position:position||dimOffsets()[row.parameter_id]};document.body.append(input);dimEditor=input;draw();input.focus();input.select();
@@ -951,8 +991,8 @@ function expandSketchPatterns(entities,patterns){
     $("form").innerHTML='<h3>Draw sketch entities</h3><p>Click successive points for lines. Press and drag from the last endpoint to draw a tangent arc. Continue with a line or another arc. Alt bypasses horizontal/vertical inference and persistent inferred constraints.</p><div class="actions"><button id="entity_line">Line</button><button id="entity_circle">Circle</button><button id="entity_rect">Rectangle</button><button id="entity_arc">3-point Arc</button><button id="entity_trim">Trim</button><button id="entity_extend">Extend</button><button id="entity_dimension">Dimension</button><button id="entity_drag">Move point</button><button id="entity_fillet">Fillet</button><button id="entity_chamfer">Chamfer</button><button id="entity_offset">Offset</button><button id="entity_mirror">Mirror</button><button id="entity_construction">Construction line</button><button id="entity_chain_offset">Offset chain</button><button id="entity_group_mirror">Mirror group</button><button id="entity_rect_pattern">Rectangular pattern</button><button id="entity_circ_pattern">Circular pattern</button></div><div id="entity_pattern_panel" hidden><label>Columns / count <input id="pattern_nx" type="number" min="1" max="100"></label><label>Rows <input id="pattern_ny" type="number" min="1" max="100"></label><label>X spacing <input id="pattern_dx"></label><label>Y spacing <input id="pattern_dy"></label><label>Rotation center X <input id="pattern_cx"></label><label>Rotation center Y <input id="pattern_cy"></label><label>Sweep (degrees) <input id="pattern_angle"></label></div><div id="entity_modify_panel" hidden><label>Size (document units)</label><input id="entity_modify_size" type="text"><select id="entity_modify_side"><option value="1">Left / outward</option><option value="-1">Right / inward</option></select><select id="entity_mirror_axis"><option value="Y">Y axis</option><option value="X">X axis</option></select><p id="entity_modify_hint"></p><button id="entity_group_apply" hidden>Apply selected group</button></div><div id="entity_projection_panel"><label>Project earlier sketch as linked profile</label><select id="entity_projection_source"></select><button id="entity_projection_apply">Project profile</button></div><details id="entity_edge_panel"><summary>Project solid edges</summary><p>Choose an earlier solid state and load its exact line/circular edge references. Purple geometry is linked reference geometry, not material.</p><select id="entity_edge_source"></select><button id="entity_edge_load">Load edges</button><div id="entity_edge_list"></div><select id="entity_edge_mode"><option value="reference">Reference only</option><option value="profile">Linked closed profile</option></select><button id="entity_edge_apply">Project selected edges</button></details><details id="entity_pattern_list"><summary>Driving sketch patterns</summary><div id="pattern_rows"></div></details><p id="entity_count"></p><label><input id="entity_auto" type="checkbox"> Persist inferred constraints</label><details id="constraint_panel"><summary>Geometric constraints</summary><p>Entity numbers are shown on the canvas. Add explicit constraints, then solve. Fixed targets and dimensions use document units.</p><select id="relation_type"></select><select id="relation_a"></select><select id="relation_point_a"></select><button id="relation_pick_a">Pick A on canvas</button><select id="relation_b"></select><select id="relation_point_b"></select><button id="relation_pick_b">Pick B on canvas</button><label>Projected reference <select id="relation_projected"></select></label><label>Projected point <select id="relation_projected_role"><option value="min">Line minimum endpoint (XY order)</option><option value="max">Line maximum endpoint (XY order)</option><option value="center">Curve center</option></select></label><input id="relation_value" placeholder="Length/radius or fixed X,Y"><select id="relation_mode"><option value="external">External / left / Y symmetry</option><option value="internal">Internal / right / X symmetry</option></select><button id="relation_add">Add constraint</button><button id="relation_solve">Solve</button><div id="relation_list"></div><p id="relation_report"></p></details><div id="entity_dim_panel" hidden><label id="entity_dim_label"></label><input id="entity_dim_value" type="text"><button id="entity_dim_apply">Set dimension</button></div><div class="actions"><button id="entity_end">End chain</button><button id="entity_undo">Undo entity</button></div><p>Circle and rectangle: click two points or drag. Arc: click start, point on arc, end.</p><div class="actions"><button id="apply" class="primary">Finish sketch</button><button id="cancel">Cancel</button></div>';
     for(const [id,t] of [["entity_line","line"],["entity_circle","circle"],["entity_rect","rectangle"],["entity_arc","arc"],["entity_trim","trim"],["entity_extend","extend"],["entity_dimension","dimension"],["entity_drag","drag"],["entity_fillet","fillet"],["entity_chamfer","chamfer"],["entity_offset","offset"],["entity_mirror","mirror"],["entity_construction","construction"],["entity_chain_offset","chain_offset"],["entity_group_mirror","group_mirror"],["entity_rect_pattern","rect_pattern"],["entity_circ_pattern","circ_pattern"]]){$(id).classList.toggle("active",s.tool===t);$(id).onclick=()=>selectTool(t);$(id).disabled=s.busy}
     const dimModes=document.createElement("div");dimModes.className="actions";
-    for(const [mode,label] of [["general","General Dimension"],["single","Length / Ø / R"],["distance","Point distance"],["distance_x","Horizontal distance"],["distance_y","Vertical distance"],["angle","Angle"]]){
-      const b=document.createElement("button");b.id="dim_mode_"+mode;b.textContent=label;b.classList.toggle("active",s.tool==="dimension"&&dimMode===mode);b.disabled=s.busy;b.onclick=()=>{selectTool("dimension");dimMode=mode;renderForm();status(mode==="angle"?"Select two lines":mode==="single"?"Select a line, circle or arc":mode==="general"?"Select geometry or two points":"Select two endpoints or circle centers");draw()};dimModes.append(b);
+    for(const [mode,label] of [["general","General Dimension"],["single","Length / Ø / R"],["distance","Point distance"],["distance_x","Horizontal distance"],["distance_y","Vertical distance"],["point_line_distance","Point to line"],["angle","Angle"]]){
+      const b=document.createElement("button");b.id="dim_mode_"+mode;b.textContent=label;b.classList.toggle("active",s.tool==="dimension"&&dimMode===mode);b.disabled=s.busy;b.onclick=()=>{selectTool("dimension");dimMode=mode;renderForm();status(mode==="angle"?"Select two lines":mode==="point_line_distance"?"Select a point, then a straight line":mode==="single"?"Select a line, circle or arc":mode==="general"?"Select geometry or two points":"Select two endpoints or circle centers");draw()};dimModes.append(b);
     }
     $("entity_dimension").parentElement.after(dimModes);dimModes.hidden=s.tool!=="dimension";
     $("entity_count").textContent=s.entities.length+" entities · "+s.tool+(s.report?" · "+s.report.degrees_of_freedom+" local DOF":"");
@@ -1190,7 +1230,7 @@ function expandSketchPatterns(entities,patterns){
     if(!active()||session.busy||e.target!==c||keyMode||drag)return;
     consume(e);const s=session;
     if(dimGesture?.session===s){const xy=loc(e);if(Math.hypot(xy[0]-dimGesture.start[0],xy[1]-dimGesture.start[1])>4)dimGesture.moved=true;if(dimGesture.moved){dimOffsets()[dimGesture.row.parameter_id]=sketchUnproject(...xy);draw()}return}
-    if(dimPending?.session===s){dimPending.position=sketchUnproject(...loc(e));draw();return}
+    if(dimPending?.session===s){dimPending.position=sketchUnproject(...loc(e));inferPointPair(dimPending.position);draw();return}
     const a=s.anchor,p=point(e,s.tool==="line"&&!s.press?.fromAnchor);s.preview=null;
     if(s.dragPoint&&s.press){s.dragPoint.target=sketchUnproject(...loc(e));requestDragPreview();draw();return}
     if((s.tool==="line"||s.tool==="construction")&&a){
