@@ -1807,7 +1807,7 @@ const faceOps=['split_body','press_pull','offset_face'];
 const extendedPreviewOps=['linear_pattern','circular_pattern','sweep','loft','path'];
 const nativePreviewOps=[...faceOps,...extendedPreviewOps];
 let nativePreview=null,previewEpoch=0,previewTimer=null,constructionSnap=true;
-let extendedPreviewBusy=false,extendedPreviewWaiting=null;
+let nativePreviewBusy=false,nativePreviewWaiting=null;
 function startNativeFaceOperation(type){
     if(draft){status('Finish or cancel the active command first',true);return}
     if(mesh.hybrid||mesh.sheet||mesh.properties?.solids!==1||model.features.some(x=>!x.suppressed&&x.type==='component')){
@@ -1835,17 +1835,19 @@ function featurePreviewReceiptIsCurrent(f,base,revision,snapshot){
         featureEditSnapshot(f)===snapshot;
 }
 function requestNativePreview(){
-    clearTimeout(previewTimer);extendedPreviewWaiting=null;nativePreview=null;const serial=++previewEpoch;
+    clearTimeout(previewTimer);nativePreviewWaiting=null;nativePreview=null;const serial=++previewEpoch;
     const f=draft,base=model,rev=requestId,note=$('native_preview_note');
     if(!f||!nativePreviewOps.includes(f.type)||!$('live_native_preview')?.checked||!note||pendingDocumentCommit){
         if(note)note.textContent='';draw();return;
     }
+    const requestedAt=performance.now();
     note.textContent='Preview pending';draw();
     const run=async()=>{
         if(draft!==f||model!==base||requestId!==rev||serial!==previewEpoch||pendingDocumentCommit)return;
-        const extended=extendedPreviewOps.includes(f.type);
-        if(extended&&extendedPreviewBusy){extendedPreviewWaiting=run;note.textContent='Preview queued behind rebuild';return}
-        if(extended)extendedPreviewBusy=true;
+        // All native preview operations share one in-flight build. Keep only
+        // the latest queued request, even when switching commands.
+        if(nativePreviewBusy){nativePreviewWaiting=run;note.textContent='Preview queued behind rebuild';return}
+        nativePreviewBusy=true;
         let snapshot=null;
         const current=()=>serial===previewEpoch&&$('native_preview_note')===note&&
             featurePreviewReceiptIsCurrent(f,base,rev,snapshot);
@@ -1859,22 +1861,23 @@ function requestNativePreview(){
             snapshot=featureEditSnapshot(f);
             const started=performance.now(),data=await build(next),elapsedMs=performance.now()-started;
             if(!current())return;
-            nativePreview={draft:f,model:base,data,revision:rev,snapshot,elapsedMs};
+            const totalMs=performance.now()-requestedAt;
+            nativePreview={draft:f,model:base,data,revision:rev,snapshot,elapsedMs,totalMs};
             const p=data.properties;
-            note.textContent=(p?'Preview: '+p.solids+' solid(s), '+Number((p.volume/lengthScale()**3).toPrecision(7))+' '+lengthUnit()+'³':'Preview: construction only')+' · '+Math.round(elapsedMs)+' ms rebuild';
+            note.textContent=(p?'Preview: '+p.solids+' solid(s), '+Number((p.volume/lengthScale()**3).toPrecision(7))+' '+lengthUnit()+'³':'Preview: construction only')+' · '+Math.round(elapsedMs)+' ms rebuild · '+Math.round(totalMs)+' ms input to preview';
             draw();
         }catch(e){
             if(snapshot===null)snapshot=featureEditSnapshot(f);
             if(current()){note.textContent=e.message;draw()}
         }finally{
-            if(extended){extendedPreviewBusy=false;const waiting=extendedPreviewWaiting;extendedPreviewWaiting=null;if(waiting)waiting()}
+            nativePreviewBusy=false;const waiting=nativePreviewWaiting;nativePreviewWaiting=null;if(waiting)waiting()
         }
     };
     previewTimer=setTimeout(run,faceOps.includes(f.type)?350:240);
 }
 const nativeFaceRender=renderForm;
 renderForm=function(){
-    clearTimeout(previewTimer);extendedPreviewWaiting=null;nativePreview=null;++previewEpoch;
+    clearTimeout(previewTimer);nativePreviewWaiting=null;nativePreview=null;++previewEpoch;
     const f=draft;
     if(!f||!faceOps.includes(f.type)){
         nativeFaceRender();
@@ -3779,7 +3782,7 @@ function nativeStationRadius(start,delta,normal,zoom){
     });
     document.addEventListener('ezcad:feature-input-ready',e=>{
         if(!active()||e.detail?.featureId!==draft.id)return;
-        clearTimeout(previewTimer);extendedPreviewWaiting=null;++previewEpoch;nativePreview=null;
+        clearTimeout(previewTimer);nativePreviewWaiting=null;++previewEpoch;nativePreview=null;
         const note=$('native_preview_note');if(note)note.textContent='Pick input geometry';draw();
     });
 })();
