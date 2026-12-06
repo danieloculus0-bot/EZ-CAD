@@ -57,13 +57,13 @@ const sketchCSS=document.createElement('style');sketchCSS.textContent='#new_sket
 const sessionRender=renderForm,sessionStart=startSketch,sessionFeature=startFeature,sessionDraw=drawSketch,sessionEdit=edit,sessionUnproject=sketchUnproject;
 let inferSketch=true,editDrag=null,snapHint='',isEditingProfile=false;
 const sketchActive=()=>draft?.type==='sketch'||draft?.type==='sketch_setup';
-function newSketchCommand(){if(draft){status('Finish or cancel the active command first',true);return}isEditingProfile=false;draft={id:uid(),name:'Sketch '+(model.features.filter(f=>f.type==='sketch').length+1),type:'sketch_setup',plane:'XY',offset:0};mode='model';points=[];renderForm();draw();status('Select an origin plane to start a sketch')}
+function newSketchCommand(){if(draft){status('Finish or cancel the active command first',true);return}isEditingProfile=false;draft={id:uid(),name:'Sketch '+(model.features.filter(f=>f.type==='sketch').length+1),type:'sketch_setup',plane:'XY',offset:0};mode='model';points=[];renderForm();setView('iso');fit();status('Click a plane or planar face in the viewport')}
 function chooseSketchPlane(plane){const o=readNumeric('new_plane_offset');if(!Number.isFinite(o)||Math.abs(o)>1e6){status('Invalid plane offset',true);return}draft={...draft,type:'sketch',kind:null,plane,offset:o,x:0,y:0,w:60,h:40,r:15,rotation:0,points:[]};mode='sketch';points=[];cursor=null;fit();renderForm();draw();status('Select a sketch tool')}
 startSketch=function(kind){if(draft?.type==='sketch_setup'){status('Select a plane first',true);return}if(draft?.type==='sketch'&&draft.kind===kind)return;if(draft?.type==='sketch'&&draft.kind&&!confirm('Replace the current sketch profile?'))return;if(draft&&draft.type!=='sketch'){status('Finish or cancel the active command first',true);return}const existing=draft?.type==='sketch'?{id:draft.id,name:draft.name,plane:draft.plane,offset:draft.offset,reference:draft.reference,datum_ref:draft.datum_ref,face_source:draft.face_source,sketch_face:draft.sketch_face}:null;isEditingProfile=false;sessionStart(kind);if(existing){Object.assign(draft,existing);renderForm();draw()}};
 startFeature=function(type){if(sketchActive()){status('Finish Sketch before creating a feature',true);return}return sessionFeature(type)};
 edit=function(f){isEditingProfile=f.type==='sketch';sessionEdit(f);renderForm();draw()};
 renderForm=function(){const active=sketchActive();$('new_sketch').classList.toggle('active',active);$('finish_sketch').disabled=!(draft?.type==='sketch'&&draft.kind);$('cancel_sketch').disabled=!active;
-if(draft?.type==='sketch_setup'){$('vlabel').textContent='SELECT SKETCH PLANE';$('hint').textContent='Choose an origin plane in Properties';$('form').innerHTML='<h3>Start 2D Sketch</h3><p>Choose an origin plane. Offset creates a parallel construction plane.</p>'+field('Plane offset (mm)','new_plane_offset',draft.offset)+'<div class="plane-choice"><button data-plane="XY"><b>XY</b> Top</button><button data-plane="XZ"><b>XZ</b> Front</button><button data-plane="YZ"><b>YZ</b> Right</button></div><button id="cancel">Cancel</button>';$('form').querySelectorAll('[data-plane]').forEach(b=>b.onclick=()=>chooseSketchPlane(b.dataset.plane));$('cancel').onclick=cancel;return}
+if(draft?.type==='sketch_setup'){$('vlabel').textContent='SELECT SKETCH PLANE';$('hint').textContent='Click an origin plane or planar face in the viewport';$('form').innerHTML='<h3>Start 2D Sketch</h3><p>Click a translucent plane in the viewport, or use these alternate controls. Offset creates a parallel construction plane.</p>'+field('Plane offset (mm)','new_plane_offset',draft.offset)+'<div class="plane-choice"><button data-plane="XY"><b>XY</b> Top</button><button data-plane="XZ"><b>XZ</b> Front</button><button data-plane="YZ"><b>YZ</b> Right</button></div><button id="cancel">Cancel</button>';$('form').querySelectorAll('[data-plane]').forEach(b=>b.onclick=()=>chooseSketchPlane(b.dataset.plane));$('cancel').onclick=cancel;return}
 if(draft?.type==='sketch'&&!draft.kind){$('vlabel').textContent='SKETCH SPACE · '+draft.plane;$('hint').textContent='Choose a profile tool from the ribbon or Properties';$('form').innerHTML='<h3>'+escape(draft.name)+'</h3><p>'+escape(draft.plane)+' plane · offset '+fmt(draft.offset)+' mm. Choose the geometry to create.</p><div class="sketch-tool-grid">'+[['rectangle','Rectangle'],['circle','Circle'],['polygon','Polyline'],['ellipse','Ellipse'],['slot','Slot']].map(([k,l])=>'<button data-profile="'+k+'">'+l+'</button>').join('')+'</div><button id="cancel">Cancel Sketch</button>';$('form').querySelectorAll('[data-profile]').forEach(b=>b.onclick=()=>startSketch(b.dataset.profile));$('cancel').onclick=cancel;return}
 sessionRender();if($('start'))$('start').onclick=newSketchCommand;if(draft?.type==='sketch'&&draft.kind){$('form').insertAdjacentHTML('afterbegin','<p style="color:var(--accent);margin-top:0">2D SKETCH ACTIVE</p>');$('apply').textContent='Finish Sketch';const a=$('form').querySelector('.actions');const hint=isEditingProfile?'Drag a vertex or resize handle. Explicit polygon constraints remain enforced on regeneration.':'Near-horizontal and vertical polyline segments snap without locking. Closed profiles can extrude without fully constraining them.';a.insertAdjacentHTML('beforebegin','<label style="display:flex;gap:7px;align-items:center;color:var(--muted);margin:10px 0"><input type="checkbox" id="soft_infer" '+(inferSketch?'checked':'')+'> Auto infer H/V and closure</label><p>'+hint+'</p>');$('soft_infer').onchange=e=>{inferSketch=e.target.checked;snapHint='';draw()}}};
 function inferPoint(p,anchor,tolerance){if(!anchor)return {p,kind:''};const dx=Math.abs(p[0]-anchor[0]),dy=Math.abs(p[1]-anchor[1]);if(dy<=tolerance&&dy<=dx)return {p:[p[0],anchor[1]],kind:'Horizontal'};if(dx<=tolerance)return {p:[anchor[0],p[1]],kind:'Vertical'};return {p,kind:''}}
@@ -2400,4 +2400,86 @@ style.textContent=`
   return w;
  };
  window.EZWorkspace=api;
+})();
+
+
+// Direct-manipulation sketch setup and primitive dimensions.
+(function(){
+  let planes=[],hover=null,press=null,labels=[],dimensionEditor=null,labelDrag=null;
+  const setup=()=>draft?.type==='sketch_setup'&&mode==='model';
+  const primitive=()=>mode==='sketch'&&draft?.type==='sketch'&&['rectangle','circle','ellipse','slot'].includes(draft.kind);
+  const closeEditor=()=>{dimensionEditor?.remove();dimensionEditor=null};
+  function inside(p,poly){let result=false;for(let i=0,j=poly.length-1;i<poly.length;j=i++){const a=poly[i],b=poly[j];if((a[1]>p[1])!==(b[1]>p[1])&&p[0]<(b[0]-a[0])*(p[1]-a[1])/(b[1]-a[1])+a[0])result=!result}return result}
+  function hitPlane(p){return planes.find(o=>Math.abs(p[0]-o.label[0])<=o.width/2&&Math.abs(p[1]-o.label[1])<=11)||[...planes].reverse().find(o=>inside(p,o.poly))}
+  function path(poly){ctx.beginPath();poly.forEach((p,i)=>i?ctx.lineTo(p[0],p[1]):ctx.moveTo(p[0],p[1]));ctx.closePath()}
+  function drawPlanes(){
+    planes=[];const size=Math.min(120,Math.max(12,Math.min(W(),H())*.23/view.zoom));
+    // Positive/negative quadrants are chosen so the three planes fan out in the isometric view.
+    const defs=[['XY','Top','#70bfff',[[0,0,0],[size,0,0],[size,size,0],[0,size,0]]],['XZ','Front','#f5bb76',[[0,0,0],[size,0,0],[size,0,size],[0,0,size]]],['YZ','Right','#a9d797',[[0,0,0],[0,-size,0],[0,-size,size],[0,0,size]]]];
+    ctx.save();ctx.font='bold 12px Segoe UI';
+    for(const [id,name,color,corners] of defs){
+      const poly=corners.map(p=>project(p)),center=poly.reduce((a,p)=>[a[0]+p[0]/4,a[1]+p[1]/4],[0,0]);
+      const label=[Math.max(45,Math.min(W()-45,center[0])),Math.max(20,Math.min(H()-20,center[1]))],width=ctx.measureText(name).width+24;
+      planes.push({id,poly,label,width,color,name});
+      path(poly);ctx.fillStyle=color;ctx.globalAlpha=hover===id?.45:.22;ctx.fill();ctx.globalAlpha=1;ctx.strokeStyle=color;ctx.lineWidth=hover===id?2.5:1;ctx.stroke();
+    }
+    for(const o of planes){const [x,y]=o.label;ctx.fillStyle=hover===o.id?'#36534b':'#172021';ctx.fillRect(x-o.width/2,y-10,o.width,20);ctx.fillStyle=o.color;ctx.textAlign='center';ctx.fillText(o.name,x,y+4)}
+    ctx.restore();
+  }
+  function arrow(a,b){const dx=b[0]-a[0],dy=b[1]-a[1],n=Math.hypot(dx,dy)||1;for(const k of [-1,1])line(a,[a[0]+(dx*7+dy*k*3)/n,a[1]+(dy*7-dx*k*3)/n],'#b9e6f6',1)}
+  function drawPrimitiveDimensions(){
+    labels=[];const f=draft,rotation=(f.kind==='rectangle'?0:f.rotation||0)*Math.PI/180;
+    const local=(x,y)=>sketchProject([f.x+x*Math.cos(rotation)-y*Math.sin(rotation),f.y+x*Math.sin(rotation)+y*Math.cos(rotation)]);
+    const defs=f.kind==='circle'?[['r',[-f.r,0],[f.r,0],2,'Ø ']]:[['w',[-f.w/2,-f.h/2],[f.w/2,-f.h/2],1,''],['h',[f.w/2,-f.h/2],[f.w/2,f.h/2],1,'']];
+    ctx.save();ctx.font='12px Segoe UI';
+    for(const [key,p,q,factor,prefix] of defs){
+      if(!Number.isFinite(f[key])||f[key]<=0)continue;
+      const a=local(...p),b=local(...q),dx=b[0]-a[0],dy=b[1]-a[1],n=Math.hypot(dx,dy)||1,normal=[-dy/n,dx/n],mid=[(a[0]+b[0])/2,(a[1]+b[1])/2];
+      const stored=f.profile_dimension_positions?.[key],pos=stored?sketchProject(stored):null;
+      let d=pos?(pos[0]-mid[0])*normal[0]+(pos[1]-mid[1])*normal[1]:key==='h'?28:32;
+      if(Math.abs(d)<14)d=d<0?-14:14;
+      const aa=a.map((v,i)=>v+d*normal[i]),bb=b.map((v,i)=>v+d*normal[i]);
+      line(a,aa,'#b9e6f6',1);line(b,bb,'#b9e6f6',1);line(aa,bb,'#b9e6f6',1);arrow(aa,bb);arrow(bb,aa);
+      const input=$('f_'+key),expr=input?.value.trim().startsWith('=')?input.value:'',text=prefix+Number((f[key]*factor/lengthScale()).toPrecision(7))+' '+lengthUnit()+(expr?' ('+expr+')':'');
+      const w=ctx.measureText(text).width+12,h=19,x=Math.max(0,Math.min(W()-w,(aa[0]+bb[0]-w)/2)),y=Math.max(0,Math.min(H()-h,(aa[1]+bb[1]-h)/2));
+      ctx.fillStyle='#172021';ctx.fillRect(x,y,w,h);ctx.fillStyle='#b9e6f6';ctx.fillText(text,x+6,y+13);
+      labels.push({key,factor,x,y,w,h});
+    }
+    ctx.restore();
+  }
+  function hitLabel(e){const [x,y]=loc(e);return labels.find(o=>x>=o.x&&x<=o.x+o.w&&y>=o.y&&y<=o.y+o.h)}
+  function editLabel(o,e){
+    closeEditor();const f=draft,field=$('f_'+o.key);if(!field||field.disabled)return;
+    const input=document.createElement('input');input.id='profile_inline_dimension';input.type='text';input.setAttribute('aria-label',o.key==='w'?'Width':o.key==='h'?'Height':'Diameter');input.value=field.value.startsWith('=')&&o.factor===1?field.value:String(Number((f[o.key]*o.factor/lengthScale()).toPrecision(10)));
+    input.style.cssText='position:fixed;z-index:10000;width:115px;padding:6px;background:#172021;color:#e1ffb1;border:1px solid #bcf36b;border-radius:4px';input.style.left=Math.max(0,Math.min(innerWidth-125,e.clientX-56))+'px';input.style.top=Math.max(0,Math.min(innerHeight-35,e.clientY-14))+'px';document.body.append(input);dimensionEditor=input;input.focus();input.select();
+    input.addEventListener('keydown',ev=>{ev.stopImmediatePropagation();if(ev.key==='Escape'){ev.preventDefault();closeEditor();return}if(ev.key!=='Enter')return;ev.preventDefault();if(draft!==f){closeEditor();return}try{
+      const raw=input.value.trim(),n=parseLength(raw);
+      if(raw.startsWith('=')&&o.factor===1)field.value=raw;
+      else{if(!Number.isFinite(n)||n<=1e-6||n>1e6)throw Error('Enter a positive finite dimension');field.value=String(n/o.factor/lengthScale())}
+      closeEditor();field.dispatchEvent(new Event('input',{bubbles:true}));draw();
+    }catch(err){status(err.message,true);input.select()}});
+    input.addEventListener('blur',()=>{if(dimensionEditor===input)closeEditor()});
+  }
+  const baseDraw=draw;draw=function(){baseDraw();if(setup())drawPlanes();else{planes=[];hover=null}if(primitive())drawPrimitiveDimensions();else{labels=[];closeEditor();labelDrag=null}};
+  function stop(e){e.preventDefault();e.stopImmediatePropagation()}
+  window.addEventListener('pointermove',e=>{
+    if(e.target!==c||keyMode||drag)return;
+    if(setup()){const id=hitPlane(loc(e))?.id||null;if(id!==hover){hover=id;draw()}return}
+    if(primitive()&&labelDrag?.feature===draft){stop(e);const xy=loc(e);if(Math.hypot(xy[0]-labelDrag.start[0],xy[1]-labelDrag.start[1])>4){draft.profile_dimension_positions??={};draft.profile_dimension_positions[labelDrag.key]=sketchUnproject(...xy);draw()}}
+  },true);
+  window.addEventListener('pointerdown',e=>{
+    if(e.target!==c||e.button!==0||keyMode)return;
+    if(setup()){press={p:loc(e),feature:draft};return}
+    if(primitive()){const o=hitLabel(e);if(o){stop(e);labelDrag={feature:draft,key:o.key,start:loc(e)};c.setPointerCapture(e.pointerId)}}
+  },true);
+  window.addEventListener('pointerup',e=>{if(labelDrag&&e.target===c){stop(e);labelDrag=null;draw()}},true);
+  window.addEventListener('pointercancel',()=>{labelDrag=null;press=null},true);
+  window.addEventListener('dblclick',e=>{if(e.target!==c||!primitive())return;const o=hitLabel(e);if(o){stop(e);editLabel(o,e)}},true);
+  window.addEventListener('click',e=>{
+    if(e.target!==c||e.button!==0||!setup()||keyMode||draft===faceSketchPick)return;
+    const p=loc(e);if(press?.feature!==draft||Math.hypot(p[0]-press.p[0],p[1]-press.p[1])>5)return;press=null;
+    const plane=hitPlane(p);if(plane){stop(e);chooseSketchPlane(plane.id);return}
+    const face=frontFace(...p,mesh).hit;if(face?.ref.kind==='PLANE'&&mesh.projection_source){stop(e);const source=mesh.projection_source;chooseSketchPlane('XY');draft.face_source=source;draft.sketch_face=copy(face.ref);renderForm();draw()}
+  },true);
+  draw();
 })();
