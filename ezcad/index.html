@@ -317,6 +317,60 @@ function parseRegionRows(raw, parseLoop) {
 }
 (function(){
   const originalRender=renderForm,originalDrawSketch=drawSketch;
+  let regionPicker=null,hoverRegion=null,regionPress=null;
+  const activePicker=()=>regionPicker&&mode==="model"&&draft===regionPicker.feature&&model===regionPicker.document&&regionPicker.box.isConnected?regionPicker:null;
+  function projectedRegions(picker){
+    const frame=picker.frame;
+    if(!frame?.origin||!frame.x_dir||!frame.y_dir||!frame.normal||Math.abs(dot(frame.normal,basis()[2]))<.025)return [];
+    const world=([x,y])=>frame.origin.map((v,i)=>v+x*frame.x_dir[i]+y*frame.y_dir[i]);
+    return picker.rows.map(r=>({id:r.id,loops:r.loops.map(loop=>loop.map(p=>project(world(p))))}));
+  }
+  function insideLoop(p,loop){
+    let inside=false;
+    for(let i=0,j=loop.length-1;i<loop.length;j=i++){
+      const a=loop[i],b=loop[j];
+      if((a[1]>p[1])!==(b[1]>p[1])&&p[0]<(b[0]-a[0])*(p[1]-a[1])/(b[1]-a[1])+a[0])inside=!inside;
+    }
+    return inside;
+  }
+  function pickRegion(picker,p){
+    const hits=projectedRegions(picker).filter(r=>r.loops.reduce((inside,loop)=>inside!==insideLoop(p,loop),false));
+    return hits.length===1?hits[0].id:null;
+  }
+  const drawBeforeRegions=draw;
+  draw=function(){
+    drawBeforeRegions();
+    const picker=activePicker();if(!picker)return;
+    ctx.save();
+    try{
+      for(const r of projectedRegions(picker)){
+        const selected=picker.feature.region_ids?.includes(r.id),hot=hoverRegion===r.id;
+        ctx.beginPath();
+        for(const loop of r.loops){loop.forEach((p,i)=>i?ctx.lineTo(p[0],p[1]):ctx.moveTo(p[0],p[1]));ctx.closePath()}
+        ctx.fillStyle=selected?"#bcf36b66":hot?"#69c4ed55":"#82959b30";
+        ctx.strokeStyle=hot?"#ffffff":selected?"#bcf36b":"#69c4ed";
+        ctx.lineWidth=hot?2.5:1.5;ctx.fill("evenodd");ctx.stroke();
+      }
+    }finally{ctx.restore()}
+  };
+  c.addEventListener("pointermove",e=>{
+    const picker=activePicker(),next=picker&&!e.buttons&&!keyMode?pickRegion(picker,loc(e)):null;
+    if(next!==hoverRegion){hoverRegion=next;draw()}
+  },true);
+  c.addEventListener("pointerleave",()=>{if(hoverRegion!==null){hoverRegion=null;draw()}});
+  c.addEventListener("pointerdown",e=>{
+    regionPress=null;
+    const picker=activePicker();if(!picker||e.button!==0||keyMode||e.altKey||e.ctrlKey||e.metaKey||e.shiftKey)return;
+    regionPress={picker,point:loc(e),id:e.pointerId};
+  },true);
+  c.addEventListener("pointercancel",()=>{regionPress=null});
+  c.addEventListener("click",e=>{
+    const press=regionPress;regionPress=null;
+    const picker=activePicker();if(!picker||press?.picker!==picker||e.button!==0||keyMode||e.altKey||e.ctrlKey||e.metaKey||e.shiftKey)return;
+    const p=loc(e);if(Math.hypot(p[0]-press.point[0],p[1]-press.point[1])>4)return;
+    const id=pickRegion(picker,p);if(id===null)return;
+    e.preventDefault();e.stopImmediatePropagation();picker.toggle(id);
+  },true);
   function showRows(rows){const convert=v=>v/lengthScale();return JSON.stringify(rows.map(r=>({id:r.id,outer:mapRegionLoop(r.outer,convert),holes:(r.holes||[]).map(h=>mapRegionLoop(h,convert))})),null,2)}
   drawSketch=function(){
     originalDrawSketch();
@@ -328,6 +382,7 @@ function parseRegionRows(raw, parseLoop) {
     }
   };
   renderForm=function(){
+    regionPicker=null;hoverRegion=null;regionPress=null;
     originalRender();
     if(draft?.type==="sketch"&&draft.kind==="regions"){
       const f=draft,host=$("form");
@@ -382,15 +437,18 @@ function parseRegionRows(raw, parseLoop) {
       if(!selectSketch||!actions)return;
       const box=document.createElement("div");actions.before(box);
       function choices(){
-        box.replaceChildren();
-        const s=model.features.find(x=>x.id===selectSketch.value&&x.kind==="regions");
-        if(!s)return;
+        regionPicker=null;hoverRegion=null;regionPress=null;box.replaceChildren();
+        const source=model.features.find(x=>x.id===selectSketch.value&&x.kind==="regions");
+        if(!source){draw();return}
+        // Capture the committed frame and regenerated cells outside the preview draw.
+        const resolved=mesh.sketch_frames?.[source.id],frame=resolved?.origin?resolved:currentConstructionFrame(source);
+        const s={...source,regions:resolved?.regions||source.regions};
         // A single closed cell is unambiguous. Preserve explicit selections,
         // including an intentionally cleared or stale selection, on rerender.
         if(!Array.isArray(f.region_ids)){
           f.region_ids=s.regions.length===1?s.regions.map(r=>r.id):[];
         }
-        const heading=document.createElement("p");heading.textContent="Select closed extrusion regions:";box.append(heading);
+        const heading=document.createElement("p");heading.textContent="Click closed profiles in the viewport or below:";box.append(heading);
         const summary=document.createElement("p");summary.id="extrude_region_summary";summary.setAttribute("aria-live","polite");box.append(summary);
         const refreshSummary=()=>{
           const missing=f.region_ids.some(id=>!s.regions.some(r=>r.id===id));
@@ -400,7 +458,7 @@ function parseRegionRows(raw, parseLoop) {
           f.region_ids=[...box.querySelectorAll("input:checked")].map(x=>x.value);
           refreshSummary();
           // Notify the integrated exact-preview listener even for SVG clicks.
-          box.dispatchEvent(new Event("input",{bubbles:true}));
+          box.dispatchEvent(new Event("input",{bubbles:true}));draw();
         }
         const ns="http://www.w3.org/2000/svg", svg=document.createElementNS(ns,"svg");
         const vertices=s.regions.flatMap(r=>[r.outer,...(r.holes||[])].flatMap(sampledRegionLoop));
@@ -421,11 +479,13 @@ function parseRegionRows(raw, parseLoop) {
           paint();svg.append(path);
         }
         refreshSummary();
+        regionPicker={feature:f,document:model,box,frame,rows:s.regions.map(r=>({id:r.id,loops:[r.outer,...(r.holes||[])].map(sampledRegionLoop)})),toggle(id){const check=[...box.querySelectorAll("input[type=checkbox]")].find(el=>el.value===id);if(check){check.checked=!check.checked;check.dispatchEvent(new Event("input",{bubbles:true}))}}};
+        draw();
       }
       selectSketch.addEventListener("change",()=>{delete f.region_ids;choices();box.dispatchEvent(new Event("input",{bubbles:true}))});choices();
       const old=$("apply").onclick;$("apply").onclick=()=>{
         const s=model.features.find(x=>x.id===selectSketch.value&&x.kind==="regions");
-        try{if(s)f.region_ids=regionSelection(s.regions,f.region_ids);else delete f.region_ids;old()}
+        try{if(s)f.region_ids=regionSelection(regionPicker?.rows||s.regions,f.region_ids);else delete f.region_ids;old()}
         catch(e){status(e.message,true)}
       };
     }
