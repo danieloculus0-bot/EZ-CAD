@@ -74,3 +74,18 @@ def loft_to_point(sections, profile, point, ruled=False):
     if not result.isValid() or len(result.Solids())!=1 or result.Volume()<=1e-9:
         raise ValueError('Point loft did not produce one valid solid')
     return result
+
+
+def open_line(sketch):
+    """Validate a native two-point open sketch without converting it to a face."""
+    if sketch.get('kind')!='open_line':
+        raise ValueError('Reinforcement requires an open-line sketch')
+    points=sketch.get('points')
+    if not isinstance(points,list) or len(points)!=2 or any(
+        not isinstance(p,list) or len(p)!=2 or any(
+            type(x) not in (float,int) or not math.isfinite(x) or abs(x)>1e6 for x in p)
+        for p in points):
+        raise ValueError('Open line requires two finite XY endpoints')
+    if math.dist(*points)<1e-7:
+        raise ValueError('Open-line endpoints must be distinct')
+    return points
