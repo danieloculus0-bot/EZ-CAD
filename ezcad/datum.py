@@ -97,7 +97,7 @@ def tangent_face_plane(face,edge,fraction):
 
 def materialize(features, resolve_face=None, resolve_edge=None, resolve_native_face=None, resolve_native_edge=None):
     planes, sketches, out = {}, {}, []
-    points,axes={},{}
+    points,axes,spatial_paths={},{},{}
     def earlier(mapping,key,label):
         if key not in mapping:raise ValueError(label+' must identify an earlier active construction feature')
         return mapping[key]
@@ -241,6 +241,34 @@ def materialize(features, resolve_face=None, resolve_edge=None, resolve_native_f
             p=p.rotated((length(f.get('tilt_x',0)),length(f.get('tilt_y',0)),0))
             p=offset_plane(p,offset)
             planes[f['id']]=(base,parent+offset,p)
+        elif typ=='path' and f.get('path_space')=='world':
+            sources=f.get('path_sources')
+            if not isinstance(sources,list) or not 2<=len(sources)<=200:
+                raise ValueError('3D sketch requires 2–200 points')
+            if f.get('curve','polyline')!='polyline':
+                raise ValueError('Graphical 3D sketches currently support straight segments')
+            world=[]
+            for row in sources:
+                if not isinstance(row,dict):
+                    raise ValueError('Invalid 3D sketch point reference')
+                if row.get('path_ref'):
+                    prior=earlier(spatial_paths,row['path_ref'],'3D sketch point')
+                    j=row.get('vertex')
+                    if type(j) is not int or not 0<=j<len(prior):
+                        raise ValueError('3D sketch vertex changed; reselect')
+                    p=prior[j]
+                elif 'position' in row:
+                    local=vector(row['position'])
+                    if abs(local.z)>1e-7:
+                        raise ValueError('3D sketch plane point requires local Z=0')
+                    p=plane_source(row,index).toWorldCoords(local)
+                else:
+                    p=point_source(row,index)
+                world.append(p)
+            f['path']=[list(p.toTuple()) for p in world]
+            from .advanced import path_points
+            path_points(f)
+            spatial_paths[f['id']]=world
         elif typ=='sketch':
             ref=f.get('datum_ref')
             if ref:
