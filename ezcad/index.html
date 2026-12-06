@@ -13,23 +13,39 @@ function rasterSolid(vs,triangles,b){const w=Math.max(1,Math.ceil(W())),h=Math.m
 function drawSketch(){const step=Math.max(1,Math.pow(10,Math.floor(Math.log10(75/view.zoom))));const ox=W()/2+view.px,oy=H()/2+view.py,sp=step*view.zoom;for(let x=((ox%sp)+sp)%sp;x<W();x+=sp)line([x,0],[x,H()],'#84969b20');for(let y=((oy%sp)+sp)%sp;y<H();y+=sp)line([0,y],[W(),y],'#84969b20');line([0,oy],[W(),oy],'#a65e5e');line([ox,0],[ox,H()],'#658e62');if(!draft)return;let s=draft;ctx.strokeStyle='#bcf36b';ctx.fillStyle='#bcf36b15';ctx.lineWidth=1.7;ctx.beginPath();if(s.kind==='ellipse'||s.kind==='slot'){const p=sketchProject([s.x,s.y]);ctx.save();ctx.translate(...p);ctx.rotate(-(s.rotation||0)*Math.PI/180);const a=Math.max(0,s.w*view.zoom/2),b=Math.max(0,s.h*view.zoom/2);if(s.kind==='ellipse'){ctx.ellipse(0,0,a,b,0,0,2*Math.PI)}else if(a>b){ctx.moveTo(-a+b,-b);ctx.lineTo(a-b,-b);ctx.arc(a-b,0,b,-Math.PI/2,Math.PI/2);ctx.lineTo(-a+b,b);ctx.arc(-a+b,0,b,Math.PI/2,3*Math.PI/2);ctx.closePath()}ctx.restore()}else if(s.kind==='rectangle'){const a=sketchProject([s.x-s.w/2,s.y+s.h/2]);ctx.rect(a[0],a[1],s.w*view.zoom,s.h*view.zoom)}else if(s.kind==='circle'){const p=sketchProject([s.x,s.y]);ctx.arc(p[0],p[1],Math.max(0,s.r*view.zoom),0,2*Math.PI)}else{const pp=s.points||[];pp.forEach((p,i)=>{const q=sketchProject(p);i?ctx.lineTo(...q):ctx.moveTo(...q)});if(cursor&&points.length)ctx.lineTo(...sketchProject(cursor));if(!points.length&&pp.length>=3)ctx.closePath()}ctx.fill();ctx.stroke();if(cursor){const p=sketchProject(cursor);ctx.fillStyle='#c6d5da';ctx.fillText(`${displayLength(cursor[0])}, ${displayLength(cursor[1])} ${lengthUnit()}`,p[0]+10,p[1]-10)}}
 function fit(){if(mode==='sketch'){view.zoom=Math.min(W(),H())/140;view.px=view.py=0}else{const p=mesh.properties;view.center=p?.center||[0,0,0];view.zoom=Math.min(W(),H())*.7/Math.max(1,...(p?.bounds||[100]));view.px=view.py=0}draw()}function setView(v){const map={iso:[-Math.PI/4,Math.asin(1/Math.sqrt(3))],front:[0,0],right:[Math.PI/2,0],top:[0,Math.PI/2],back:[Math.PI,0]};[view.yaw,view.pitch]=map[v];draw()}
 const browserCollapsed=new Set();
+function sketchReferences(f){
+  if(f.suppressed)return [];
+  if(f.type==='loft')return [...new Set(f.sections||[])];
+  if(['extrude','revolve','sweep','rib','web','emboss'].includes(f.type))return f.sketch?[f.sketch]:[];
+  return [];
+}
 function renderTree(){
   const t=$('tree');t.replaceChildren();$('count').textContent=model.features.length;
-  const fs=model.features,owners=new Map(),children=new Map(),byId=new Map(fs.map(f=>[f.id,f]));
-  // Nest sketches under their first consuming feature without changing model history.
-  for(const f of fs){if(f.suppressed)continue;const refs=[f.sketch,...(f.sections||[])];for(const id of refs){if(byId.get(id)?.type!=='sketch'||owners.has(id)||fs.indexOf(byId.get(id))>=fs.indexOf(f))continue;owners.set(id,f.id);if(!children.has(f.id))children.set(f.id,[]);children.get(f.id).push(byId.get(id))}}
-  function row(f,depth=0){
-    const n=document.createElement('div'),active=draft?.id===f.id&&['sketch','sketch_setup'].includes(draft.type);
-    n.className='node'+(selected===f.id||active?' selected':'')+(f.suppressed?' muted':'')+(active?' sketch-editing':'');n.dataset.featureId=f.id;n.style.paddingLeft=(8+depth*15)+'px';
-    const kids=children.get(f.id)||[];
+  const fs=model.features,owners=new Map(),children=new Map(),consumers=new Map(),byId=new Map(fs.map(f=>[f.id,f])),order=new Map(fs.map((f,i)=>[f.id,i]));
+  // A shared sketch has one canonical definition and linked aliases, never copies.
+  for(const f of fs)for(const id of sketchReferences(f)){
+    if(byId.get(id)?.type!=='sketch'||order.get(id)>=order.get(f.id))continue;
+    if(!consumers.has(id))consumers.set(id,[]);
+    consumers.get(id).push(f.id);
+    if(!children.has(f.id))children.set(f.id,[]);
+    children.get(f.id).push(byId.get(id));
+  }
+  const shared=f=>f.type==='sketch'&&(f.browser_shared===true||(consumers.get(f.id)?.length||0)>1);
+  for(const f of fs)if(f.type==='sketch'&&!shared(f)&&consumers.get(f.id)?.length===1)owners.set(f.id,consumers.get(f.id)[0]);
+  function row(f,depth=0,parent=null){
+    const alias=parent!==null&&shared(f),active=draft?.id===f.id&&['sketch','sketch_setup'].includes(draft.type);
+    const n=document.createElement('div');
+    n.className='node'+(selected===f.id||active?' selected':'')+(f.suppressed?' muted':'')+(active?' sketch-editing':'')+(alias?' sketch-reference':'');n.dataset.featureId=f.id;n.dataset.browserRole=alias?'reference':'definition';if(parent!==null)n.dataset.parentFeatureId=parent;n.style.paddingLeft=(8+depth*15)+'px';
+    const kids=alias?[]:children.get(f.id)||[];
     if(kids.length){const toggle=document.createElement('button');toggle.type='button';toggle.className='browser-expand';toggle.textContent=browserCollapsed.has(f.id)?'▸':'▾';toggle.setAttribute('aria-label','Toggle sketches under '+(f.name||f.type));toggle.setAttribute('aria-expanded',String(!browserCollapsed.has(f.id)));toggle.onclick=e=>{e.stopPropagation();if(browserCollapsed.has(f.id))browserCollapsed.delete(f.id);else browserCollapsed.add(f.id);renderTree()};n.append(toggle)}
-    const icon=document.createElement('span');icon.className='sym';icon.textContent=symbols[f.type]||'◇';const label=document.createElement('span');label.textContent=f.name||f.type;n.append(icon,label);
-    if(active){const b=document.createElement('small');b.textContent='Editing';n.append(b)}
+    const icon=document.createElement('span');icon.className='sym';icon.textContent=alias?'↪':symbols[f.type]||'◇';const label=document.createElement('span');label.textContent=f.name||f.type;n.append(icon,label);
+    if(active||shared(f)){const b=document.createElement('small');b.textContent=active?'Editing':alias?'Linked':'Shared';n.append(b)}
+    if(alias)n.title='Linked to the original sketch; editing updates every consumer';
     n.onclick=()=>{if(draft){status('Finish or cancel the active command first',true);return}selected=f.id;points=[];mode='model';renderTree();renderForm();draw()};
     n.ondblclick=()=>{if(!draft)edit(f)};
     t.append(n);
-    for(const child of kids)row(child,depth+1);
-    if(browserCollapsed.has(f.id))for(const child of kids){const item=Array.from(t.children).find(el=>el.dataset.featureId===child.id);if(item&&draft?.id!==child.id)item.hidden=true}
+    if(parent!==null&&browserCollapsed.has(parent)&&!active)n.hidden=true;
+    for(const child of kids)row(child,depth+1,f.id);
   }
   for(const f of fs)if(!owners.has(f.id))row(f);
   if(draft&&['sketch_setup','sketch'].includes(draft.type)&&!byId.has(draft.id)){
