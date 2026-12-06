@@ -31,7 +31,29 @@ def _arcs(projected,view):
     return result
 
 
-def point_targets(projected,transforms,display_mode,sketch=None):
+def native_circle_points(projected, rims):
+    """Associate only uniquely identified complete visible native hole rims.
+
+    The hole reference layer validates the surviving internal cylindrical face.
+    Require its exact projected circle, not a nearest tessellated edge.
+    Coincident feature rims are ambiguous and must not acquire a stable ID.
+    """
+    result={}
+    for view,items in rims.items():
+        arcs=_arcs(projected,view)
+        matches={}
+        for fid,role,center,radius in items:
+            expected=((center[0]-radius,center[1]),(center[0],center[1]+radius),
+                      (center[0]+radius,center[1]),(center[0],center[1]-radius))
+            eligible=[sig for sig,points in arcs.items() if 'circle_center' in points
+                      and len(sig)==4 and all(math.dist(a,b)<=1e-6 for a,b in zip(sig,expected))]
+            if len(eligible)==1:
+                matches.setdefault(eligible[0],[]).append((fid,role))
+        result[view]={sig:keys[0] for sig,keys in matches.items() if len(keys)==1}
+    return result
+
+
+def point_targets(projected,transforms,display_mode,sketch=None,native=None):
     if display_mode=='wireframe':
         return []
     targets=[]
@@ -44,9 +66,11 @@ def point_targets(projected,transforms,display_mode,sketch=None):
                 targets.append({'view':view,'edge':[list(p) for p in edge],'t':t,'kind':kind,
                                 'point':list(transforms[view](point))})
         for signature,points in sorted(_arcs(projected,view).items()):
+            key=(native or {}).get(view,{}).get(signature)
+            identity={'feature_id':key[0],'role':key[1]} if key else {}
             for kind,point in points.items():
                 targets.append({'view':view,'arc':[list(p) for p in signature],'t':kind,'kind':kind,
-                                'point':list(transforms[view](point))})
+                                'point':list(transforms[view](point)),**identity})
         for ident,entity in (sketch or {}).items():
             if entity['view']!=view:
                 continue
@@ -56,7 +80,16 @@ def point_targets(projected,transforms,display_mode,sketch=None):
     return targets
 
 
-def _resolve(ref,edges,arcs=None,sketch=None,view=None):
+def _resolve(ref,edges,arcs=None,sketch=None,view=None,native=None):
+    if isinstance(ref,dict) and set(ref)=={'feature_id','role','t'}:
+        fid,role,kind=ref['feature_id'],ref['role'],ref['t']
+        if not isinstance(fid,str) or not fid or role not in ('bore','head') or kind not in (
+                'circle_center','tangent_left','tangent_top','tangent_right','tangent_bottom'):
+            raise ValueError('Invalid native hole point reference')
+        found=[sig for sig,key in (native or {}).get(view,{}).items() if key==(fid,role)]
+        if len(found)!=1 or kind not in (arcs or {}).get(found[0],{}):
+            raise ValueError('Stale or ambiguous native hole point reference; reselect geometry')
+        return arcs[found[0]][kind]
     if isinstance(ref,dict) and set(ref)=={'sketch','t'}:
         ident=ref['sketch'];i=ref['t']
         entity=(sketch or {}).get(ident) if isinstance(ident,str) else None
@@ -223,7 +256,7 @@ def render_sketch(root,specs,projected,transforms,slots,mode):
     return entities
 
 
-def render_points(root,specs,projected,transforms,slots,mode,occupied,sketch=None):
+def render_points(root,specs,projected,transforms,slots,mode,occupied,sketch=None,native=None):
     if not isinstance(specs,list) or len(specs)>80:
         raise ValueError('Expected up to 80 projected point dimensions')
     if specs and mode=='wireframe':
@@ -237,7 +270,7 @@ def render_points(root,specs,projected,transforms,slots,mode,occupied,sketch=Non
             raise ValueError('Invalid or duplicate projected point dimension')
         edges=_edges(projected,view)
         arcs=_arcs(projected,view)
-        a,b=(_resolve(s.get(k),edges,arcs,sketch,view) for k in ('first','second'))
+        a,b=(_resolve(s.get(k),edges,arcs,sketch,view,native) for k in ('first','second'))
         def manual_ref(ref):
             if not isinstance(ref,dict) or set(ref)!={'sketch','t'}:
                 return False
@@ -246,11 +279,12 @@ def render_points(root,specs,projected,transforms,slots,mode,occupied,sketch=Non
         manual=any(manual_ref(s[k]) for k in ('first','second','vertex') if k in s)
         virtual=any(isinstance(s[k],dict) and isinstance(s[k].get('sketch'),str) and (sketch or {}).get(s[k]['sketch'],{}).get('kind')=='virtual_sharp' for k in ('first','second','vertex') if k in s)
         derived={ (sketch or {}).get(s[k].get('sketch'),{}).get('kind') for k in ('first','second','vertex') if isinstance(s.get(k),dict) and isinstance(s[k].get('sketch'),str)}
-        provenance=(' - VIRTUAL SHARP' if virtual else '')+(' - CENTERLINE' if 'centerline' in derived else '')+(' - BOLT CIRCLE' if 'bolt_circle' in derived else '')+(' - MANUAL DRAWING POINT' if manual else '')
+        associative=any(isinstance(s.get(k),dict) and 'feature_id' in s[k] for k in ('first','second','vertex'))
+        provenance=(' - NATIVE HOLE POINT' if associative else '')+(' - VIRTUAL SHARP' if virtual else '')+(' - CENTERLINE' if 'centerline' in derived else '')+(' - BOLT CIRCLE' if 'bolt_circle' in derived else '')+(' - MANUAL DRAWING POINT' if manual else '')
         if direction == 'angular':
             if s.get('notation','inline')!='inline':
                 raise ValueError('Angular dimensions support inline notation only')
-            vertex = _resolve(s.get('vertex'),edges,arcs,sketch,view)
+            vertex = _resolve(s.get('vertex'),edges,arcs,sketch,view,native)
             d = resolve_angle(vertex,a,b,s)
             render_angle(root,ident,view,d,list(map(transforms[view],(vertex,a,b))),s.get('at'),slots[view])
             occupied.add(ident)

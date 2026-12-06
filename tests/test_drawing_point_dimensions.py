@@ -40,6 +40,35 @@ class PointDimensionsTests(unittest.TestCase):
             execute(dict(request,format='DRAWING_PREVIEW'))
 
 
+    def test_native_hole_point_dimensions_regenerate_after_model_revision(self):
+        part=model()
+        part['features'][-1]['x']=-6.35
+        part['features'].append(dict(part['features'][-1],id='h2',x=6.35))
+        request={'model':part,'drawing':{'scale':1}}
+        preview=execute(dict(request,format='DRAWING_PREVIEW'))
+        def pick(fid,kind):
+            r=next(t for t in preview['point_targets'] if t.get('feature_id')==fid and t['kind']==kind)
+            return {k:r[k] for k in ('feature_id','role','t')}
+        request['drawing']['point_dimensions']=[
+            dict(id='centers',view='TOP',direction='horizontal',first=pick('h','circle_center'),
+                 second=pick('h2','circle_center'),at=[3,2.8],plus=.005,minus=.002),
+            dict(id='rim-span',view='TOP',direction='horizontal',first=pick('h','tangent_left'),
+                 second=pick('h2','tangent_right'),at=[3,2.5],plus=.005,minus=.002)]
+        saved=copy.deepcopy(request['drawing'])
+        before=execute(dict(request,format='DRAWING_PREVIEW'))
+        self.assertEqual([d['nominal_text'] for d in before['dimensions']],['0.500','0.657'])
+        part['features'][-1].update(x=5.08,diameter=5)
+        after=execute(dict(request,format='DRAWING_PREVIEW'))
+        self.assertEqual([d['nominal_text'] for d in after['dimensions']],['0.450','0.627'])
+        self.assertEqual(request['drawing'],saved)
+        rows,_=native_rows(after)
+        self.assertEqual([(r['nominal'],r['lsl'],r['usl']) for r in rows],
+                         [(.45,.448,.455),(.627,.625,.632)])
+        self.assertTrue(all('NATIVE HOLE POINT' in r['reference_location'] for r in rows))
+        part['features'][-1]['suppressed']=True
+        with self.assertRaisesRegex(ValueError,'Stale or ambiguous native hole point'):
+            execute(dict(request,format='DRAWING_PREVIEW'))
+
     def test_native_slot_overall_length_and_center_spacing_are_independent(self):
         import math
         import cadquery as cq

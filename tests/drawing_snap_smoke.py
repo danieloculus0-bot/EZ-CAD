@@ -99,6 +99,23 @@ try:
         click([3,2.8])
         editor.locator('[data-point-dimension]').wait_for()
         assert editor.locator('[data-point-dimension] text').text_content()=='0.500 ±0.003'
+        # Native hole center selection must save a persistent feature reference.
+        center=next(r for r in data['point_targets'] if r.get('feature_id')=='h' and r['kind']=='circle_center')
+        answers.extend(['horizontal','3','.005,.002'])
+        editor.get_by_role('button',name='Point dimension',exact=True).click()
+        click(center['point'])
+        click(endpoint['point'])
+        with page.expect_response(lambda r:'/api/drawing' in r.url and r.request.method=='POST') as native:
+            click([3,2.8])
+        assert native.value.ok
+        spec=native.value.request.post_data_json['drawing']['point_dimensions'][-1]
+        assert spec['first']=={'feature_id':'h','role':'bore','t':'circle_center'}
+        assert native.value.json()['dimensions'][-1]['nominal_text']=='0.500'
+        expect(editor.locator('[data-point-dimension]')).to_have_count(2)
+        with page.expect_response(lambda r:'/api/drawing' in r.url and r.request.method=='POST') as undone:
+            editor.get_by_role('button',name='Undo drawing',exact=True).click()
+        assert undone.value.ok
+        expect(editor.locator('[data-point-dimension]')).to_have_count(1)
         # Pick an actual rectangle vertex and the two incident rays.
         top=[r for r in data['point_targets'] if r['view']=='TOP' and r['t'] in (0,1)]
         va,vb=next((a,b) for a in top for b in top
