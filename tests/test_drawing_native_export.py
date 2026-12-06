@@ -18,6 +18,44 @@ def model():
 
 
 class NativeDrawingExportTests(unittest.TestCase):
+    def test_native_ellipse_dxf_trim_and_orientation(self):
+        import math
+        import cadquery as cq
+        import ezdxf
+        from ezcad.drawing_projection import project_edges, conic_attributes
+        from ezcad.drawing_vector_export import drawing_dxf
+        shape=cq.Solid.makeCylinder(6.35,38.1)
+        basis=((0,1,0),(-2**-.5,0,2**-.5))
+        paths=project_edges([shape],basis)
+        curves=[(kind,curve) for kind,items in paths.items() for curve in items if hasattr(curve,'ellipse')]
+        self.assertTrue(curves)
+        self.assertTrue(any(k=='hidden' for k,_ in curves))
+        xy=lambda p:(4+p[0]/25.4,3-p[1]/25.4)
+        root=ET.Element('{'+NS+'}svg')
+        for kind,curve in curves:
+            attrs={k.replace('_','-'):v for k,v in conic_attributes(curve,xy).items()}
+            ET.SubElement(root,'{'+NS+'}polyline',{'points':' '.join(','.join(map(str,xy(p))) for p in curve),'data-edge':kind,**attrs})
+        raw=drawing_dxf({'svg':ET.tostring(root,encoding='unicode'),'sheet':'A'})
+        doc=ezdxf.read(io.StringIO(raw.decode('utf-8')))
+        entities=list(doc.modelspace())
+        self.assertEqual(len(entities),len(curves))
+        for e,(kind,curve) in zip(entities,curves):
+            self.assertEqual(e.dxftype(),'ELLIPSE')
+            self.assertEqual(e.dxf.layer,kind.upper())
+            self.assertAlmostEqual(e.dxf.major_axis.magnitude,.25,places=9)
+            self.assertAlmostEqual(e.dxf.ratio,2**-.5,places=9)
+            center,major,ratio,witnesses,full=curve.ellipse
+            from ezdxf.math import Vec3
+            construction=e.construction_tool()
+            # Both endpoints and midpoint lie on the exported trimmed arc;
+            # reflection from SVG to DXF must not select the complementary arc.
+            params=list(construction.params(257))
+            verts=list(construction.vertices(params))
+            for point in witnesses:
+                x,y=xy(point)
+                self.assertLess(min(v.distance(Vec3(x,8.5-y)) for v in verts),.004)
+        self.assertEqual(doc.units,1)
+
     def test_exact_circular_dxf_entities_preserve_radius_and_arc_direction(self):
         import math
         import ezdxf

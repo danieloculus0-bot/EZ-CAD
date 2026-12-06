@@ -99,6 +99,7 @@ def drawing_dxf(result):
     """R2013 DXF, editable paper-scale 2D entities in modelspace inches.
 
     Verified complete circles and semicircles use native CIRCLE/ARC entities.
+    Native HLR elliptical arcs use exact ELLIPSE entities with trimmed parameters.
     Other projected curves and GD&T arcs are sampled polylines; dimensions
     are drawing linework/text, not associative DXF DIMENSION entities.
     Raster logos are rejected explicitly (use PDF/SVG instead).
@@ -151,6 +152,30 @@ def drawing_dxf(result):
             for child in e: walk(child,fn,layer)
         elif tag=='line':
             msp.add_line(fn((f('x1'),f('y1'))),fn((f('x2'),f('y2'))),dxfattribs=attr)
+        elif tag=='polyline' and a.get('data-conic')=='ellipse':
+            cx,cy=_numbers(a['data-conic-center'])
+            mx,my=_numbers(a['data-conic-major'])
+            c=fn((cx,cy));q=fn((cx+mx,cy+my))
+            major=(q[0]-c[0],q[1]-c[1])
+            length=math.hypot(*major);ratio=f('data-conic-ratio')
+            if not (length>0 and 0<ratio<=1):
+                raise ValueError('Invalid exact ellipse axes')
+            u,v=major[0]/length,major[1]/length
+            vals=_numbers(a['data-conic-witnesses'])
+            if len(vals)!=6:
+                raise ValueError('Invalid exact ellipse witnesses')
+            def param(p):
+                x,y=p[0]-c[0],p[1]-c[1]
+                return math.atan2((-x*v+y*u)/(length*ratio),(x*u+y*v)/length)%(2*math.pi)
+            start,mid,end=map(param,[fn(p) for p in zip(vals[::2],vals[1::2])])
+            if a.get('data-conic-full')=='1':
+                start,end=0.,2*math.pi
+            else:
+                if (mid-start)%(2*math.pi)>(end-start)%(2*math.pi):
+                    start,end=end,start
+                if (end-start)%(2*math.pi)<1e-8:
+                    raise ValueError('Degenerate trimmed ellipse')
+            msp.add_ellipse(c,major_axis=major,ratio=ratio,start_param=start,end_param=end,dxfattribs=attr)
         elif tag=='polyline' and a.get('data-conic') in ('circle','arc'):
             cx,cy=_numbers(a['data-conic-center']);r=f('data-conic-radius')
             c=fn((cx,cy));radius=math.dist(c,fn((cx+r,cy)))
