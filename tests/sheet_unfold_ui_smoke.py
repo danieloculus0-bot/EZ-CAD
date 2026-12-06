@@ -61,7 +61,7 @@ try:
         hit = child.evaluate("""() => {
             const canvas=document.querySelector('#cv'), r=canvas.getBoundingClientRect();
             for(let i=tris.length-1;i>=0;i--){
-                const t=tris[i];if(t.f.kind!=='plane')continue;
+                const t=tris[i];if(t.f.kind!=='plane'||t.f.area<1000)continue;
                 const p=[t.pts.reduce((s,q)=>s+q[0],0)/3,t.pts.reduce((s,q)=>s+q[1],0)/3];
                 const first=tris.slice().reverse().find(q=>inside(p,q));
                 if(first===t && p[0]>0 && p[1]>0 && p[0]<r.width && p[1]<r.height)
@@ -71,6 +71,8 @@ try:
         assert hit is not None, "No visible planar face"
         frame.locator("#cv").click(position={"x":hit["x"],"y":hit["y"]})
         assert "Face "+str(hit["index"]) in frame.locator("#fixedLbl").inner_text()
+        assert frame.locator("#units").input_value()=="in"
+        frame.locator("#units").select_option("mm")
         frame.locator("#k").fill("0.44")
         frame.locator("#k").press("Tab")
         page.locator("#ez_sheet_develop").click()
