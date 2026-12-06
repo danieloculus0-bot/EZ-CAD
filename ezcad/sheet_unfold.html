@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <title>EZ-CAD · Develop formed STEP</title>
 <style>
-:root{--bg:#1b1f24;--panel:#232930;--line:#353d47;--text:#d8dee6;--dim:#8b96a3;--acc:#3fa7ff;--ok:#49c47a;--bad:#ff6b6b;--warn:#f2b84b}
+:root{color-scheme:dark;--bg:#101417;--panel:#171c20;--line:#293238;--text:#e1e8eb;--dim:#89979e;--acc:#bcf36b;--ok:#80cf91;--bad:#ff9d91;--warn:#f2b84b}
 *{box-sizing:border-box}
 html,body{margin:0;height:100%;background:var(--bg);color:var(--text);font:12px/1.35 "Segoe UI",system-ui,sans-serif}
 header{display:flex;align-items:center;gap:10px;height:34px;padding:0 10px;border-bottom:1px solid var(--line);background:var(--panel)}
@@ -17,9 +17,9 @@ section h3{margin:0 0 6px;font-size:11px;letter-spacing:.06em;text-transform:upp
 label{display:flex;align-items:center;justify-content:space-between;gap:8px;margin:3px 0}
 input[type=number],select{width:110px;background:#151a1f;border:1px solid var(--line);color:var(--text);padding:3px 5px;border-radius:3px;font:inherit}
 input[type=file]{display:none}
-button{background:#2d3640;border:1px solid var(--line);color:var(--text);padding:4px 9px;border-radius:3px;font:inherit;cursor:pointer}
+button{background:#20272c;border:1px solid #333e45;color:var(--text);padding:6px 9px;border-radius:5px;font:inherit;cursor:pointer}
 button:hover:not(:disabled){border-color:var(--acc)}
-button.primary{background:#1f5c8f;border-color:#2b78b8}
+button.primary{background:var(--acc);border-color:var(--acc);color:#182113;font-weight:700}button:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid var(--acc);outline-offset:1px}body.embedded header{height:29px}body.embedded main{height:calc(100% - 29px)}.pane{background:radial-gradient(ellipse at 50% 35%,#253039 0,#181e24 55%,#10161a 100%)}@media(max-width:800px){main{grid-template-columns:220px 1fr;grid-template-rows:1fr 1fr 160px}aside{grid-row:1/4}#table{grid-column:2}#flat{border-left:0}}
 button:disabled{opacity:.45;cursor:default}
 .row{display:flex;gap:6px;flex-wrap:wrap;margin-top:6px}
 .pane{position:relative;border-bottom:1px solid var(--line);overflow:hidden}
@@ -42,18 +42,18 @@ td input{width:64px}
 </style>
 </head>
 <body>
-<header><b>Develop formed STEP</b><span id="file" class="hint">No file</span><span class="sp"></span><span id="status">Open a formed sheet-metal STEP (.step/.stp)</span></header>
+<header><b>EZ-CAD · Sheet Metal</b><span id="file" class="hint">No file</span><span class="sp"></span><span id="status">Open a formed sheet-metal STEP (.step/.stp)</span></header>
 <main>
 <aside>
   <section><h3>Source</h3>
-    <div class="row"><button class="primary" id="open">Open STEP…</button><button id="openDoc">Open .ezflat…</button></div>
+    <div class="row"><button class="primary" id="open">Convert to Sheet Metal…</button><button id="openDoc">Open .ezflat…</button></div>
     <input type="file" id="stepFile" accept=".step,.stp,.STEP,.STP"><input type="file" id="docFile" accept=".ezflat,.json">
     <div class="hint">Original file is never modified; settings regenerate the flat.</div>
   </section>
   <section><h3>Stationary face</h3>
     <div class="kv"><span>Face</span><b id="fixedLbl">Automatic</b></div>
     <div class="row"><button id="autoFace">Automatic</button></div>
-    <div class="hint">Click a planar face in the 3D view. Drag to orbit, wheel to zoom.</div>
+    <div class="hint">Click a planar face. Shift + middle mouse orbits; middle mouse pans; wheel zooms.</div>
   </section>
   <section><h3>Material &amp; bends</h3>
     <label>K-factor <input type="number" id="k" value="0.5" min="0" max="1" step="0.01"></label>
@@ -63,14 +63,14 @@ td input{width:64px}
     <label>Bend table (CSV) <span><button id="tblBtn" type="button">Load…</button><input type="file" id="tblFile" accept=".csv,.txt,.tsv"></span></label>
     <div id="tblInfo" class="hint"></div>
     <label>Rip edges <input type="text" id="rips" placeholder="e.g. 12,40" style="width:110px;background:#151a1f;border:1px solid var(--line);color:var(--text);padding:3px 5px;border-radius:3px"></label>
-    <div class="row"><button id="recognize" disabled>Recognize</button><button class="primary" id="develop" disabled>Develop</button></div>
+    <div class="row"><button id="recognize" disabled>Recognize</button><button class="primary" id="develop" disabled>Flatten</button></div>
   </section>
   <section><h3>Result</h3><div id="summary" class="hint">—</div></section>
   <section><h3>Export</h3>
     <label><span>Bend tangent lines</span><input type="checkbox" id="tangent"></label>
     <label><span>Closed contours (CAM)</span><input type="checkbox" id="contours" checked></label>
-    <div class="row"><button id="dxf" disabled>Flat DXF</button><button id="save" disabled>Save .ezflat</button></div>
-    <div class="row"><button id="all" disabled>All bodies → zip</button></div>
+    <div class="row"><button id="dxf" disabled>Export DXF</button><button id="save" disabled>Save .ezflat</button></div>
+    <div class="row"><button id="all" disabled>Export All Bodies (ZIP)</button></div>
   </section>
 </aside>
 <div class="pane" id="view"><span class="tag">Formed part</span><canvas id="cv"></canvas></div>
@@ -80,18 +80,18 @@ td input{width:64px}
 <script>
 "use strict";
 const $=id=>document.getElementById(id);
-const S={b64:null,name:"",mesh:null,fixed:null,body:null,doc:null,overrides:{},yaw:-.7,pitch:.55,zoom:1,drag:null};
-function status(t,bad){$("status").textContent=t;$("status").style.color=bad?"var(--bad)":"var(--dim)"}
+const S={b64:null,name:"",mesh:null,fixed:null,body:null,doc:null,overrides:{},yaw:-.7,pitch:.55,zoom:1,px:0,py:0,drag:null,busy:false,saved:null};
+function status(t,bad){$("status").textContent=t;$("status").style.color=bad?"var(--bad)":"var(--dim)";notify()}
 async function api(body){
   const r=await fetch("/api/sheet-unfold",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)});
   const j=await r.json(); if(!r.ok) throw new Error(j.error||("HTTP "+r.status)); return j;
 }
 function b64(buf){let s="";const u=new Uint8Array(buf);for(let i=0;i<u.length;i+=0x8000)s+=String.fromCharCode.apply(null,u.subarray(i,i+0x8000));return btoa(s)}
 function settings(){
-  const st={k_factor:+$("k").value,forming:$("forming").value,overrides:S.overrides};
+  const k=Number($("k").value);if($("k").value.trim()===""||!Number.isFinite(k)||k<0||k>1)throw Error("K-factor must be between 0 and 1.");const st={k_factor:k,forming:$("forming").value,overrides:S.overrides};
   if($("units").value)st.output_units=$("units").value;
-  if($("sharp").value!=="")st.sharp_bend_radius=+$("sharp").value;
-  const rips=$("rips").value.split(/[ ,]+/).filter(Boolean).map(Number).filter(Number.isInteger);
+  if($("sharp").value!==""){const v=+$("sharp").value;if(!Number.isFinite(v)||v<=0)throw Error("Sharp-corner radius must be positive.");st.sharp_bend_radius=v;}
+  const rips=$("rips").value.split(/[ ,]+/).filter(Boolean).map(Number);if(rips.some(v=>!Number.isInteger(v)||v<0))throw Error("Rip edges must be nonnegative integer indices.");
   if(rips.length)st.rips=rips;
   if(S.table)st.bend_table_csv=S.table;
   st.fixed_face=S.fixed===null?"auto":S.fixed;
@@ -106,8 +106,8 @@ function n(x,d=4){return x==null?"—":(+x).toFixed(d)}
 $("open").onclick=()=>$("stepFile").click();
 $("openDoc").onclick=()=>$("docFile").click();
 $("stepFile").onchange=async e=>{
-  const f=e.target.files[0]; if(!f)return;
-  S.name=f.name;$("file").textContent=f.name;S.b64=b64(await f.arrayBuffer());S.fixed=null;S.body=null;S.doc=null;S.overrides={};
+  const f=e.target.files[0];e.target.value=""; if(!f)return;
+  if(!/\.(step|stp)$/i.test(f.name)||f.size>8000000){status("Select a STEP/STP file no larger than 8 MB.",true);return}if(!allowReplace())return;S.name=f.name;$("file").textContent=f.name;S.b64=b64(await f.arrayBuffer());S.fixed=null;S.body=null;S.doc=null;S.overrides={};S.autoFixed=null;S.mesh=null;S.table=null;S.saved=null;$("rips").value="";$("tblInfo").textContent="";
   $("fixedLbl").textContent="Automatic";clearResult();status("Reading STEP…");
   try{S.mesh=await api({operation:"mesh",source_b64:S.b64}); if(S.mesh.error)throw new Error(S.mesh.error);
     status(`${S.mesh.faces.length} faces · ${S.mesh.bodies} bod${S.mesh.bodies===1?"y":"ies"} · ${S.mesh.units}`);fit();draw();$("recognize").disabled=$("develop").disabled=false;$("all").disabled=S.mesh.bodies<2;
@@ -116,21 +116,21 @@ $("stepFile").onchange=async e=>{
   }catch(err){status(err.message,true)}
 };
 $("docFile").onchange=async e=>{
-  const f=e.target.files[0]; if(!f)return;
+  const f=e.target.files[0];e.target.value=""; if(!f||!allowReplace())return;
   try{const doc=JSON.parse(await f.text());status("Regenerating document…");
     const re=await api({operation:"regenerate",document:doc});if(re.error)throw Object.assign(new Error(re.error),{issues:re.issues});
-    S.doc=re;S.b64=re.source.step_base64||null;S.name=re.source.filename;$("file").textContent=re.source.filename+" (document)";
+    S.doc=re;S.saved=fingerprint();S.b64=re.source.step_base64||null;S.name=re.source.filename;$("file").textContent=re.source.filename+" (document)";
     const st=re.settings;$("k").value=st.k_factor;$("forming").value=st.forming||"refuse";$("units").value=st.output_units||"";
-    $("sharp").value=st.sharp_bend_radius??"";S.overrides=st.overrides||{};S.fixed=st.fixed_face.index;S.body=st.body??null;S.table=st.bend_table_csv||null;$("tblInfo").textContent=S.table?"Bend table from document":"";$("fixedLbl").textContent="Face "+S.fixed;
+    $("sharp").value=st.sharp_bend_radius??"";S.overrides=st.overrides||{};S.fixed=st.fixed_face.index;S.body=st.body??null;S.table=st.bend_table_csv||null;$("rips").value=(st.rips||[]).join(", ");$("tblInfo").textContent=S.table?"Bend table from document":"";$("fixedLbl").textContent="Face "+S.fixed;
     if(S.b64){S.mesh=await api({operation:"mesh",source_b64:S.b64});fit();draw()}
-    $("recognize").disabled=$("develop").disabled=!S.b64;showResult();status("Document regenerated from embedded source");
+    $("recognize").disabled=$("develop").disabled=!S.b64;$("all").disabled=!(S.mesh?.bodies>1);showResult();S.saved=fingerprint();notify();status("Document regenerated from embedded source");
   }catch(err){status(err.message,true)}
 };
 $("tblBtn").onclick=()=>$("tblFile").click();
-$("tblFile").onchange=async e=>{const f=e.target.files[0];if(!f)return;S.table=await f.text();
+$("tblFile").onchange=async e=>{const f=e.target.files[0];e.target.value="";if(!f)return;S.table=await f.text();invalidate("Bend table loaded; Flatten to apply");
   $("tblInfo").innerHTML=`${esc(f.name)} · ${S.table.trim().split(/\r?\n/).length-1} rows <a href="#" id="tblClear">clear</a>`;
-  $("tblClear").onclick=ev=>{ev.preventDefault();S.table=null;$("tblInfo").textContent=""};status("Bend table loaded; Develop to apply")};
-$("autoFace").onclick=()=>{S.fixed=null;if(S.mesh&&S.mesh.bodies>1){status("Multiple bodies: click a face of the part to develop",true)}$("fixedLbl").textContent="Automatic";draw()};
+  $("tblClear").onclick=ev=>{ev.preventDefault();S.table=null;$("tblInfo").textContent="";invalidate("Bend table cleared; Flatten again")};status("Bend table loaded; Develop to apply")};
+$("autoFace").onclick=()=>{S.fixed=null;S.overrides={};invalidate("Stationary face changed; Flatten again.");if(S.mesh&&S.mesh.bodies>1){status("Multiple bodies: click a face of the part to develop",true)}$("fixedLbl").textContent="Automatic";draw()};
 $("recognize").onclick=recognize;
 $("develop").onclick=develop;
 async function recognize(){
@@ -147,7 +147,7 @@ async function recognize(){
   }catch(err){status(err.message,true)}
 }
 async function develop(){
-  status("Developing…");
+  if(!S.b64)return;clearFlat();S.doc=null;status("Developing…");
   try{const d=await api({operation:"develop",source_b64:S.b64,filename:S.name,settings:settings()});
     if(d.error){$("summary").innerHTML=`<div class="issue">${esc(d.error)}</div>`+issues(d.issues||[]);clearFlat();status("Refused: no blank produced",true);return}
     S.doc=d;showResult();status("Flat pattern developed and verified");
@@ -159,12 +159,12 @@ function showResult(){
   const r=S.doc.result,u=r.units;
   $("summary").innerHTML=`<div class="kv"><span>Blank</span><b>${n(r.blank.width)} × ${n(r.blank.height)} ${u}</b><span>Area</span><b>${n(r.blank.area,3)} ${u}²</b>
   <span>Thickness</span><b>${n(r.thickness)} ${u}</b><span>Cutouts</span><b>${r.blank.cutouts}</b><span>Bends</span><b>${r.bends.length}</b>
-  <span>Forming / CSK</span><b>${r.form_features.length} / ${r.hole_features.length}</b></div>`+(r.switched_to_inner_side?`<div class="hint">Developed from the inner (mold-line) side.</div>`:"");
+  <span>Forming / CSK</span><b>${r.form_features.length} / ${r.hole_features.length}</b></div>`+(r.switched_to_inner_side?`<div class="hint">Developed from the inner (mold-line) side.</div>`:"")+(r.bends.some(b=>b.approximate)?`<div class="issue">Approximate ruled development: maximum measured strain ${Math.max(...r.bends.filter(b=>b.approximate).map(b=>b.max_strain||0))*100}%.</div>`:"");
   $("rows").innerHTML=r.bends.map(b=>`<tr><td>${b.id}</td><td>${b.type||"bend"}</td><td style="color:${b.direction==="UP"?"var(--ok)":"var(--bad)"}">${b.direction}</td>
    <td>${n(b.angle_deg,3)}</td><td>${n(b.inside_radius)}</td><td><input type="number" step="0.01" min="0" max="1" data-b="${b.id}" value="${b.k_factor??""}" placeholder="table"></td>
    <td>${n(b.allowance)}</td><td>${n(b.bend_deduction)}</td><td>${n(b.length)}</td><td>${b.allowance_source}</td></tr>`).join("");
   document.querySelectorAll("td input[data-b]").forEach(inp=>inp.onchange=()=>{
-    const id=inp.dataset.b; if(inp.value===""||+inp.value===+$("k").value)delete S.overrides[id]; else S.overrides[id]={k_factor:+inp.value}; develop()});
+    const id=inp.dataset.b,v=Number(inp.value);if(inp.value!==""&&(!Number.isFinite(v)||v<0||v>1)){status("K-factor must be between 0 and 1.",true);return}if(inp.value==="")delete S.overrides[id];else S.overrides[id]={k_factor:v};invalidate("Bend override changed; Flatten again.")});
   drawFlat(r);$("dxf").disabled=$("save").disabled=false;
 }
 $("dxf").onclick=async()=>{
@@ -203,22 +203,22 @@ function drawFlat(r){
   r.entities.forEach(e=>p+=ent(e,"cut"));
   r.form_features.forEach(f=>f.entities.forEach(e=>p+=ent(e,"form")));
   r.hole_features.forEach(f=>f.surface_entities.forEach(e=>p+=ent(e,"csk")));
-  r.bends.forEach(b=>p+=`<line x1="${b.centerline[0][0]}" y1="${-b.centerline[0][1]}" x2="${b.centerline[1][0]}" y2="${-b.centerline[1][1]}" class="${b.direction==="UP"?"up":"down"}"/>`);
+  r.bends.forEach(b=>(b.segments||[b.centerline]).forEach(seg=>{p+=`<polyline points="${seg.map(pt).join(" ")}" class="${b.direction==="UP"?"up":"down"}" fill="none"/>`}));
   $("svg").setAttribute("viewBox",`${x0-pad} ${-y1-pad} ${w+2*pad} ${h+2*pad}`);
-  $("svg").innerHTML=`<style>.cut{fill:none;stroke:#d8dee6;stroke-width:${sw*1.4}}.up,.down{stroke-width:${sw};stroke-dasharray:${sw*8} ${sw*5}}.up{stroke:#49c47a}.down{stroke:#ff6b6b}
-  .form{fill:none;stroke:#3fa7ff;stroke-width:${sw};stroke-dasharray:${sw*6} ${sw*3} ${sw} ${sw*3}}.csk{fill:none;stroke:#d36bff;stroke-width:${sw};stroke-dasharray:${sw*4} ${sw*3}}</style>`+p;
+  $("svg").innerHTML=`<style>.cut{fill:none;stroke:#e1e8eb;stroke-width:${sw*1.4}}.up,.down{stroke-width:${sw};stroke-dasharray:${sw*8} ${sw*5}}.up{stroke:#49c47a}.down{stroke:#ff6b6b}
+  .form{fill:none;stroke:#bcf36b;stroke-width:${sw};stroke-dasharray:${sw*6} ${sw*3} ${sw} ${sw*3}}.csk{fill:none;stroke:#d36bff;stroke-width:${sw};stroke-dasharray:${sw*4} ${sw*3}}</style>`+p;
 }
 
 /* ---------- formed-part viewer (painter's algorithm, click to pick) ---------- */
 const cv=$("cv"),ctx=cv.getContext("2d");let tris=[],center=[0,0,0],scale=1;
 function fit(){const b=S.mesh.bounds;center=[(b[0]+b[3])/2,(b[1]+b[4])/2,(b[2]+b[5])/2];
-  scale=1/Math.max(b[3]-b[0],b[4]-b[1],b[5]-b[2],1e-9);S.zoom=1}
+  scale=1/Math.max(b[3]-b[0],b[4]-b[1],b[5]-b[2],1e-9);S.zoom=1;S.px=S.py=0}
 function rot(p){const x=p[0]-center[0],y=p[1]-center[1],z=p[2]-center[2];
   const cy=Math.cos(S.yaw),sy=Math.sin(S.yaw),cp=Math.cos(S.pitch),sp=Math.sin(S.pitch);
   const x1=cy*x-sy*y,y1=sy*x+cy*y; return [x1, cp*z-sp*y1, sp*z+cp*y1]}
 function draw(){
   const dpr=devicePixelRatio||1,W=cv.clientWidth,H=cv.clientHeight;cv.width=W*dpr;cv.height=H*dpr;ctx.setTransform(dpr,0,0,dpr,0,0);
-  ctx.fillStyle="#161a1f";ctx.fillRect(0,0,W,H);if(!S.mesh)return;
+  ctx.fillStyle="#182127";ctx.fillRect(0,0,W,H);if(!S.mesh)return;
   const k=Math.min(W,H)*.8*scale*S.zoom;tris=[];
   const light=[.35,.55,.75];const fixed=S.fixed??S.autoFixed;
   for(const f of S.mesh.faces){const v=f.verts;for(let i=0;i<f.tris.length;i+=3){
@@ -227,24 +227,33 @@ function draw(){
     const u=[P[1][0]-P[0][0],P[1][1]-P[0][1],P[1][2]-P[0][2]],w=[P[2][0]-P[0][0],P[2][1]-P[0][1],P[2][2]-P[0][2]];
     const nn=[u[1]*w[2]-u[2]*w[1],u[2]*w[0]-u[0]*w[2],u[0]*w[1]-u[1]*w[0]],L=Math.hypot(...nn)||1;
     const sh=Math.abs((nn[0]*light[0]+nn[1]*light[1]+nn[2]*light[2])/L);
-    tris.push({f,z:(P[0][2]+P[1][2]+P[2][2])/3,pts:P.map(q=>[W/2+q[0]*k,H/2-q[1]*k]),sh})}}
+    tris.push({f,z:(P[0][2]+P[1][2]+P[2][2])/3,pts:P.map(q=>[W/2+q[0]*k+S.px,H/2-q[1]*k+S.py]),sh})}}
   tris.sort((p,q)=>p.z-q.z);
-  for(const t of tris){const sel=t.f.index===fixed&&(S.mesh.bodies===1||t.f.body===S.body);const base=sel?[63,167,255]:t.f.kind==="plane"?[150,160,172]:t.f.kind==="cylinder"?[95,190,170]:t.f.kind==="cone"?[170,130,220]:[230,160,80];
+  for(const t of tris){const sel=t.f.index===fixed&&(S.mesh.bodies===1||t.f.body===S.body);const base=sel?[188,243,107]:t.f.kind==="plane"?[150,160,172]:t.f.kind==="cylinder"?[95,190,170]:t.f.kind==="cone"?[170,130,220]:[230,160,80];
     const l=.35+.65*t.sh;ctx.fillStyle=`rgb(${base.map(c=>Math.round(c*l)).join(",")})`;ctx.strokeStyle=ctx.fillStyle;
     ctx.beginPath();ctx.moveTo(...t.pts[0]);ctx.lineTo(...t.pts[1]);ctx.lineTo(...t.pts[2]);ctx.closePath();ctx.fill();ctx.stroke()}
 }
 function inside(p,t){const [a,b,c]=t.pts;const s=(p1,p2,p3)=>(p1[0]-p3[0])*(p2[1]-p3[1])-(p2[0]-p3[0])*(p1[1]-p3[1]);
   const d1=s(p,a,b),d2=s(p,b,c),d3=s(p,c,a);return !((d1<0||d2<0||d3<0)&&(d1>0||d2>0||d3>0))}
-cv.onpointerdown=e=>{S.drag={x:e.clientX,y:e.clientY,moved:false};cv.setPointerCapture(e.pointerId)};
+cv.onpointerdown=e=>{if(e.button!==0&&e.button!==1)return;e.preventDefault();S.drag={x:e.clientX,y:e.clientY,moved:false,button:e.button,orbit:e.button===1&&e.shiftKey};cv.setPointerCapture(e.pointerId)};
 cv.onpointermove=e=>{if(!S.drag)return;const dx=e.clientX-S.drag.x,dy=e.clientY-S.drag.y;if(Math.abs(dx)+Math.abs(dy)>3)S.drag.moved=true;
-  if(S.drag.moved){S.yaw+=dx*.01;S.pitch=Math.max(-1.5,Math.min(1.5,S.pitch+dy*.01));S.drag.x=e.clientX;S.drag.y=e.clientY;draw()}};
-cv.onpointerup=e=>{const d=S.drag;S.drag=null;if(!d||d.moved||!S.mesh)return;const r=cv.getBoundingClientRect(),p=[e.clientX-r.left,e.clientY-r.top];
+  if(S.drag.moved&&S.drag.button===1){if(S.drag.orbit){S.yaw+=dx*.01;S.pitch+=dy*.01}else{S.px+=dx;S.py+=dy}S.drag.x=e.clientX;S.drag.y=e.clientY;draw()}};
+cv.onpointerup=e=>{const d=S.drag;S.drag=null;if(!d||d.moved||d.button!==0||!S.mesh)return;const r=cv.getBoundingClientRect(),p=[e.clientX-r.left,e.clientY-r.top];
   for(let i=tris.length-1;i>=0;i--){if(inside(p,tris[i])){const f=tris[i].f;
     if(f.kind!=="plane"){status("Stationary face must be planar",true);return}
-    S.fixed=f.index;S.body=S.mesh.bodies>1?f.body:null;
+    S.fixed=f.index;S.body=S.mesh.bodies>1?f.body:null;S.overrides={};$("rips").value="";invalidate("Stationary face changed; Flatten again.");
     $("fixedLbl").textContent=(S.mesh.bodies>1?`Body ${f.body}, `:"")+`Face ${f.index} (${f.area.toFixed(3)} ${S.mesh.units}²)`;draw();status("Stationary face set; Develop to update");return}}};
-cv.onwheel=e=>{e.preventDefault();S.zoom*=Math.exp(-e.deltaY*.001);draw()};
-addEventListener("resize",draw);draw();
+cv.onwheel=e=>{e.preventDefault();const r=cv.getBoundingClientRect(),x=e.clientX-r.left-r.width/2,y=e.clientY-r.top-r.height/2,old=S.zoom;S.zoom=Math.max(.05,Math.min(100,old*Math.exp(-e.deltaY*.001)));const q=S.zoom/old;S.px=x-(x-S.px)*q;S.py=y-(y-S.py)*q;draw()};cv.onpointercancel=()=>{S.drag=null};cv.ondblclick=()=>{if(S.mesh){fit();draw()}};
+function fingerprint(){return S.doc?JSON.stringify(S.doc.settings):null}
+function dirty(){return !!S.b64&&(S.saved===null||!S.doc||fingerprint()!==S.saved)}
+function allowReplace(){return !dirty()||confirm("Discard unsaved sheet metal changes?")}
+function notify(){if(window.parent!==window&&window.parent.location.origin===location.origin)window.parent.EZSheetWorkspace?.changed()}
+function invalidate(message){S.doc=null;clearFlat();$("summary").textContent="Settings changed. Flatten to regenerate.";status(message||"Settings changed; Flatten again.");}
+for(const id of ["k","units","sharp","forming","rips"]){$(id).addEventListener("change",()=>{if(id==="units"||id==="rips")S.overrides={};invalidate()});}
+const originalSave=$("save").onclick;$("save").onclick=()=>{if(!S.doc||$("save").disabled)return;originalSave();S.saved=fingerprint();notify()};
+window.EZSheetPage={state:()=>({busy:S.busy,dirty:dirty(),file:S.name,status:$("status").textContent,canOpen:!S.busy,canFlatten:!$("develop").disabled,canRecognize:!$("recognize").disabled,canSave:!$("save").disabled,canExport:!$("dxf").disabled,canBatch:!$("all").disabled,canFit:!!S.mesh}),command:id=>{if(id==="fit"){if(S.mesh){fit();draw()}return}const b=$(id);if(b&&!b.disabled)b.click()}};
+if(window.parent!==window)document.body.classList.add("embedded");
+addEventListener("resize",draw);draw();notify();
 </script>
 </body>
 </html>
