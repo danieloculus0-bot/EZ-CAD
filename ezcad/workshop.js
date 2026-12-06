@@ -44,7 +44,8 @@ async function loadSelectionInput(f){
     }catch(e){if(draft===f&&model===base&&requestId===revision)status(e.message,true)}
     finally{if(draft===f&&button)button.disabled=false}
 }
-c.addEventListener('click',e=>{if(e.button!==0||mode!=='model'||!draft||!['fillet','chamfer','shell'].includes(draft.type))return;if(model.features.some(f=>f.id===draft.id)&&selectionGeometry()===mesh){status('Use Reselect on input body before picking geometry',true);return}const data=selectionGeometry();const [x,y]=loc(e);if(draft.type==='shell'){const f=frontFace(x,y).hit;if(f)draft.face_ref=f.ref}else{let best=12,idx=-1;for(const [i,path] of data.edges.entries()){const pts=path.map(v=>project(v));for(let j=1;j<pts.length;j++){const a=pts[j-1],b=pts[j],dx=b[0]-a[0],dy=b[1]-a[1],t=Math.max(0,Math.min(1,((x-a[0])*dx+(y-a[1])*dy)/(dx*dx+dy*dy||1))),px=a[0]+t*dx,py=a[1]+t*dy,d=Math.hypot(x-px,y-py);if(d<best&&a[2]+t*(b[2]-a[2])>=frontFace(px,py).z-Math.max(.2,1/view.zoom)){best=d;idx=i}}}if(idx>=0){const r=data.edge_refs[idx];draft.edge_refs=draft.edge_refs||[];const i=draft.edge_refs.findIndex(a=>same(a,r));if(i>=0)draft.edge_refs.splice(i,1);else draft.edge_refs.push(r)}}updateSelectionHint();draw()});
+// Edge treatment picks are handled by the command-local select-through controller below.
+
 draw=function(){const committedMesh=mesh;mesh=selectionGeometry();try{oldDraw();if(!draft||mode!=='model')return;if(draft.edge_refs)for(const [i,r] of (mesh.edge_refs||[]).entries())if(draft.edge_refs.some(s=>same(s,r))){const p=mesh.edges[i].map(v=>project(v));for(let j=1;j<p.length;j++)line(p[j-1],p[j],'#bcf36b',3)}if(draft.face_ref){const f=(mesh.face_meshes||[]).find(a=>same(a.ref,draft.face_ref));if(f){ctx.fillStyle='#bcf36b55';for(const t of f.triangles){ctx.beginPath();t.forEach((i,j)=>{const p=project(f.vertices[i]);j?ctx.lineTo(p[0],p[1]):ctx.moveTo(p[0],p[1])});ctx.closePath();ctx.fill()}}}}finally{mesh=committedMesh}};
 drawSketch=function(){if(draft?.type!=='path')return oldDrawSketch();const f=draft;draft=null;oldDrawSketch();draft=f;const ps=(f.path||[]).map(v=>sketchProject([v[0],v[2]]));for(let i=1;i<ps.length;i++)line(ps[i-1],ps[i],'#bcf36b',2);for(const p of ps){ctx.fillStyle='#bcf36b';ctx.beginPath();ctx.arc(p[0],p[1],3,0,2*Math.PI);ctx.fill()}};
 c.addEventListener('pointerdown',e=>{if(e.button!==0||keyMode||mode!=='sketch'||draft?.type!=='path')return;e.stopImmediatePropagation();c.focus();const p=sketchUnproject(...loc(e));draft.path.push([draft.path.length===1?0:p[0],0,p[1]]);renderForm();draw()},true);
@@ -1940,7 +1941,7 @@ renderForm=function(){
     if(!f)return;
     const host=$('form');
     if(f.type==='fillet'){
-        host.insertAdjacentHTML('beforeend',select('Radius mode','fillet_mode',[['constant','Constant radius'],['variable','Variable radius (linear)']],f.fillet_mode||'constant')+field('End radius','f_end_radius',f.end_radius??f.size)+'<label><input type="checkbox" id="flip_radius" '+(f.flip_radius?'checked':'')+'> Flip radius direction</label><p>Variable mode requires a single picked straight edge. Radius direction follows the kernel contour; use Flip to reverse.</p>');
+        host.insertAdjacentHTML('beforeend',select('Radius mode','fillet_mode',[['constant','Constant radius'],['variable','Variable radius (linear)'],['individual','Individual edge radii']],f.fillet_mode||'constant')+field('End radius','f_end_radius',f.end_radius??f.size)+'<label><input type="checkbox" id="flip_radius" '+(f.flip_radius?'checked':'')+'> Flip radius direction</label><p>Variable mode requires a single picked straight edge. Radius direction follows the kernel contour; use Flip to reverse.</p>');
         const sync=()=>{$('f_end_radius').disabled=$('fillet_mode').value!=='variable';$('f_end_radius').closest('.field').hidden=$('f_end_radius').disabled};
         $('fillet_mode').onchange=()=>{f.fillet_mode=$('fillet_mode').value;sync()};
         const old=$('apply').onclick;
@@ -1948,23 +1949,13 @@ renderForm=function(){
         sync();
     }
     if(f.type==='shell'){
-        host.insertAdjacentHTML('beforeend',select('Thickness direction','shell_direction',[['inward','Inward'],['outward','Outward']],f.shell_direction||'inward')+select('Corner style','shell_join',[['arc','Round'],['intersection','Sharp']],f.shell_join||'arc')+'<p id="shell_multi_note">Shift-click opening faces to select multiple. </p>');
-        const sync=()=>{$('shell_multi_note').textContent=(f.face_refs?.length||0)+' multiple opening faces. Shift-click to toggle.'};
+        host.insertAdjacentHTML('beforeend',select('Thickness direction','shell_direction',[['inward','Inward'],['outward','Outward']],f.shell_direction||'inward')+select('Corner style','shell_join',[['arc','Round'],['intersection','Sharp']],f.shell_join||'arc')+'<p id="shell_multi_note">Click opening faces to toggle multiple. </p>');
+        const sync=()=>{$('shell_multi_note').textContent=(f.face_refs?.length||0)+' opening faces selected. Click to toggle.'};
         const old=$('apply').onclick;$('apply').onclick=()=>{f.shell_direction=$('shell_direction').value;f.shell_join=$('shell_join').value;old()};
         const clear=$('clear_refs');if(clear){const oldClear=clear.onclick;clear.onclick=()=>{delete f.face_refs;oldClear()}}
         sync();
     }
 };
-window.addEventListener('click',e=>{
-    if(e.target!==c||e.button!==0||!e.shiftKey||mode!=='model'||draft?.type!=='shell')return;
-    e.preventDefault();e.stopImmediatePropagation();
-    if(model.features.some(x=>x.id===draft.id)&&selectionGeometry()===mesh){status('Reselect on input body first',true);return}
-    const face=frontFace(...loc(e)).hit;if(!face)return;
-    const refs=draft.face_refs||[...(draft.face_ref?[draft.face_ref]:[])],i=refs.findIndex(r=>same(r,face.ref));
-    if(i<0)refs.push(copy(face.ref));else refs.splice(i,1);
-    draft.face_refs=refs;delete draft.face_ref;
-    $('shell_multi_note').textContent=refs.length+' multiple opening faces. Shift-click to toggle.';draw();
-},true);
 const shellMultiDraw=draw;
 draw=function(){
     shellMultiDraw();
@@ -2689,4 +2680,153 @@ style.textContent=`
             for(let i=1;i<row.points.length;i++)line(row.points[i-1],row.points[i],color,hover===row.id?3:2);
         }}finally{ctx.restore()}
     };
+})();
+
+// Command-local selection through solid geometry. Native edge references,
+// not tessellation indices, are persisted. Screen samples are hit targets only.
+(()=>{
+  let hover=null,press=null,menu=null,menuDraft=null;
+  const active=()=>mode==='model'&&['fillet','chamfer','shell'].includes(draft?.type);
+  const canPick=()=>active()&&(!model.features.some(f=>f.id===draft.id)||selectionGeometry()!==mesh);
+  const notify=()=> $('form').dispatchEvent(new Event('input',{bubbles:true}));
+  function closeMenu(){menu?.remove();menu=null;menuDraft=null}
+  function candidates(p,data,through=true){
+    const hits=[];
+    for(const [i,path] of (data.edges||[]).entries()){
+      const pts=path.map(v=>project(v));let best=null;
+      for(let j=1;j<pts.length;j++){
+        const a=pts[j-1],b=pts[j],dx=b[0]-a[0],dy=b[1]-a[1],n=dx*dx+dy*dy;
+        if(n<1e-8)continue;
+        const t=Math.max(0,Math.min(1,((p[0]-a[0])*dx+(p[1]-a[1])*dy)/n));
+        const x=a[0]+t*dx,y=a[1]+t*dy,d=Math.hypot(p[0]-x,p[1]-y),z=a[2]+t*(b[2]-a[2]);
+        if(d<=9&&(!best||d<best.d))best={i,d,z,x,y};
+      }
+      if(!best||!data.edge_refs?.[i])continue;
+      best.hidden=best.z<frontFace(best.x,best.y,data).z-Math.max(.2,1/view.zoom);
+      if(through||!best.hidden)hits.push(best);
+    }
+    return hits.sort((a,b)=>Math.abs(a.d-b.d)>1?a.d-b.d:Number(a.hidden)-Number(b.hidden)||b.z-a.z||a.d-b.d);
+  }
+  function refresh(){
+    if(!active())return;
+    const f=draft,n=$('selection_hint');
+    if(n)n.textContent=f.type==='shell'?(f.face_refs?.length??(f.face_ref?1:0))+' opening faces selected':(f.edge_refs?.length||0)+' edges selected';
+    if($('shell_multi_note'))$('shell_multi_note').textContent='Click faces to toggle openings; clear selection to restore the default opening.';
+    const box=$('individual_radii');
+    if(box){
+      box.replaceChildren();box.hidden=f.fillet_mode!=='individual';
+      if(!box.hidden){
+        f.edge_radii=(f.edge_refs||[]).map((_,i)=>f.edge_radii?.[i]??f.size);
+        (f.edge_refs||[]).forEach((r,i)=>{
+          const row=document.createElement('div');row.innerHTML=field('Edge '+(i+1)+' radius','individual_radius_'+i,f.edge_radii[i]);
+          const input=row.querySelector('input');input.dataset.length='1';input.value=displayLength(f.edge_radii[i]);
+          input.oninput=()=>{const v=parseLength(input.value);if(Number.isFinite(v))f.edge_radii[i]=v;else f.edge_radii[i]=null};
+          row.onpointerenter=()=>{const data=selectionGeometry(),idx=data.edge_refs.findIndex(x=>same(x,r));if(idx>=0){hover={i:idx,hidden:false};draw()}};
+          row.onpointerleave=()=>{hover=null;draw()};box.append(row);
+        });
+      }
+    }
+    const faceBox=$('chamfer_adjacent_faces');
+    if(faceBox){
+      faceBox.replaceChildren();faceBox.hidden=f.chamfer_mode!=='two_distance';
+      if(!faceBox.hidden){
+        const data=selectionGeometry(),idx=f.edge_refs?.length===1?data.edge_refs?.findIndex(r=>same(r,f.edge_refs[0])):-1;
+        const adjacent=(data.face_meshes||[]).filter(row=>row.ref.kind==='PLANE'&&row.edge_indices?.includes(idx));
+        adjacent.forEach((row,i)=>{
+          const b=document.createElement('button');b.type='button';b.textContent='Reference face '+(i+1);
+          b.setAttribute('aria-pressed',String(same(row.ref,f.chamfer_face)));
+          b.onclick=()=>{f.chamfer_face=copy(row.ref);$('chamfer_face_note').textContent='Reference face selected';refresh();notify();draw()};
+          faceBox.append(b);
+        });
+        if(adjacent.length!==2)faceBox.append(document.createTextNode(' Select one edge with two planar adjacent faces.'));
+      }
+    }
+  }
+  function toggleEdge(hit){
+    const f=draft,r=selectionGeometry().edge_refs[hit.i];if(!r)return;
+    const refs=f.edge_refs||[],radii=refs.map((_,i)=>f.edge_radii?.[i]??f.size),i=refs.findIndex(x=>same(x,r));
+    if(i>=0){refs.splice(i,1);radii.splice(i,1)}else{refs.push(copy(r));radii.push(f.size)}
+    f.edge_refs=refs;f.edge_radii=radii;
+    if(f.type==='chamfer')delete f.chamfer_face;
+    closeMenu();refresh();notify();draw();
+  }
+  function showMenu(e,hits){
+    closeMenu();menuDraft=draft;menu=document.createElement('div');menu.id='edge_select_other';
+    menu.style.cssText='position:fixed;z-index:10005;background:#20272c;border:1px solid #62747e;border-radius:5px;padding:6px;display:grid;gap:3px;max-height:45vh;overflow:auto;color:#dce5e8';
+    menu.setAttribute('role','group');menu.setAttribute('aria-label','Select Other edge');
+    const heading=document.createElement('small');heading.textContent='Select Other · edges under cursor';menu.append(heading);
+    hits.forEach((hit,i)=>{
+      const b=document.createElement('button');b.type='button';b.dataset.edgeIndex=String(hit.i);
+      b.textContent=(hit.hidden?'Hidden':'Visible')+' edge '+(i+1)+' · '+selectionGeometry().edge_refs[hit.i].kind;
+      b.onpointerenter=b.onfocus=()=>{hover=hit;draw()};
+      b.onclick=()=>{if(canPick()&&menuDraft===draft)toggleEdge(hit)};
+      menu.append(b);
+    });
+    document.body.append(menu);
+    menu.style.left=Math.max(4,Math.min(e.clientX+12,innerWidth-menu.offsetWidth-8))+'px';
+    menu.style.top=Math.max(4,Math.min(e.clientY+12,innerHeight-menu.offsetHeight-8))+'px';
+    hover=hits[0];draw();
+  }
+  const priorRender=renderForm;renderForm=function(){
+    closeMenu();hover=null;priorRender();if(!active())return;
+    const f=draft,host=$('form');
+    if(f.type!=='shell'){
+      const label=document.createElement('label');label.innerHTML='<input type="checkbox" id="edge_select_through"> Select hidden edges';
+      host.insertBefore(label,$('selection_hint')||host.firstChild);
+      $('edge_select_through').checked=f.select_through!==false;
+      $('edge_select_through').oninput=()=>{f.select_through=$('edge_select_through').checked;hover=null;draw()};
+      if(f.type==='fillet'){
+        const box=document.createElement('div');box.id='individual_radii';$('fillet_mode').closest('.field').after(box);
+        $('fillet_mode').addEventListener('change',()=>{refresh();notify()});
+      }else{
+        const box=document.createElement('div');box.id='chamfer_adjacent_faces';$('chamfer_face_note').after(box);
+        $('chamfer_mode').addEventListener('change',refresh);
+      }
+    }
+    const clear=$('clear_refs');if(clear){const old=clear.onclick;clear.onclick=()=>{delete f.edge_radii;delete f.chamfer_face;old()}}
+    const oldApply=$('apply').onclick;$('apply').onclick=()=>{
+      if(f.type==='shell'&&Array.isArray(f.face_refs)&&!f.face_refs.length){status('Select an opening face or Clear picked geometry to use default',true);return}
+      if(f.type==='fillet'&&f.fillet_mode==='individual'&&(!f.edge_refs?.length||f.edge_radii?.some(v=>!Number.isFinite(v)||v<=0))){status('Select edges and enter positive individual radii',true);return}
+      oldApply();
+    };
+    refresh();
+  };
+  window.addEventListener('pointerdown',e=>{
+    if(menu&&!menu.contains(e.target)){closeMenu();hover=null;draw()}
+    press=canPick()&&e.target===c&&e.button===0&&!keyMode&&!e.shiftKey&&!e.ctrlKey&&!e.altKey&&!e.metaKey?loc(e):null;
+  },true);
+  window.addEventListener('pointermove',e=>{
+    if(!canPick()||e.target!==c||e.buttons||keyMode||menu||draft.type==='shell')return;
+    const next=candidates(loc(e),selectionGeometry(),$('edge_select_through')?.checked!==false)[0]||null;
+    if(next?.i!==hover?.i||next?.hidden!==hover?.hidden){hover=next;draw()}
+  },true);
+  c.addEventListener('pointerleave',()=>{if(!menu&&hover){hover=null;draw()}});
+  c.addEventListener('pointercancel',()=>press=null);
+  window.addEventListener('keydown',e=>{if(menu&&e.key==='Escape'){e.preventDefault();e.stopImmediatePropagation();closeMenu();hover=null;draw()}},true);
+  c.addEventListener('click',e=>{
+    const p=press;press=null;
+    if(!active()||e.button!==0||keyMode||e.shiftKey||e.ctrlKey||e.altKey||e.metaKey)return;
+    if(!canPick()){status('Use Reselect on input body first',true);return}
+    if(!p)return;
+    const q=loc(e);if(Math.hypot(p[0]-q[0],p[1]-q[1])>4)return;
+    e.preventDefault();e.stopImmediatePropagation();
+    const data=selectionGeometry();
+    if(draft.type==='shell'){
+      const hit=frontFace(...q,data).hit;if(!hit)return;
+      const refs=draft.face_refs||[...(draft.face_ref?[draft.face_ref]:[])],i=refs.findIndex(r=>same(r,hit.ref));
+      if(i>=0)refs.splice(i,1);else refs.push(copy(hit.ref));
+      draft.face_refs=refs;delete draft.face_ref;refresh();notify();draw();return;
+    }
+    const hits=candidates(q,data,$('edge_select_through')?.checked!==false);
+    if(hits.length===1)toggleEdge(hits[0]);else if(hits.length>1)showMenu(e,hits);
+  },true);
+  const priorDraw=draw;draw=function(){
+    priorDraw();if(!active()||!hover)return;
+    const path=selectionGeometry().edges?.[hover.i];if(!path)return;
+    ctx.save();try{
+      ctx.strokeStyle=hover.hidden?'#ffc76b':'#ffffff';ctx.lineWidth=3;
+      if(hover.hidden)ctx.setLineDash([5,3]);
+      ctx.beginPath();path.map(v=>project(v)).forEach((p,i)=>i?ctx.lineTo(p[0],p[1]):ctx.moveTo(p[0],p[1]));ctx.stroke();
+    }finally{ctx.restore()}
+  };
 })();
