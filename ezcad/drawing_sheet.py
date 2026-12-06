@@ -219,9 +219,35 @@ def render_sheet(model, posed_shapes, prior_items=None, scale=None, title='Assem
         elif name in active_views:
             limit=min(limit,(sw-.9)*25.4/max(hi[0]-lo[0],1e-9),(sh-2.55)*25.4/max(hi[1]-lo[1],1e-9))
         projected[name] = (visible,hidden,lo,hi)
+    # For an explicit assembly scale, distribute the available column width
+    # to the actual projected envelopes instead of rejecting a valid drawing
+    # merely because the initial 65/35 split is too narrow on the right.
+    # Keep existing defaults and BOM/footer reservations when they already fit.
+    if is_assembly and not flexible and scale is not None and scale > limit:
+        left_names={'TOP','FRONT'}
+        right_names=set(projected)-left_names
+        def needed_width(names):
+            return max([.8]+[(projected[name][3][0]-projected[name][2][0])*scale/25.4
+                              +.4+2*abs(view_offsets.get(name,(0,0))[0])
+                              for name in names if name in projected])
+        left_min,right_min=needed_width(left_names),needed_width(right_names)
+        available=split-.9
+        if left_min+right_min<=available+1e-9:
+            leftw=min(max(leftw,left_min),available-right_min)
+            rightw=available-leftw
+            for name,(x,y,w,h) in list(slots.items()):
+                if name in left_names:
+                    slots[name]=(.70+rightw if first_angle else .45,y,leftw,h)
+                else:
+                    slots[name]=(.45 if first_angle else .70+leftw,y,rightw,h)
+            limit=math.inf
+            for name,(_,_,lo,hi) in projected.items():
+                _,_,w,h=slots[name]
+                limit=min(limit,(w-.4)*25.4/max(hi[0]-lo[0],1e-9),
+                          (h-.7)*25.4/max(hi[1]-lo[1],1e-9))
     if scale is None:
         scale = next((s for s in SCALES if s <= limit and (not flexible or s<=1)), None)
-    if scale is None or not math.isfinite(scale) or scale <= 0 or scale > limit:
+    if scale is None or not math.isfinite(scale) or scale <= 0 or scale > limit+1e-9:
         raise ValueError('Requested scale does not fit ANSI '+sheet)
     ET.register_namespace('', NS)
     root = ET.Element('{'+NS+'}svg', width=f'{sw:g}in', height=f'{sh:g}in', viewBox=f'0 0 {sw:g} {sh:g}')
@@ -248,7 +274,7 @@ def render_sheet(model, posed_shapes, prior_items=None, scale=None, title='Assem
             return (cx+(p[0]-mx)*scale/25.4,cy-(p[1]-my)*scale/25.4)
         transforms[name] = xy
         frame={'origin':list(xy((0,0))), 'center':[cx,cy], 'scale':scale, 'region':[x,y,w,h],
-               'min_in':[v/25.4 for v in lo], 'max_in':[v/25.4 for v in hi]}
+               'min_in':[round(v/25.4,12) for v in lo], 'max_in':[round(v/25.4,12) for v in hi]}
         if flexible:
             hw,hh=(hi[0]-lo[0])*scale/50.8,(hi[1]-lo[1])*scale/50.8
             box=(cx-hw-.12,cy-hh-.22,cx+hw+.12,cy+hh+.20)
