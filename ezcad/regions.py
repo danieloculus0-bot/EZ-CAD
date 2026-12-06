@@ -61,14 +61,29 @@ def selected_regions(sketch,ids):
         raise ValueError('Selected region is missing; explicitly reselect the extrusion profiles')
     return [regions[x] for x in ids]
 
-def extrude_regions(sketch,ids,distance):
+def extrude_regions(sketch,ids,distance,taper=0):
     if not math.isfinite(distance) or not distance:
         raise ValueError('Extrusion distance cannot be zero')
+    if not math.isfinite(taper) or abs(taper)>=89:
+        raise ValueError('Taper angle must be between -89 and 89 degrees')
     solids=[]
     for outer,holes in selected_regions(sketch,ids):
         from .kernel import sketch_workplane
         wp=sketch_workplane(sketch)
-        if isinstance(outer,dict) or any(isinstance(h,dict) for h in holes):
+        if taper:
+            # OCCT draft extrusion does not guarantee correct treatment of
+            # inner wires. Reject those cases rather than silently filling holes.
+            if holes:
+                raise ValueError('Tapered regions with inner loops are not yet supported')
+            from .region_curves import wire
+            boundary=wire(outer if isinstance(outer,dict) else [list(p) for p in outer],wp.plane)
+            try:
+                solid=cq.Solid.extrudeLinear(boundary,[],wp.plane.zDir.multiply(distance),taper)
+            except Exception as exc:
+                raise ValueError('Taper collapses or invalidates the selected profile') from exc
+            if any(solid.distance(other)<=1e-7 for other in solids):
+                raise ValueError('Tapered regions must stay separated; merge adjacent profiles or reduce taper')
+        elif isinstance(outer,dict) or any(isinstance(h,dict) for h in holes):
             from .region_curves import curved_solid
             solid=curved_solid(outer,holes,wp.plane,distance)
         else:
