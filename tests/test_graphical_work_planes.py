@@ -146,3 +146,43 @@ class GraphicalWorkPlanes(unittest.TestCase):
         p=coplanar_edge_plane(v(0,0,0),v(1,0,0),v(2,2,2),v(3,2,2))
         self.assertAlmostEqual(abs(p.zDir.y),2**-.5)
         self.assertAlmostEqual(abs(p.zDir.z),2**-.5)
+
+    def test_curved_datums_follow_radius_and_height(self):
+        import math
+        doc=base()
+        doc['features'][0].update(kind='circle',r=10)
+        data=preview(doc)
+        top=next(v for v in data['edge_refs'] if v.get('topology',{}).get('role')==['ring-max'])
+        wall=next(v['ref'] for v in data['face_meshes'] if v['ref']['kind']=='CYLINDER')
+        source={'source':'e','ref':top}
+        doc['features'] += [
+            dict(datum('normal','curve_normal',[]),curve_source=source,curve_fraction=.25),
+            dict(datum('tangent','face_tangent',[]),curve_source=source,curve_fraction=.25,
+                 tangent_face_source={'source':'e','ref':wall})]
+        for radius,height in ((10,10),(15,20)):
+            doc=json.loads(json.dumps(doc))
+            doc['features'][0]['r']=radius;doc['features'][1]['distance']=height
+            frames={f['id']:f for f in preview(doc)['datums']}
+            normal,tangent=frames['normal'],frames['tangent']
+            for f in (normal,tangent):
+                self.assertAlmostEqual(math.hypot(*f['origin'][:2]),radius)
+                self.assertAlmostEqual(f['origin'][2],height)
+                self.assertAlmostEqual(f['normal'][2],0)
+            self.assertAlmostEqual(sum(x*y for x,y in zip(normal['normal'],tangent['normal'])),0)
+            self.assertAlmostEqual(sum(x*y for x,y in zip(tangent['origin'][:2],tangent['normal'][:2])),radius)
+        doc['features'][2]['curve_fraction']=1.1
+        with self.assertRaisesRegex(ValueError,'between 0 and 100'):
+            preview(doc)
+
+    def test_tangent_requires_boundary_and_curved_face(self):
+        import cadquery as cq
+        from ezcad.datum import tangent_face_plane
+        shape=cq.Workplane('XY').circle(10).extrude(20).val()
+        wall=next(f for f in shape.Faces() if f.geomType()=='CYLINDER')
+        cap=next(f for f in shape.Faces() if f.geomType()=='PLANE')
+        ring=next(e for e in wall.Edges() if e.geomType()=='CIRCLE')
+        unrelated=cq.Edge.makeLine(cq.Vector(10,0,0),cq.Vector(10,0,20))
+        with self.assertRaisesRegex(ValueError,'boundary edge'):
+            tangent_face_plane(wall,unrelated,.5)
+        with self.assertRaisesRegex(ValueError,'curved face'):
+            tangent_face_plane(cap,ring,.5)
