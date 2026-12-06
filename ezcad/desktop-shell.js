@@ -50,6 +50,8 @@ const spacer=document.createElement('div');spacer.className='spacer';quick.appen
 const sessionNote=document.createElement('span');sessionNote.className='tag';sessionNote.textContent='EXPLICIT SAVE';quick.append(sessionNote);
 const empty=()=>({version:1,units:'in',features:[]});
 const fingerprint=m=>JSON.stringify(m);
+const newDocumentId=()=>Array.from(crypto.getRandomValues(new Uint8Array(16)),n=>n.toString(16).padStart(2,'0')).join('');
+const validDocumentId=id=>typeof id==='string'&&/^[a-f0-9]{32}$/.test(id);
 // Explicit native document kinds coexist with legacy, untyped .ezcad files.
 const nativeKind=name=>/\.ezasm$/i.test(name)?'assembly':/\.ezpt$/i.test(name)?'part':null;
 $('file').accept='.ezcad,.json,.EZpt,.EZasm';
@@ -86,6 +88,8 @@ function install(doc){
 function switchTo(doc){
     if(doc===active||blocked())return;
     snapshot();install(doc);
+    // Reconcile the live open definitions when returning to an assembly.
+    if(model.document_kind==='assembly')refreshOpenSources();
 }
 function pristine(){
     return !dirty()&&!model.features.length&&documentName==='Untitled part'&&!history.length&&!future.length;
@@ -102,6 +106,7 @@ async function openTab(next,name,source=null){
     const fileKind=nativeKind(name);
     if(fileKind&&next.document_kind&&fileKind!==next.document_kind){status('Filename does not match the native document type',true);return false}
     if(fileKind&&!next.document_kind)next={...next,document_kind:fileKind};
+    if(next.document_kind&&!next.document_id)next={...next,document_id:newDocumentId()};
     const reuse=pristine();
     if(!reuse&&documents.length>=12){status('Close a document before opening another (12 tab limit)',true);return false}
     changing=true;refresh();
@@ -119,7 +124,7 @@ async function openTab(next,name,source=null){
     }finally{changing=false;refresh()}
 }
 function newTab(){return openTab(empty(),'Untitled part')}
-function newNativeTab(kind){return openTab({...empty(),document_kind:kind},'Untitled '+kind)}
+function newNativeTab(kind){return openTab({...empty(),document_kind:kind,document_id:newDocumentId()},'Untitled '+kind)}
 function openFile(){if(!blocked())$('file').click()}
 async function readFile(file,name=file.name){
     if(blocked())return;
@@ -171,6 +176,118 @@ commit=async function(...args){
     pending++;refresh();
     try{return await coreCommit(...args)}
     finally{pending--;refresh()}
+};
+// Source identity survives renames and repeated placements. The embedded
+// native definition is an explicitly labelled last-known cache for offline use.
+function sourceTabs(id){
+    if(!validDocumentId(id))return [];
+    return documents.filter(d=>(d===active?model:d.model)?.document_id===id);
+}
+function currentSource(tab){return tab===active?model:tab.model}
+function linkedOccurrences(){return model.features.filter(f=>f.type==='component'&&f.source_link)}
+function linkSource(next,source,name){
+    if(!validDocumentId(source.document_id)||source.document_kind!=='part')throw Error('Select a saved native Part with a persistent document identity');
+    let changed=false;
+    for(const f of next.features){
+        if(f.source_link?.document_id!==source.document_id)continue;
+        if(fingerprint(f.document)===fingerprint(source)&&f.source_link.filename===name)continue;
+        f.document=copy(source);f.source_link={document_id:source.document_id,filename:name};changed=true;
+    }
+    return changed;
+}
+async function refreshOpenSources(){
+    if(blocked()||model.document_kind!=='assembly')return;
+    const next=copy(model);let changed=false;
+    for(const id of new Set(linkedOccurrences().map(f=>f.source_link.document_id))){
+        const tabs=sourceTabs(id);if(tabs.length!==1)continue;
+        const t=tabs[0],source=currentSource(t);
+        if(source.document_kind==='part')changed=linkSource(next,source,t.name)||changed;
+    }
+    if(changed)await commit(next,selected);
+}
+const relinkInput=document.createElement('input');
+relinkInput.type='file';relinkInput.id='assembly_relink_file';relinkInput.accept='.EZpt,.ezcad,.json';relinkInput.hidden=true;document.body.append(relinkInput);
+let relinkRequest=null;
+function requestRelink(id){
+    if(blocked())return;
+    relinkRequest={base:model,id};relinkInput.click();
+}
+relinkInput.onchange=async()=>{
+    const request=relinkRequest,file=relinkInput.files[0];relinkRequest=null;relinkInput.value='';
+    if(!request||!file)return;
+    try{
+        const source=JSON.parse(await file.text());
+        if(model!==request.base||blocked())return;
+        const f=model.features.find(x=>x.id===request.id);
+        if(!f?.source_link||source.document_id!==f.source_link.document_id)throw Error('Wrong source document identity; select the original linked part or its revised copy');
+        const next=copy(model);
+        if(linkSource(next,source,file.name))await commit(next,f.id);
+        else status('Linked source matches cached definition');
+    }catch(e){status(e.message,true)}
+};
+const originalInsert=$('component_file').onchange;
+$('component_file').onchange=async()=>{
+    if(model.document_kind!=='assembly')return originalInsert();
+    const file=$('component_file').files[0],base=model;
+    $('component_file').value='';
+    if(!file||blocked())return;
+    try{
+        const source=JSON.parse(await file.text());
+        if(model!==base||blocked())return;
+        if(source.version!==1||!Array.isArray(source.features)||source.document_kind==='assembly'||source.features.some(f=>f.type==='component'))throw Error('Select a native Part; nested assembly placement is not yet supported');
+        const linked=source.document_kind==='part'&&validDocumentId(source.document_id);
+        if(!linked&&!confirm('This legacy part has no persistent identity. Insert an embedded copy instead?'))return;
+        const first=!model.features.some(f=>f.type==='component');
+        const occurrence={id:uid(),type:'component',name:file.name,document:source,tx:0,ty:0,tz:0,rx:0,ry:0,rz:0,grounded:first};
+        if(linked)occurrence.source_link={document_id:source.document_id,filename:file.name};
+        draft=occurrence;mode='model';renderForm();draw();
+    }catch(e){status(e.message,true)}
+};
+async function toggleGround(id){
+    if(blocked())return;
+    const next=copy(model),f=next.features.find(x=>x.id===id);
+    if(!f||f.type!=='component')return;
+    if(f.parent||(f.joint?.kind||'fixed')!=='fixed'){status('Only root rigid components can be grounded',true);return}
+    if(next.assembly_mates?.length||next.closed_loop||next.hardware_mates?.length||next.mechanical_relationships?.simultaneous||next.mechanical_relationships?.placements?.length){
+        status('Edit the existing assembly constraints before changing grounding',true);return
+    }
+    f.grounded=!f.grounded;
+    await commit(next,id);
+}
+// Called by the existing model-browser context menu, retaining its mouse and
+// keyboard behaviour. No second context menu or competing tree renderer.
+window.ezAssemblyOccurrenceCommands=(f,command)=>{
+    if(f.type!=='component'||model.document_kind!=='assembly')return;
+    command('grounded',f.grounded?'✓ Grounded':'Grounded',()=>toggleGround(f.id));
+    if(f.source_link)command('relink','Locate / refresh linked source…',()=>requestRelink(f.id));
+};
+const previousRenderForm=renderForm;
+renderForm=function(){
+    previousRenderForm();
+    if(model.document_kind!=='assembly')return;
+    if(draft?.type==='component'){
+        const form=$('form');
+        if(draft.source_link){
+            const p=[...form.querySelectorAll('p')].find(p=>p.textContent.includes('Imported part history is embedded'));
+            if(p)p.textContent='Linked native part · cached geometry retained for offline access.';
+        }
+        if(draft.grounded){
+            for(const id of ['f_tx','f_ty','f_tz','f_rx','f_ry','f_rz','joint_parent','joint_kind','joint_axis','joint_pivot','joint_min','joint_max','joint_value']){
+                const el=$(id);if(el)el.disabled=true;
+            }
+            const note=document.createElement('p');note.textContent='Grounded at its placement. Right-click the occurrence to toggle Grounded after insertion.';form.append(note);
+        }
+    }else if(!draft){
+        const f=model.features.find(x=>x.id===selected&&x.type==='component');
+        if(!f)return;
+        const form=$('form'),p=document.createElement('p');
+        p.textContent=f.grounded?'Grounded':'Not grounded';form.append(p);
+        if(f.source_link){
+            const tabs=sourceTabs(f.source_link.document_id),info=document.createElement('p');
+            info.textContent=(tabs.length===1?'Source open':tabs.length>1?'Ambiguous source tabs; close duplicates':'Source not open · cached geometry')+' · '+f.source_link.filename;form.append(info);
+            const button=document.createElement('button');button.id='assembly_relink';button.textContent='Locate / refresh linked source…';button.onclick=()=>requestRelink(f.id);form.append(button);
+        }
+    }
 };
 const coreUndo=undo,coreRedo=redo;
 undo=async function(){if(blocked()||!history.length)return;await coreUndo();refresh()};
