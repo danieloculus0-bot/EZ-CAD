@@ -42,7 +42,7 @@ def dimension_target(feature, field):
         return feature,field
     if feature.get("type")=="path" and feature.get("path_space")=="world":
         parts=field.split("/")
-        if len(parts)!=3 or parts[0]!="spatial" or parts[2]!="length" or not re.fullmatch(r"[A-Za-z0-9_-]{1,64}",parts[1]):
+        if len(parts)!=3 or parts[0]!="spatial" or parts[2]!="length" or not re.fullmatch(r"[A-Za-z0-9_.-]{1,64}",parts[1]):
             raise ValueError("Invalid 3D sketch dimension target")
         rows=feature.get("path_sources",[])
         matches=[row for row in rows if isinstance(row,dict) and row.get("id")==parts[1]]
