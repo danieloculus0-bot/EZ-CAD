@@ -447,6 +447,23 @@ try:
         page.locator('#apply').click()
         page.wait_for_function("!draft && model.features.length===3",timeout=20000)
         assert abs(page.evaluate('mesh.properties.volume')-80*math.pi)<.02
+        # Edit a linked path using its local Z handle; regenerate the sweep.
+        name=page.evaluate('model.features.at(-1).name')
+        page.locator('#tree').get_by_text(name,exact=True).click()
+        page.locator('[data-native-source-edit=path]').click()
+        assert page.evaluate("draft.type==='path' && draft.id==='path'")
+        page.locator('[data-view=iso]').click();page.locator('#fit').click()
+        handle=page.locator('#native_path_axis_2');handle.wait_for(state='visible')
+        assert not page.locator('#native_path_axis_0').is_visible()
+        axis=page.evaluate('nativeSignedAxis([0,0,20],[0,0,1])')
+        box=handle.bounding_box();x=box['x']+box['width']/2;y=box['y']+box['height']/2
+        page.mouse.move(x,y);page.mouse.down()
+        page.mouse.move(x+5*axis['dx'],y+5*axis['dy'],steps=10);page.mouse.up()
+        assert abs(page.evaluate('draft.path[1][2]')-25)<.5
+        page.locator('#apply').click()
+        page.wait_for_function("!draft && model.features.length===3",timeout=20000)
+        assert page.evaluate("model.features.at(-1).path_id==='path'")
+        assert abs(page.evaluate('mesh.properties.volume')-4*math.pi*page.evaluate('model.features[1].path[1][2]'))<.02
         # A hidden bottom edge and visible top edge project onto the same
         # screen line. Select the hidden edge without changing camera view.
         page.evaluate("""async()=>await commit({version:1,units:'in',features:[
