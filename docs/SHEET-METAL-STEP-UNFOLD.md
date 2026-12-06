@@ -28,6 +28,7 @@ and Inventor with *Convert to Sheet Metal → Unfold*.
 | **Countersunk / chamfered / tapered holes** in planar walls: exact cavity volume (side faces + caps sewn into a solid); DXF cuts the through profile and puts the surface profile on a `COUNTERSINK` layer with a NEAR/FAR SIDE note; correct from any stationary face | Done | `TaperedHoles` |
 | **Forming features** (dimples, embosses, louver footprints): detected as islands (a loop with material on its normal line); refused by default (`forming_feature`); opt-in `forming: "footprint"` keeps the footprint as flat material, draws the tool mark on a `FORM` layer, and keeps the volume proof via footprint-prism intersection; tangent-blended forms are excluded from the developable skin | Done | `FormingFeatures` |
 | **General developable bends** (variable-radius / elliptic bends, oblique-cone and ruled transition patches): accepted only when the surface is straight along one parameter and its Gaussian curvature is ~0; unrolled strip by strip (≤0.1° turning per strip) on the K-offset neutral surface, with the inside side decided locally; reported as `approximate` with measured `max_strain` (refused above 0.1 %) and minimum inside radius | Done | `test_variable_radius_elliptic_bend_is_developed_and_labelled_approximate` (width within 1e-5 mm of the analytic offset-curve length, from all four walls) |
+| **Issue case C: rectangle-to-round transition** (rounded 6×4 in bottom, R1.25 in top, 4 in rise, 14 ga, seam gap; inch STEP): planar triangles + oblique-cone ruled corners developed into one blank | Done | `test_issue_case_c_rectangle_to_round_transition`: area = solid volume/t to 1e-6, outline perimeter = mean of the two sides' boundary lengths to 1e-4, same blank from either side |
 | Split cylinder faces merged into one bend; a bend line interrupted by a cut-out is ONE bend (one allowance, one K) drawn as several centre-line segments | Done | `test_holes_slots_and_window_across_bend_preserved` |
 | BA = θ(R + K t); global K, K-by-R/t table (interpolated), exact BA table rows, per-bend K or BA override | Done | `test_per_bend_override_and_bend_table`, `test_k_factor_variation_changes_blank_exactly` |
 | Bend deduction and outside setback reported (θ < 180°) | Done | bracket test |
@@ -69,10 +70,8 @@ shell) and drawing-view integration (#77).
   source and settings so drawings (#77) can reference the flat view.
 - **Twisted bend-to-bend transitions** (tangent cylinders with non-parallel
   axes) and cone→bend chains without a flat between them are refused.
-- **Full rectangle-to-round transitions**: their pieces are now supported
-  (planes, right cones, developable ruled patches, seams/rips), but no exact
-  constant-thickness transition fixture has qualified the whole assembly yet.
-  Ruled patches entered from another bend (rather than a flat) are refused.
+- Ruled patches entered directly from another bend (no flat between them) are
+  refused.
   Non-developable lofts (twisted, doubly curved) are refused by the Gaussian
   curvature gate.
 - **Tapered holes crossing a bend** and chamfered outer edges (deburr

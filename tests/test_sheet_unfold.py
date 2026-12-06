@@ -231,6 +231,33 @@ class FormedStepDevelopment(unittest.TestCase):
                 dirs.add(b['direction'])
         self.assertEqual(dirs, {'UP', 'DOWN'})
 
+    def test_issue_case_c_rectangle_to_round_transition(self):
+        """Rounded 6 x 4 in bottom, R1.25 in top, 4 in rise, 14 ga, seam gap (inch STEP)."""
+        raw = F.step_bytes(F.as_nurbs(F.rect_to_round()), 'in')
+        solid = U.load_step(raw)
+        rec = U.recognize(solid)
+        self.assertEqual(rec['issues'], [])
+        faces, edges = rec['faces'], rec['edges']
+
+        def boundary(side):
+            return sum(e.Length() for e, anc in edges if len([f for f in anc if f in side]) == 1)
+        mid_perimeter = (boundary(rec['skin']) + boundary(rec['b_side'])) / 2 / 25.4
+        mid_area = solid.Volume() / rec['thickness'] / 25.4 ** 2
+        areas = set()
+        for fixed in (rec['fixed'], next(iter(rec['opposite'][rec['fixed']]))):
+            r = U.run(raw, {'k_factor': .5, 'fixed_face': fixed})
+            self.assertEqual(r['units'], 'in')
+            self.assertAlmostEqual(r['thickness'], .0747, places=6)
+            self.assertEqual(r['blank']['cutouts'], 0)
+            # offset-linear identities of developable sheets, measured on the 3D solid
+            self.assertAlmostEqual(r['blank']['area'] / mid_area, 1, delta=1e-6)
+            self.assertAlmostEqual(r['blank']['outer_perimeter'] / mid_perimeter, 1, delta=1e-4)
+            ruled = [b for b in r['bends'] if b['type'] == 'ruled']
+            self.assertEqual(len(ruled), 5)                    # 4 corners, one split by the seam
+            self.assertTrue(all(b['approximate'] and b['max_strain'] < 1e-9 for b in ruled))
+            areas.add(round(r['blank']['area'], 6))
+        self.assertEqual(len(areas), 1)
+
     def test_closed_loop_requires_rip(self):
         raw = F.step_bytes(F.closed_tube(W=40, D=30, R=4, t=1.5, L=50))
         with self.assertRaises(U.SheetMetalError) as cm:

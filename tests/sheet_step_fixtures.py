@@ -343,3 +343,56 @@ def ellipse_quarter_length(a, b, n=200000):
         s += math.dist(prev, p)
         prev = p
     return s
+
+
+def rect_to_round(W=6 * 25.4, D=4 * 25.4, rc=0.75 * 25.4, R=1.25 * 25.4, H=4 * 25.4,
+                  t=.0747 * 25.4, seam_deg=3.0):
+    """Issue #81 case C analog: rounded W x D bottom, radius-R top circle H above.
+
+    Sheet side A = the inner surface: four planar triangles and four
+    oblique-cone corner patches (ruled between the bottom corner arc and the
+    top quarter arc; tangent to the triangles by construction).  The seam is
+    an angular gap of ``seam_deg`` through the middle of corner 0.  The shell
+    is thickened outward by t with OpenCascade's exact offset.
+    Returns (solid, info) where info has the A-side boundary data.
+    """
+    from OCP.BRepFill import BRepFill
+    from OCP.BRepOffsetAPI import BRepOffsetAPI_MakeThickSolid
+    from OCP.BRepBuilderAPI import BRepBuilderAPI_Sewing
+    hx, hy = W / 2 - rc, D / 2 - rc
+    corners = [(hx, hy, 0), (-hx, hy, 90), (-hx, -hy, 180), (hx, -hy, 270)]
+
+    def top(a):
+        return Vector(R * math.cos(math.radians(a)), R * math.sin(math.radians(a)), H)
+
+    def bot(cx, cy, a):
+        return Vector(cx + rc * math.cos(math.radians(a)), cy + rc * math.sin(math.radians(a)), 0)
+
+    def cone(cx, cy, a, b):
+        e1 = cq.Edge.makeThreePointArc(bot(cx, cy, a), bot(cx, cy, (a + b) / 2), bot(cx, cy, b))
+        e2 = cq.Edge.makeThreePointArc(top(a), top((a + b) / 2), top(b))
+        return cq.Face(BRepFill.Face_s(e1.wrapped, e2.wrapped))
+    faces = []
+    for k, (cx, cy, a0) in enumerate(corners):
+        if k == 0:
+            faces.append(cone(cx, cy, a0, a0 + 45 - seam_deg / 2))
+            faces.append(cone(cx, cy, a0 + 45 + seam_deg / 2, a0 + 90))
+        else:
+            faces.append(cone(cx, cy, a0, a0 + 90))
+        nx, ny, na = corners[(k + 1) % 4]
+        p0, p1, apex = bot(cx, cy, a0 + 90), bot(nx, ny, na), top(a0 + 90)
+        faces.append(cq.Face.makeFromWires(cq.Wire.makePolygon([p0, p1, apex], close=True)))
+    sew = BRepBuilderAPI_Sewing(1e-6)
+    for f in faces:
+        sew.Add(f.wrapped)
+    sew.Perform()
+    shell = sew.SewedShape()
+    mk = BRepOffsetAPI_MakeThickSolid()
+    mk.MakeThickSolidBySimple(shell, t)
+    mk.Build()
+    solid = cq.Shape.cast(mk.Shape())
+    solid = solid.Solids()[0] if solid.Solids() else solid
+    if solid.Volume() < 0:
+        solid = cq.Solid(solid.wrapped.Reversed())
+    assert solid.isValid() and solid.Volume() > 0, 'transition solid invalid'
+    return solid

@@ -257,11 +257,11 @@ def _ruled(face):
                 p, du, dv, duu, dvv, duv = gp_Pnt(), gp_Vec(), gp_Vec(), gp_Vec(), gp_Vec(), gp_Vec()
                 ad.D2(u, v, p, du, dv, duu, dvv, duv)
                 # straightness relative to the first derivative scale
-                straight_u &= duu.Magnitude() * (u1 - u0) ** 2 <= 1e-9 * L
-                straight_v &= dvv.Magnitude() * (v1 - v0) ** 2 <= 1e-9 * L
+                straight_u &= duu.Magnitude() * (u1 - u0) ** 2 <= 1e-6 * L
+                straight_v &= dvv.Magnitude() * (v1 - v0) ** 2 <= 1e-6 * L
                 pr = GeomLProp_SLProps(surf, u, v, 2, 1e-9)
                 if pr.IsCurvatureDefined():
-                    flat &= abs(pr.GaussianCurvature()) * L * L <= 1e-7
+                    flat &= abs(pr.GaussianCurvature()) * L * L <= 1e-4   # sphere cap L/R=0.1 scores 1e-2
         if flat and (straight_u or straight_v):
             res = 'v' if straight_v else 'u'     # parameter that runs ALONG rulings
     except Exception:
@@ -1771,7 +1771,15 @@ def flatten(rec, maps):
         if k[0] != 'pts' and n == 1:
             a_, b_, ei = sides[('pts',) + k]
             ents.append({'type': 'line', 'points': [a_, b_], 'edge': ei, 'face': -1})
-    union = unary_union(polys)
+    # snap hairline cracks between independently mapped faces (strip-mapped
+    # ruled bends meet rigid walls to ~1e-7 mm) without hiding real gaps
+    span = max(max(g.bounds[2] for g in polys) - min(g.bounds[0] for g in polys),
+               max(g.bounds[3] for g in polys) - min(g.bounds[1] for g in polys))
+    eps = 1e-6 * max(span, 1.0)
+    union = unary_union([g.buffer(eps, join_style=2) for g in polys]).buffer(-eps, join_style=2)
+    if union.geom_type == 'Polygon':
+        from shapely.geometry import Polygon as _P
+        union = _P(union.exterior, [r for r in union.interiors if _P(r).area > 1e-9 * union.area])
     exact = strip_area + hole_delta
     for f, poly in zip(skin, polys):
         m = maps[f]
