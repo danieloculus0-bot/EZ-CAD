@@ -564,7 +564,8 @@ def preview(model, before_feature=None, history_before=None):
     face_meshes = []
     native_edges=shape.Edges()
     from .modeling import tangent_edge_groups
-    tangent_groups=tangent_edge_groups(shape,native_edges) if not surface and not sheet else []
+    station_axes={}
+    tangent_groups=tangent_edge_groups(shape,native_edges,station_axes) if not surface and not sheet else []
     for face in shape.Faces():
         v,t = face.tessellate(0.12, 0.15)
         record={'vertices':[list(p.toTuple()) for p in v], 'triangles':[list(i) for i in t], 'ref':persistent_reference(face, context), 'edge_indices':[i for i,e in enumerate(native_edges) if any(e.isSame(fe) for fe in face.Edges())]}
@@ -586,7 +587,7 @@ def preview(model, before_feature=None, history_before=None):
             callouts = model_callouts(model, shape, holes)
         except Exception:
             callouts = []
-    return {'part_properties':part_properties,'material_presets':PRESETS,'hole_callouts':callouts,'surface_document':surface,'projected_geometry':projected,'projection_source':source_id,'construction':construction,'datums':datums,'sketch_frames':frames,'path_guides':path_guides,'conversions':conversions,'sheet':sheet_info(model) if sheet else None,'sheet_flat_view':bool(model.get('sheet_flat_view')), 'vertices': [list(v.toTuple()) for v in verts], 'triangles': [list(t) for t in faces], 'edges': edges, 'edge_refs': edge_refs, 'face_meshes': face_meshes, 'tangent_edge_groups':tangent_groups,
+    return {'part_properties':part_properties,'material_presets':PRESETS,'hole_callouts':callouts,'surface_document':surface,'projected_geometry':projected,'projection_source':source_id,'construction':construction,'datums':datums,'sketch_frames':frames,'path_guides':path_guides,'conversions':conversions,'sheet':sheet_info(model) if sheet else None,'sheet_flat_view':bool(model.get('sheet_flat_view')), 'vertices': [list(v.toTuple()) for v in verts], 'triangles': [list(t) for t in faces], 'edges': edges, 'edge_refs': edge_refs, 'face_meshes': face_meshes, 'tangent_edge_groups':tangent_groups, 'fillet_station_axes':station_axes,
             'properties': {'volume': sum(s.Volume() for s in shape.Solids()) if surface else shape.Volume(), 'area': shape.Area(), 'solids': len(shape.Solids()),
                            'bounds': [bb.xlen, bb.ylen, bb.zlen], 'center': list(bb.center.toTuple())}}
 
