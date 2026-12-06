@@ -427,6 +427,44 @@ try:
         page.locator('#apply').click()
         page.wait_for_function("!draft && Math.abs(model.features[1].distance-25.4)<1e-6",timeout=20000)
         assert abs(page.evaluate('mesh.part_properties.mass_kg')-2*expected)<1e-8
+        # A real delayed Apply must not commit after Cancel or duplicate history.
+        page.evaluate("""async()=>await commit({version:1,units:'in',features:[
+            {id:'base',name:'Transaction profile',type:'sketch',kind:'rectangle',plane:'XY',x:0,y:0,w:50.8,h:25.4},
+            {id:'plate',name:'Transaction block',type:'extrude',sketch:'base',distance:12.7}
+        ]},'plate')""")
+        baseline=page.evaluate('JSON.stringify(model)')
+        counts=page.evaluate('[history.length,future.length]')
+        page.locator('#tree').get_by_text('Transaction block',exact=True).dblclick()
+        page.locator('#f_distance').fill('1')
+        # Defer only the real rebuild response; keep UI click and cancel real.
+        page.evaluate("""()=>{
+            window.transactionBuild=build;
+            window.transactionWaiters=[];
+            build=async next=>{
+                const receipt=await window.transactionBuild(next);
+                await new Promise(resolve=>window.transactionWaiters.push(resolve));
+                return receipt;
+            };
+        }""")
+        page.locator('#apply').click()
+        page.wait_for_function('window.transactionWaiters.length===1',timeout=20000)
+        page.locator('#cancel').click()
+        page.evaluate('window.transactionWaiters.shift()()')
+        page.wait_for_function('pendingDocumentCommit===null')
+        assert page.evaluate('JSON.stringify(model)')==baseline
+        assert page.evaluate('[history.length,future.length]')==counts
+        page.evaluate('build=window.transactionBuild')
+        page.locator('#tree').get_by_text('Transaction block',exact=True).dblclick()
+        page.locator('#f_distance').fill('1')
+        page.locator('#apply').click()
+        page.wait_for_function("!draft && Math.abs(model.features[1].distance-25.4)<1e-6")
+        assert page.evaluate('history.length')==counts[0]+1
+        page.locator('#undo').click()
+        page.wait_for_function('pendingDocumentCommit===null')
+        assert page.evaluate('JSON.stringify(model)')==baseline
+        page.locator('#redo').click()
+        page.wait_for_function('pendingDocumentCommit===null')
+        assert abs(page.evaluate('model.features[1].distance')-25.4)<1e-6
         print('PASS graphical line, tangent drag, closed region and extrusion')
 finally:
     server.terminate();server.wait(timeout=10)
