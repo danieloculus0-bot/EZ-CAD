@@ -466,6 +466,42 @@ try:
         assert page.evaluate("draft.shell_direction==='outward' && draft.shell_join==='intersection'")
         page.locator('#f_size').press('Escape')
         assert page.evaluate('!draft')
+        # Manipulate a selected planar face from an oblique view. The
+        # same signed distance must feed the exact preview and final solid.
+        page.evaluate("""async()=>await commit({version:1,units:'in',features:[
+            {id:'base',name:'Drag profile',type:'sketch',kind:'rectangle',plane:'XY',x:0,y:0,w:40,h:20},
+            {id:'plate',name:'Drag block',type:'extrude',sketch:'base',distance:10}
+        ]},'plate')""")
+        page.locator('[data-view=top]').click();page.locator('#fit').click()
+        page.locator('#press_pull_cmd').click()
+        page.mouse.click(*model_screen([0,0,10]))
+        # A face-on normal has no screen direction; do not offer a misleading handle.
+        assert not page.locator('#native_face_distance_handle').is_visible()
+        page.locator('[data-view=iso]').click();page.locator('#fit').click()
+        field=page.locator('#f_distance')
+        field.fill('5 mm')
+        handle=page.locator('#native_face_distance_handle')
+        handle.wait_for(state='visible')
+        axis=page.evaluate("nativeSignedAxis([0,0,10],[0,0,1])")
+        box=handle.bounding_box()
+        x,y=box['x']+box['width']/2,box['y']+box['height']/2
+        page.mouse.move(x,y);page.mouse.down()
+        page.mouse.move(x+2*axis['dx'],y+2*axis['dy'],steps=8)
+        page.mouse.up()
+        page.wait_for_function("Math.abs(parseLength(document.querySelector('#f_distance').value)-7)<.4")
+        page.wait_for_function("nativePreview && Math.abs(nativePreview.data.properties.volume-(10+parseLength(document.querySelector('#f_distance').value))*800)<.02",timeout=20000)
+        box=handle.bounding_box()
+        x,y=box['x']+box['width']/2,box['y']+box['height']/2
+        start=page.evaluate("parseLength(document.querySelector('#f_distance').value)")
+        page.mouse.move(x,y);page.mouse.down()
+        page.mouse.move(x+(-2-start)*axis['dx'],y+(-2-start)*axis['dy'],steps=12)
+        page.mouse.up()
+        page.wait_for_function("Math.abs(parseLength(document.querySelector('#f_distance').value)+2)<.4")
+        field.fill('-1/8 in')
+        page.wait_for_function("nativePreview && Math.abs(nativePreview.data.properties.volume-5460)<.02",timeout=20000)
+        field.press('Enter')
+        page.wait_for_function("!draft && Math.abs(mesh.properties.volume-5460)<.02",timeout=20000)
+        assert abs(page.evaluate('model.features.at(-1).distance')+3.175)<1e-8
         # Real kernel preview results are deliberately released out of order.
         # Neither a stale success nor a stale error may change the current preview.
         page.evaluate("""async()=>await commit({version:1,units:'in',features:[
