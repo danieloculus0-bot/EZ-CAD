@@ -205,6 +205,22 @@ try:
             page.wait_for_function("!draft && model.features.length===3",timeout=20000)
             assert abs(page.evaluate('mesh.properties.volume')-area*12/3)<.02
             assert page.evaluate('model.features.at(-1).point_ref')=='apex'
+        # Taper control on two selected disconnected closed profiles.
+        page.evaluate("""async()=>await commit({version:1,units:'in',features:[
+            {id:'draft-sk',name:'Draft profiles',type:'sketch',kind:'regions',plane:'XY',offset:0,
+             regions:[{id:'a',outer:[[-35,-10],[-15,-10],[-15,10],[-35,10]]},
+                      {id:'b',outer:[[15,-10],[35,-10],[35,10],[15,10]]}]}
+        ]},'draft-sk')""")
+        page.locator('[data-feature="extrude"]').click()
+        page.locator('[data-view=top]').click();page.locator('#fit').click()
+        page.mouse.click(*model_screen([-25,0,0]));page.mouse.click(*model_screen([25,0,0]))
+        assert page.evaluate('draft.region_ids')==['a','b']
+        page.locator('#f_distance').fill('10 mm')
+        page.locator('#extrude_taper').fill('5')
+        page.locator('#apply').click()
+        page.wait_for_function("!draft && model.features.length===2",timeout=20000)
+        end=20-20*math.tan(math.radians(5))
+        assert abs(page.evaluate('mesh.properties.volume')-20*(400+20*end+end**2)/3)<.02
         print('PASS graphical line, tangent drag, closed region and extrusion')
 finally:
     server.terminate();server.wait(timeout=10)
