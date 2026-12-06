@@ -273,6 +273,10 @@ try:
         page.locator('#pattern_reverse_second_axis').click()
         assert abs(page.evaluate("parseLength(document.querySelector('#pattern_second_spacing').value)")+12.7)<1e-9
         page.locator('#pattern_second_direction').uncheck()
+        page.wait_for_function("nativePreview && Math.abs(nativePreview.data.properties.volume-(80000-270*Math.PI))<.02",timeout=20000)
+        assert page.evaluate('nativePreview.elapsedMs>=0')
+        assert 'ms rebuild' in page.locator('#native_preview_note').inner_text()
+        assert page.evaluate('model.features.length')==3
         page.locator('#apply').click()
         page.wait_for_function('!draft && model.features.length===4',timeout=20000)
         assert page.evaluate('model.features.at(-1).spacing')==-10
@@ -351,6 +355,29 @@ try:
         page.wait_for_function("!draft && model.features.length===3",timeout=20000)
         assert page.evaluate('model.features.at(-1).sections')==['lower','upper']
         assert abs(page.evaluate('mesh.properties.volume')-3500)<.02
+        # Graphical resize stages a source sketch edit without mutating the part.
+        loft_name=page.evaluate('model.features.at(-1).name')
+        original=page.evaluate('JSON.stringify(model)')
+        page.locator('#tree').get_by_text(loft_name,exact=True).dblclick()
+        page.locator('#loft_resize_section').select_option('upper')
+        page.locator('[data-view=iso]').click();page.locator('#fit').click()
+        knob=page.locator('#native_loft_resize_w');knob.wait_for(state='visible')
+        a=page.evaluate('nativeSignedAxis([0,0,30],[1,0,0])')
+        box=knob.bounding_box();x=box['x']+box['width']/2;y=box['y']+box['height']/2
+        page.mouse.move(x,y);page.mouse.down();page.mouse.move(x+5*a['dx'],y+5*a['dy'],steps=10);page.mouse.up()
+        assert abs(page.evaluate('draft._loft_section_edits.upper.w')-20)<.5
+        page.locator('#loft_resize_w').fill('20 mm')
+        page.wait_for_function("nativePreview && Math.abs(nativePreview.data.properties.volume-4500)<.02",timeout=20000)
+        assert page.evaluate('JSON.stringify(model)')==original
+        page.locator('#cancel').click()
+        assert page.evaluate('JSON.stringify(model)')==original
+        page.locator('#tree').get_by_text(loft_name,exact=True).dblclick()
+        page.locator('#loft_resize_section').select_option('upper')
+        page.locator('#loft_resize_w').fill('20 mm')
+        page.locator('#apply').click()
+        page.wait_for_function("!draft && Math.abs(mesh.properties.volume-4500)<.02",timeout=20000)
+        assert page.evaluate("model.features.find(f=>f.id==='upper').w")==20
+        assert page.evaluate("!('_loft_section_edits' in model.features.at(-1))")
         # Native point loft from one section and a real construction point.
         for kind,area in [('rectangle',200),('circle',25*math.pi)]:
             page.evaluate("""async(kind)=>await commit({version:1,units:'in',features:[
@@ -627,6 +654,13 @@ try:
         page.mouse.move(x+.15*axis[0],y+.15*axis[1],steps=8);page.mouse.up()
         assert abs(float(page.locator('#fillet_station_position_0').input_value())-65)<1
         assert page.evaluate('draft.radius_stations[0].radius')==2
+        radius=page.locator('#native_fillet_radius_0');radius.wait_for(state='visible')
+        zoom=page.evaluate('view.zoom');length=math.hypot(*axis)
+        box=radius.bounding_box();x=box['x']+box['width']/2;y=box['y']+box['height']/2
+        page.mouse.move(x,y);page.mouse.down()
+        page.mouse.move(x-zoom*axis[1]/length,y+zoom*axis[0]/length,steps=8);page.mouse.up()
+        assert abs(page.evaluate('draft.radius_stations[0].radius')-3)<.2
+        page.locator('#fillet_station_radius_0').fill('2 mm')
         page.locator('#fillet_station_position_0').fill('50')
         page.locator('#apply').click()
         page.wait_for_function("!draft && model.features.length===3",timeout=20000)
