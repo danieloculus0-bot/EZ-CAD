@@ -1574,6 +1574,7 @@ function expandSketchPatterns(entities,patterns){
     $("entity_projection_panel").hidden=!!s.entities.length||!!s.constraints.length||!!s.construction.length||!!f.region_edge_source;
     $("entity_projection_apply").disabled=s.busy||!$("entity_projection_source").value;
     $("entity_projection_apply").onclick=()=>createProjection(f,$("entity_projection_source").value,s);
+    if(s.tool==="arc")$("hint").textContent=["Select arc start point.","Select arc end point.","Select a point on the arc to set its curvature."][s.arcPoints.length]||"Select arc start point.";
     if(s.tool==="construction")$("hint").textContent="Click two endpoints for reference-only geometry.";
     $("entity_count").title="Blue: free or not yet assessed. Green: locally fixed. Orange: selected. DOF assessment is non-mutating.";
     if(s.tool==="drag")$("hint").textContent="Drag a line/arc endpoint or circle center; live solved preview, final solve on release.";
@@ -1806,10 +1807,13 @@ function expandSketchPatterns(entities,patterns){
       }else{append([a,p],null,allowAuto);s.tangent=[p[0]-a[0],p[1]-a[1]]}
       s.chainSource=s.entities.length-1;s.anchor=p;
     }else if(s.tool==="arc"){
+      if(s.arcPoints.length===1&&Math.hypot(p[0]-s.arcPoints[0][0],p[1]-s.arcPoints[0][1])<1e-6)throw Error("Choose a distinct arc endpoint");
       s.arcPoints.push(p);
       if(s.arcPoints.length===3){
-        const [a,b,c]=s.arcPoints,d=(b[0]-a[0])*(c[1]-a[1])-(b[1]-a[1])*(c[0]-a[0]);
-        if(Math.abs(d)<1e-8){s.arcPoints.pop();throw Error("Choose a non-collinear arc endpoint")}
+        // User picks start, end, then a point on the arc. Native geometry
+        // remains start, through, end for existing documents and constraints.
+        const [a,c,b]=s.arcPoints,d=(b[0]-a[0])*(c[1]-a[1])-(b[1]-a[1])*(c[0]-a[0]);
+        if(Math.abs(d)<1e-8){s.arcPoints.pop();throw Error("Choose a point off the chord")}
         append({arc:[a,b,c]},null,allowAuto);clearChain();
       }
     }else{
@@ -1864,7 +1868,11 @@ function expandSketchPatterns(entities,patterns){
     }else if(s.tool==="circle"&&(a||s.press)){const center=a||s.press.p;s.preview={circle:[...center,Math.hypot(p[0]-center[0],p[1]-center[1])]}}
     else if(s.tool==="regular_polygon"&&(a||s.press)){try{const pts=regularPolygon(a||s.press.p,p,s.polygonSides??6,s.polygonFit==="circumscribed");s.preview=[...pts,pts[0]]}catch{}}
     else if(["rectangle","center_rectangle"].includes(s.tool)&&(a||s.press)){const corners=rectangleCorners(a||s.press.p,p,s.tool==="center_rectangle");s.preview=[...corners,corners[0]]}
-    else if(s.tool==="arc"&&s.arcPoints.length===2)s.preview={arc:[...s.arcPoints,p]};
+    else if(s.tool==="arc"&&s.arcPoints.length===1)s.preview=[s.arcPoints[0],p];
+    else if(s.tool==="arc"&&s.arcPoints.length===2){
+      const [a,c]=s.arcPoints,area=(p[0]-a[0])*(c[1]-a[1])-(p[1]-a[1])*(c[0]-a[0]);
+      s.preview=Math.abs(area)<1e-8?[a,c]:{arc:[a,p,c]};
+    }
     draw();
   },true);
   window.addEventListener("pointerup",e=>{
