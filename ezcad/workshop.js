@@ -406,6 +406,7 @@ function loopMotionPanel(){
 (()=>{
 const genGroup=document.createElement('div');genGroup.className='group';genGroup.innerHTML='<button class="tool" id="mesh_import">Import Mesh</button><button class="tool" id="mesh_base">Add Base</button><button class="tool" id="mesh_combine">Combine Mesh</button><button class="tool" id="insert_image">Insert Image</button><button class="tool" id="auto_sketch">Auto Sketch</button><button class="tool" id="pdf_to_cad">PDF to CAD</button><button class="tool" id="image_to_mesh">Image to Mesh</button><button class="tool" id="human_reconstruction">Human Reconstruction</button><button class="tool" id="multi_view">Multi-View Reconstruction</button><button class="tool" id="text_to_cad">Text to CAD</button>';document.querySelector('.ribbon').append(genGroup);$('mesh_import').onclick=importMeshPanel;$('mesh_base').onclick=addMeshBase;$('mesh_combine').onclick=combineMeshPanel;$('insert_image').onclick=insertSketchImage;$('auto_sketch').onclick=()=>generationPanel('trace');$('pdf_to_cad').onclick=()=>generationPanel('pdf');$('image_to_mesh').onclick=()=>generationPanel('photo');$('human_reconstruction').onclick=humanGeneratePanel;$('multi_view').onclick=multiViewPanel;$('text_to_cad').onclick=textGenerationPanel;
 const smGroup=document.createElement('div');smGroup.className='group';smGroup.innerHTML='<button class="tool" id="sm_face">Face</button><button class="tool" id="sm_flange">Flange</button><button class="tool" id="sm_tab">Tab</button><button class="tool" id="sm_slot">Slot</button><button class="tool" id="sm_hole">Hole</button><button class="tool" id="sm_cut">Cut</button><button class="tool" id="sm_unfold">Unfold</button><button class="tool" id="sm_refold">Refold</button><button class="tool" id="sm_flat">Flat Pattern</button>';document.querySelector('.ribbon').append(smGroup);for(const key of ['face','flange','tab','slot','hole','cut'])$('sm_'+key).onclick=()=>startSheetFeature(key);$('sm_unfold').onclick=()=>sheetView(true);$('sm_refold').onclick=()=>sheetView(false);$('sm_flat').onclick=sheetPatternPanel;
+const stepConvert=document.createElement('button');stepConvert.id='sm_step_convert';stepConvert.className='tool';stepConvert.textContent='Convert to Sheet Metal';smGroup.append(stepConvert);stepConvert.onclick=()=>window.EZSheetWorkspace.open();
 const wbGroup=document.createElement('div');wbGroup.className='group';wbGroup.innerHTML='<button class="tool" id="wb_fair">FAI Report</button><button class="tool" id="wb_cam">Facing Preview</button><button class="tool" id="wb_fea">Structural Analysis</button><button class="tool" id="wb_parameters">Parameters</button>';document.querySelector('.ribbon').append(wbGroup);$('wb_fair').onclick=()=>window.EZWorkbenches?.fair();$('wb_cam').onclick=()=>window.EZWorkbenches?.cam();$('wb_fea').onclick=()=>window.EZWorkbenches?.fea();$('wb_parameters').onclick=()=>window.EZWorkbenches?.parameters();
 const surfaceCommands=[['surface_patch','Patch'],['surface_extrude','Surface Extrude'],['surface_revolve','Surface Revolve'],['surface_sweep','Surface Sweep'],['surface_loft','Surface Loft'],['surface_trim','Trim'],['surface_extend','Extend'],['surface_stitch','Stitch'],['surface_thicken','Thicken']];
 for(const [id,label] of surfaceCommands){const b=document.createElement('button');b.id=id+'_cmd';b.className='tool';b.textContent=label;wbGroup.append(b);b.onclick=()=>startNativeSurface(id,label)}
@@ -448,6 +449,7 @@ const specs=[
 ['#wb_fair','FAI Report','Inspection balloons and workbook','fair','Inspection','Extract, review and export first article characteristics.','sheet'],
 ['#wb_cam','Facing Preview','Experimental machining workbench','cam','Machining','Plan a facing operation from the active solid.','flat'],
 ['#wb_fea','Structural Analysis','Experimental EZ FEA','fea','Analysis','Send one native solid to the separate local EZ FEA solver.','sheet'],
+['#sm_step_convert','Convert to Sheet Metal','Formed STEP flatten reverse development','fabricate','Convert','Open the integrated sheet metal workspace for formed STEP, K-factor, flat patterns and DXF.','sheetface'],
 ['#sm_face','Face','Sheet metal base','fabricate','Create','Create a base panel with stock thickness, width and K factor.','sheetface'],
 ['#sm_flange','Flange','Straight bend','fabricate','Create','Append a straight flange to the end of the sheet with angle and inside radius.','bend'],
 ['#sm_tab','Tab','Panel edge tab','fabricate','Modify','Add a rectangular tab on a free panel edge.','sheettab'],
@@ -2400,4 +2402,49 @@ style.textContent=`
   return w;
  };
  window.EZWorkspace=api;
+})();
+
+/* One sheet-metal UI: host the final Claude workbench inside the common CAD shell.
+   The frame is same-origin and owns its own document; native part state is untouched. */
+(()=>{
+const make=(label,id,action)=>{const b=document.createElement('button');b.type='button';b.id=id;b.textContent=label;b.onclick=action;return b};
+let workspace=null,frame=null,buttons=null,loaded=false;
+const page=()=>loaded&&frame?.contentWindow?.EZSheetPage;
+function command(id){const p=page();if(p)p.command(id)}
+function changed(){
+    if(!workspace)return;
+    const st=page()?.state()||{busy:true,dirty:false,file:'',status:'Loading sheet metal workspace…'};
+    const w=workspace;w.dirty=st.dirty;
+    w.note.textContent=st.status||'Ready';
+    w.browser.replaceChildren();
+    const node=(txt,cls='node')=>{const n=document.createElement('div');n.className=cls;n.textContent=txt;w.browser.append(n);return n};
+    node('Sheet Metal','root');node(st.file||'No formed STEP selected','origin');
+    node('Convert to Sheet Metal');node('Stationary Face');node('Flat Pattern');node('Manufacturing DXF');
+    for(const [key,allowed] of Object.entries({open:st.canOpen,openDoc:st.canOpen,recognize:st.canRecognize,develop:st.canFlatten,dxf:st.canExport,save:st.canSave,all:st.canBatch,fit:st.canFit}))buttons[key].disabled=st.busy||!allowed;
+    w.changed();
+}
+function open(){
+    if(workspace&&window.EZWorkspace.active===workspace)return;
+    if(window.EZWorkspace.active||draft){status('Finish or close the active command first',true);return}
+    const w=window.EZWorkspace.create('ez-sheet-workspace','Sheet Metal','Sheet metal browser');
+    workspace=w;loaded=false;
+    // The child already owns a compact parameter panel and paired formed/flat views.
+    // Keep the standard shell/browser and let the child span the viewport/properties columns.
+    w.main.style.gridTemplateColumns='minmax(155px,17%) minmax(0,1fr)';
+    w.main.lastElementChild.hidden=true;
+    frame=document.createElement('iframe');frame.id='ez_sheet_frame';frame.title='Sheet metal flat pattern workspace';frame.src='/sheet-unfold';frame.style.cssText='display:block;border:0;width:100%;height:100%;background:var(--bg)';
+    w.center.append(frame);
+    const close=()=>{const st=page()?.state();if(st?.busy){w.note.textContent='Finish the current sheet metal operation first.';return}if(st?.dirty&&!confirm('Discard unsaved sheet metal changes?'))return;loaded=false;w.unmount();workspace=frame=buttons=null};
+    buttons={};for(const [id,label] of [['open','Convert to Sheet Metal'],['openDoc','Open Flat Pattern'],['recognize','Recognize Bends'],['develop','Flatten'],['dxf','Export DXF'],['save','Save Flat Pattern'],['all','Export All Bodies'],['fit','Fit']])buttons[id]=make(label,'ez_sheet_'+id,()=>command(id));
+    buttons.close=make('Close Workspace','ez_sheet_close',close);
+    w.close=close;w.group('Convert',[buttons.open,buttons.openDoc,buttons.recognize],['▱','▤','◇']);
+    w.group('Flat Pattern',[buttons.develop,buttons.fit],['≋','⛶']);
+    w.group('Export',[buttons.dxf,buttons.save,buttons.all],['⇩','▤','⇩']);w.group('Workspace',[buttons.close],['×']);
+    w.quick={open:buttons.open,save:buttons.save,fit:buttons.fit};w.shortcuts={o:buttons.open,s:buttons.save,w:buttons.close};
+    const item=b=>[b.textContent,'',()=>b.click(),b.disabled];
+    w.menus={File:()=>[item(buttons.open),item(buttons.openDoc),item(buttons.save),null,item(buttons.dxf),item(buttons.all),null,item(buttons.close)],View:()=>[item(buttons.fit)],Tools:()=>[item(buttons.recognize),item(buttons.develop)],Help:()=>[['Sheet Metal','',()=>alert('Import formed STEP, select a stationary face, set K-factor, Flatten, review the result and export DXF.')]]};
+    frame.addEventListener('load',()=>{if(workspace!==w)return;loaded=true;changed()});
+    if(!w.mount()){workspace=frame=buttons=null;return}changed();
+}
+window.EZSheetWorkspace={open,changed};
 })();
