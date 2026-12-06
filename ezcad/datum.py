@@ -247,16 +247,14 @@ def materialize(features, resolve_face=None, resolve_edge=None, resolve_native_f
                 raise ValueError('3D sketch requires 2–200 points')
             if f.get('curve','polyline')!='polyline':
                 raise ValueError('Graphical 3D sketches currently support straight segments')
-            world=[]
+            world=[];vertex_ids=set()
             for row in sources:
-                if not isinstance(row,dict):
-                    raise ValueError('Invalid 3D sketch point reference')
+                if not isinstance(row,dict) or not isinstance(row.get('id'),str) or not row['id'] or row['id'] in vertex_ids:
+                    raise ValueError('3D sketch vertices require unique persistent IDs')
+                vertex_ids.add(row['id'])
                 if row.get('path_ref'):
                     prior=earlier(spatial_paths,row['path_ref'],'3D sketch point')
-                    j=row.get('vertex')
-                    if type(j) is not int or not 0<=j<len(prior):
-                        raise ValueError('3D sketch vertex changed; reselect')
-                    p=prior[j]
+                    p=earlier(prior,row.get('path_vertex'),'3D sketch vertex')
                 elif 'position' in row:
                     local=vector(row['position'])
                     if abs(local.z)>1e-7:
@@ -268,7 +266,7 @@ def materialize(features, resolve_face=None, resolve_edge=None, resolve_native_f
             f['path']=[list(p.toTuple()) for p in world]
             from .advanced import path_points
             path_points(f)
-            spatial_paths[f['id']]=world
+            spatial_paths[f['id']]={row['id']:p for row,p in zip(sources,world)}
         elif typ=='sketch':
             ref=f.get('datum_ref')
             if ref:
