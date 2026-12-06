@@ -25,6 +25,16 @@ function cameraDirectionBasis(direction){
   return [x,y,z];
 }
 // Fit the actual projected geometry, not its world-axis bounding box.
+function navigationWindowFrame(a,b,width,height,current){
+  if(![...a,...b,width,height,current.zoom,current.px,current.py].every(Number.isFinite)||width<=0||height<=0||current.zoom<=0)return null;
+  const clamp=(v,max)=>Math.max(0,Math.min(max,v));
+  const x0=clamp(a[0],width),x1=clamp(b[0],width),y0=clamp(a[1],height),y1=clamp(b[1],height);
+  const w=Math.abs(x1-x0),h=Math.abs(y1-y0);
+  if(w<8||h<8)return null;
+  const zoom=Math.max(.02,Math.min(500,current.zoom*.90*Math.min(width/w,height/h)));
+  const k=zoom/current.zoom;
+  return {zoom,px:k*(current.px+width/2-(x0+x1)/2),py:k*(current.py+height/2-(y0+y1)/2)};
+}
 function navigationFitFrame(points,b,width,height){
   const lo=[Infinity,Infinity,Infinity],hi=[-Infinity,-Infinity,-Infinity];
   for(const p of points)for(let i=0;i<3;i++){const v=dot(p,b[i]);lo[i]=Math.min(lo[i],v);hi[i]=Math.max(hi[i],v)}
@@ -1386,9 +1396,25 @@ function moveMixedHandle(loop,handle,p){
     .ez-nav-choices[hidden]{display:none}
     .ez-nav-choices button{display:block;width:100%;text-align:left;margin:2px 0}
   `;document.head.append(style);
-  let session=null,press=null,swallowClick=false,hover=null;
+  let session=null,press=null,swallowClick=false,hover=null,windowZoom=null;
   const button=(id,text,title)=>{const b=document.createElement('button');b.id=id;b.type='button';b.className='ez-nav-action';b.textContent=text;b.title=title;b.setAttribute('aria-pressed','false');controls.append(b);return b};
   const zoom=button('nav_zoom_selected','Zoom selected','Fit selected geometry or pick a face or edge');
+  const zoomWindow=button('nav_zoom_window','Zoom window','Drag a rectangle to fit that area; Escape cancels');
+  const windowValid=()=>windowZoom&&windowZoom.model===model&&windowZoom.draft===draft&&windowZoom.mode===mode;
+  function stopWindow(){
+    const old=windowZoom;windowZoom=null;zoomWindow.setAttribute('aria-pressed','false');
+    if(old?.pointer!=null&&c.hasPointerCapture(old.pointer))c.releasePointerCapture(old.pointer);
+  }
+  const cameraStamp=()=>JSON.stringify([W(),H(),view.zoom,view.px,view.py,view.center,basis()]);
+  function startWindow(){
+    if(windowZoom){stopWindow();draw();say('Zoom window canceled');return}
+    if(!['model','sketch'].includes(mode)||drag||press)return;
+    windowZoom={model,draft,mode,pointer:null};
+    menu.hidden=true;hover=null;
+    zoomWindow.setAttribute('aria-pressed','true');
+    say('Drag a rectangle to zoom; Esc cancels');draw();
+  }
+  zoomWindow.onclick=startWindow;
   const normal=button('nav_view_face','Look at face','Look perpendicular to a planar face');
   const through=button('nav_select_through','Select through','Choose overlapping geometry in depth order');
   const menu=document.createElement('div');menu.id='nav_candidates';menu.className='ez-nav-choices';menu.hidden=true;menu.setAttribute('role','group');menu.setAttribute('aria-label','Overlapping geometry');controls.append(menu);
@@ -1438,6 +1464,7 @@ function moveMixedHandle(loop,handle,p){
     }catch(err){say(err.message,true)}
   }
   function arm(kind){
+    if(windowZoom)stopWindow();
     if(mode!=='model'){say('Finish the planar sketch to change the 3D view',true);return}
     if(valid()&&session.kind===kind){reset();draw();say('Navigation selection canceled');return}
     reset();const data=selectionGeometry();
@@ -1450,10 +1477,12 @@ function moveMixedHandle(loop,handle,p){
     draw();
   }
   window.ezcadPickDatumFace=callback=>{
+    if(windowZoom)stopWindow();
     reset();session={kind:'datum',model,draft,data:selectionGeometry(),callback};
     say('Click a planar face; use Select through for hidden faces');draw();
   };
   window.ezcadPickDatumGeometry=(kind,callback,options=null)=>{
+    if(windowZoom)stopWindow();
     reset();session={kind,model,draft,data:selectionGeometry(),callback,options};
     say(kind==='spatial_path_point'?'Click on the selected plane or snap to a native point':kind==='spatial_inspect_point'?'Click a native or 3D sketch point':kind==='datum_point'?'Click a construction point or straight-edge endpoint':kind==='datum_curve'?'Click the desired position along a native edge':kind==='datum_curved_face'?'Click a curved face':'Click a straight edge; select through for hidden geometry');draw();
   };
@@ -1541,6 +1570,28 @@ function moveMixedHandle(loop,handle,p){
   }
   const consume=e=>{e.preventDefault();e.stopImmediatePropagation()};
   window.ezcadNavigationPickEvent=e=>{
+    if(windowZoom&&!windowValid())stopWindow();
+    if(windowValid()){
+      const z=windowZoom;
+      if(e.type==='keydown'&&e.key==='Escape'){
+        consume(e);stopWindow();draw();say('Zoom window canceled');return;
+      }
+      if(e.type==='pointerdown'&&e.target===c&&e.button===0&&!keyMode&&!drag&&z.pointer==null){
+        consume(e);c.focus();lastMiddle=0;swallowClick=true;
+        z.pointer=e.pointerId;z.start=loc(e);z.end=z.start;z.stamp=cameraStamp();
+        c.setPointerCapture(e.pointerId);draw();return;
+      }
+      if(z.pointer===e.pointerId&&(e.type==='pointerup'||e.type==='pointercancel')){
+        consume(e);
+        const frame=e.type==='pointerup'&&z.stamp===cameraStamp()?navigationWindowFrame(z.start,loc(e),W(),H(),view):null;
+        stopWindow();
+        if(frame){Object.assign(view,frame);lastMiddle=0;say('Zoom window fitted')}
+        else say(e.type==='pointercancel'?'Zoom window canceled':'Zoom window unchanged; drag a larger rectangle or retry after navigation');
+        draw();return;
+      }
+      // While armed, do not turn a camera action into a geometry pick.
+      if(e.type==='pointerdown'&&e.target===c)return;
+    }
     if(e.type==='keydown'){
       if(valid()&&e.key==='Escape'){
         if(session.kind==='feature_edge'&&menu.hidden){reset();return}
@@ -1568,8 +1619,18 @@ function moveMixedHandle(loop,handle,p){
       else applyPick(session.kind,[items[0]]);
     }
   };
+  c.addEventListener('lostpointercapture',e=>{
+    if(windowZoom?.pointer===e.pointerId){stopWindow();draw();say('Zoom window canceled')}
+  });
+  window.addEventListener('blur',()=>{if(windowZoom){stopWindow();draw()}});
   const kindOfMovingPoint=item=>item?.key==='free-plane-point';
   c.addEventListener('pointermove',e=>{
+    if(windowValid()){
+      if(windowZoom.pointer===e.pointerId){
+        const [x,y]=loc(e);windowZoom.end=[Math.max(0,Math.min(W(),x)),Math.max(0,Math.min(H(),y))];draw();
+      }
+      return;
+    }
     if(drag||e.buttons||!menu.hidden)return;
     if(!valid())featureEdgeSession();
     if(!valid())return;
@@ -1581,7 +1642,18 @@ function moveMixedHandle(loop,handle,p){
   draw=function(){
     baseDraw();
     if(session&&!valid())reset();
+    if(windowZoom&&!windowValid())stopWindow();
     zoom.disabled=normal.disabled=through.disabled=mode!=='model';
+    zoomWindow.disabled=!['model','sketch'].includes(mode);
+    if(windowValid()){
+      if(windowZoom.pointer!=null){
+        const [x,y]=windowZoom.start,[u,v]=windowZoom.end;
+        ctx.save();ctx.fillStyle='#62cce022';ctx.strokeStyle='#62cce0';ctx.lineWidth=1.5;
+        ctx.setLineDash([5,3]);ctx.fillRect(Math.min(x,u),Math.min(y,v),Math.abs(x-u),Math.abs(y-v));
+        ctx.strokeRect(Math.min(x,u),Math.min(y,v),Math.abs(x-u),Math.abs(y-v));ctx.restore();
+      }
+      return;
+    }
     if(!valid()||!hover)return;
     ctx.save();
     if(hover.face){
