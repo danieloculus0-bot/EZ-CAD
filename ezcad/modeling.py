@@ -394,3 +394,35 @@ def unequal_chamfer(shape, edge, face, size, second):
     result=cq.Shape.cast(maker.Shape())
     if not result.isValid():raise ValueError('Two-distance chamfer produced invalid geometry')
     return result
+
+
+def grouped_fillet(shape, assignments):
+    """Apply independent constant radii in one OCCT operation on input edges."""
+    from OCP.BRepFilletAPI import BRepFilletAPI_MakeFillet
+    if len(shape.Solids())!=1 or not 1<=len(assignments)<=100:
+        raise ValueError('Independent radii require one solid and 1 to 100 edges')
+    maker=BRepFilletAPI_MakeFillet(shape.wrapped)
+    seen=[]
+    for edge,radius in assignments:
+        if any(edge.isSame(other) for other in seen):
+            raise ValueError('Duplicate fillet edge')
+        seen.append(edge)
+        maker.Add(pos(radius),edge.wrapped)
+    # OCCT propagates tangent contours. Reject conflicting radii on a
+    # shared contour rather than silently applying the last radius.
+    contours={}
+    for edge,radius in assignments:
+        contour=maker.Contour(edge.wrapped)
+        if contour<=0:
+            raise ValueError('Unable to resolve fillet contour')
+        radius=pos(radius)
+        if contour in contours and abs(contours[contour]-radius)>1e-9:
+            raise ValueError('Tangent-connected edges require the same radius')
+        contours[contour]=radius
+    maker.Build()
+    if not maker.IsDone():
+        raise ValueError('Independent-radius fillet failed')
+    result=cq.Shape.cast(maker.Shape())
+    if not result.isValid() or len(result.Solids())!=1 or not 0<result.Volume()<shape.Volume():
+        raise ValueError('Independent-radius fillet produced invalid geometry')
+    return result
