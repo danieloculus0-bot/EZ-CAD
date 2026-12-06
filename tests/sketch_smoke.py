@@ -64,6 +64,15 @@ try:
         page.mouse.move(box['x']+x,box['y']+y);page.mouse.click(box['x']+x,box['y']+y)
         assert page.evaluate("draft.type==='sketch' && draft.plane==='XY'")
         page.locator('[data-profile=rectangle]').click()
+        # The Dimension ribbon command must select and place, not restart a profile.
+        page.locator('#ribbon_sketch_dimension').click()
+        edge=page.evaluate("()=>sketchProject([draft.x,draft.y-draft.h/2])")
+        page.mouse.click(box['x']+edge[0],box['y']+edge[1])
+        assert 'Click to place' in page.locator('#status').inner_text()
+        page.mouse.click(box['x']+edge[0],box['y']+edge[1]+32)
+        page.locator('#profile_inline_dimension').wait_for()
+        page.locator('#profile_inline_dimension').press('Escape')
+        assert page.evaluate("draft.w===60 && draft.h===40 && mode==='sketch'")
         # Double-click the rendered width dimension below the rectangle.
         x,y=page.evaluate("()=>{const p=sketchProject([draft.x,draft.y-draft.h/2]);return [p[0],p[1]+32]}")
         page.mouse.dblclick(box['x']+x,box['y']+y)
