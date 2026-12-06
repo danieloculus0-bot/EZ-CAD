@@ -176,6 +176,20 @@ class SketchPairDimensionTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             solve_sketch_entities(entities,rows,[])
 
+    def test_parallel_spacing_preserves_direction_and_side(self):
+        entities = [[[0,0],[12,5]], [[0,10],[-12,5]]]
+        fixed = [{'type':'fixed','a':0,'point_a':role,'target':p}
+                 for role,p in [('start',[0,0]),('end',[12,5])]]
+        for value in (0, 3, 11):
+            row = {'type':'parallel_distance','a':0,'b':1,'value':value,'side':1}
+            solved, report = solve_entities(entities, fixed+[row])
+            a,b = solved[1]
+            self.assertAlmostEqual((12*a[1]-5*a[0])/13,value,places=5)
+            self.assertAlmostEqual((12*(b[1]-a[1])-5*(b[0]-a[0]))/13,0,places=5)
+            self.assertLessEqual(report['max_residual'],1e-6)
+        with self.assertRaises(ValueError):
+            solve_entities(entities,[{'type':'parallel_distance','a':0,'b':1,'value':-1}])
+
     def test_angle_both_orientations(self):
         for sign in (-1, 1):
             e = [[[0, 0], [10, 0]], [[20, 0], [25, sign*5]]]
