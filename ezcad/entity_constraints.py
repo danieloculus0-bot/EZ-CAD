@@ -180,9 +180,25 @@ def solve_entities(entities,constraints,drag=None,projected=None):
     if not np.isfinite(initial).all():raise ValueError('Nonfinite constraint residual')
     x=x0
     if len(initial) and np.max(np.abs(initial))>1e-9:
-        fit=least_squares(residual,x0,bounds=(lo,hi),max_nfev=400,ftol=1e-12,xtol=1e-12,gtol=1e-12)
+        def solve(seed):
+            return least_squares(residual,seed,bounds=(lo,hi),max_nfev=400,ftol=1e-12,xtol=1e-12,gtol=1e-12)
+        def valid(fit):
+            return fit.success and np.max(np.abs(residual(fit.x)),initial=0)<=TOL
+        fit=solve(x0)
+        if not valid(fit) and any(c.get('type')=='line_angle' for c in constraints):
+            # A 180-degree reversal can be a stationary point of the unit-vector
+            # residual. Retry with the requested direction as an initial seed.
+            # Every constraint is still evaluated on the final solution.
+            seed=x0.copy()
+            for c in constraints:
+                if c.get('type')!='line_angle':continue
+                i=idx(c,'a')
+                q=row(seed,i)
+                theta=math.radians(float(c['value']))
+                q[2:]=q[:2]+size(seed,i)*np.array([math.cos(theta),math.sin(theta)])
+            if np.all(seed>=lo) and np.all(seed<=hi):fit=solve(seed)
         x=fit.x
-        if not fit.success or np.max(np.abs(residual(x)),initial=0)>TOL:raise ValueError('Conflicting or unsolved entity constraints')
+        if not valid(fit):raise ValueError('Conflicting or unsolved entity constraints')
     for i,k in enumerate(kinds):
         if k=='line' and size(x,i)<TOL:raise ValueError('Constraint collapsed a line')
     for c in constraints:
