@@ -5,6 +5,46 @@ from ezcad.entity_constraints import solve_entities
 
 
 class SketchPairDimensionTests(unittest.TestCase):
+    def test_rectangle_intrinsic_relations_and_driving_equations(self):
+        import copy
+        from ezcad.parameters import resolve
+
+        corners = [[-20,-12],[20,-12],[20,12],[-20,12]]
+        entities = [[corners[i],corners[(i+1)%4]] for i in range(4)]
+        relations = []
+        for i in range(4):
+            relations.extend([
+                {'type':'vertical' if i%2 else 'horizontal','a':i},
+                {'type':'coincident','a':i,'b':(i+1)%4,'point_a':'end','point_b':'start'}])
+        self.assertEqual(solve_entities(entities,relations)[1]['degrees_of_freedom'],4)
+        rows = relations + [
+            {'type':'length','a':0,'value':50.8,'parameter_id':'width'},
+            {'type':'length','a':1,'value':25.4,'parameter_id':'height'}]
+        doc = {'version':1,'units':'in','features':[
+            {'id':'frame','type':'sketch','kind':'regions',
+             'region_entities':entities,'region_constraints':rows}],
+            'parameters':{
+                'frame_width':{'feature':'frame','field':'constraint/width/value','expression':''},
+                'frame_height':{'feature':'frame','field':'constraint/height/value','expression':'=frame_width/2'}}}
+        original = copy.deepcopy(doc)
+        for width in (2,3,1.5):
+            candidate = copy.deepcopy(doc)
+            candidate['features'][0]['region_constraints'][-2]['value'] = width*25.4
+            resolved, receipt = resolve(candidate)
+            sketch = resolved['features'][0]
+            solved, report = solve_entities(sketch['region_entities'],sketch['region_constraints'])
+            self.assertEqual(report['degrees_of_freedom'],2)
+            self.assertAlmostEqual(receipt['frame_height']['mm'],width*25.4/2)
+            for i,(a,b) in enumerate(solved):
+                self.assertEqual(b,solved[(i+1)%4][0])
+                j = 0 if i%2 else 1
+                self.assertAlmostEqual(a[j],b[j],places=6)
+                self.assertAlmostEqual(math.dist(a,b),width*25.4/(2 if i%2 else 1),places=5)
+        self.assertEqual(doc,original)
+        with self.assertRaises(ValueError):
+            solve_entities(entities,rows+[{'type':'length','a':2,'value':60}])
+        self.assertEqual(doc,original)
+
     def test_distance_between_centers(self):
         entities = [{'circle': [0, 0, 3]}, {'circle': [8, 6, 2]}]
         row = {'type': 'distance', 'a': 0, 'b': 1, 'point_a': 'center',
