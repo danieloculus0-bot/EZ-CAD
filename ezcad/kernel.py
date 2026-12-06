@@ -255,6 +255,8 @@ def rebuild(model, projection_receipts=None, holes=None):
                     if angle > 360:
                         raise ValueError('Revolution angle cannot exceed 360°')
                     s = sketches[f['sketch']]
+                    from .modeling import revolve_axis_check
+                    revolve_axis_check(s)
                     if s['kind'] in ('rectangle', 'circle', 'ellipse', 'slot'):
                         wp = wp.center(-number(s['x']), -number(s['y']))
                     solid = wp.revolve(angle, (0, 0), (0, 1), combine=False).val()
@@ -338,6 +340,11 @@ def rebuild(model, projection_receipts=None, holes=None):
                 targets[fid] = f.get('body_target')
             elif t in ('linear_pattern','circular_pattern','mirror'):
                 tool, op = dependency(tools, f.get('source'), 'Pattern or mirror source')
+                if t=='circular_pattern' and 'axis' not in f:
+                    from .modeling import default_pattern_axis
+                    source=next((x for x in features[:i] if x.get('id')==f.get('source')),{})
+                    src=sketches.get(source.get('sketch'),source)
+                    f={**f,'axis':default_pattern_axis(src)}
                 for solid in copies(f, tool):
                     shape = apply_tool(shape,solid,op,f.get('body_target') or targets.get(f.get('source')))
             elif t == 'sheet_metal':
@@ -361,6 +368,15 @@ def rebuild(model, projection_receipts=None, holes=None):
                     raise ValueError('Unknown scale pivot')
                 center = shape.Center() if pivot == 'center' else cq.Vector(0, 0, 0)
                 shape = shape.translate(-center).scale(factor).translate(center)
+            elif t == 'draft':
+                from .modeling import draft_faces
+                if shape is None:
+                    raise ValueError('Draft requires a solid')
+                picked=None
+                if f.get('face_refs'):
+                    context = prism_context(features[:i], shape)
+                    picked=[resolve_persistent(shape.Faces(),r,context) for r in f['face_refs']]
+                shape = draft_faces(shape, f, picked)
             elif t in ('fillet', 'chamfer', 'shell'):
                 if shape is None:
                     raise ValueError('Feature requires a solid')
@@ -424,7 +440,7 @@ def history_prefix(model, feature_id):
     """
     features = model.get('features', [])
     unsupported = {'component', 'mesh_body', 'sheet_face', 'sheet_flange',
-                   'sheet_tab', 'sheet_slot', 'sheet_cut', 'sheet_hole', 'sheet_metal'}
+                   'sheet_tab', 'sheet_slot', 'sheet_cut', 'sheet_hole', 'sheet_metal', 'sheet_edge_flange'}
     if model.get('sheet_flat_view') or any(f.get('type') in unsupported or f.get('type','').startswith('surface_') for f in features):
         raise ValueError('History preview requires a native solid part')
     ids = [i for i, f in enumerate(features) if f['id'] == feature_id]
@@ -498,6 +514,7 @@ def preview(model, before_feature=None, history_before=None):
             from .datum import face_frame
             record['plane_frame']=frame(face_frame(face))
         face_meshes.append(record)
+    rebase_unnamed_faces(model, resolved_features, source_index, face_meshes)
     for e in shape.Edges():
         edge_refs.append(persistent_reference(e, context))
         pts, _ = e.sample(2 if e.geomType() == 'LINE' else 36)
@@ -561,3 +578,51 @@ def export_model(model, path, fmt, sketch_id=None, view='iso', body_id=None):
         exporters.export(shape, str(path), exportType=fmt)
     else:
         raise ValueError('Unsupported export format')
+
+
+def rebase_unnamed_faces(model, resolved_features, source_index, face_meshes, limit=12):
+    """Give unchanged faces the persistent name they had at an earlier stage.
+
+    A face picked on the final solid often has no persistent context because
+    later features (bosses, holes) are outside the supported naming schemes,
+    even though that face itself is untouched since an earlier stage that is
+    named (a shelled box wall, a prism face). Such a face is identified at
+    the earliest named stage where it already exists unchanged, and the
+    record carries ``source_feature`` so a sketch placed on it follows that
+    stage's dimensions. Only faces that are identical at both stages are
+    rebased; nothing is matched by proximity.
+    """
+    from .modeling import reference
+    pending = [r for r in face_meshes if r['ref'].get('kind') == 'PLANE' and 'topology' not in r['ref']]
+    if not pending or source_index < 0:
+        return
+    solid_types = {'extrude','revolve','sweep','loft','hole','shell','fillet','chamfer','linear_pattern',
+                   'circular_pattern','mirror','draft'}
+    stages = [i for i, f in enumerate(resolved_features[:source_index]) if f.get('type') in solid_types and not f.get('suppressed')]
+    named_seen = False
+    for i in stages[:limit]:
+        prefix = resolved_features[:i+1]
+        try:
+            stage = rebuild({**model, 'features': [{k: v for k, v in f.items() if not k.startswith('_')} for f in prefix]})
+            context = prism_context(prefix, stage)
+        except Exception:
+            context = None
+        if context is None:
+            if named_seen:
+                break
+            continue
+        named_seen = True
+        faces = [(face, reference(face)) for face in stage.Faces() if face.geomType() == 'PLANE']
+        for record in list(pending):
+            ref = record['ref']
+            same = [face for face, r in faces if abs(r['measure'] - ref['measure']) < 1e-6
+                    and sum((a - b) ** 2 for a, b in zip(r['center'], ref['center'])) < 1e-12]
+            if len(same) != 1:
+                continue
+            named = persistent_reference(same[0], context)
+            if 'topology' in named:
+                record['ref'] = named
+                record['source_feature'] = resolved_features[i]['id']
+                pending.remove(record)
+        if not pending:
+            return

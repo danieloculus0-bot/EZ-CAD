@@ -145,6 +145,8 @@ function parameters(){
             const id=input(name),expr=input(prior?.expression||''),bind=input('','checkbox');bind.checked=!!prior||!key.includes('/');
             const tr=el('tr'),value=el('td',String(Number((target.container[target.key]/scale).toFixed(8))));
             expr.placeholder='Current dimension';
+            const what=(feature.name||feature.type)+' / '+target.label;
+            id.setAttribute('aria-label','Parameter name for '+what);expr.setAttribute('aria-label','Equation for '+what);bind.setAttribute('aria-label','Bind '+what);
             tr.append(add(el('td'),id),el('td',(feature.name||feature.type)+' / '+target.label),add(el('td'),expr),value,add(el('td'),bind));
             rows.push({feature:feature.id,field:key,id,expr,bind,value});table.append(tr);
         }
@@ -169,7 +171,7 @@ function parameters(){
                 for(const row of rows){if(resolved[row.id.value.trim()])row.value.textContent=String(Number(resolved[row.id.value.trim()].value.toFixed(8)))}
                 message.textContent='Equations saved and model regenerated.';
             }else message.textContent=$('status').textContent||'Rebuild failed; original model retained.';
-        }catch(e){message.textContent=e.message}finally{applyButton.disabled=false}
+        }catch(e){message.textContent=e.message;status(e.message,true)}finally{applyButton.disabled=false;message.scrollIntoView({block:'nearest'})}
     });
     add(dialog,el('p','Blank equation keeps the current numeric dimension. Uncheck Bind to remove a named reference. Bound equations are edited here.'),applyButton,table);
 }

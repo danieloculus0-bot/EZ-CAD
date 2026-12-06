@@ -54,11 +54,16 @@ try:
         with page.expect_response(lambda r: '/api/drawing' in r.url and r.request.method=='POST') as event:
             mode.select_option('hidden')
         assert event.value.ok
-        editor.locator('polyline[data-edge="hidden"][stroke-dasharray]').first.wait_for()
+        # Hidden edges are dashed SVG polylines; axis-aligned ones have zero-area
+        # bounds, so wait for presence and assert dash styling explicitly.
+        editor.locator('polyline[data-edge="hidden"][stroke-dasharray]').first.wait_for(state='attached')
+        assert editor.locator('polyline[data-edge="hidden"][stroke-dasharray]').count()>0
         answers = iter(['TOP','0.125'])
-        page.on('dialog', lambda d: d.accept(next(answers)))
+        # Section prompts, then the unsaved-changes confirmation on setup load.
+        page.on('dialog', lambda d: d.accept(next(answers, None)) if d.type=='prompt' else d.accept())
         editor.get_by_role('button',name='Section A-A',exact=True).click()
-        editor.locator('[data-section-hatch]').first.wait_for()
+        editor.get_by_role('button',name='Exact coordinates',exact=True).click()
+        editor.locator('[data-section-hatch]').first.wait_for(state='attached')
         assert editor.locator('[data-cutting-arrowhead]').count() == 2
         add = editor.get_by_role('button',name='Add dimension',exact=True)
         add.click()
@@ -104,7 +109,7 @@ try:
         with page.expect_response(lambda r: '/api/drawing' in r.url and r.request.method=='POST') as event:
             mode.select_option('wireframe')
         assert event.value.ok
-        editor.locator('polyline[data-edge="wireframe"]').first.wait_for()
+        editor.locator('polyline[data-edge="wireframe"]').first.wait_for(state='attached')
         editor.locator('input[type=file][accept=".json,application/json"]').set_input_files(str(setup.path()))
         dim.wait_for()
         assert dim.get_attribute('data-dimension') == dim_id
