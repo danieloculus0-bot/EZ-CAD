@@ -466,6 +466,48 @@ try:
         assert page.evaluate("draft.shell_direction==='outward' && draft.shell_join==='intersection'")
         page.locator('#f_size').press('Escape')
         assert page.evaluate('!draft')
+        # Real kernel preview results are deliberately released out of order.
+        # Neither a stale success nor a stale error may change the current preview.
+        page.evaluate("""async()=>await commit({version:1,units:'in',features:[
+            {id:'base',name:'Preview profile',type:'sketch',kind:'rectangle',plane:'XY',x:0,y:0,w:40,h:20},
+            {id:'plate',name:'Preview block',type:'extrude',sketch:'base',distance:10}
+        ]},'plate')""")
+        preview_base=page.evaluate('JSON.stringify(model)')
+        preview_history=page.evaluate('[history.length,future.length]')
+        page.locator('[data-view=top]').click();page.locator('#fit').click()
+        page.evaluate("""()=>{
+            window.faceBuild=build;window.faceResults=[];
+            build=async next=>{
+                const f=next.features.at(-1);
+                if(f.type!=='press_pull'||pendingDocumentCommit)return window.faceBuild(next);
+                const entry={distance:f.distance,released:false};window.faceResults.push(entry);
+                const gate=new Promise(resolve=>entry.release=()=>{entry.released=true;resolve()});
+                try{const data=await window.faceBuild(next);entry.ready=true;await gate;return data}
+                catch(e){entry.ready=true;await gate;throw e}
+            };
+        }""")
+        page.locator('#press_pull_cmd').click()
+        page.mouse.click(*model_screen([0,0,10]))
+        page.locator('#f_distance').fill('5 mm')
+        page.wait_for_function('window.faceResults.some(x=>x.distance===5&&x.ready)',timeout=20000)
+        page.locator('#f_distance').fill('-2 mm')
+        page.wait_for_function('window.faceResults.some(x=>x.distance===-2&&x.ready)',timeout=20000)
+        page.evaluate('window.faceResults.find(x=>x.distance===-2&&x.ready).release()')
+        page.wait_for_function('nativePreview && Math.abs(nativePreview.data.properties.volume-6400)<.02',timeout=20000)
+        page.evaluate('window.faceResults.filter(x=>x.distance===5&&x.ready).forEach(x=>x.release())')
+        page.wait_for_timeout(150)
+        assert abs(page.evaluate('nativePreview.data.properties.volume')-6400)<.02
+        assert page.evaluate('JSON.stringify(model)')==preview_base
+        assert page.evaluate('[history.length,future.length]')==preview_history
+        page.locator('#f_distance').fill('4 mm')
+        page.wait_for_function('window.faceResults.some(x=>x.distance===4&&x.ready)',timeout=20000)
+        page.locator('#f_distance').press('Escape')
+        page.evaluate('window.faceResults.filter(x=>x.ready&&!x.released).forEach(x=>x.release())')
+        page.wait_for_timeout(150)
+        assert page.evaluate('!draft && !nativePreview')
+        assert page.evaluate('JSON.stringify(model)')==preview_base
+        assert page.evaluate('[history.length,future.length]')==preview_history
+        page.evaluate('build=window.faceBuild')
         # A real delayed Apply must not commit after Cancel or duplicate history.
         page.evaluate("""async()=>await commit({version:1,units:'in',features:[
             {id:'base',name:'Transaction profile',type:'sketch',kind:'rectangle',plane:'XY',x:0,y:0,w:50.8,h:25.4},
