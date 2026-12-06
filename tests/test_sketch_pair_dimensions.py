@@ -39,6 +39,45 @@ class SketchPairDimensionTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             solve_entities(entities, [{**rows[0], 'type': 'distance'}])
 
+    def test_point_line_dimension_preserves_side_and_supports_zero(self):
+        from ezcad.parameters import resolve
+        # Sloped reference line, fixed endpoints, center outside the finite segment.
+        entities = [[[0, 0], [3, 4]], {'circle': [12, 20, 2]}]
+        fixed = [{'type': 'fixed', 'a': 0, 'point_a': role, 'target': p}
+                 for role, p in [('start', [0, 0]), ('end', [3, 4])]]
+        for side, value in [(1, 5), (-1, 5), (1, 0)]:
+            row = {'type': 'point_line_distance', 'a': 1, 'b': 0,
+                   'point_a': 'center', 'value': value, 'side': side,
+                   'parameter_id': 'offset1'}
+            solved, report = solve_entities(entities, fixed + [row])
+            x, y, radius = solved[1]['circle']
+            self.assertAlmostEqual((3*y-4*x)/5, side*value, places=5)
+            self.assertGreater(radius, 0)
+            self.assertEqual(report['degrees_of_freedom'], 2)
+            self.assertLessEqual(report['max_residual'], 1e-6)
+        row = {'type': 'point_line_distance', 'a': 1, 'b': 0,
+               'point_a': 'center', 'value': 5, 'side': 1,
+               'parameter_id': 'offset1'}
+        doc = {'version': 1, 'units': 'in', 'features': [
+            {'id': 's', 'type': 'sketch', 'kind': 'regions',
+             'region_entities': entities, 'region_constraints': [row]}],
+            'parameters': {'edge_offset': {'feature': 's',
+                'field': 'constraint/offset1/value', 'expression': '=1/4'}}}
+        resolved, receipt = resolve(doc)
+        self.assertAlmostEqual(receipt['edge_offset']['mm'], 6.35)
+        self.assertAlmostEqual(resolved['features'][0]['region_constraints'][0]['value'], 6.35)
+        self.assertEqual(doc['features'][0]['region_constraints'][0]['value'], 5)
+
+    def test_point_line_invalid_and_conflicting_inputs(self):
+        e = [[[0, 0], [10, 0]], {'circle': [4, 5, 1]}]
+        row = {'type': 'point_line_distance', 'a': 1, 'b': 0,
+               'point_a': 'center', 'value': 5, 'side': 1}
+        for invalid in [{'value': -1}, {'side': 0}, {'b': 1}, {'point_a': 'start'}]:
+            with self.assertRaises(ValueError):
+                solve_entities(e, [{**row, **invalid}])
+        with self.assertRaises(ValueError):
+            solve_entities(e, [row, {**row, 'value': 8}])
+
     def test_angle_both_orientations(self):
         for sign in (-1, 1):
             e = [[[0, 0], [10, 0]], [[20, 0], [25, sign*5]]]
