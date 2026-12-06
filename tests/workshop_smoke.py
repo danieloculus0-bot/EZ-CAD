@@ -182,6 +182,51 @@ try:
         assert abs(volume()-2)<1e-6
         assert page.evaluate('model.features[1].grounded') is False
         occurrence_ids=page.evaluate('model.features.map(f=>f.id)')
+        # Pick a visible triangle on each occurrence using the real camera and
+        # depth test, then exercise only normal mouse/keyboard events.
+        page.locator('#fit').click()
+        def visible_point(index):
+            return page.evaluate("""index=>{
+                const part=mesh.occurrence_meshes.find(p=>p.component===model.features[index].id);
+                const rect=c.getBoundingClientRect();
+                for(const t of part.triangles){
+                    const pts=t.map(i=>project(part.vertices[i]));
+                    const x=pts.reduce((a,p)=>a+p[0],0)/3,y=pts.reduce((a,p)=>a+p[1],0)/3;
+                    if(x<25||y<25||x>rect.width-100||y>rect.height-40)continue;
+                    if(frontFace(x,y,{face_meshes:mesh.occurrence_meshes}).hit?.component===part.component)
+                        return [x+rect.left,y+rect.top];
+                }
+                throw Error('No visible triangle for occurrence');
+            }""",index)
+        def placement(index):
+            return page.evaluate("i=>['tx','ty','tz','rx','ry','rz'].map(k=>model.features[i][k]||0)",index)
+        fixed_before,free_before=placement(0),placement(1)
+        x,y=visible_point(0)
+        page.mouse.move(x,y);page.mouse.down();page.mouse.move(x+30,y+15,steps=4);page.mouse.up()
+        assert placement(0)==fixed_before and placement(1)==free_before
+        assert 'grounded' in page.locator('#status').inner_text().lower()
+        x,y=visible_point(1)
+        page.mouse.move(x,y);page.mouse.down();page.mouse.move(x+25,y+15,steps=4)
+        assert placement(1)==free_before
+        page.keyboard.press('Escape');page.mouse.up()
+        assert placement(1)==free_before
+        assert 'cancelled' in page.locator('#status').inner_text().lower()
+        x,y=visible_point(1)
+        dx,dy=35,15
+        expected=page.evaluate("""([dx,dy])=>basis()[0].map((n,i)=>(n*dx-basis()[1][i]*dy)/view.zoom)""",[dx,dy])
+        page.mouse.move(x,y);page.mouse.down();page.mouse.move(x+dx,y+dy,steps=6)
+        assert placement(1)==free_before
+        page.mouse.up()
+        page.wait_for_function("document.querySelector('#status').textContent==='Geometry regenerated'")
+        moved=placement(1)
+        assert all(abs(moved[i]-free_before[i]-expected[i])<1e-5 for i in range(3)),(moved,free_before,expected)
+        assert moved[3:]==free_before[3:] and placement(0)==fixed_before
+        assert abs(volume()-2)<1e-6
+        page.keyboard.press('Control+z');ready()
+        assert placement(1)==free_before
+        page.keyboard.press('Control+y');ready()
+        assert placement(1)==moved
+        assert page.evaluate('model.features.map(f=>f.id)')==occurrence_ids
         # Edit the source using ordinary UI, then switch back to the assembly.
         page.get_by_role('tab',name='part.EZpt',exact=True).click()
         page.locator('#tree .node').last.dblclick()
@@ -193,7 +238,7 @@ try:
         ready()
         assert abs(volume()-3)<1e-6
         assert page.evaluate('model.features.map(f=>f.id)')==occurrence_ids
-        assert page.evaluate('model.features[1].tx')==101.6
+        assert placement(1)==moved
         # Close the source so a moved revision can be located explicitly.
         page.get_by_role('button',name='Close part.EZpt',exact=True).click()
         row.click(button='right')
@@ -239,6 +284,7 @@ try:
         assert page.evaluate('model.document_kind')=='assembly'
         assert page.evaluate('model.features.map(f=>f.id)')==occurrence_ids
         assert page.evaluate('model.features[0].grounded') is True
+        assert placement(1)==moved
         assert abs(volume()-4)<1e-6
         assert not errors, errors
         browser.close();print('PASS: hole, pattern, mirror, drawing, sheet-metal, flat DXF, assembly placement and typed native round trip')
