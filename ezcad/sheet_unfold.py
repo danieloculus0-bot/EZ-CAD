@@ -176,13 +176,26 @@ def _adaptor(face):
 
 
 def _surface_kind(face):
-    from OCP.GeomAbs import GeomAbs_Plane, GeomAbs_Cylinder
+    from OCP.GeomAbs import GeomAbs_Plane, GeomAbs_Cylinder, GeomAbs_Cone
     t = _adaptor(face).GetType()
     if t == GeomAbs_Plane:
         return 'plane'
     if t == GeomAbs_Cylinder:
         return 'cylinder'
+    if t == GeomAbs_Cone:
+        return 'cone'
     return face.geomType().lower()
+
+
+def _cone(face):
+    """(apex, opening axis, half-angle) of a conical face."""
+    c = _adaptor(face).Cone()
+    apex = _v(c.Apex().Coord())
+    axis = _unit(_v(c.Axis().Direction().XYZ().Coord()))
+    p = _v(face.Center().toTuple())
+    if _dot(_sub(p, apex), axis) < 0:
+        axis = _mul(axis, -1)
+    return (apex, axis, abs(c.SemiAngle()))
 
 
 def _cyl(face):
@@ -349,13 +362,13 @@ def recognize(solid, fixed_face=None, rips=(), thickness_tol=None):
             queue.append(b)
 
     kinds = {i: _surface_kind(faces[i]) for i in skin}
-    bad = [i for i in skin if kinds[i] not in ('plane', 'cylinder')]
+    bad = [i for i in skin if kinds[i] not in ('plane', 'cylinder', 'cone')]
     if bad:
         issues.append({'code': 'nondevelopable', 'faces': bad, 'kinds': sorted({kinds[i] for i in bad}),
-                       'message': 'Skin contains non-planar, non-cylindrical surfaces (forming feature, lofted or doubly-curved); exact development is not qualified'})
+                       'message': 'Skin contains surfaces other than planes, cylinders and cones (forming feature, lofted or doubly-curved); exact development is not qualified'})
 
     # thickness consistency + B-side faces
-    b_side, measured = set(), []
+    b_side, measured, opposite = set(), [], {}
     for i in sorted(skin):
         for q, nq in _interior_samples(faces[i], 3):
             h = _ray_hits(solid, q, _mul(nq, -1), faces)
@@ -364,6 +377,7 @@ def recognize(solid, fixed_face=None, rips=(), thickness_tol=None):
                 continue
             measured.append(h[0][0])
             b_side.add(h[0][1])
+            opposite.setdefault(i, set()).add(h[0][1])
             if abs(h[0][0] - t) > tol:
                 issues.append({'code': 'variable_thickness', 'face': i, 'measured_mm': round(h[0][0], 6), 'expected_mm': round(t, 6)})
     overlap = b_side & skin
@@ -372,6 +386,7 @@ def recognize(solid, fixed_face=None, rips=(), thickness_tol=None):
 
     # cylinder groups -> bends
     cyl = {i: _cyl(faces[i]) for i in skin if kinds[i] == 'cylinder'}
+    cyl.update({i: _cone(faces[i]) for i in skin if kinds[i] == 'cone'})
     group = {}
     for i in cyl:
         group[i] = i
@@ -383,7 +398,7 @@ def recognize(solid, fixed_face=None, rips=(), thickness_tol=None):
         return x
     for i in cyl:
         for j, _ in adj.get(i, []):
-            if j in cyl and _same_cyl(cyl[i], cyl[j]):
+            if j in cyl and kinds[i] == kinds[j] and (_same_cyl(cyl[i], cyl[j]) if kinds[i] == 'cylinder' else _same_cone(cyl[i], cyl[j])):
                 group[find(i)] = find(j)
     groups = {}
     for i in order:
@@ -404,6 +419,16 @@ def recognize(solid, fixed_face=None, rips=(), thickness_tol=None):
             b_expected += f.Area() * rb / ra
             if ri <= tol:
                 issues.append({'code': 'sharp_bend', 'face': i, 'message': 'Inside bend radius is zero or negative'})
+        elif kinds[i] == 'cone':
+            # zero Gaussian curvature: offset area is linear in the offset,
+            # so the mid surface is the mean of the two sheet sides.
+            opp = opposite.get(i, set())
+            if len(opp) != 1 or kinds.get(next(iter(opp))) is not None or _surface_kind(faces[next(iter(opp))]) != 'cone':
+                issues.append({'code': 'cone_opposite', 'face': i, 'message': 'Conical bend has no single opposite conical face'})
+                continue
+            fb = faces[next(iter(opp))]
+            mid_area += (f.Area() + fb.Area()) / 2
+            b_expected += fb.Area()
     vol = solid.Volume()
     vol_expected = mid_area * t
     vol_err = abs(vol - vol_expected) / max(vol, 1e-12)
@@ -418,7 +443,7 @@ def recognize(solid, fixed_face=None, rips=(), thickness_tol=None):
     side = [i for i in range(len(faces)) if i not in skin and i not in b_side]
     return {'faces': faces, 'edges': edges, 'fixed': f0, 'thickness': t, 'skin': skin, 'order': order,
             'parent': parent, 'adjacency': adj, 'tangent_edges': tangent_edges, 'kinds': kinds, 'cylinders': cyl, 'groups': list(groups.values()),
-            'b_side': b_side, 'side_faces': side, 'issues': issues, 'rips': rips,
+            'b_side': b_side, 'side_faces': side, 'opposite': opposite, 'issues': issues, 'rips': rips,
             'checks': {'volume_mm3': vol, 'expected_volume_mm3': vol_expected, 'volume_relative_error': vol_err,
                        'opposite_area_relative_error': b_err,
                        'thickness_samples': len(measured),
@@ -430,6 +455,11 @@ def _same_cyl(a, b):
     if abs(abs(_dot(da, db)) - 1) > 1e-7 or abs(ra - rb) > 1e-6 * max(1, ra):
         return False
     return _norm(_reject(_sub(pb, pa), da)) < 1e-6 * max(1, ra)
+
+
+def _same_cone(a, b):
+    (pa, da, aa), (pb, db, ab) = a, b
+    return _norm(_sub(pa, pb)) < 1e-6 * max(1, _norm(pa)) and _dot(da, db) > 1 - 1e-9 and abs(aa - ab) < 1e-9
 
 
 def _bend_radii(face, cyl, t):
@@ -501,6 +531,114 @@ class _Bend:
         return _add(_mul(self.e1, -math.sin(phi)), _mul(self.e2, math.cos(phi)))
 
 
+class _Cone:
+    """Exact development of a conical bend onto its neutral cone.
+
+    Offsetting a cone of half-angle alpha by d (away from the axis) gives a
+    cone with the same axis and angle whose apex moves by d/sin(alpha), so a
+    point at slant distance rho on the formed sheet side maps to slant
+    rho + d*cot(alpha) on the neutral cone.  Angular position psi around the
+    axis develops to psi*sin(alpha).  The sector is anchored so the entry
+    ruling coincides with the planar wall's image (normal offsets vanish in
+    the flat), which keeps the walls rigid and the pattern continuous.
+    """
+
+    def __init__(self, apex, a, alpha, e1, e2, delta):
+        self.apex, self.a, self.alpha, self.e1, self.e2, self.delta = apex, a, alpha, e1, e2, delta
+        self.apex2 = self.dir2 = self.u2 = None
+
+    def phi(self, p):
+        r = _reject(_sub(p, self.apex), self.a)
+        if _norm(r) < 1e-12:
+            return 0.0
+        ang = math.atan2(_dot(r, self.e2), _dot(r, self.e1))
+        if ang < -1e-6:
+            ang += 2 * math.pi
+        return max(ang, 0.0)
+
+    def rho(self, p):
+        return _norm(_sub(p, self.apex)) + self.delta
+
+    def frame(self, phi):
+        b = phi * math.sin(self.alpha)
+        c, s = math.cos(b), math.sin(b)
+        return ((c * self.dir2[0] + s * self.u2[0], c * self.dir2[1] + s * self.u2[1]),
+                (-s * self.dir2[0] + c * self.u2[0], -s * self.dir2[1] + c * self.u2[1]))
+
+    def __call__(self, p):
+        d, _ = self.frame(self.phi(p))
+        r = self.rho(p)
+        return (self.apex2[0] + d[0] * r, self.apex2[1] + d[1] * r)
+
+    def tangent(self, phi):
+        return _add(_mul(self.e1, -math.sin(phi)), _mul(self.e2, math.cos(phi)))
+
+    def ruling(self, phi):
+        radial = _add(_mul(self.e1, math.cos(phi)), _mul(self.e2, math.sin(phi)))
+        return _unit(_add(_mul(self.a, math.cos(self.alpha)), _mul(radial, math.sin(self.alpha))))
+
+
+def _develop_cone(rec, i, gi, edge, q, pm, bid, k_factor, overrides, t):
+    faces = rec['faces']
+    apex, a, alpha = rec['cylinders'][i]
+    g_faces = rec['groups'][gi]
+    r0 = _reject(_sub(q, apex), a)
+    if _norm(r0) < 1e-9:
+        raise SheetMetalError('Conical bend entry passes through the apex', [{'code': 'cone_apex', 'face': i}])
+    e1 = _unit(r0)
+    e2 = _unit(_cross(a, e1))
+    if _enter_sign(faces[i], edge, a, e1) < 0:
+        e2 = _mul(e2, -1)
+    p, n = _interior_samples(faces[i], 1)[0]
+    radial = _reject(_sub(p, apex), a)
+    concave = _dot(n, radial) < 0          # material lies away from the axis
+    ov = overrides.get(str(bid), overrides.get(bid, {})) or {}
+    if 'allowance' in ov:
+        raise SheetMetalError(f'Bend {bid} is conical: use a K-factor override, not a fixed allowance')
+    kk = float(ov.get('k_factor', k_factor))
+    if not 0 <= kk <= 1:
+        raise SheetMetalError(f'Bend {bid}: K factor must be 0-1')
+    d_out = kk * t if concave else -(1 - kk) * t   # neutral offset, + away from axis
+    cm = _Cone(apex, a, alpha, e1, e2, d_out / math.tan(alpha))
+    cm.frac = abs(d_out) / t
+    g0 = cm.ruling(0.0)
+    lin = _lin2(pm)
+    cm.dir2 = lin(g0)
+    cm.u2 = lin(cm.tangent(0.0))
+    rq = cm.rho(q)
+    q2 = pm(q)
+    cm.apex2 = (q2[0] - cm.dir2[0] * rq, q2[1] - cm.dir2[1] * rq)
+    verts = [_v(v.toTuple()) for f in g_faces for v in faces[f].Vertices()]
+    psi = max(cm.phi(v) for v in verts)
+    rhos = [cm.rho(v) for v in verts]
+    r_lo, r_hi = min(rhos), max(rhos)
+    # dihedral: rotation of the sheet normal across the bend
+    def nrm(phi):
+        radial = _add(_mul(e1, math.cos(phi)), _mul(e2, math.sin(phi)))
+        return _add(_mul(radial, math.cos(alpha)), _mul(a, -math.sin(alpha)))
+    bend_angle = math.degrees(math.acos(max(-1, min(1, _dot(nrm(0), nrm(psi))))))
+    beta = psi * math.sin(alpha)
+
+    def ray(phi, r):
+        d, _ = cm.frame(phi)
+        return (cm.apex2[0] + d[0] * r, cm.apex2[1] + d[1] * r)
+    rho_a_mid = (r_lo + r_hi) / 2 - cm.delta
+    inside_mid = (rho_a_mid * math.sin(alpha) / math.cos(alpha)) - (0 if concave else t)
+    info = {
+        'id': bid, 'type': 'cone', 'faces': sorted(g_faces), 'angle_deg': bend_angle,
+        'cone_half_angle_deg': math.degrees(alpha), 'cone_sweep_deg': math.degrees(psi),
+        'flat_angle_deg': math.degrees(beta),
+        'inside_radius_mm': inside_mid,     # normal-curvature radius at mid ruling
+        'k_factor': kk, 'allowance_mm': ((r_lo + r_hi) / 2) * beta, 'allowance_source': 'override' if 'k_factor' in ov else 'global',
+        'bend_deduction_mm': None, 'direction': 'UP' if concave else 'DOWN',
+        'axis': list(a), 'axis_point': list(apex), 'length_mm': r_hi - r_lo,
+        'tangent_start': [ray(0, r_lo), ray(0, r_hi)], 'tangent_end': [ray(psi, r_lo), ray(psi, r_hi)],
+        'centerline': [ray(psi / 2, r_lo), ray(psi / 2, r_hi)],
+        'signature': {'apex': [round(x, 6) for x in apex], 'half_angle': round(math.degrees(alpha), 6), 'sweep': round(math.degrees(psi), 4)},
+    }
+    return cm, info
+
+
 def _lin2(m, at=None):
     """Linear part of a 2D development map for tangent directions.
 
@@ -510,6 +648,11 @@ def _lin2(m, at=None):
     """
     if isinstance(m, _Plane):
         return lambda v: (m.d1[0] * _dot(v, m.e1) + m.d2[0] * _dot(v, m.e2), m.d1[1] * _dot(v, m.e1) + m.d2[1] * _dot(v, m.e2))
+    if isinstance(m, _Cone):
+        ph = m.phi(at)
+        g, w = m.ruling(ph), m.tangent(ph)
+        d2, u2 = m.frame(ph)
+        return lambda v: (d2[0] * _dot(v, g) + u2[0] * _dot(v, w), d2[1] * _dot(v, g) + u2[1] * _dot(v, w))
     tan = m.tangent(m.phi(at))
     return lambda v: (m.a2[0] * _dot(v, m.a) + m.u2[0] * _dot(v, tan), m.a2[1] * _dot(v, m.a) + m.u2[1] * _dot(v, tan))
 
@@ -554,12 +697,25 @@ def develop(rec, k_factor=0.5, bend_table=None, overrides=None):
         if rec['kinds'][i] == 'plane' and rec['kinds'][a] == 'plane':
             maps[i] = pm                      # coplanar split of one wall
             continue
+        if rec['kinds'][i] == 'cone':
+            gi = face_group[i]
+            if gi in group_map:
+                maps[i] = group_map[gi]
+                continue
+            if rec['kinds'][a] != 'plane':
+                raise SheetMetalError('Conical bend must start from a planar wall', [{'code': 'cone_entry', 'faces': [a, i]}])
+            bm, info = _develop_cone(rec, i, gi, edge, q, pm, len(bends), k_factor, overrides, t)
+            group_map[gi] = bm
+            for f in rec['groups'][gi]:
+                maps[f] = bm
+            bends.append(info)
+            continue
         if rec['kinds'][i] == 'cylinder':
             gi = face_group[i]
             if gi in group_map:               # split cylinder of an existing bend
                 maps[i] = group_map[gi]
                 continue
-            if rec['kinds'][a] != 'plane' and abs(abs(_dot(rec['cylinders'][i][1], pm.a)) - 1) > 1e-7:
+            if rec['kinds'][a] == 'cone' or (rec['kinds'][a] != 'plane' and abs(abs(_dot(rec['cylinders'][i][1], pm.a)) - 1) > 1e-7):
                 raise SheetMetalError('Tangent bends with non-parallel axes (twisted transition) are not developable here',
                                       [{'code': 'bend_to_bend', 'faces': [a, i]}])
             origin, axis, ra = rec['cylinders'][i]
@@ -617,6 +773,13 @@ def develop(rec, k_factor=0.5, bend_table=None, overrides=None):
             continue
         # plane after a bend
         bm = pm
+        if isinstance(bm, _Cone):
+            phi_e = bm.phi(q)
+            g = bm.ruling(phi_e)
+            w = bm.tangent(phi_e)
+            d2, u2 = bm.frame(phi_e)
+            maps[i] = _Plane(q, g, w, bm(q), d2, u2)
+            continue
         phi_e = bm.phi(q)
         w = bm.tangent(phi_e)
         n_i = _interior_samples(faces[i], 1)[0][1]
@@ -678,6 +841,17 @@ def _entity_for(edge, m, kind):
                 return {'type': 'circle', 'center': center, 'radius': r}
             a, mid, b = (m(_v(edge.positionAt(s).toTuple())) for s in (0.0, 0.5, 1.0))
             return {'type': 'arc', 'center': center, 'radius': r, 'points': [a, mid, b]}
+    elif isinstance(m, _Cone):
+        a, b = _v(edge.startPoint().toTuple()), _v(edge.endPoint().toTuple())
+        if gt == 'LINE':
+            return {'type': 'line', 'points': [m(a), m(b)]}
+        if gt == 'CIRCLE':
+            c = edge._geomAdaptor().Circle()
+            cn = _v(c.Axis().Direction().XYZ().Coord())
+            if abs(abs(_dot(cn, m.a)) - 1) < 1e-7:   # parallel circle -> arc about apex
+                r = m.rho(a)
+                pts = [m(_v(edge.positionAt(s).toTuple())) for s in (0.0, 0.5, 1.0)]
+                return {'type': 'arc', 'center': m.apex2, 'radius': r, 'points': pts}
     elif isinstance(m, _Bend):
         a, b = _v(edge.startPoint().toTuple()), _v(edge.endPoint().toTuple())
         if gt == 'LINE' and _norm(_reject(_sub(b, a), m.a)) < 1e-7 * max(1, _norm(_sub(b, a))):
@@ -773,9 +947,15 @@ def flatten(rec, maps):
         area_sum += poly.area
     union = unary_union(polys)
     exact = 0.0
-    for f in skin:
+    for f, poly in zip(skin, polys):
         m = maps[f]
-        exact += faces[f].Area() * (m.rn / m.ra if isinstance(m, _Bend) else 1.0)
+        if isinstance(m, _Cone):
+            # area is linear in the normal offset on a developable cone
+            fa = faces[f].Area()
+            fb = faces[next(iter(rec['opposite'][f]))].Area()
+            exact += fa + m.frac * (fb - fa)
+        else:
+            exact += faces[f].Area() * (m.rn / m.ra if isinstance(m, _Bend) else 1.0)
     if abs(exact - union.area) > 5e-3 * exact:
         raise SheetMetalError('Developed outline does not enclose the developed sheet area',
                               [{'code': 'outline_area', 'exact_mm2': exact, 'outline_mm2': union.area}])

@@ -173,6 +173,37 @@ class FormedStepDevelopment(unittest.TestCase):
         self.assertAlmostEqual(r['bends'][0]['angle_deg'], 270, places=6)
         self.assertAlmostEqual(r['blank']['width'], 40 + F.ba(270, 2, 1, .5), places=6)
 
+    def test_conical_bend_exact_development(self):
+        for k in (.3, .5):
+            r = run(F.cone_bend(alpha_deg=30, sweep_deg=100, rho0=20, rho1=60, L=25, t=1.5), k_factor=k)
+            area, beta = F.cone_flat_area(30, 100, 20, 60, 25, 1.5, k)
+            self.assertEqual(len(r['bends']), 1)
+            b = r['bends'][0]
+            self.assertEqual((b['type'], b['direction']), ('cone', 'UP'))
+            self.assertAlmostEqual(b['flat_angle_deg'], beta, places=7)
+            self.assertAlmostEqual(b['cone_half_angle_deg'], 30, places=7)
+            self.assertAlmostEqual(r['blank']['area'], area, places=5)
+            # wall edges (lines of length rho1-rho0 along rulings) diverge by beta in the flat
+            walls = [e for e in r['entities'] if e['type'] == 'line' and abs(math.dist(*e['points']) - 40) < 1e-6]
+            dirs = [math.atan2(e['points'][1][1] - e['points'][0][1], e['points'][1][0] - e['points'][0][0]) for e in walls]
+            angles = {round(math.degrees(abs((x - y + math.pi / 2) % math.pi - math.pi / 2)), 6) for x in dirs for y in dirs}
+            self.assertIn(round(beta, 6), angles)
+        # developing from the convex side gives a DOWN bend and the same blank
+        raw = F.step_bytes(F.cone_bend())
+        solid = U.load_step(raw)
+        faces, _ = U._topology(solid)
+        walls = [i for i, f in enumerate(faces) if U._surface_kind(f) == 'plane' and f.Area() > 900]
+        seen = set()
+        for i in walls:
+            rr = U.run(raw, {'k_factor': .5, 'fixed_face': i})
+            seen.add(rr['bends'][0]['direction'])
+            self.assertAlmostEqual(rr['blank']['area'], F.cone_flat_area(30, 100, 20, 60, 25, 1.5, .5)[0], places=5)
+        self.assertEqual(seen, {'UP', 'DOWN'})
+        with tempfile.TemporaryDirectory() as d:
+            doc = ezdxf.readfile(U.write_dxf(r, Path(d) / 'cone.dxf'))
+            self.assertEqual(sum(e.dxf.layer == 'BEND_UP' for e in doc.modelspace()), 1)
+            self.assertTrue(any(e.dxftype() == 'ARC' for e in doc.modelspace() if e.dxf.layer == 'CUT'))
+
     def test_closed_loop_requires_rip(self):
         raw = F.step_bytes(F.closed_tube(W=40, D=30, R=4, t=1.5, L=50))
         with self.assertRaises(U.SheetMetalError) as cm:

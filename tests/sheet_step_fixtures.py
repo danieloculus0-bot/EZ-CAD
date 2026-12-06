@@ -197,3 +197,40 @@ def step_bytes(shape, unit='mm'):
 
 def ba(theta_deg, r, t, k):
     return math.radians(abs(theta_deg)) * (r + k * t)
+
+
+def cone_bend(alpha_deg=30.0, sweep_deg=100.0, rho0=20.0, rho1=60.0, L=25.0, t=1.5):
+    """Two planar walls joined by an exact conical bend (tapered bend).
+
+    The bend is a revolved meridian quad: sheet side A on the cone with apex
+    at the origin (axis +Z, half-angle alpha) between slant rho0..rho1, and
+    the opposite side B its exact normal offset by t away from the axis.
+    Walls are tangent planes along the two boundary rulings, width L.
+    A is concave (material outside), so the bend reads UP from side A.
+    """
+    from OCP.BRepPrimAPI import BRepPrimAPI_MakeRevol
+    from OCP.gp import gp_Ax1, gp_Pnt, gp_Dir
+    a = math.radians(alpha_deg)
+    g = Vector(math.sin(a), 0, math.cos(a))          # ruling at psi=0
+    n_out = Vector(math.cos(a), 0, -math.sin(a))     # towards material
+    A0, A1 = g * rho0, g * rho1
+    B0, B1 = A0 + n_out * t, A1 + n_out * t
+    quad = cq.Face.makeFromWires(cq.Wire.makePolygon([A0, A1, B1, B0], close=True))
+    shell = cq.Solid(BRepPrimAPI_MakeRevol(quad.wrapped, gp_Ax1(gp_Pnt(0, 0, 0), gp_Dir(0, 0, 1)), math.radians(sweep_deg)).Shape())
+
+    def wall(sign):
+        w = Vector(0, sign * L, 0)
+        face = cq.Face.makeFromWires(cq.Wire.makePolygon([A0, A1, A1 + w, A0 + w], close=True))
+        return cq.Solid.extrudeLinear(face, n_out * t)
+    w1 = wall(-1)
+    w2 = wall(+1).rotate(Vector(0, 0, 0), Vector(0, 0, 1), sweep_deg)
+    s = shell.fuse(w1, w2).clean()
+    assert s.isValid() and len(s.Solids()) == 1, 'cone fixture'
+    return s.Solids()[0]
+
+
+def cone_flat_area(alpha_deg, sweep_deg, rho0, rho1, L, t, k):
+    a = math.radians(alpha_deg)
+    beta = math.radians(sweep_deg) * math.sin(a)
+    d = k * t / math.tan(a)
+    return 2 * L * (rho1 - rho0) + beta / 2 * ((rho1 + d) ** 2 - (rho0 + d) ** 2), math.degrees(beta)

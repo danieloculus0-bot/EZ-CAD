@@ -20,6 +20,8 @@ and Inventor with *Convert to Sheet Metal → Unfold*.
 | Sheet-side skin by G1 (tangent) traversal; thickness walls, holes and reliefs separated automatically | Done | all development tests |
 | Thickness by ray casting through material from every skin face (3×3 samples each) | Done | `test_variable_thickness` |
 | Cylindrical bends: axis, inside radius (concave/convex side), angle 0–<360° (hems, 270° curls), UP/DOWN | Done | bracket, U, Z, hem, curl, arbitrary orientation |
+| Tangent bend-to-bend S-curves (no flat between bends, parallel axes) | Done | `test_tangent_s_curve_without_flat_between_bends` |
+| **Conical bends** (tapered bends; building block of lofted rectangle-to-round transitions): exact development onto the K-offset neutral cone (apex shift d·cot α, flat angle ψ·sin α); per-bend K | Done | `test_conical_bend_exact_development` (both sides, area to 1e-5 mm², β to 1e-7°) |
 | Split cylinder faces merged into one bend; interrupted bend lines reported per segment | Done | `test_holes_slots_and_window_across_bend_preserved` |
 | BA = θ(R + K t); global K, K-by-R/t table (interpolated), exact BA table rows, per-bend K or BA override | Done | `test_per_bend_override_and_bend_table`, `test_k_factor_variation_changes_blank_exactly` |
 | Bend deduction and outside setback reported (θ < 180°) | Done | bracket test |
@@ -50,12 +52,13 @@ to about 1e-9 in.
 - **Model-tree integration.** `.ezflat` is a standalone native document. Next
   step: a `sheet_import` feature in the parametric model (#80) that stores the
   source and settings so drawings (#77) can reference the flat view.
-- **Bend-to-bend without a flat** (an S-curve of two tangent cylinders on
-  different axes) is refused. Fix: let `_Bend` chain from a bend exit frame
-  instead of a plane.
-- **Cones** (developable conical bends, lofted transitions) are refused as
-  nondevelopable. Planned: exact cone development (`ezcad/sheet_unfold.py`
-  `_Cone` map). Report general doubly-curved surfaces as approximations only.
+- **Twisted bend-to-bend transitions** (tangent cylinders with non-parallel
+  axes) and cone→bend chains without a flat between them are refused.
+- **Full rectangle-to-round transitions** need cones plus seams. Both are
+  supported, but there is no exact constant-thickness transition fixture yet,
+  and faceted (triangulated) lofts are not yet recognised as one
+  manufacturing bend region. B-spline lofts are refused as nondevelopable;
+  planned: approximate development, clearly labelled, with a strain report.
 - **Forming tools / louvers** are refused (volume proof). Planned: recognise a
   forming feature as an island, remove it, develop the base sheet, and put its
   footprint plus a centre mark on a `FORM` DXF layer.
