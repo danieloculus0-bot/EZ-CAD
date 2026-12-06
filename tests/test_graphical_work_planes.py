@@ -467,3 +467,44 @@ class GraphicalWorkPlanes(unittest.TestCase):
         with self.assertRaisesRegex(ValueError,'conflict'):
             solve_spatial_segment(origin,Vector(3,4,0),plane,
                 {'direction':'parallel','length':10},Vector(0,0,1),True)
+
+    def test_coupled_closed_spatial_triangle_and_regeneration(self):
+        import math
+        doc={'version':1,'units':'mm','features':[
+            {'id':'anchor','type':'datum_point','position':[0,0,0]},
+            {'id':'upper','type':'datum_plane','plane':'XY','offset':12},
+            {'id':'p','type':'path','path_space':'world','path_closed':True,'closing_length':13,
+             'path_sources':[
+                {'id':'a','point_ref':'anchor'},
+                {'id':'b','origin_plane':'XY','position':[2.5,.3,0],
+                 'segment_constraint':{'from':'a','length':3,'direction':'+X'}},
+                {'id':'c','datum_ref':'upper','position':[4,3,0],
+                 'segment_constraint':{'from':'b','direction':'perpendicular','reference':'b'}}]}]}
+        for h in (12,5):
+            doc['features'][1]['offset']=h
+            before=json.dumps(doc,sort_keys=True)
+            p=preview(doc)['spatial_paths'][0]
+            a,b,c=p['points']
+            self.assertTrue(p['closed'])
+            self.assertEqual(p['vertex_ids'],['a','b','c'])
+            self.assertEqual(p['network_dof'],0)
+            self.assertEqual(a,[0,0,0])
+            self.assertAlmostEqual(b[0],3,places=6)
+            self.assertAlmostEqual(c[0],3,places=6)
+            self.assertAlmostEqual(c[2],h,places=6)
+            self.assertAlmostEqual(math.dist(a,c),13,places=6)
+            self.assertAlmostEqual(c[1],math.sqrt(169-9-h*h),places=6)
+            self.assertEqual(json.dumps(doc,sort_keys=True),before)
+        doc['features'][2]['closing_length']=4
+        with self.assertRaisesRegex(ValueError,'conflict|converge'):
+            preview(doc)
+
+    def test_closed_path_wire_implicit_edge(self):
+        from cadquery import Plane
+        from ezcad.advanced import path_wire
+        p={'path_space':'world','path_closed':True,
+           'path':[[0,0,0],[0,0,3],[0,4,3]]}
+        wire=path_wire(Plane.named('XY'),p)
+        self.assertAlmostEqual(wire.Length(),12)
+        self.assertTrue(wire.IsClosed())
+        self.assertEqual(len(wire.Edges()),3)
