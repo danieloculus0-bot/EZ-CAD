@@ -424,6 +424,13 @@ def rebuild(model, projection_receipts=None, holes=None):
                         if len(f.get('edge_refs',[]))!=1:raise ValueError('Two-distance chamfer requires one explicitly selected edge')
                         face=resolve_persistent(shape.Faces(),f.get('chamfer_face'),context)
                         shape=unequal_chamfer(shape,edges.val(),face,f['size'],f['second_size'])
+                    elif t=='fillet' and f.get('fillet_mode')=='independent':
+                        from .modeling import grouped_fillet
+                        refs=f.get('edge_refs',[])
+                        radii=f.get('edge_radii',[])
+                        if not refs or len(refs)!=len(radii):
+                            raise ValueError('Assign a radius to every selected edge')
+                        shape=grouped_fillet(shape,list(zip(edges.vals(),radii)))
                     elif t=='fillet' and f.get('fillet_mode')=='variable':
                         from .modeling import variable_fillet
                         if len(f.get('edge_refs',[]))!=1:raise ValueError('Variable fillet requires one explicitly selected edge')
