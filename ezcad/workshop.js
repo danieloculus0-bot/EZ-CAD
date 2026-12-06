@@ -2421,3 +2421,78 @@ style.textContent=`
  };
  window.EZWorkspace=api;
 })();
+
+// Multi-feature native patterns. Keep the existing primary selector for
+// compatibility with the provenance-based viewport picker and old documents.
+(()=>{
+  lengthFieldIds.add('pattern_second_spacing');
+  const prior=renderForm;
+  renderForm=function(){
+    prior();
+    const f=draft,primary=$('f_source');
+    if(!f||!['linear_pattern','circular_pattern'].includes(f.type)||!primary)return;
+    const i=model.features.findIndex(row=>row.id===f.id);
+    const earlier=model.features.slice(0,i<0?model.features.length:i);
+    const eligible=earlier.filter(row=>!row.suppressed&&row.operation!=='intersect'&&
+      ['extrude','revolve','sweep','loft','hole','sheet_metal','gear','faceted_brep'].includes(row.type));
+    const allowed=new Set(eligible.map(row=>row.id));
+    // Never silently replace a missing saved reference with a different feature.
+    const options=eligible.map(row=>new Option(row.name||row.id,row.id));
+    if(!allowed.has(f.source))options.unshift(new Option('Reselect missing or unsupported source',f.source||''));
+    primary.replaceChildren(...options);primary.value=f.source||'';
+    const box=document.createElement('fieldset');box.id='pattern_additional_sources';
+    const legend=document.createElement('legend');legend.textContent='Additional features';box.append(legend);
+    const note=document.createElement('p');note.id='pattern_source_count';note.setAttribute('aria-live','polite');
+    const actions=$('form').querySelector('.actions');actions.before(box,note);
+    function refresh(){
+      for(const child of [...box.children].slice(1))child.remove();
+      const ids=f.additional_sources||[];
+      for(const row of eligible.filter(row=>row.id!==f.source)){
+        const label=document.createElement('label'),check=document.createElement('input');
+        label.style.display='block';check.type='checkbox';check.value=row.id;check.checked=ids.includes(row.id);
+        check.oninput=()=>{
+          const next=new Set(f.additional_sources||[]);
+          if(check.checked)next.add(row.id);else next.delete(row.id);
+          f.additional_sources=[...next];refreshCount();draw();
+        };
+        label.append(check,document.createTextNode(' '+(row.name||row.id)));box.append(label);
+      }
+      for(const id of ids.filter(id=>!allowed.has(id)||id===f.source)){
+        const label=document.createElement('label'),check=document.createElement('input');
+        label.style.display='block';check.type='checkbox';check.checked=true;
+        check.oninput=()=>{f.additional_sources=(f.additional_sources||[]).filter(key=>key!==id);refresh();draw()};
+        label.append(check,document.createTextNode(' Remove invalid reference '+id));box.append(label);
+      }
+      refreshCount();
+    }
+    function refreshCount(){
+      note.textContent=(f.source?1:0)+(f.additional_sources||[]).length+' source features · repeated in feature history order';
+    }
+    primary.addEventListener('input',()=>{f.source=primary.value;f.additional_sources=(f.additional_sources||[]).filter(id=>id!==f.source);refresh()});
+    refresh();
+    if(f.type==='linear_pattern'){
+      const controls=document.createElement('div');controls.innerHTML='<label><input type="checkbox" id="pattern_second_direction"> Second direction</label>'+
+        select('Second axis','pattern_second_axis',axisOptions,f.second_axis||'Y')+
+        field('Second direction instances','pattern_second_count',f.second_count??2)+
+        field('Second direction spacing','pattern_second_spacing',f.second_spacing??15);
+      actions.before(controls);
+      const toggle=$('pattern_second_direction');toggle.checked=!!f.second_direction;
+      function update(){
+        f.second_direction=toggle.checked;f.second_axis=$('pattern_second_axis').value;
+        f.second_count=readNumeric('pattern_second_count');f.second_spacing=readNumeric('pattern_second_spacing');
+        for(const id of ['pattern_second_axis','pattern_second_count','pattern_second_spacing']){
+          $(id).disabled=!toggle.checked;$(id).closest('.field').hidden=!toggle.checked;
+        }
+      }
+      controls.addEventListener('input',update);update();
+    }
+    const applyBefore=$('apply').onclick;
+    $('apply').onclick=()=>{
+      const ids=[f.source,...(f.additional_sources||[])];
+      if(ids.some(id=>!allowed.has(id))||new Set(ids).size!==ids.length){
+        status('Select distinct earlier active pattern sources',true);return;
+      }
+      applyBefore();
+    };
+  };
+})();
