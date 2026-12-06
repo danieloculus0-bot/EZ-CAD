@@ -736,6 +736,15 @@ def recognize(solid, fixed_face=None, rips=(), thickness_tol=None, sharp=False, 
         for j, _ in adj.get(i, []):
             if j in cyl and kinds[i] == kinds[j] and (_same_cyl(cyl[i], cyl[j]) if kinds[i] == 'cylinder' else _same_cone(cyl[i], cyl[j])):
                 group[find(i)] = find(j)
+    # one physical bend line may be interrupted by a cut-out or relief: merge
+    # coaxial, equal-radius cylinder faces bending the same way into one bend
+    cl = [i for i in cyl if kinds[i] == 'cylinder']
+    for x in range(len(cl)):
+        for y in range(x + 1, len(cl)):
+            i, j = cl[x], cl[y]
+            if find(i) != find(j) and _same_cyl(cyl[i], cyl[j]) and \
+                    _bend_radii(faces[i], cyl[i], t)[2] == _bend_radii(faces[j], cyl[j], t)[2]:
+                group[find(i)] = find(j)
     groups = {}
     for i in order:
         if i in cyl:
@@ -1142,6 +1151,14 @@ def develop(rec, k_factor=0.5, bend_table=None, overrides=None, sharp_radius=Non
                 maps[f] = bm
             zs = [_dot(_sub(_v(v.toTuple()), q), axis) for f in g_faces for v in faces[f].Vertices()]
             z0, z1 = min(zs), max(zs)
+            spans = sorted((min(zz), max(zz)) for f in g_faces
+                           for zz in [[_dot(_sub(_v(v.toTuple()), q), axis) for v in faces[f].Vertices()]])
+            merged = []
+            for lo_, hi_ in spans:
+                if merged and lo_ <= merged[-1][1] + 1e-9:
+                    merged[-1][1] = max(merged[-1][1], hi_)
+                else:
+                    merged.append([lo_, hi_])
             outside_setback = (ri + t) * math.tan(theta / 2) if theta < math.pi - 1e-9 else None
             bends.append({
                 'id': bid, 'faces': sorted(g_faces), 'angle_deg': angle_deg, 'inside_radius_mm': ri,
@@ -1153,6 +1170,8 @@ def develop(rec, k_factor=0.5, bend_table=None, overrides=None, sharp_radius=Non
                 'tangent_start': [_p2(bm.q2, a2, z0), _p2(bm.q2, a2, z1)],
                 'tangent_end': [_p2(_p2(bm.q2, u2, ba), a2, z0), _p2(_p2(bm.q2, u2, ba), a2, z1)],
                 'centerline': [_p2(_p2(bm.q2, u2, ba / 2), a2, z0), _p2(_p2(bm.q2, u2, ba / 2), a2, z1)],
+                'segments': [[_p2(_p2(bm.q2, u2, ba / 2), a2, lo_), _p2(_p2(bm.q2, u2, ba / 2), a2, hi_)] for lo_, hi_ in merged],
+                'length_formed_mm': sum(hi_ - lo_ for lo_, hi_ in merged),
                 'signature': {'axis': [round(x, 6) for x in axis], 'radius': round(ri, 6), 'angle': round(angle_deg, 4)},
             })
             continue
@@ -1650,7 +1669,8 @@ def _report(raw, unit, out_unit, s, rec, bends, ents, blank, exact):
                    'bend_deduction': None if b['bend_deduction_mm'] is None else b['bend_deduction_mm'] * sc,
                    'length': b['length_mm'] * sc,
                    'tangent_start': [p2(p) for p in b['tangent_start']], 'tangent_end': [p2(p) for p in b['tangent_end']],
-                   'centerline': [p2(p) for p in b['centerline']]})
+                   'centerline': [p2(p) for p in b['centerline']],
+                   'segments': [[p2(p) for p in sg] for sg in b.get('segments', [b['centerline']])]})
     return {
         'format': FORMAT, 'version': VERSION, 'units': out_unit, 'source_units': unit, 'source_sha256': sha256(raw),
         'settings': {k: s[k] for k in DEFAULTS},
@@ -1731,7 +1751,8 @@ def write_dxf(result, path, bend_notes=True, tangent_lines=False):
     h = max(result['thickness'] * 1.5, 0.06 if result['units'] == 'in' else 1.5)
     for b in result['bends']:
         layer = 'BEND_' + b['direction']
-        m.add_line(*b['centerline'], dxfattribs={'layer': layer})
+        for sg in b.get('segments', [b['centerline']]):
+            m.add_line(*sg, dxfattribs={'layer': layer})
         if tangent_lines:
             m.add_line(*b['tangent_start'], dxfattribs={'layer': 'BEND_TANGENT'})
             m.add_line(*b['tangent_end'], dxfattribs={'layer': 'BEND_TANGENT'})
@@ -1749,7 +1770,7 @@ def write_dxf(result, path, bend_notes=True, tangent_lines=False):
         cut = [x for x in chk.modelspace() if x.dxf.layer == 'CUT']
         if len(cut) != len(result['entities']):
             raise SheetMetalError('DXF verification failed: cut geometry count mismatch')
-        if sum(x.dxf.layer in ('BEND_UP', 'BEND_DOWN') for x in chk.modelspace()) != len(result['bends']):
+        if sum(x.dxf.layer in ('BEND_UP', 'BEND_DOWN') for x in chk.modelspace()) != sum(len(b.get('segments', [1])) for b in result['bends']):
             raise SheetMetalError('DXF verification failed: bend line count mismatch')
         os.replace(staged, target)
     return target
@@ -1802,12 +1823,44 @@ def load_document(path):
 
 
 # --------------------------------------------------------------------------
+# viewer support
+def mesh(raw: bytes, max_triangles=400_000):
+    """Per-face tessellation (source units) so a viewer can pick faces by index."""
+    try:
+        unit = detect_step_unit(raw)
+        sc = 1 / UNIT_MM[unit]
+        solid = load_step(raw)
+        faces, _ = _topology(solid)
+        bb = solid.BoundingBox()
+        tol = max(bb.DiagonalLength / 800, 1e-3)
+        out, total = [], 0
+        for i, f in enumerate(faces):
+            verts, tris = f.tessellate(tol, 0.3)
+            total += len(tris)
+            if total > max_triangles:
+                raise SheetMetalError('Part is too large to preview')
+            kind = _surface_kind(f)
+            item = {'index': i, 'kind': kind, 'area': _area(f) * sc * sc,
+                    'verts': [round(c * sc, 6) for v in verts for c in v.toTuple()],
+                    'tris': [k for tr in tris for k in tr]}
+            if kind == 'plane':
+                item['normal'] = list(_interior_samples(f, 1)[0][1])
+            out.append(item)
+        return {'units': unit, 'faces': out,
+                'bounds': [bb.xmin * sc, bb.ymin * sc, bb.zmin * sc, bb.xmax * sc, bb.ymax * sc, bb.zmax * sc]}
+    finally:
+        _release_caches()
+
+
+# --------------------------------------------------------------------------
 # API entry point (POST /api/sheet-unfold)
 def execute(data):
     op = data.get('operation')
     raw = base64.b64decode(data.get('source_b64', ''), validate=True) if data.get('source_b64') else None
     settings = data.get('settings') or {}
     try:
+        if op == 'mesh':
+            return mesh(raw)
         if op == 'recognize':
             return recognize_only(raw, settings)
         if op == 'develop':

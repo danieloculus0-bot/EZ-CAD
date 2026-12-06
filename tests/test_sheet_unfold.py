@@ -106,9 +106,15 @@ class FormedStepDevelopment(unittest.TestCase):
         window = (10 + BA + 13) * 10
         expected = 50 * (70 + BA) - math.pi * 9 - math.pi * 6.25 - slot - window
         self.assertAlmostEqual(r['blank']['area'], expected, places=4)
-        # the window splits the bend: two bend line segments on one axis
-        self.assertEqual(len(r['bends']), 2)
-        self.assertAlmostEqual(sum(b['length'] for b in r['bends']), 40, places=6)
+        # the window interrupts the bend: ONE bend (one allowance) with two
+        # centre-line segments totalling 40 of the 50 width
+        self.assertEqual(len(r['bends']), 1)
+        segs = r['bends'][0]['segments']
+        self.assertEqual(len(segs), 2)
+        self.assertAlmostEqual(sum(math.dist(*sg) for sg in segs), 40, places=6)
+        # a per-bend K override applies to the whole bend line, not one segment
+        ov = run(F.bracket_with_cutouts(), k_factor=.5, overrides={'0': {'k_factor': .33}})
+        self.assertAlmostEqual(ov['blank']['width'], 70 + F.ba(90, 3, 2, .33), places=6)
 
     def test_multi_axis_enclosure_with_corner_reliefs(self):
         W, D, H, R, t, g = 100, 70, 25, 2, 1.5, 3
@@ -362,8 +368,8 @@ class DxfAndDocument(unittest.TestCase):
             m = list(doc.modelspace())
             cut = [e for e in m if e.dxf.layer == 'CUT']
             self.assertEqual(len(cut), len(r['entities']))
-            self.assertEqual(sum(e.dxf.layer == 'BEND_UP' for e in m), 2)
-            self.assertEqual(sum(e.dxf.layer == 'BEND_TANGENT' for e in m), 4)
+            self.assertEqual(sum(e.dxf.layer == 'BEND_UP' for e in m), 2)        # 2 segments of one bend
+            self.assertEqual(sum(e.dxf.layer == 'BEND_TANGENT' for e in m), 2)
             self.assertEqual(sum(e.dxftype() == 'CIRCLE' for e in cut), 2)
             # no duplicated geometry: every cut LINE is unique
             keys = [tuple(sorted(((round(e.dxf.start.x, 7), round(e.dxf.start.y, 7)), (round(e.dxf.end.x, 7), round(e.dxf.end.y, 7)))))
@@ -468,6 +474,18 @@ class HttpRoute(unittest.TestCase):
             self.assertEqual(st, 200)
             self.assertEqual(doc['format'], U.FORMAT)
             self.assertEqual(len(doc['result']['bends']), 2)
+            st, mesh = post({'operation': 'mesh', 'source_b64': b64})
+            self.assertEqual(st, 200)
+            self.assertEqual(mesh['units'], 'mm')
+            self.assertTrue(all(len(f['tris']) % 3 == 0 and f['tris'] for f in mesh['faces']))
+            self.assertIn('plane', {f['kind'] for f in mesh['faces']})
+            c = http.client.HTTPConnection('127.0.0.1', server.server_port, timeout=30)
+            c.request('GET', '/sheet-unfold')
+            page = c.getresponse()
+            body = page.read()
+            c.close()
+            self.assertEqual(page.status, 200)
+            self.assertIn(b'/api/sheet-unfold', body)
             st, again = post({'operation': 'regenerate', 'document': doc, 'settings': {'k_factor': .3}})
             self.assertEqual(st, 200)
             self.assertAlmostEqual(doc['result']['blank']['width'] - again['result']['blank']['width'], .2 * 1.5 * math.pi, places=9)

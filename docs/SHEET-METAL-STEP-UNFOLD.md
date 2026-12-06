@@ -27,7 +27,7 @@ and Inventor with *Convert to Sheet Metal → Unfold*.
 | **Sharp inside corners (R=0, solid-modelled parts)**: opt-in `sharp_bend_radius`; concave sharp line edges join walls; inside-mold-line development flat = ΣL_in + BA − 2R·tan(θ/2); sharp or radius-t outer corners proven by corner-volume accounting; automatically develops from the inner side when an outer face is chosen; refuses radii whose strip would go negative | Done | `SharpCorners` |
 | **Countersunk / chamfered / tapered holes** in planar walls: exact cavity volume (side faces + caps sewn into a solid); DXF cuts the through profile and puts the surface profile on a `COUNTERSINK` layer with a NEAR/FAR SIDE note; correct from any stationary face | Done | `TaperedHoles` |
 | **Forming features** (dimples, embosses, louver footprints): detected as islands (a loop with material on its normal line); refused by default (`forming_feature`); opt-in `forming: "footprint"` keeps the footprint as flat material, draws the tool mark on a `FORM` layer, and keeps the volume proof via footprint-prism intersection; tangent-blended forms are excluded from the developable skin | Done | `FormingFeatures` |
-| Split cylinder faces merged into one bend; interrupted bend lines reported per segment | Done | `test_holes_slots_and_window_across_bend_preserved` |
+| Split cylinder faces merged into one bend; a bend line interrupted by a cut-out is ONE bend (one allowance, one K) drawn as several centre-line segments | Done | `test_holes_slots_and_window_across_bend_preserved` |
 | BA = θ(R + K t); global K, K-by-R/t table (interpolated), exact BA table rows, per-bend K or BA override | Done | `test_per_bend_override_and_bend_table`, `test_k_factor_variation_changes_blank_exactly` |
 | Bend deduction and outside setback reported (θ < 180°) | Done | bracket test |
 | Holes, slots, cut-outs, reliefs and windows crossing bends preserved; lines/arcs/circles exact, general curves sampled | Done | cut-out test (exact area) |
@@ -45,15 +45,24 @@ Every expected value in the tests is independent arithmetic (for example the
 issue's case-A bend: BA = π/2·(.125 + .5·.0747) = .25502 in). The results match
 to about 1e-9 in.
 
+## GUI
+
+`http://127.0.0.1:<port>/sheet-unfold` (served by the local app; new file
+`ezcad/sheet_unfold.html`, so no edits to shared `index.html`/`workshop.js`):
+- open a formed STEP or a saved `.ezflat`
+- shaded, orbitable formed-part view; click a planar face to make it stationary
+- K, output units, sharp-corner radius, forming mode and rip edges
+- *Recognize* shows thickness, faces, bends, the volume proof and every issue
+- *Develop* shows the flat preview (cut, bend UP/DOWN, FORM, COUNTERSINK) and
+  a bend table where per-bend K is editable
+- Flat DXF and Save .ezflat
+
+Verified with Playwright: open → pick face → develop → edit K → DXF, with no
+page errors. Still to do: a menu entry in the main window (owner of the shared
+shell) and drawing-view integration (#77).
+
 ## Not done yet (honest scope)
 
-- **GUI.** Issue #81 forbids new parallel edits to the shared `index.html` /
-  `workshop.js`, so nothing is wired into the window yet. The API is complete,
-  and a GUI owner can wire it as: *Import → Sheet Metal → Develop formed
-  STEP…* → pick a face in the viewport (send `fixed_face: {index}`) → preview
-  table (`recognize`) with K / table / per-bend overrides → *Develop* → DXF
-  download. Face indices are OCC face-map indices, the same order the kernel
-  uses for `face_meshes`. Coordinate with #79 (shared selection).
 - **Model-tree integration.** `.ezflat` is a standalone native document. Next
   step: a `sheet_import` feature in the parametric model (#80) that stores the
   source and settings so drawings (#77) can reference the flat view.
