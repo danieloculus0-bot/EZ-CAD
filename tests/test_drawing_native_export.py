@@ -18,6 +18,25 @@ def model():
 
 
 class NativeDrawingExportTests(unittest.TestCase):
+    def test_hole_diagnostics_report_missing_group_members_and_spacing_target(self):
+        part=model()
+        part['features'][0]['w']=50.8
+        part['features'][0]['h']=25.4
+        part['features'][-1]['x']=-6.35
+        part['features'].append(dict(part['features'][-1],id='h2',x=6.35))
+        specs={'callouts':[dict(id='group',feature_id='h',members=['h','missing'],at=[4,1.1],plus=.005,minus=.002)],
+               'locations':[dict(id='spacing',feature_id='h',kind='spacing',axis='X',target_id='missing',line_in=2.8,plus=.005,minus=.002),
+                            dict(id='baseline',feature_id='missing',kind='baseline',axis='X',datum='min',line_in=2.8)]}
+        request=dict(model=part,drawing={'scale':1},diagnose_hole_specs=specs)
+        before=copy.deepcopy(request)
+        data=execute(dict(request,format='DRAWING_PREVIEW'))
+        self.assertEqual([(i['id'],i['field']) for i in data['hole_reference_issues']],
+                         [('group','members:1'),('spacing','target_id'),('baseline','feature_id')])
+        self.assertEqual(data['dimensions'],[])
+        self.assertEqual(request,before)
+        with self.assertRaisesRegex(ValueError,'Hole diagnostics require a preview'):
+            execute(dict(request,format='ANSI_A_PDF'))
+
     def test_preview_export_modes_and_inspection_agree(self):
         part = model()
         original = copy.deepcopy(part)

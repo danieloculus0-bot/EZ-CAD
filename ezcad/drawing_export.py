@@ -14,6 +14,10 @@ def execute(data):
     if not isinstance(options, dict) or set(options) - {'item_ledger', 'scale', 'title', 'revision', 'sheet', 'title_block', 'dimensions', 'annotations', 'display_mode', 'section', 'detail', 'break_view', 'hole_dimensions', 'hole_locations', 'point_dimensions', 'view_offsets', 'balloon_positions', 'auxiliary_views', 'drawing_sketch'}:
         raise ValueError('Invalid drawing options')
     options = dict(options)
+    if 'diagnose_hole_specs' in data:
+        if fmt!='DRAWING_PREVIEW' or options.get('hole_dimensions') or options.get('hole_locations'):
+            raise ValueError('Hole diagnostics require a preview without rendered hole dimensions')
+        options['diagnose_hole_specs']=data['diagnose_hole_specs']
     if 'diagnose_points' in data:
         if fmt!='DRAWING_PREVIEW' or options.get('point_dimensions'):
             raise ValueError('Reference diagnostics require a preview without rendered point dimensions')
