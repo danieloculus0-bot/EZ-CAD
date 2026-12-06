@@ -58,7 +58,17 @@ const sketchCSS=document.createElement('style');sketchCSS.textContent='#new_sket
 const sessionRender=renderForm,sessionStart=startSketch,sessionFeature=startFeature,sessionDraw=drawSketch,sessionEdit=edit,sessionUnproject=sketchUnproject;
 let inferSketch=true,editDrag=null,snapHint='',isEditingProfile=false;
 const sketchActive=()=>draft?.type==='sketch'||draft?.type==='sketch_setup';
-function newSketchCommand(){if(draft){status('Finish or cancel the active command first',true);return}isEditingProfile=false;draft={id:uid(),name:'Sketch '+(model.features.filter(f=>f.type==='sketch').length+1),type:'sketch_setup',plane:'XY',offset:0};mode='model';points=[];renderForm();setView('iso');fit();status('Click a plane or planar face in the viewport')}
+function newSketchCommand(){if(draft){status('Finish or cancel the active command first',true);return}isEditingProfile=false;draft={id:uid(),name:'Sketch '+(model.features.filter(f=>f.type==='sketch').length+1),type:'sketch_setup',plane:'XY',offset:0};mode='model';points=[];renderForm();setView('iso');fitSketchTargets();status('Click a plane or planar face in the viewport')}
+function fitSketchTargets(){
+  const pts=[[0,0,0],...(mesh.datums||[]).map(d=>d.origin).filter(Boolean),...(mesh.vertices||[])];
+  if(pts.length===1){fit();return}
+  const lo=[Infinity,Infinity,Infinity],hi=[-Infinity,-Infinity,-Infinity];
+  for(const p of pts)for(let i=0;i<3;i++){lo[i]=Math.min(lo[i],p[i]);hi[i]=Math.max(hi[i],p[i])}
+  view.center=lo.map((v,i)=>(v+hi[i])/2);view.px=view.py=0;
+  const b=basis(),bounds=[0,0];
+  for(const p of pts){const q=sub(p,view.center);for(let i=0;i<2;i++)bounds[i]=Math.max(bounds[i],Math.abs(dot(q,b[i])))}
+  view.zoom=Math.max(.02,Math.min(500,.30*W()/Math.max(1,bounds[0]),.30*H()/Math.max(1,bounds[1])));draw();
+}
 function chooseSketchPlane(plane){const o=readNumeric('new_plane_offset');if(!Number.isFinite(o)||Math.abs(o)>1e6){status('Invalid plane offset',true);return}draft={...draft,type:'sketch',kind:null,plane,offset:o,x:0,y:0,w:60,h:40,r:15,rotation:0,points:[]};mode='sketch';points=[];cursor=null;fit();renderForm();draw();status('Select a sketch tool')}
 startSketch=function(kind){if(draft?.type==='sketch_setup'){status('Select a plane first',true);return}if(draft?.type==='sketch'&&draft.kind===kind)return;if(draft?.type==='sketch'&&draft.kind&&!confirm('Replace the current sketch profile?'))return;if(draft&&draft.type!=='sketch'){status('Finish or cancel the active command first',true);return}const existing=draft?.type==='sketch'?{id:draft.id,name:draft.name,plane:draft.plane,offset:draft.offset,reference:draft.reference,datum_ref:draft.datum_ref,face_source:draft.face_source,sketch_face:draft.sketch_face}:null;isEditingProfile=false;sessionStart(kind);if(existing){Object.assign(draft,existing);renderForm();draw()}};
 startFeature=function(type){if(sketchActive()){status('Finish Sketch before creating a feature',true);return}return sessionFeature(type)};
@@ -2421,14 +2431,18 @@ style.textContent=`
     return hits[0]?.o;
   }
   function hitSketchTarget(p){
-    const plane=hitPlane(p),face=frontFace(...p,mesh).hit;
-    if(plane)return {plane};
+    const plane=hitPlane(p),faceHit=frontFace(...p,mesh),face=faceHit.hit;
+    if(plane){
+      const label=Math.abs(p[0]-plane.label[0])<=plane.width/2&&Math.abs(p[1]-plane.label[1])<=11;
+      const [a,b,c,d]=plane.poly,z=Math.max(bary(a,b,c,...p),bary(a,c,d,...p));
+      if(label||z>=faceHit.z-1e-6||!face||face.ref.kind!=='PLANE')return {plane};
+    }
     if(face?.ref.kind==='PLANE'&&mesh.projection_source)return {face};
     return {};
   }
   function path(poly){ctx.beginPath();poly.forEach((p,i)=>i?ctx.lineTo(p[0],p[1]):ctx.moveTo(p[0],p[1]));ctx.closePath()}
   function drawPlanes(){
-    planes=[];const size=Math.min(120,Math.max(12,Math.min(W(),H())*.23/view.zoom));
+    planes=[];const size=Math.max(.001,Math.min(W(),H())*.23/view.zoom);
     // Positive/negative quadrants are chosen so the three planes fan out in the isometric view.
     const defs=[['XY','Top','#70bfff',[[0,0,0],[-size,0,0],[-size,-size,0],[0,-size,0]]],['XZ','Front','#f5bb76',[[0,0,0],[size,0,0],[size,0,size],[0,0,size]]],['YZ','Right','#a9d797',[[0,0,0],[0,size,0],[0,size,size],[0,0,size]]]];
     for(const d of mesh.datums||[]){
