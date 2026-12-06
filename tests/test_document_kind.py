@@ -63,6 +63,30 @@ class LinkedOccurrenceTests(unittest.TestCase):
         self.assertAlmostEqual(b.compound().Volume(), 2 * a.compound().Volume(), places=5)
         self.assertAlmostEqual(b.pose()['b'].Center().x - b.pose()['a'].Center().x, 101.6, places=5)
 
+    def test_occurrence_display_mesh_uses_exact_placement(self):
+        model = self.assembly(self.source())
+        original = preview(model)
+        self.assertEqual([p['component'] for p in original['occurrence_meshes']], ['a', 'b'])
+        model['features'][1].update(tx=127.0, ty=12.7, tz=-6.35)
+        moved = preview(model)
+        a, b = original['occurrence_meshes']
+        ma, mb = moved['occurrence_meshes']
+        self.assertEqual(a, ma)
+        self.assertAlmostEqual(moved['properties']['volume'], original['properties']['volume'], places=5)
+        self.assertEqual(b['triangles'], mb['triangles'])
+        self.assertEqual(len(b['vertices']), len(mb['vertices']))
+        for v, w in zip(b['vertices'], mb['vertices']):
+            for i, delta in enumerate((25.4, 12.7, -6.35)):
+                self.assertAlmostEqual(w[i] - v[i], delta, places=5)
+
+    def test_single_occurrence_remains_selectable(self):
+        model = self.assembly(self.source())
+        model['features'].pop()
+        meshes = preview(model)['occurrence_meshes']
+        self.assertEqual(len(meshes), 1)
+        self.assertEqual(meshes[0]['component'], 'a')
+        self.assertTrue(meshes[0]['triangles'])
+
     def test_wrong_cached_source_identity_is_rejected(self):
         source = self.source()
         source['document_id'] = 'b' * 32
