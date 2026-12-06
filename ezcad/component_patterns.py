@@ -14,6 +14,10 @@ def refresh_patterns(model):
     by_id={f['id']:f for f in features}
     if len(by_id)!=len(features):raise ValueError('Duplicate occurrence ID')
     generated={f['id'] for f in features if f.get('pattern_owner')}
+    hardware_ids={i for m in result.get('hardware_mates',[]) for i in m.get('ids',{}).values()}
+    from .parameters import resolve
+    resolved,_=resolve(result)
+    resolved_by_id={f['id']:f for f in resolved['features']}
     if (result.get('mechanical_relationships') or result.get('assembly_mates') or result.get('closed_loop') or result.get('loop_closure')):
         raise ValueError('Component patterns currently require independent root placements')
     if any(f.get('parent') in generated for f in features if f['id'] not in generated):
@@ -33,11 +37,12 @@ def refresh_patterns(model):
         return np.array([val(x) for x in v],float)
     for rec in records:
         ident=rec.get('id'); seed=by_id.get(rec.get('seed'))
-        if not isinstance(ident,str) or not ident or ident in owners or not seed or seed.get('pattern_owner') or seed.get('type')!='component' or seed.get('suppressed') or seed.get('parent') or (seed.get('joint') or {}).get('kind','fixed')!='fixed':
+        if not isinstance(ident,str) or not ident or ident in owners or not seed or seed['id'] in hardware_ids or seed.get('pattern_owner') or seed.get('type')!='component' or seed.get('suppressed') or seed.get('parent') or (seed.get('joint') or {}).get('kind','fixed')!='fixed':
             raise ValueError('Select an independent active root component as pattern seed')
         owners.add(ident)
-        origin=np.array([val(seed.get(k,0)) for k in ('tx','ty','tz')])
-        rotation=Rotation.from_euler('xyz',[val(seed.get(k,0)) for k in ('rx','ry','rz')],degrees=True)
+        pose_seed=resolved_by_id[seed['id']]
+        origin=np.array([val(pose_seed.get(k,0)) for k in ('tx','ty','tz')])
+        rotation=Rotation.from_euler('xyz',[val(pose_seed.get(k,0)) for k in ('rx','ry','rz')],degrees=True)
         placements=[]
         kind=rec.get('kind')
         if kind=='rectangular':
@@ -69,7 +74,7 @@ def refresh_patterns(model):
             from .drawing_hole_references import _measure
             from .parameters import resolve
             from .kernel import rebuild
-            driver=by_id.get(rec.get('driver'))
+            driver=resolved_by_id.get(rec.get('driver'))
             if not driver or driver.get('pattern_owner') or driver.get('suppressed') or driver.get('parent') or (driver.get('joint') or {}).get('kind','fixed')!='fixed' or driver['id']==seed['id']:
                 raise ValueError('Select a separate active fixed root hole-pattern component')
             doc,_=resolve(driver['document'])
