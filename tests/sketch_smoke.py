@@ -183,6 +183,21 @@ try:
         page.keyboard.press('Control+y')
         assert page.evaluate(snapshot_js)==after
         page.wait_for_function("document.querySelector('#sketch_dof').textContent==='2 DOF remaining'")
+        # Moving the on-canvas annotation is a single independent history entry.
+        x,y=page.evaluate("sketchProject(draft.region_dimension_positions[draft.region_constraints[0].parameter_id])")
+        page.mouse.move(box['x']+x,box['y']+y);page.mouse.down()
+        page.mouse.move(box['x']+x+35,box['y']+y-20,steps=8);page.mouse.up()
+        moved=page.evaluate(snapshot_js)
+        assert moved!=after
+        old_state,new_state=json.loads(after),json.loads(moved)
+        assert old_state.pop('positions')!=new_state.pop('positions')
+        assert old_state==new_state
+        page.keyboard.press('Control+z')
+        assert page.evaluate(snapshot_js)==after
+        page.keyboard.press('Control+y')
+        assert page.evaluate(snapshot_js)==moved
+        page.keyboard.press('Control+z')
+        assert page.evaluate(snapshot_js)==after
         # A new committed gesture after undo invalidates redo; a construction line is
         # a separate transaction and cannot overwrite the recovered circle geometry.
         page.keyboard.press('Control+z')
