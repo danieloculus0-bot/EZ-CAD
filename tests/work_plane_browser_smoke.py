@@ -209,6 +209,45 @@ try:
             with page.expect_download() as result:page.locator('#save').click()
             path=Path(tmp)/'spatial-sketch.ezcad';result.value.save_as(path)
             page.locator('#file').set_input_files(str(path));ready();check_path(152.4)
+        # Project an actual top corner onto a moving midplane, then place an
+        # exact free endpoint on the Front plane using fractional-inch input.
+        page.locator('[data-view=top]').click()
+        page.locator('#offset_datum').click();page.locator('#datum_graph_mid').click()
+        page.locator('#datum_graph_pick').click();click_world([0,0,152.4])
+        page.locator('[data-view=bottom]').click()
+        page.locator('#datum_graph_pick').click();click_world([0,0,0]);live();apply()
+        projection_plane=page.evaluate('selected')
+        page.locator('[data-feature=path]').click()
+        page.locator('#spatial_sketch_plane').select_option('datum:'+projection_plane)
+        page.locator('#spatial_project').check()
+        page.locator('[data-view=top]').click()
+        click_world([38.1,50.8,152.4])
+        page.wait_for_function("document.querySelector('#spatial_sketch_count')?.textContent==='1 vertices'")
+        page.locator('#spatial_project').uncheck()
+        page.locator('#spatial_sketch_plane').select_option('origin:XZ')
+        page.locator('#spatial_sketch_normal').click()
+        click_world([76.2,0,0])
+        page.locator('#spatial_u').fill('3 1/4')
+        page.locator('#spatial_v').fill('1/2')
+        page.locator('#spatial_set_point').click()
+        page.wait_for_function("document.querySelector('#spatial_sketch_count')?.textContent==='2 vertices'&&!document.querySelector('#apply')?.disabled")
+        apply()
+        projected_id=page.evaluate('selected')
+        def check_projected(height):
+            p=page.evaluate('(id)=>mesh.spatial_paths.find(p=>p.id===id)',projected_id)
+            assert abs(p['points'][0][2]-height/2)<1e-6
+            assert abs(p['points'][1][0]-82.55)<1e-6
+            assert abs(p['points'][1][1])<1e-6
+            assert abs(p['points'][1][2]-12.7)<1e-6
+            rows=page.evaluate('(id)=>model.features.find(f=>f.id===id).path_sources',projected_id)
+            assert rows[0]['project_plane']['datum_ref']==projection_plane
+        check_projected(152.4)
+        page.get_by_text('Extrude 1',exact=True).dblclick()
+        page.locator('#f_distance').fill('8');apply();check_projected(203.2)
+        with tempfile.TemporaryDirectory() as tmp:
+            with page.expect_download() as result:page.locator('#save').click()
+            path=Path(tmp)/'projected-sketch.ezcad';result.value.save_as(path)
+            page.locator('#file').set_input_files(str(path));ready();check_projected(203.2)
         assert not errors,errors
         browser.close()
     print('PASS: graphical face offset and midplane, exact preview, upstream regeneration and native reopen')
