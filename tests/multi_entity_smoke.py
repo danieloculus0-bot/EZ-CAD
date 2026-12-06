@@ -307,6 +307,46 @@ try:
         page.locator('#apply').click()
         page.wait_for_function("!draft && model.features.length===3",timeout=20000)
         assert abs(page.evaluate('mesh.properties.volume')-7960)<.02
+        # An invalid per-edge radius must remain invalid after another pick.
+        # Actual mouse selection and keyboard input, no direct draft mutation.
+        page.evaluate("""async()=>await commit({version:1,units:'in',features:[
+            {id:'base',name:'Block profile',type:'sketch',kind:'rectangle',plane:'XY',x:0,y:0,w:40,h:20},
+            {id:'plate',name:'Block',type:'extrude',sketch:'base',distance:10}
+        ]},'plate')""")
+        page.locator('[data-view=top]').click();page.locator('#fit').click()
+        page.locator('[data-feature=fillet]').click()
+        page.locator('#fillet_mode').select_option('individual')
+        page.mouse.click(*model_screen([0,-10,0]))
+        page.locator('#edge_select_other').get_by_role('button',name='Hidden edge',exact=False).click()
+        page.locator('#individual_radius_0').fill('invalid')
+        assert page.locator('#individual_radius_0').get_attribute('aria-invalid')=='true'
+        page.mouse.click(*model_screen([0,10,0]))
+        page.locator('#edge_select_other').get_by_role('button',name='Hidden edge',exact=False).click()
+        assert page.locator('#individual_radius_0').input_value()==''
+        assert page.locator('#individual_radius_0').get_attribute('aria-invalid')=='true'
+        page.locator('#apply').click()
+        assert page.evaluate('!!draft && model.features.length===2 && draft.edge_radii[0]===null')
+        page.locator('#individual_radius_0').fill('1 mm')
+        page.locator('#individual_radius_1').fill('2 mm')
+        page.locator('#apply').click()
+        page.wait_for_function("!draft && model.features.length===3",timeout=20000)
+        assert page.evaluate('model.features.at(-1).edge_radii')==[1,2]
+        assert abs(page.evaluate('mesh.properties.volume')-(8000-40*5*(1-math.pi/4)))<.02
+        # Open two opposite walls using ordinary face clicks and view controls.
+        page.evaluate("""async()=>await commit({version:1,units:'in',features:[
+            {id:'base',name:'Block profile',type:'sketch',kind:'rectangle',plane:'XY',x:0,y:0,w:40,h:20},
+            {id:'plate',name:'Block',type:'extrude',sketch:'base',distance:10}
+        ]},'plate')""")
+        page.locator('[data-feature=shell]').click()
+        for v in ('front','back'):
+            page.locator('[data-view='+v+']').click();page.locator('#fit').click()
+            point=model_screen([0,0,5])
+            page.mouse.move(*point);page.mouse.click(*point)
+        assert page.evaluate('draft.face_refs.length')==2
+        page.locator('#f_size').fill('1 mm')
+        page.locator('#apply').click()
+        page.wait_for_function("!draft && model.features.length===3",timeout=20000)
+        assert abs(page.evaluate('mesh.properties.volume')-(400-38*8)*20)<.02
         # Physical mass, independent appearance, and native undo/redo.
         page.evaluate("""async()=>await commit({version:1,units:'in',features:[
             {id:'base',name:'Material profile',type:'sketch',kind:'rectangle',plane:'XY',x:0,y:0,w:50.8,h:25.4},
