@@ -53,6 +53,75 @@ def native_circle_points(projected, rims):
     return result
 
 
+def native_slot_points(model, pose, projected, mode):
+    """Bind both visible semicircular ends to the native slot sketch and cut.
+
+    Restrict provenance to a single slot extrusion or one rectangular base
+    with one slot cut. Verify both exact projected arcs, including radius
+    and directed apex. Complex histories retain coordinate references.
+    """
+    if mode=='wireframe' or set(pose)!={'part'}:
+        return {}
+    from .parameters import resolve
+    from .kernel import sketch_workplane
+    resolved,_=resolve(model)
+    active=[f for f in resolved.get('features',[]) if not f.get('suppressed')]
+    if len(active)==2:
+        sketch,extrusion=active
+        if extrusion.get('operation','join')!='join':
+            return {}
+    elif len(active)==4:
+        base,body,sketch,extrusion=active
+        if (base.get('type')!='sketch' or base.get('kind')!='rectangle'
+                or body.get('type')!='extrude' or body.get('sketch')!=base.get('id')
+                or body.get('operation','join')!='join' or extrusion.get('operation')!='cut'):
+            return {}
+    else:
+        return {}
+    if (sketch.get('type')!='sketch' or sketch.get('kind')!='slot'
+            or extrusion.get('type')!='extrude' or extrusion.get('sketch')!=sketch.get('id')
+            or extrusion.get('taper',0) or extrusion.get('body_target')
+            or any(sketch.get(k) for k in ('tilt_x','tilt_y','_frame','datum_ref','profile_ref',
+                'face_source','projected_edges','projection_profile','region_edge_source',
+                'region_projection_source')) or len(pose['part'].Solids())!=1):
+        return {}
+    plane_name=sketch.get('plane','XY')
+    view={'XY':'TOP','XZ':'FRONT','YZ':'RIGHT'}.get(plane_name)
+    if view not in projected:
+        return {}
+    plane=sketch_workplane(sketch).plane
+    indices=['XYZ'.index(axis) for axis in AXES[view]]
+    def project(x,y):
+        q=plane.toWorldCoords((x,y,0)).toTuple()
+        return tuple(q[i] for i in indices)
+    x,y=float(sketch['x']),float(sketch['y'])
+    length,width=float(sketch['w']),float(sketch['h'])
+    if not all(math.isfinite(v) for v in (x,y,length,width)) or not length>width>0:
+        return {}
+    angle=math.radians(float(sketch.get('rotation',0)))
+    ux,uy=math.cos(angle),math.sin(angle)
+    arcs=_arcs(projected,view)
+    radius=width/2
+    half=(length-width)/2
+    result={}
+    for side,sign in (('start',-1),('end',1)):
+        cx,cy=x+sign*half*ux,y+sign*half*uy
+        center=project(cx,cy)
+        apex=project(x+sign*length/2*ux,y+sign*length/2*uy)
+        endpoints=sorted((project(cx-radius*uy,cy+radius*ux),
+                          project(cx+radius*uy,cy-radius*ux)))
+        expected=(endpoints[0],apex,endpoints[1])
+        eligible=[sig for sig,pts in arcs.items() if len(sig)==3 and 'arc_center' in pts
+                  and math.dist(pts['arc_center'],center)<=1e-5
+                  and all(math.dist(a,b)<=1e-5 for a,b in zip(sig,expected))]
+        if len(eligible)!=1 or eligible[0] in result:
+            return {}
+        result[eligible[0]]={'scheme':'slot-end-v1','sketch':sketch['id'],
+                             'extrusion':extrusion['id'],'plane':plane_name,
+                             'operation':extrusion.get('operation','join'),'end':side}
+    return {view:result}
+
+
 def native_prism_edges(model, pose, projected, mode):
     """Feature-provenance roles for complete visible simple rectangular edges.
 
@@ -117,7 +186,8 @@ def point_targets(projected,transforms,display_mode,sketch=None,native=None,pris
                                 **({'native_edge':identity} if identity else {})})
         for signature,points in sorted(_arcs(projected,view).items()):
             key=(native or {}).get(view,{}).get(signature)
-            identity={'feature_id':key[0],'role':key[1]} if key else {}
+            identity=({'native_slot':key} if isinstance(key,dict) else
+                      {'feature_id':key[0],'role':key[1]} if key else {})
             for kind,point in points.items():
                 targets.append({'view':view,'arc':[list(p) for p in signature],'t':kind,'kind':kind,
                                 'point':list(transforms[view](point)),**identity})
@@ -139,6 +209,14 @@ def _resolve(ref,edges,arcs=None,sketch=None,view=None,native=None,prisms=None):
         if len(found)!=1 or found[0] not in edges:
             raise ValueError('Stale or ambiguous native projected edge reference; reselect geometry')
         return tuple(a+(b-a)*t for a,b in zip(*found[0]))
+    if isinstance(ref,dict) and set(ref)=={'native_slot','t'}:
+        identity,kind=ref['native_slot'],ref['t']
+        if not isinstance(identity,dict) or kind not in ('arc_apex','arc_center'):
+            raise ValueError('Invalid native slot point reference')
+        found=[sig for sig,key in (native or {}).get(view,{}).items() if key==identity]
+        if len(found)!=1 or kind not in (arcs or {}).get(found[0],{}):
+            raise ValueError('Stale or ambiguous native slot point reference; reselect geometry')
+        return arcs[found[0]][kind]
     if isinstance(ref,dict) and set(ref)=={'feature_id','role','t'}:
         fid,role,kind=ref['feature_id'],ref['role'],ref['t']
         if not isinstance(fid,str) or not fid or role not in ('bore','head') or kind not in (
@@ -339,7 +417,8 @@ def render_points(root,specs,projected,transforms,slots,mode,occupied,sketch=Non
         derived={ (sketch or {}).get(s[k].get('sketch'),{}).get('kind') for k in ('first','second','vertex') if isinstance(s.get(k),dict) and isinstance(s[k].get('sketch'),str)}
         associative=any(isinstance(s.get(k),dict) and 'feature_id' in s[k] for k in ('first','second','vertex'))
         edge_associative=any(isinstance(s.get(k),dict) and 'native_edge' in s[k] for k in ('first','second','vertex'))
-        provenance=(' - NATIVE EDGE POINT' if edge_associative else '')+(' - NATIVE HOLE POINT' if associative else '')+(' - VIRTUAL SHARP' if virtual else '')+(' - CENTERLINE' if 'centerline' in derived else '')+(' - BOLT CIRCLE' if 'bolt_circle' in derived else '')+(' - MANUAL DRAWING POINT' if manual else '')
+        slot_associative=any(isinstance(s.get(k),dict) and 'native_slot' in s[k] for k in ('first','second','vertex'))
+        provenance=(' - NATIVE SLOT POINT' if slot_associative else '')+(' - NATIVE EDGE POINT' if edge_associative else '')+(' - NATIVE HOLE POINT' if associative else '')+(' - VIRTUAL SHARP' if virtual else '')+(' - CENTERLINE' if 'centerline' in derived else '')+(' - BOLT CIRCLE' if 'bolt_circle' in derived else '')+(' - MANUAL DRAWING POINT' if manual else '')
         if direction == 'angular':
             if s.get('notation','inline')!='inline':
                 raise ValueError('Angular dimensions support inline notation only')

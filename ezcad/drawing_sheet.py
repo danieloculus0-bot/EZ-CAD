@@ -9,7 +9,7 @@ from .drawing_dimension_graphics import render_dimensions
 from .drawing_hole_dimensions import render_holes
 from .drawing_hole_locations import render_locations
 from .drawing_snap import snap_targets
-from .drawing_point_dimensions import point_targets, render_points, render_sketch, native_circle_points, native_prism_edges
+from .drawing_point_dimensions import point_targets, render_points, render_sketch, native_circle_points, native_prism_edges, native_slot_points
 from .drawing_gdt import render_annotations
 from .drawing_bom import build_bom, bom_csv
 from .drawing_projection import project_edges
@@ -229,6 +229,8 @@ def render_sheet(model, posed_shapes, prior_items=None, scale=None, title='Assem
     native_rims={}
     hole_snaps=snap_targets(model,posed_shapes,projected,transforms,scale,display_mode,native_rims)
     native_points=native_circle_points(projected,native_rims)
+    for view,items in native_slot_points(model,posed_shapes,projected,display_mode).items():
+        native_points.setdefault(view,{}).update(items)
     prism_points=native_prism_edges(model,posed_shapes,projected,display_mode)
     drawing_sketch=[] if drawing_sketch is None else drawing_sketch
     sketch=render_sketch(root,drawing_sketch,projected,transforms,slots,display_mode)

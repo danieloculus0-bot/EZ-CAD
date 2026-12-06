@@ -99,6 +99,43 @@ class PointDimensionsTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError,'Stale or ambiguous native hole point'):
             execute(dict(request,format='DRAWING_PREVIEW'))
 
+    def test_native_slot_points_follow_length_width_rotation_and_reject_replacement(self):
+        part=model()
+        part['features']=part['features'][:2]
+        part['features'][0].update(w=50.8,h=38.1)
+        part['features']+= [
+            dict(id='slot',type='sketch',kind='slot',plane='XY',offset=6.35,
+                 x=0,y=0,w=25.4,h=6.35,rotation=0),
+            dict(id='slot-cut',type='extrude',sketch='slot',distance=-6.35,operation='cut')]
+        request={'model':part,'drawing':{'scale':1}}
+        preview=execute(dict(request,format='DRAWING_PREVIEW'))
+        def ref(end,kind):
+            t=next(r for r in preview['point_targets'] if r['view']=='TOP'
+                   and r.get('native_slot',{}).get('end')==end and r['kind']==kind)
+            return dict(native_slot=t['native_slot'],t=t['t'])
+        origin=preview['view_frames']['TOP']['origin']
+        dims=[dict(id='overall',view='TOP',direction='aligned',
+                   first=ref('start','arc_apex'),second=ref('end','arc_apex'),
+                   at=[origin[0],origin[1]+.65],plus=.005,minus=.005),
+              dict(id='centers',view='TOP',direction='aligned',
+                   first=ref('start','arc_center'),second=ref('end','arc_center'),
+                   at=[origin[0],origin[1]-.45],plus=.002,minus=.002)]
+        request['drawing']['point_dimensions']=dims
+        before=execute(dict(request,format='DRAWING_PREVIEW'))
+        self.assertEqual([d['nominal_text'] for d in before['dimensions']],['1.000','0.750'])
+        for angle in (30,90,180):
+            with self.subTest(angle=angle):
+                part['features'][-2].update(w=31.75,h=12.7,rotation=angle)
+                after=execute(dict(request,format='DRAWING_PREVIEW'))
+                self.assertEqual([d['nominal_text'] for d in after['dimensions']],['1.250','0.750'])
+                rows,_=native_rows(after)
+                self.assertEqual([(r['nominal'],r['lsl'],r['usl']) for r in rows],
+                                 [(1.25,1.245,1.255),(.75,.748,.752)])
+                self.assertTrue(all('NATIVE SLOT POINT' in r['reference_location'] for r in rows))
+        part['features'][-1]['id']='replacement'
+        with self.assertRaisesRegex(ValueError,'Stale or ambiguous native slot point'):
+            execute(dict(request,format='DRAWING_PREVIEW'))
+
     def test_native_slot_overall_length_and_center_spacing_are_independent(self):
         import math
         import cadquery as cq

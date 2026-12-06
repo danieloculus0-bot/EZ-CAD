@@ -620,7 +620,7 @@ function openEditor(){
       else{
         cancelSnap();
         try{const tol=toleranceInput(old,angular);if(!tol){note.textContent='Dimension cancelled';return;}
-          const ref=r=>r.sketch?{sketch:r.sketch,t:r.t}:r.feature_id?{feature_id:r.feature_id,role:r.role,t:r.t}:r.native_edge?{native_edge:r.native_edge,t:r.t}:r.arc?{arc:r.arc,t:r.t}:{edge:r.edge,t:r.t};
+          const ref=r=>r.sketch?{sketch:r.sketch,t:r.t}:r.feature_id?{feature_id:r.feature_id,role:r.role,t:r.t}:r.native_edge?{native_edge:r.native_edge,t:r.t}:r.native_slot?{native_slot:r.native_slot,t:r.t}:r.arc?{arc:r.arc,t:r.t}:{edge:r.edge,t:r.t};
           const d={id:id||(globalThis.crypto?.randomUUID?.()||'point-'+Date.now()),view:first.view,first:ref(first),second:ref(second),direction,at:p,...(angular?{vertex:ref(vertex)}:{}),...tol};
           refresh(block,sheet,dimensions,ledger,annotations,scale,displayMode,section,detail,breakView,holeDimensions,holeLocations,[...pointDimensions.filter(v=>v.id!==id),d]);
         }catch(err){note.textContent=err.message;}return;
