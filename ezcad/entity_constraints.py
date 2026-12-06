@@ -105,6 +105,21 @@ def solve_entities(entities,constraints,drag=None,projected=None):
                 target=math.radians(value)
                 u=direction(x,i,'start')
                 out.extend([u[0]-math.cos(target),u[1]-math.sin(target)])
+            elif t=='centerline_diameter':
+                # Construction lines are fixed sketch references, not material
+                # entities. Store their endpoints with the dimension so the
+                # solver and native regeneration use the same infinite axis.
+                axis=c.get('axis')
+                if not isinstance(axis,list) or len(axis)!=2:
+                    raise ValueError('Select a construction centerline')
+                start,end=map(_vec,axis)
+                if _norm(end-start)<=TOL:
+                    raise ValueError('Centerline must have nonzero length')
+                value=float(c.get('value'))
+                side=c.get('side',1)
+                if not math.isfinite(value) or not TOL<value<=1e6 or side not in (-1,1):
+                    raise ValueError('Invalid centerline diameter')
+                out.append(_cross(_unit(end-start),point(x,i,ra)-start)-side*value/2)
             elif t=='point_line_distance':
                 j=idx(c,'b')
                 if i==j or kinds[j]!='line':raise ValueError('Select a point and a separate straight line')
