@@ -100,5 +100,51 @@ class LinkedOccurrenceTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'Grounded occurrences'):
             rebuild(model)
 
+class NestedOccurrenceTests(unittest.TestCase):
+    def fixture(self, depth=12.7):
+        import copy
+        part=LinkedOccurrenceTests().source(depth)
+        sub=LinkedOccurrenceTests().assembly(part)
+        sub['document_id']='b'*32
+        sub['features'][0]['id']='leg-1'
+        sub['features'][1]['id']='leg-2'
+        def occurrence(i, tx, rz):
+            return {'id':i,'type':'component','document':copy.deepcopy(sub),
+                    'source_link':{'document_id':sub['document_id'],'filename':'Frame.EZasm'},
+                    'grounded':i=='left','tx':tx,'rz':rz}
+        top=document('assembly',[occurrence('left',0,0),occurrence('right',250,90)])
+        top['document_id']='c'*32
+        return top
+
+    def test_nested_composed_placement_and_round_trip(self):
+        import json
+        from ezcad.motion import Assembly
+        top=self.fixture()
+        restored=json.loads(json.dumps(top))
+        asm=Assembly(restored,rebuild)
+        self.assertEqual(list(asm.parts),['left','right'])
+        self.assertEqual(len(asm.compound().Solids()),4)
+        a,b=asm.pose()['left'],asm.pose()['right']
+        self.assertAlmostEqual(a.Center().x,50.8,places=5)
+        self.assertAlmostEqual(b.Center().x,250,places=5)
+        self.assertAlmostEqual(b.Center().y,50.8,places=5)
+        p=preview(restored)
+        self.assertEqual([x['component'] for x in p['occurrence_meshes']],['left','right'])
+        revised=self.fixture(25.4)
+        self.assertAlmostEqual(rebuild(revised).Volume(),2*rebuild(top).Volume(),places=5)
+        self.assertEqual([x['id'] for x in revised['features']],['left','right'])
+
+    def test_recursive_source_identity_and_unlinked_nested_rejected(self):
+        top=self.fixture()
+        sub=top['features'][0]['document']
+        sub['document_id']=top['document_id']
+        top['features'][0]['source_link']['document_id']=top['document_id']
+        with self.assertRaisesRegex(ValueError,'Circular assembly reference'):
+            rebuild(top)
+        top=self.fixture()
+        del top['features'][0]['source_link']
+        with self.assertRaisesRegex(ValueError,'linked native assembly'):
+            rebuild(top)
+
 if __name__ == '__main__':
     unittest.main()
