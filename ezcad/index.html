@@ -1038,7 +1038,7 @@ function expandSketchPatterns(entities,patterns){
       if(hit){dimGesture={session,row:session.constraints[hit.i],start:loc(e),moved:false};c.setPointerCapture(e.pointerId);return}
       if(session.tool==="dimension"){
         if(dimPending?.session===session){const row=dimPending.row,screen=loc(e),position=sketchUnproject(...screen);dimPending=null;editDimension(row,screen,position);draw();return}
-        try{const i=pick(sketchUnproject(...loc(e))),row=dimRow(i);if(!row)throw Error("Select a line, circle or arc");const existing=session.constraints.find(x=>x.parameter_id===row.parameter_id);if(existing){editDimension(row,loc(e));return}dimPending={session,row,position:sketchUnproject(...loc(e))};session.selectedEntity=i;status("Click to place dimension, then enter a value");draw()}catch(err){status(err.message,true)}return
+        try{const i=pick(sketchUnproject(...loc(e))),row=dimRow(i);if(!row)throw Error("Select a line, circle or arc");const existing=session.constraints.find(x=>x.parameter_id===row.parameter_id);if(existing){editDimension(row,loc(e));return}dimPending={session,row,position:sketchUnproject(...loc(e))};session.selectedEntity=i;renderForm();status("Click to place dimension, then enter a value");draw()}catch(err){status(err.message,true)}return
       }
     }
     if(session.tool==="drag"&&!session.relationPick){try{session.dragPoint=pickDrag(sketchUnproject(...loc(e)));session.dragPreview=null;session.lastPreviewAt=0}catch(err){status(err.message,true);return}}
