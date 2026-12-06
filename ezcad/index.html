@@ -1441,6 +1441,9 @@ function moveMixedHandle(loop,handle,p){
     reset();session={kind,model,draft,data:selectionGeometry(),callback};
     say(kind==='datum_point'?'Click a construction point or straight-edge endpoint':kind==='datum_curve'?'Click the desired position along a native edge':kind==='datum_curved_face'?'Click a curved face':'Click a straight edge; select through for hidden geometry');draw();
   };
+  window.ezcadCancelGeometryPick=callback=>{
+    if(session?.callback===callback){reset();draw()}
+  };
   zoom.onclick=()=>arm('zoom');normal.onclick=()=>arm('normal');
   through.onclick=()=>{selectThrough=!selectThrough;through.setAttribute('aria-pressed',String(selectThrough));if(valid()){menu.hidden=true;hover=null;draw()}else say(selectThrough?'Select through enabled for navigation picks':'Select through disabled')};
   function hits(x,y){
@@ -1743,6 +1746,88 @@ function moveMixedHandle(loop,handle,p){
     ctx.save();ctx.beginPath();corners.forEach((p,i)=>i?ctx.lineTo(p[0],p[1]):ctx.moveTo(p[0],p[1]));ctx.closePath();
     ctx.fillStyle='#c5a0ff38';ctx.strokeStyle='#c5a0ff';ctx.lineWidth=1.5;ctx.fill();ctx.stroke();
     const center=project(frame.origin);ctx.fillStyle='#e0c9ff';ctx.font='12px Segoe UI';ctx.fillText('Work plane preview',center[0]+8,center[1]-8);ctx.restore();
+  };
+})();
+</script>
+<script id="spatial-inspect-script">
+(function(){
+  // All measurements use exact native model-space points, never screen deltas.
+  function spatialMeasure(points,kind){
+    const n=kind==='angle'?3:2;
+    if(!Array.isArray(points)||points.length!==n||points.some(p=>!Array.isArray(p)||p.length!==3||p.some(v=>!Number.isFinite(v))))throw Error('Select valid model points');
+    if(kind==='distance'){
+      const delta=sub(points[1],points[0]);
+      return {distance:Math.hypot(...delta),delta};
+    }
+    if(kind!=='angle')throw Error('Unknown measurement');
+    const a=sub(points[0],points[1]),b=sub(points[2],points[1]),la=Math.hypot(...a),lb=Math.hypot(...b);
+    if(Math.min(la,lb)<1e-7)throw Error('Angle legs must have nonzero length; choose distinct points');
+    const u=a.map(v=>v/la),v=b.map(v=>v/lb);
+    return {angle:Math.atan2(Math.hypot(...cross(u,v)),dot(u,v))*180/Math.PI};
+  }
+  window.ezcadSpatialMeasure=spatialMeasure;
+  let session=null;
+  const alive=s=>s&&session===s&&s.base===model&&!draft&&mode==='model'&&s.panel.isConnected;
+  function dispose(){
+    const s=session;session=null;
+    if(s)window.ezcadCancelGeometryPick(s.pick);
+  }
+  function start(kind){
+    if(draft||mode!=='model'){status('Finish the active command before measuring',true);return}
+    dispose();
+    const host=$('form');
+    host.innerHTML='<h3>Spatial Inspect</h3><div id="spatial_inspect_panel"><div class="actions"><button id="spatial_distance">Point distance</button><button id="spatial_angle">Three-point angle</button></div><p id="spatial_prompt" aria-live="polite"></p><p id="spatial_result" aria-live="polite"></p><div class="actions"><button id="spatial_pick">Pick next point</button><button id="spatial_clear">Clear</button><button id="spatial_back">Back</button></div></div>';
+    const s={kind,base:model,panel:$('spatial_inspect_panel'),points:[],pick:null};session=s;
+    const count=kind==='angle'?3:2;
+    $('spatial_distance').setAttribute('aria-pressed',String(kind==='distance'));
+    $('spatial_angle').setAttribute('aria-pressed',String(kind==='angle'));
+    function refresh(){
+      if(!alive(s))return;
+      const length=v=>Number((v/lengthScale()).toPrecision(9))+' '+lengthUnit();
+      $('spatial_prompt').textContent=s.points.length===count?'Measurement complete':kind==='angle'?['Pick first leg endpoint','Pick the common vertex','Pick second leg endpoint'][s.points.length]:'Pick point '+(s.points.length+1)+' of 2';
+      const result=$('spatial_result');result.textContent='';
+      if(s.points.length===count){
+        try{
+          const m=spatialMeasure(s.points,kind);
+          result.textContent=kind==='distance'?'Distance: '+length(m.distance)+' | ΔX '+length(m.delta[0])+' | ΔY '+length(m.delta[1])+' | ΔZ '+length(m.delta[2]):'Angle: '+Number(m.angle.toPrecision(9))+'°';
+        }catch(e){result.textContent=e.message}
+      }
+      $('spatial_pick').disabled=s.points.length===count;
+      draw();
+    }
+    function arm(){
+      if(alive(s)&&s.points.length<count)window.ezcadPickDatumGeometry('datum_point',s.pick);
+    }
+    s.pick=(item)=>{
+      if(!alive(s)||s.points.length>=count)return;
+      const point=item.points?.[0];
+      if(!point||point.length!==3||point.some(v=>!Number.isFinite(v)))return;
+      if(kind==='angle'&&s.points.length&&Math.hypot(...sub(point,s.points.at(-1)))<1e-7){status('Choose a distinct point for the angle leg',true);arm();return}
+      s.points.push([...point]);refresh();arm();
+    };
+    $('spatial_distance').onclick=()=>start('distance');
+    $('spatial_angle').onclick=()=>start('angle');
+    $('spatial_pick').onclick=arm;
+    $('spatial_clear').onclick=()=>{window.ezcadCancelGeometryPick(s.pick);s.points=[];refresh();arm()};
+    $('spatial_back').onclick=()=>{dispose();inspectNativeGeometry();draw()};
+    refresh();arm();
+  }
+  window.ezcadStartSpatialInspect=start;
+  const oldRender=renderForm;
+  renderForm=function(){dispose();oldRender()};
+  const oldDraw=draw;
+  draw=function(){
+    oldDraw();
+    const s=session;
+    if(!alive(s)||!s.points.length)return;
+    const pts=s.points.map(p=>project(p));
+    ctx.save();
+    for(let i=1;i<pts.length;i++)line(pts[i-1],pts[i],'#ffcf70',2);
+    for(const [i,p] of pts.entries()){
+      ctx.fillStyle='#ffcf70';ctx.beginPath();ctx.arc(p[0],p[1],4,0,2*Math.PI);ctx.fill();
+      ctx.font='12px Segoe UI';ctx.fillText(String(i+1),p[0]+8,p[1]-8);
+    }
+    ctx.restore();
   };
 })();
 </script>
