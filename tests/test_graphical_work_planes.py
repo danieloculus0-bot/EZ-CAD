@@ -284,3 +284,53 @@ class GraphicalWorkPlanes(unittest.TestCase):
         self.assertIsNone(prefix['properties'])
         self.assertEqual(prefix['datums'],[])
         self.assertEqual([p['id'] for p in prefix['construction']],['p'])
+
+    def test_projected_whole_edges_and_linked_endpoints(self):
+        doc=base();data=preview(doc);r=refs(doc)
+        edge=lambda role:next(v for v in data['edge_refs'] if v.get('topology',{}).get('role')==role)
+        line=edge(['mid','min','max'])
+        upright=edge(['min','min','mid'])
+        doc['features'] += [
+            datum('mid','midplane',[r['mid','mid','max'],r['mid','mid','min']]),
+            {'id':'proj','type':'path','path_space':'world','path_sources':[],'projected_sources':[
+                {'id':'line','source':'e','ref':line,'project_plane':{'datum_ref':'mid'}},
+                {'id':'point','source':'e','ref':upright,'project_plane':{'datum_ref':'mid'}}]},
+            {'id':'linked','type':'path','path_space':'world','path_sources':[
+                {'id':'a','path_ref':'proj','path_vertex':'line:0'},
+                {'id':'b','origin_plane':'XY','position':[60,30,0]}]}]
+        for height,width in ((10,40),(20,60)):
+            doc=json.loads(json.dumps(doc))
+            doc['features'][0]['w']=width;doc['features'][1]['distance']=height
+            result=preview(doc)
+            proj,linked=result['spatial_paths']
+            self.assertEqual(proj['points'],[])
+            a,b=proj['projected']
+            self.assertEqual(a['kind'],'line')
+            self.assertEqual(a['vertex_ids'],['line:0','line:1'])
+            self.assertEqual(a['points'],[[-width/2,-10,height/2],[width/2,-10,height/2]])
+            self.assertEqual(b['kind'],'point')
+            self.assertEqual(b['points'],[[-width/2,-10,height/2]]*2)
+            self.assertEqual(linked['points'][0],a['points'][0])
+        doc['features'][3]['projected_sources'].pop(0)
+        with self.assertRaisesRegex(ValueError,'earlier active'):
+            preview(doc)
+
+    def test_exact_circle_projection_to_parallel_and_edge_on_planes(self):
+        import math
+        doc=base()
+        doc['features'][0].update(kind='circle',r=10)
+        top=next(v for v in preview(doc)['edge_refs'] if v.get('topology',{}).get('role')==['ring-max'])
+        doc['features'].append({'id':'proj','type':'path','path_space':'world','path_sources':[],
+            'projected_sources':[{'id':plane,'source':'e','ref':top,'project_plane':{'origin_plane':plane}}
+                                 for plane in ('XY','XZ')]})
+        for radius,height in ((10,10),(15,20)):
+            doc=json.loads(json.dumps(doc))
+            doc['features'][0]['r']=radius;doc['features'][1]['distance']=height
+            a,b=preview(doc)['spatial_paths'][0]['projected']
+            self.assertEqual(a['kind'],'circle')
+            self.assertEqual(a['center'],[0,0,0])
+            self.assertAlmostEqual(math.hypot(*a['u']),radius)
+            self.assertAlmostEqual(math.hypot(*a['v']),radius)
+            self.assertEqual(b['kind'],'collapsed_circle')
+            self.assertAlmostEqual(b['center'][2],height)
+            self.assertAlmostEqual(b['center'][1],0)
