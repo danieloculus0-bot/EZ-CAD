@@ -47,6 +47,31 @@ def normalize_view_offsets(offsets):
     return result
 
 
+def normalize_view_alignment(layout):
+    """Explicit third-angle links; None retains legacy independently moved views."""
+    if layout is None:
+        return None
+    if (not isinstance(layout,dict) or set(layout)!={'base','breaks'}
+            or layout['base'] not in ('TOP','FRONT','RIGHT')
+            or not isinstance(layout['breaks'],list)
+            or any(v not in ('TOP','RIGHT') for v in layout['breaks'])
+            or len(set(layout['breaks']))!=len(layout['breaks'])):
+        raise ValueError('Invalid orthographic view alignment')
+    return {'base':layout['base'],'breaks':sorted(layout['breaks'])}
+
+
+def validate_view_alignment(layout,frames):
+    if layout is None:
+        return
+    for view,axis in (('TOP',0),('RIGHT',1)):
+        if view not in layout['breaks']:
+            if abs(frames[view]['origin'][axis]-frames['FRONT']['origin'][axis])>1e-5:
+                raise ValueError('Third-angle view alignment must be maintained: '+view)
+            if (view=='TOP' and frames[view]['center'][1]>=frames['FRONT']['center'][1]
+                    or view=='RIGHT' and frames[view]['center'][0]<=frames['FRONT']['center'][0]):
+                raise ValueError('Invalid third-angle projected view placement: '+view)
+
+
 def normalize_auxiliary_views(items):
     if items is None:
         return []
@@ -69,7 +94,7 @@ def normalize_auxiliary_views(items):
     return sorted(result,key=lambda a:a['slot'])
 
 
-def render_sheet(model, posed_shapes, prior_items=None, scale=None, title='Assembly', revision='', sheet='A', title_block=None, dimensions=None, annotations=None, display_mode='visible', section=None, detail=None, break_view=None, hole_dimensions=None, hole_locations=None, point_dimensions=None, view_offsets=None, balloon_positions=None, auxiliary_views=None, drawing_sketch=None, diagnose_points=None, diagnose_hole_specs=None):
+def render_sheet(model, posed_shapes, prior_items=None, scale=None, title='Assembly', revision='', sheet='A', title_block=None, dimensions=None, annotations=None, display_mode='visible', section=None, detail=None, break_view=None, hole_dimensions=None, hole_locations=None, point_dimensions=None, view_offsets=None, balloon_positions=None, auxiliary_views=None, drawing_sketch=None, diagnose_points=None, diagnose_hole_specs=None, view_alignment=None):
     if scale is not None and (type(scale) not in (int, float) or not math.isfinite(scale) or scale <= 0):
         raise ValueError('Drawing scale must be a finite positive number or automatic')
     section = validate_section(section)
@@ -79,6 +104,7 @@ def render_sheet(model, posed_shapes, prior_items=None, scale=None, title='Assem
     if auxiliary_views and any(v is not None for v in (section,detail,break_view)):
         raise ValueError('Remove legacy auxiliary view before using multiple auxiliary views')
     view_offsets = normalize_view_offsets(view_offsets)
+    view_alignment = normalize_view_alignment(view_alignment)
     if view_offsets and any(v is not None for v in (section, detail, break_view)):
         raise ValueError('Reset view positions before creating section, detail or break views')
     if sum(v is not None for v in (section, detail, break_view)) > 1:
@@ -168,7 +194,7 @@ def render_sheet(model, posed_shapes, prior_items=None, scale=None, title='Assem
             return (cx+(p[0]-mx)*scale/25.4,cy-(p[1]-my)*scale/25.4)
         transforms[name] = xy
         if name in ('TOP','FRONT','RIGHT'):
-            view_frames[name] = {'origin':list(xy((0,0))), 'scale':scale, 'region':[x,y,w,h],
+            view_frames[name] = {'origin':list(xy((0,0))), 'center':[cx,cy], 'scale':scale, 'region':[x,y,w,h],
                                  'min_in':[v/25.4 for v in lo], 'max_in':[v/25.4 for v in hi]}
         text(x,y-.12,name,data_view_handle=name)
         is_section = name == 'SECTION A-A'
@@ -187,6 +213,7 @@ def render_sheet(model, posed_shapes, prior_items=None, scale=None, title='Assem
                    data_view=name,data_edge=kind,**style)
         if name not in ('ISO', 'SECTION A-A'):
             text(x,y+h+.12,f'{(hi[0]-lo[0])/25.4:.3f} x {(hi[1]-lo[1])/25.4:.3f} in (REF)')
+    validate_view_alignment(view_alignment,view_frames)
     if section:
         cutting_plane(el, text, section, projected, transforms)
     if detail:
@@ -302,7 +329,7 @@ def render_sheet(model, posed_shapes, prior_items=None, scale=None, title='Assem
             'point_targets':point_targets(projected,transforms,display_mode,sketch,native_points,prism_points),
             **({'point_reference_issues':point_issues} if diagnose_points is not None else {}),
             'dimensions':resolved_dims, 'annotations':gdt, 'display_mode':display_mode, 'section':section, 'detail':detail, 'break_view':break_view,
-            'view_offsets':view_offsets, 'balloon_positions':custom, 'view_frames':view_frames, 'auxiliary_views':auxiliary_views, 'drawing_sketch':drawing_sketch,
+            'view_offsets':view_offsets, 'view_alignment':view_alignment, 'balloon_positions':custom, 'view_frames':view_frames, 'auxiliary_views':auxiliary_views, 'drawing_sketch':drawing_sketch,
             'projection':'sampled_wireframe_reference' if display_mode == 'wireframe' else 'brep_hidden_line'}
 
 

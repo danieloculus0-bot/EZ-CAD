@@ -18,6 +18,27 @@ def model():
 
 
 class NativeDrawingExportTests(unittest.TestCase):
+    def test_third_angle_view_alignment_and_explicit_break(self):
+        part=model()
+        original=copy.deepcopy(part)
+        layout={'base':'FRONT','breaks':[]}
+        options={'scale':1,'view_alignment':layout}
+        def preview(**changes):
+            return execute(dict(model=part,format='DRAWING_PREVIEW',drawing=dict(options,**changes)))
+        base=preview()
+        frames=base['view_frames']
+        self.assertAlmostEqual(frames['TOP']['origin'][0],frames['FRONT']['origin'][0])
+        self.assertAlmostEqual(frames['RIGHT']['origin'][1],frames['FRONT']['origin'][1])
+        moved=preview(view_offsets={'FRONT':[.2,.1],'TOP':[.2,0],'RIGHT':[0,.1]})
+        self.assertEqual(moved['view_alignment'],layout)
+        self.assertAlmostEqual(moved['view_frames']['TOP']['origin'][0],moved['view_frames']['FRONT']['origin'][0])
+        self.assertAlmostEqual(moved['view_frames']['RIGHT']['origin'][1],moved['view_frames']['FRONT']['origin'][1])
+        with self.assertRaisesRegex(ValueError,'Third-angle view alignment'):
+            preview(view_offsets={'TOP':[.2,0]})
+        broken=preview(view_alignment={'base':'FRONT','breaks':['TOP']},view_offsets={'TOP':[.2,0]})
+        self.assertAlmostEqual(broken['view_frames']['TOP']['origin'][0]-broken['view_frames']['FRONT']['origin'][0],.2)
+        self.assertEqual(part,original)
+
     def test_hole_diagnostics_report_missing_group_members_and_spacing_target(self):
         part=model()
         part['features'][0]['w']=50.8
