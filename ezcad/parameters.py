@@ -40,6 +40,18 @@ def dimension_target(feature, field):
         allowed=allowed|fields(feature)
     if field in allowed and field in feature:
         return feature,field
+    if feature.get("type")=="path" and feature.get("path_space")=="world":
+        parts=field.split("/")
+        if len(parts)!=3 or parts[0]!="spatial" or parts[2]!="length" or not re.fullmatch(r"[A-Za-z0-9_-]{1,64}",parts[1]):
+            raise ValueError("Invalid 3D sketch dimension target")
+        rows=feature.get("path_sources",[])
+        matches=[row for row in rows if isinstance(row,dict) and row.get("id")==parts[1]]
+        if len(matches)!=1 or "position" not in matches[0]:
+            raise ValueError("3D sketch dimension endpoint missing or fixed")
+        constraint=matches[0].get("segment_constraint")
+        if not isinstance(constraint,dict) or "length" not in constraint:
+            raise ValueError("3D sketch driving length missing")
+        return constraint,"length"
     if feature.get("type")!="sketch" or feature.get("kind")!="regions":
         raise ValueError("Invalid parameter target")
     parts=field.split("/")
