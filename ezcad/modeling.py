@@ -39,9 +39,18 @@ def hole_tool(f):
     elif kind!='plain': raise ValueError('Unsupported hole type')
     return tool
 
-def copies(f,tool):
-    t=f['type']; a=axis(f.get('axis','X'))
+def copies(f,tool,construction_axes=None):
+    t=f['type']; axes=construction_axes or {}
+    def reference(which,default):
+        key=f.get(which+'_ref')
+        if not key:return (0,0,0),axis(f.get(which,default))
+        if not isinstance(key,str) or key not in axes:
+            raise ValueError('Pattern axis must identify an earlier active construction axis; restore or reselect it')
+        row=axes[key]
+        return tuple(row['origin']),tuple(row['direction'])
+    origin,a=reference('axis','X')
     if t=='mirror':
+        if f.get('axis_ref'):raise ValueError('Mirror requires a principal plane')
         return [tool.mirror(a,tuple(v*val(f.get('offset',0)) for v in a))]
     count=val(f['count'])
     if not count.is_integer() or not 2<=count<=100: raise ValueError('Pattern count must be integer 2–100')
@@ -51,8 +60,8 @@ def copies(f,tool):
         if spacing==0: raise ValueError('Spacing cannot be zero')
         if not f.get('second_direction'):
             return [tool.translate(tuple(v*spacing*i for v in a)) for i in range(1,n)]
-        b=axis(f.get('second_axis','Y'))
-        if a==b:raise ValueError('Rectangular pattern directions must be distinct')
+        _,b=reference('second_axis','Y')
+        if abs(sum(x*y for x,y in zip(a,b)))>1-1e-9:raise ValueError('Rectangular pattern directions must be distinct (not parallel)')
         count2=val(f['second_count']);spacing2=val(f['second_spacing'])
         if not count2.is_integer() or not 2<=count2<=100 or spacing2==0:
             raise ValueError('Second direction requires 2–100 instances and nonzero spacing')
@@ -62,7 +71,8 @@ def copies(f,tool):
     angle=val(f['angle'])
     if not 0<abs(angle)<=360: raise ValueError('Pattern angle must be within ±360°')
     step=angle/(n if abs(angle)==360 else n-1)
-    return [tool.rotate((0,0,0),a,step*i) for i in range(1,n)]
+    end=tuple(origin[i]+a[i] for i in range(3))
+    return [tool.rotate(origin,end,step*i) for i in range(1,n)]
 
 def combine(shape,tool,operation):
     if operation=='cut':
