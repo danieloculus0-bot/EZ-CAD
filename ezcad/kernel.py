@@ -496,11 +496,22 @@ def preview(model, before_feature=None, history_before=None):
         frames[key].update({k:receipt['profile'][k] for k in ('x','y','w','h','r','points','regions') if k in receipt['profile']})
     for key,receipt in projections.items():
         frames[key].update(frame(sketch_workplane(receipt['profile']).plane))
+    # Sample the real kernel path in its reusable local frame. The viewport
+    # places this guide relative to the chosen sweep profile, not world origin.
+    path_guides={}
+    for p in resolved_features:
+        if p.get('type')!='path' or p.get('suppressed'):continue
+        guide=path_wire(cq.Plane.named('XY'),p)
+        if p.get('curve','polyline')=='polyline':
+            path_guides[p['id']]=p['path']
+        else:
+            samples,_=guide.sample(96)
+            path_guides[p['id']]=[list(v.toTuple()) for v in samples]
     projected={key:r['curves'] for key,r in projections.items() if r['curves']}
     source_features=[f for f in model.get('features',[]) if not f.get('suppressed') and f.get('type') not in ('sketch','datum_plane','datum_point','datum_axis','path')]
     source_id=source_features[-1]['id'] if source_features and not sheet and not surface else None
     if shape is None:
-        return {'vertices': [], 'triangles': [], 'edges': [], 'properties': None,'construction':construction,'datums':datums,'sketch_frames':frames}
+        return {'vertices': [], 'triangles': [], 'edges': [], 'properties': None,'construction':construction,'datums':datums,'sketch_frames':frames,'path_guides':path_guides}
     conversions = []
     for f in model.get('features', []):
         if f.get('type') == 'faceted_brep' and not f.get('suppressed'):
@@ -534,7 +545,7 @@ def preview(model, before_feature=None, history_before=None):
             callouts = model_callouts(model, shape, holes)
         except Exception:
             callouts = []
-    return {'hole_callouts':callouts,'surface_document':surface,'projected_geometry':projected,'projection_source':source_id,'construction':construction,'datums':datums,'sketch_frames':frames,'conversions':conversions,'sheet':sheet_info(model) if sheet else None,'sheet_flat_view':bool(model.get('sheet_flat_view')), 'vertices': [list(v.toTuple()) for v in verts], 'triangles': [list(t) for t in faces], 'edges': edges, 'edge_refs': edge_refs, 'face_meshes': face_meshes,
+    return {'hole_callouts':callouts,'surface_document':surface,'projected_geometry':projected,'projection_source':source_id,'construction':construction,'datums':datums,'sketch_frames':frames,'path_guides':path_guides,'conversions':conversions,'sheet':sheet_info(model) if sheet else None,'sheet_flat_view':bool(model.get('sheet_flat_view')), 'vertices': [list(v.toTuple()) for v in verts], 'triangles': [list(t) for t in faces], 'edges': edges, 'edge_refs': edge_refs, 'face_meshes': face_meshes,
             'properties': {'volume': sum(s.Volume() for s in shape.Solids()) if surface else shape.Volume(), 'area': shape.Area(), 'solids': len(shape.Solids()),
                            'bounds': [bb.xlen, bb.ylen, bb.zlen], 'center': list(bb.center.toTuple())}}
 
