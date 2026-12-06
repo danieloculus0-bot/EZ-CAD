@@ -235,8 +235,7 @@ def rebuild(model, projection_receipts=None, holes=None):
                         from .regions import extrude_regions
                         plane=sketch_workplane(source_sketch).plane
                         distance,back,taper=extrusion_extent(plane,f,shape,context)
-                        if taper:raise ValueError('Selected regions currently require untapered extrusion')
-                        solid=extrude_regions(source_sketch,f.get('region_ids'),distance)
+                        solid=extrude_regions(source_sketch,f.get('region_ids'),distance,taper)
                         if back:solid=solid.translate(plane.zDir.multiply(-back))
                     else:
                         solid=extrusion_solid(wp,f,shape,context)
