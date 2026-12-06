@@ -219,12 +219,64 @@ def _analytic(face):
     if len(_ANALYTIC) > 50_000:
         _ANALYTIC.clear()
     _AREA.clear()
+    _RULED.clear()
     _ANALYTIC[key] = (face.wrapped, res)
     return res
 
 
+_RULED = {}
+
+
+def _ruled(face):
+    """Ruling direction ('u' or 'v') of a developable non-canonical face, else None.
+
+    Accepts a face only if it is straight along one parameter (second
+    derivative ~0) and its Gaussian curvature vanishes on a 5x5 grid,
+    i.e. it can be unrolled onto a plane without stretching.
+    """
+    key = face.wrapped.__hash__()
+    hit = _RULED.get(key)
+    if hit is not None and hit[0].IsSame(face.wrapped):
+        return hit[1]
+    from OCP.gp import gp_Pnt, gp_Vec
+    from OCP.GeomLProp import GeomLProp_SLProps
+    from OCP.BRep import BRep_Tool
+    res = None
+    try:
+        ad = _cached_adaptor(face)
+        u0, u1, v0, v1 = face._uvBounds()
+        bb = face.BoundingBox()
+        L = max(bb.DiagonalLength, 1e-9)
+        surf = BRep_Tool.Surface_s(face.wrapped)
+        straight_u = straight_v = True
+        flat = True
+        for i in range(5):
+            for j in range(5):
+                u = u0 + (u1 - u0) * (i + .5) / 5
+                v = v0 + (v1 - v0) * (j + .5) / 5
+                p, du, dv, duu, dvv, duv = gp_Pnt(), gp_Vec(), gp_Vec(), gp_Vec(), gp_Vec(), gp_Vec()
+                ad.D2(u, v, p, du, dv, duu, dvv, duv)
+                # straightness relative to the first derivative scale
+                straight_u &= duu.Magnitude() * (u1 - u0) ** 2 <= 1e-9 * L
+                straight_v &= dvv.Magnitude() * (v1 - v0) ** 2 <= 1e-9 * L
+                pr = GeomLProp_SLProps(surf, u, v, 2, 1e-9)
+                if pr.IsCurvatureDefined():
+                    flat &= abs(pr.GaussianCurvature()) * L * L <= 1e-7
+        if flat and (straight_u or straight_v):
+            res = 'v' if straight_v else 'u'     # parameter that runs ALONG rulings
+    except Exception:
+        res = None
+    if len(_RULED) > 50_000:
+        _RULED.clear()
+    _RULED[key] = (face.wrapped, res)
+    return res
+
+
 def _surface_kind(face):
-    return _analytic(face)[0]
+    k = _analytic(face)[0]
+    if k in ('plane', 'cylinder', 'cone'):
+        return k
+    return 'ruled' if _ruled(face) else k
 
 
 def _cone(face):
@@ -291,7 +343,7 @@ def _point_normal(face, u, v):
 def _value(face, u, v):
     from OCP.gp import gp_Pnt
     p = gp_Pnt()
-    _adaptor(face).D0(u, v, p)
+    _cached_adaptor(face).D0(u, v, p)
     return _v(p.Coord())
 
 
@@ -690,7 +742,7 @@ def recognize(solid, fixed_face=None, rips=(), thickness_tol=None, sharp=False, 
         for b, ei in adj.get(a, []):
             if ei in rips or b in skin:
                 continue
-            if forming and _surface_kind(faces[b]) not in ('plane', 'cylinder', 'cone'):
+            if forming and _surface_kind(faces[b]) not in ('plane', 'cylinder', 'cone', 'ruled'):
                 continue                      # tangent-blended forming feature: island
             skin.add(b)
             order.append(b)
@@ -698,7 +750,7 @@ def recognize(solid, fixed_face=None, rips=(), thickness_tol=None, sharp=False, 
             queue.append(b)
 
     kinds = {i: _surface_kind(faces[i]) for i in skin}
-    bad = [i for i in skin if kinds[i] not in ('plane', 'cylinder', 'cone')]
+    bad = [i for i in skin if kinds[i] not in ('plane', 'cylinder', 'cone', 'ruled')]
     if bad:
         issues.append({'code': 'nondevelopable', 'faces': bad, 'kinds': sorted({kinds[i] for i in bad}),
                        'message': 'Skin contains surfaces other than planes, cylinders and cones (forming feature, lofted or doubly-curved); exact development is not qualified'})
@@ -749,6 +801,8 @@ def recognize(solid, fixed_face=None, rips=(), thickness_tol=None, sharp=False, 
     for i in order:
         if i in cyl:
             groups.setdefault(find(i), []).append(i)
+        elif kinds.get(i) == 'ruled':
+            groups[('ruled', i)] = [i]
 
     # mid-surface area / volume proof
     mid_area, b_expected = 0.0, 0.0
@@ -764,11 +818,11 @@ def recognize(solid, fixed_face=None, rips=(), thickness_tol=None, sharp=False, 
             b_expected += _area(f) * rb / ra
             if ri <= tol:
                 issues.append({'code': 'sharp_bend', 'face': i, 'message': 'Inside bend radius is zero or negative'})
-        elif kinds[i] == 'cone':
+        elif kinds[i] in ('cone', 'ruled'):
             # zero Gaussian curvature: offset area is linear in the offset,
             # so the mid surface is the mean of the two sheet sides.
             opp = opposite.get(i, set())
-            if len(opp) != 1 or kinds.get(next(iter(opp))) is not None or _surface_kind(faces[next(iter(opp))]) != 'cone':
+            if len(opp) != 1 or kinds.get(next(iter(opp))) is not None or _surface_kind(faces[next(iter(opp))]) != kinds[i]:
                 issues.append({'code': 'cone_opposite', 'face': i, 'message': 'Conical bend has no single opposite conical face'})
                 continue
             fb = faces[next(iter(opp))]
@@ -1029,6 +1083,168 @@ def _develop_cone(rec, i, gi, edge, q, pm, bid, k_factor, overrides, t):
     return cm, info
 
 
+class _Ruled:
+    """Strip-wise isometric unrolling of a developable ruled bend.
+
+    The face is sampled across its rulings finely enough that each strip
+    turns by at most ~0.1 degree; each strip's neutral-surface quad (offset
+    from the formed side by K*t towards the inside of the local curvature)
+    is unfolded as two triangles with exact 3D edge lengths.  Points map by
+    their surface parameters, bilinearly inside a strip.  The result is an
+    approximation whose quality is measured (max strain), never assumed.
+    """
+
+    def __init__(self, face, sdir, svals, rmin, rmax, Q0, Q1):
+        self.face, self.sdir, self.s, self.rmin, self.rmax, self.Q0, self.Q1 = face, sdir, svals, rmin, rmax, Q0, Q1
+        self.inc = svals[-1] > svals[0]
+
+    def _sr(self, p):
+        u, v = _uv(self.face, p)
+        return (u, v) if self.sdir == 'u' else (v, u)
+
+    def _locate(self, sv):
+        import bisect
+        keys = self.s if self.inc else self.s[::-1]
+        k = bisect.bisect_left(keys, sv)
+        k = min(max(k, 1), len(keys) - 1)
+        if not self.inc:
+            k = len(keys) - k
+            i = k - 1
+        else:
+            i = k - 1
+        i = min(max(i, 0), len(self.s) - 2)
+        lam = (sv - self.s[i]) / (self.s[i + 1] - self.s[i])
+        return i, min(max(lam, -0.01), 1.01)
+
+    def __call__(self, p):
+        sv, rv = self._sr(p)
+        i, lam = self._locate(sv)
+        mu = (rv - self.rmin) / (self.rmax - self.rmin)
+        a = (self.Q0[i][0] + (self.Q0[i + 1][0] - self.Q0[i][0]) * lam, self.Q0[i][1] + (self.Q0[i + 1][1] - self.Q0[i][1]) * lam)
+        b = (self.Q1[i][0] + (self.Q1[i + 1][0] - self.Q1[i][0]) * lam, self.Q1[i][1] + (self.Q1[i + 1][1] - self.Q1[i][1]) * lam)
+        return (a[0] + (b[0] - a[0]) * mu, a[1] + (b[1] - a[1]) * mu)
+
+    def forward_at(self, q2):
+        """2D direction of increasing development near image point q2."""
+        def dist(i):
+            return min(math.dist(q2, self.Q0[i]), math.dist(q2, self.Q1[i]))
+        i = 0 if dist(0) < dist(len(self.s) - 1) else len(self.s) - 2
+        if i == 0:
+            return (self.Q0[1][0] - self.Q0[0][0], self.Q0[1][1] - self.Q0[0][1])
+        return (self.Q0[-1][0] - self.Q0[-2][0], self.Q0[-1][1] - self.Q0[-2][1])
+
+
+def _develop_ruled(rec, i, edge, pm, bid, k_factor, overrides, t):
+    from OCP.gp import gp_Pnt
+    face = rec['faces'][i]
+    rdir = _ruled(face)                     # parameter along rulings
+    sdir = 'u' if rdir == 'v' else 'v'      # parameter across rulings
+    u0, u1, v0, v1 = face._uvBounds()
+    s0, s1, r0, r1 = (u0, u1, v0, v1) if sdir == 'u' else (v0, v1, u0, u1)
+    ov = overrides.get(str(bid), overrides.get(bid, {})) or {}
+    if 'allowance' in ov:
+        raise SheetMetalError(f'Bend {bid} is a developable surface: use a K-factor override, not a fixed allowance')
+    kk = float(ov.get('k_factor', k_factor))
+    if not 0 <= kk <= 1:
+        raise SheetMetalError(f'Bend {bid}: K factor must be 0-1')
+
+    def S(sv, rv):
+        return _value(face, sv, rv) if sdir == 'u' else _value(face, rv, sv)
+
+    def N(sv, rv):
+        uv = (sv, rv) if sdir == 'u' else (rv, sv)
+        return _point_normal(face, *uv)[1]
+    # entry end
+    qm = _v(edge.positionAt(0.5).toTuple())
+    um, vm = _uv(face, qm)
+    se = um if sdir == 'u' else vm
+    forward = 1 if abs(se - s0) <= abs(se - s1) else -1
+    start, end = (s0, s1) if forward > 0 else (s1, s0)
+    # sample density from the total normal turning
+    pre = [start + (end - start) * k / 64 for k in range(65)]
+    rm = (r0 + r1) / 2
+    turn = sum(math.acos(max(-1, min(1, _dot(N(pre[k], rm), N(pre[k + 1], rm))))) for k in range(64))
+    n_strips = int(min(4000, max(32, math.ceil(math.degrees(turn) / 0.1))))
+    svals = [start + (end - start) * k / n_strips for k in range(n_strips + 1)]
+
+    def neutral(sv, rv, f):
+        return _sub(S(sv, rv), _mul(N(sv, rv), f * t))
+
+    # local side of the inside of the bend: B wider than A -> A concave
+    fs, conc = [], []
+    for k in range(n_strips):
+        a0, a1 = S(svals[k], rm), S(svals[k + 1], rm)
+        b0 = _sub(a0, _mul(N(svals[k], rm), t))
+        b1 = _sub(a1, _mul(N(svals[k + 1], rm), t))
+        concave = math.dist(b0, b1) > math.dist(a0, a1)
+        fs.append(kk if concave else 1 - kk)
+        conc.append(concave)
+    fpt = [fs[0]] + [(fs[k - 1] + fs[k]) / 2 for k in range(1, n_strips)] + [fs[-1]]
+    P0 = [neutral(svals[k], r0, fpt[k]) for k in range(n_strips + 1)]
+    P1 = [neutral(svals[k], r1, fpt[k]) for k in range(n_strips + 1)]
+    Q0, Q1 = [pm(P0[0])], [pm(P1[0])]
+    # forward direction in 2D from the parent wall
+    into = _sub(S(svals[1], rm), S(svals[0], rm))
+    rd = _unit(_sub(P1[0], P0[0]))
+    into = _reject(into, rd)
+    lin = _lin2(pm)
+    f2 = lin(into)
+
+    def place(A, B, dA, dB, side):
+        L = math.dist(A, B)
+        x = (dA * dA - dB * dB + L * L) / (2 * L)
+        h2 = dA * dA - x * x
+        h = math.sqrt(max(h2, 0.0))
+        ex = ((B[0] - A[0]) / L, (B[1] - A[1]) / L)
+        ey = (-ex[1], ex[0])
+        if ey[0] * side[0] + ey[1] * side[1] < 0:
+            ey = (-ey[0], -ey[1])
+        return (A[0] + ex[0] * x + ey[0] * h, A[1] + ex[1] * x + ey[1] * h)
+    strain = 0.0
+    for k in range(n_strips):
+        side = f2 if k == 0 else (Q0[k][0] - Q0[k - 1][0], Q0[k][1] - Q0[k - 1][1])
+        c = place(Q0[k], Q1[k], math.dist(P0[k], P0[k + 1]), math.dist(P1[k], P0[k + 1]), side)
+        d = place(c, Q1[k], math.dist(P0[k + 1], P1[k + 1]), math.dist(P1[k], P1[k + 1]), _away(c, Q1[k], Q0[k]))
+        diag3 = math.dist(P0[k], P1[k + 1])
+        strain = max(strain, abs(math.dist(Q0[k], d) - diag3) / max(diag3, 1e-12))
+        Q0.append(c)
+        Q1.append(d)
+    rmap = _Ruled(face, sdir, svals, r0, r1, Q0, Q1)
+    rmap.frac = sum(fs) / len(fs)
+    if strain > 1e-3:
+        raise SheetMetalError(f'Surface of bend {bid} is not developable within 0.1 % (strain {strain:.2e})',
+                              [{'code': 'nondevelopable', 'face': i, 'strain': strain}])
+    nturn = math.degrees(turn)
+    concave_mid = conc[len(conc) // 2]
+    # tightest inside radius of curvature across the rulings
+    from OCP.GeomLProp import GeomLProp_SLProps
+    from OCP.BRep import BRep_Tool
+    surf = BRep_Tool.Surface_s(face.wrapped)
+    kmax = 0.0
+    for k in range(0, n_strips + 1, max(1, n_strips // 64)):
+        uv = (svals[k], rm) if sdir == 'u' else (rm, svals[k])
+        pr = GeomLProp_SLProps(surf, uv[0], uv[1], 2, 1e-9)
+        if pr.IsCurvatureDefined():
+            kmax = max(kmax, abs(pr.MaxCurvature()), abs(pr.MinCurvature()))
+    r_in = (1 / kmax - (0 if concave_mid else t)) if kmax > 0 else float('inf')
+    w_dev = (sum(math.dist(Q0[k], Q0[k + 1]) for k in range(n_strips)) + sum(math.dist(Q1[k], Q1[k + 1]) for k in range(n_strips))) / 2
+    mid = n_strips // 2
+    return rmap, {
+        'id': bid, 'type': 'ruled', 'approximate': True, 'max_strain': strain, 'strips': n_strips,
+        'faces': [i], 'angle_deg': nturn, 'inside_radius_mm': r_in, 'min_inside_radius_note': 'minimum over the bend', 'k_factor': kk,
+        'allowance_mm': w_dev, 'allowance_source': 'override' if 'k_factor' in ov else 'global',
+        'bend_deduction_mm': None, 'direction': 'UP' if concave_mid else 'DOWN',
+        'axis': list(rd), 'axis_point': list(P0[0]), 'length_mm': math.dist(P0[mid], P1[mid]),
+        'tangent_start': [Q0[0], Q1[0]], 'tangent_end': [Q0[-1], Q1[-1]], 'centerline': [Q0[mid], Q1[mid]],
+        'signature': {'face_area': round(_area(face), 6), 'turn': round(nturn, 4)},
+    }
+
+
+def _away(c, q1, q0):
+    """Side for the second triangle: away from the previous ruling's first point."""
+    return (c[0] - q0[0], c[1] - q0[1])
+
+
 def _lin2(m, at=None):
     """Linear part of a 2D development map for tangent directions.
 
@@ -1090,6 +1306,15 @@ def develop(rec, k_factor=0.5, bend_table=None, overrides=None, sharp_radius=Non
             continue
         if rec['kinds'][i] == 'plane' and rec['kinds'][a] == 'plane':
             maps[i] = pm                      # coplanar split of one wall
+            continue
+        if rec['kinds'][i] == 'ruled':
+            if rec['kinds'][a] != 'plane':
+                raise SheetMetalError('A developable (ruled) bend must start from a planar wall', [{'code': 'ruled_entry', 'faces': [a, i]}])
+            gi = face_group[i]
+            rm, info = _develop_ruled(rec, i, edge, pm, len(bends), k_factor, overrides, t)
+            maps[i] = rm
+            group_map[gi] = rm
+            bends.append(info)
             continue
         if rec['kinds'][i] == 'cone':
             gi = face_group[i]
@@ -1177,6 +1402,23 @@ def develop(rec, k_factor=0.5, bend_table=None, overrides=None, sharp_radius=Non
             continue
         # plane after a bend
         bm = pm
+        if isinstance(bm, _Ruled):
+            a3, b3 = _edge_line(edge)
+            ia, ib = bm(a3), bm(b3)
+            d3 = _unit(_sub(b3, a3))
+            n_i = _interior_samples(faces[i], 1)[0][1]
+            _, w = _into_face(faces[i], edge, n_i)
+            if w is None:
+                raise SheetMetalError('Cannot orient wall after developable bend', [{'code': 'ruled_exit', 'face': i}])
+            L2 = math.dist(ia, ib)
+            d2 = ((ib[0] - ia[0]) / L2, (ib[1] - ia[1]) / L2)
+            u2 = (-d2[1], d2[0])
+            fwd = bm.forward_at(ia)
+            if u2[0] * fwd[0] + u2[1] * fwd[1] < 0:
+                u2 = (-u2[0], -u2[1])
+            # rigid map: the wall continues forward from the last ruling
+            maps[i] = _Plane(a3, d3, w, ia, d2, u2)
+            continue
         if isinstance(bm, _Cone):
             phi_e = bm.phi(q)
             g = bm.ruling(phi_e)
@@ -1533,8 +1775,8 @@ def flatten(rec, maps):
     exact = strip_area + hole_delta
     for f, poly in zip(skin, polys):
         m = maps[f]
-        if isinstance(m, _Cone):
-            # area is linear in the normal offset on a developable cone
+        if isinstance(m, (_Cone, _Ruled)):
+            # area is linear in the normal offset on a developable surface
             fa = _area(faces[f])
             fb = _area(faces[next(iter(rec['opposite'][f]))])
             exact += fa + m.frac * (fb - fa)

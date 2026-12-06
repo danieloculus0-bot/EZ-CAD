@@ -303,3 +303,43 @@ def dimpled_bracket(t=2.0, ro=8.0, zc=4.0):
     s = s.fuse(outer).cut(inner).clean()
     assert s.isValid() and len(s.Solids()) == 1
     return s.Solids()[0]
+
+
+def elliptic_bend(a=12.0, b=7.0, L1=20.0, L2=25.0, t=1.5, W=30.0):
+    """Variable-radius bend: quarter-ellipse sheet side, exact offset opposite side.
+
+    Sheet side A (concave, inside of the bend): vertical wall x=a from
+    y=-L1 to 0, quarter ellipse (a,0)->(0,b), horizontal wall y=b to x=-L2.
+    Side B is the exact normal offset by t (Geom_OffsetCurve) away from the
+    centre.  Extruded W along +Z.
+    """
+    from OCP.Geom import Geom_OffsetCurve, Geom_TrimmedCurve
+    from OCP.BRep import BRep_Tool
+    from OCP.BRepBuilderAPI import BRepBuilderAPI_MakeEdge
+    from OCP.gp import gp_Dir
+    arc = cq.Edge.makeEllipse(a, b, Vector(0, 0, 0), Vector(0, 0, 1), Vector(1, 0, 0), 0, 90)
+    crv, f, l = BRep_Tool.Curve_s(arc.wrapped, 0.0, 0.0), arc._bounds()[0], arc._bounds()[1]
+    off = Geom_OffsetCurve(Geom_TrimmedCurve(crv, f, l), t, gp_Dir(0, 0, 1))
+    oarc = cq.Edge(BRepBuilderAPI_MakeEdge(off).Edge())
+    p_a0, p_a1 = arc.startPoint(), arc.endPoint()
+    p_b0, p_b1 = oarc.startPoint(), oarc.endPoint()
+    assert abs((p_b0 - p_a0).Length - t) < 1e-9 and abs((p_b1 - p_a1).Length - t) < 1e-9
+    E = cq.Edge.makeLine
+    edges = [E(Vector(a, -L1, 0), p_a0), arc, E(p_a1, Vector(-L2, b, 0)), E(Vector(-L2, b, 0), Vector(-L2, b + t, 0)),
+             E(Vector(-L2, b + t, 0), p_b1), oarc.reversed() if hasattr(oarc, 'reversed') else oarc,
+             E(p_b0, Vector(a + t, -L1, 0)), E(Vector(a + t, -L1, 0), Vector(a, -L1, 0))]
+    wire = cq.Wire.assembleEdges(edges)
+    face = cq.Face.makeFromWires(wire)
+    s = cq.Solid.extrudeLinear(face, Vector(0, 0, W))
+    assert s.isValid()
+    return s
+
+
+def ellipse_quarter_length(a, b, n=200000):
+    s, prev = 0.0, (a, 0.0)
+    for k in range(1, n + 1):
+        th = math.pi / 2 * k / n
+        p = (a * math.cos(th), b * math.sin(th))
+        s += math.dist(prev, p)
+        prev = p
+    return s

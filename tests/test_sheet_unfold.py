@@ -210,6 +210,27 @@ class FormedStepDevelopment(unittest.TestCase):
             self.assertEqual(sum(e.dxf.layer == 'BEND_UP' for e in doc.modelspace()), 1)
             self.assertTrue(any(e.dxftype() == 'ARC' for e in doc.modelspace() if e.dxf.layer == 'CUT'))
 
+    def test_variable_radius_elliptic_bend_is_developed_and_labelled_approximate(self):
+        raw = F.step_bytes(F.as_nurbs(F.elliptic_bend(a=12, b=7, L1=20, L2=25, t=1.5, W=30)))
+        solid = U.load_step(raw)
+        faces, _ = U._topology(solid)
+        walls = sorted((i for i, f in enumerate(faces) if U._surface_kind(f) == 'plane'), key=lambda i: -U._area(faces[i]))[:4]
+        arc = F.ellipse_quarter_length(12, 7)
+        dirs = set()
+        for w in walls:
+            for k in (.5, .3):
+                r = U.run(raw, {'k_factor': k, 'fixed_face': w})
+                (b,) = r['bends']
+                # offset of a convex curve lengthens it by d * turning angle
+                self.assertAlmostEqual(r['blank']['width'], 45 + arc + k * 1.5 * math.pi / 2, delta=1e-5)
+                self.assertAlmostEqual(r['blank']['area'], 30 * (45 + arc + k * 1.5 * math.pi / 2), delta=1e-3)
+                self.assertEqual((b['type'], b['approximate']), ('ruled', True))
+                self.assertLess(b['max_strain'], 1e-9)
+                self.assertAlmostEqual(b['angle_deg'], 90, places=6)
+                self.assertAlmostEqual(b['inside_radius'], 7 ** 2 / 12, delta=2e-3)   # tightest curvature b^2/a
+                dirs.add(b['direction'])
+        self.assertEqual(dirs, {'UP', 'DOWN'})
+
     def test_closed_loop_requires_rip(self):
         raw = F.step_bytes(F.closed_tube(W=40, D=30, R=4, t=1.5, L=50))
         with self.assertRaises(U.SheetMetalError) as cm:
