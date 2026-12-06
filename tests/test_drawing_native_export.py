@@ -18,6 +18,40 @@ def model():
 
 
 class NativeDrawingExportTests(unittest.TestCase):
+    def test_exact_circular_dxf_entities_preserve_radius_and_arc_direction(self):
+        import math
+        import ezdxf
+        from ezcad.drawing_projection import ProjectedCircle, ProjectedSemicircle, conic_attributes
+        from ezcad.drawing_vector_export import drawing_dxf
+        # Analytic geometry with deliberately sparse display samples. The DXF
+        # must use the exact radius and witnesses, not fit the polyline.
+        center=(0.,0.)
+        circle=ProjectedCircle([(3.,0.),(0.,3.),(-3.,0.),(0.,-3.),(3.,0.)],center,3.)
+        arc=ProjectedSemicircle([(2.,0.),(0.,2.),(-2.,0.)],center,(0.,2.))
+        xy=lambda p:(4+p[0]*.1,3-p[1]*.1)
+        root=ET.Element('{'+NS+'}svg')
+        for curve in (circle,arc):
+            attrs={k.replace('_','-'):v for k,v in conic_attributes(curve,xy).items()}
+            ET.SubElement(root,'{'+NS+'}polyline',{'points':' '.join(','.join(map(str,xy(p))) for p in curve),'data-edge':'visible',**attrs})
+        raw=drawing_dxf({'svg':ET.tostring(root,encoding='unicode'),'sheet':'A'})
+        doc=ezdxf.read(io.StringIO(raw.decode('utf-8')))
+        entities=list(doc.modelspace())
+        self.assertEqual([e.dxftype() for e in entities],['CIRCLE','ARC'])
+        c,a=entities
+        self.assertAlmostEqual(c.dxf.radius,.3,places=10)
+        self.assertAlmostEqual(a.dxf.radius,.2,places=10)
+        self.assertAlmostEqual(a.dxf.center.x,4,places=10)
+        self.assertAlmostEqual(a.dxf.center.y,5.5,places=10)
+        self.assertAlmostEqual((a.dxf.end_angle-a.dxf.start_angle)%360,180,places=8)
+        mid=math.radians(a.dxf.start_angle+90)
+        self.assertGreater(math.sin(mid),.999999)
+        self.assertEqual(doc.units,1)
+        # End-to-end native bore export must retain a true circle too.
+        payload,_,_=execute({'model':model(),'format':'ANSI_A_DXF','drawing':{'scale':1}})
+        doc=ezdxf.read(io.StringIO(payload.decode('utf-8')))
+        self.assertTrue(any(abs(e.dxf.radius-2/25.4)<1e-8 and e.dxf.layer=='VISIBLE'
+                            for e in doc.modelspace().query('CIRCLE')))
+
     def test_flexible_view_layout_and_dependency_guard(self):
         part=model()
         original=copy.deepcopy(part)
