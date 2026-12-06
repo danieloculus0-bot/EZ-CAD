@@ -112,14 +112,35 @@ async function openTab(next,name,source=null){
     }finally{changing=false;refresh()}
 }
 function newTab(){return openTab(empty(),'Untitled part')}
+$('file').accept='.ezcad,.json,.ezpt,.ezasm,.step,.stp,.iges,.igs,.brep';
 function openFile(){if(!blocked())$('file').click()}
 async function readFile(file,name=file.name){
     if(blocked())return;
     changing=true;status('Opening document…');refresh();
-    let next;
-    try{next=JSON.parse(await file.text())}catch(e){status(e.message,true);return}
+    let next, imported=false;
+    try{
+        const ext=name.split('.').pop().toLowerCase();
+        if(['step','stp','iges','igs','brep'].includes(ext)){
+            if(!file.size||file.size>8000000)throw Error('CAD source must be 1 byte to 8 MB');
+            const bytes=new Uint8Array(await file.arrayBuffer());
+            let binary='';
+            for(let i=0;i<bytes.length;i+=32768)binary+=String.fromCharCode(...bytes.subarray(i,i+32768));
+            const response=await fetch('/api/interchange',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({format:ext,source:btoa(binary),mode:'auto'})});
+            const data=await response.json();
+            if(!response.ok)throw Error(data.error||'CAD import failed');
+            next=data.model||{version:1,units:'in',features:[{...data.feature,id:uid(),name:'Imported '+ext.toUpperCase()+' solid'}]};
+            name=name.replace(/\.[^.]+$/i,'')+(data.model?'.ezasm':'.ezpt');imported=true;
+        }else{
+            if(file.size>16000000)throw Error('Native document exceeds 16 MB');
+            next=JSON.parse(await file.text());
+            if(ext==='ezasm'&&!next.features?.some(f=>f.type==='component'))throw Error('EZasm must contain assembly components');
+            if(ext==='ezpt'&&next.features?.some(f=>f.type==='component'))throw Error('EZpt must not contain assembly components');
+        }
+    }catch(e){status(e.message,true);return}
     finally{changing=false;refresh()}
-    await openTab(next,name,file);
+    if(await openTab(next,name,imported?null:file)&&imported){
+        active.saved=null;refresh();status('Imported exact CAD geometry; save as native document to retain it');
+    }
 }
 function closeTab(doc){
     if(blocked())return;
@@ -137,16 +158,18 @@ function closeTab(doc){
     install(documents[Math.min(index,documents.length-1)]);
 }
 function nativeName(name){
-    const clean=String(name).trim().replace(/\.(ezcad|json)$/i,'');
+    const clean=String(name).trim().replace(/\.(ezcad|json|ezpt|ezasm)$/i,'');
     if(!clean||/[<>:"/\\|?*\x00-\x1f]/.test(clean)||clean.endsWith('.')||clean.length>180)throw Error('Enter a valid document filename');
     if (/^(?:CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(?:\.|$)/i.test(clean)||clean.endsWith(' '))throw Error('Choose a Windows-compatible document filename');
-    return clean+'.ezcad';
+    return clean+(model.features.some(f=>f.type==='component')?'.ezasm':'.ezpt');
 }
 function saveDocument(as=false){
     if(blocked())return false;
     try{
-        let name=documentName==='Untitled part'?'part.ezcad':nativeName(documentName);
-        if(as){
+        const untitled=/^Untitled (part|assembly)$/.test(documentName);
+        let name=untitled?nativeName(model.features.some(f=>f.type==='component')?'assembly':'part'):nativeName(documentName);
+        // As in Inventor, the first save of an untitled document asks for a name.
+        if(as||untitled){
             const value=prompt('Save native CAD document as',name);
             if(value===null)return false;name=nativeName(value);
         }
@@ -223,7 +246,7 @@ menu('Tools',()=>[
     ['EZ FAIR','',command('wb_fair')]
 ]);
 menu('Help',()=>[
-    ['Command Help','',()=>$('cad_help')?.click()],['Keyboard Shortcuts','',()=>alert('Ctrl+N: New\nCtrl+O: Open\nCtrl+S: Save\nCtrl+Shift+S: Save As\nCtrl+W: Close document\nCtrl+Z: Undo\nCtrl+Y or Ctrl+Shift+Z: Redo\nCtrl+K: Find command\nF2/F3/F4: Pan/Zoom/Orbit')],['About EZ-CAD','',()=>alert('EZ-CAD · Local parametric CAD\nOCCT / CadQuery\nNative .ezcad documents')]
+    ['Command Help','',()=>$('cad_help')?.click()],['Keyboard Shortcuts','',()=>alert('Ctrl+N: New\nCtrl+O: Open\nCtrl+S: Save\nCtrl+Shift+S: Save As\nCtrl+W: Close document\nCtrl+Z: Undo\nCtrl+Y or Ctrl+Shift+Z: Redo\nCtrl+K: Find command\nF2/F3/F4: Pan/Zoom/Orbit')],['About EZ-CAD','',()=>alert('EZ-CAD · Local parametric CAD\nOCCT / CadQuery\nNative .ezpt / .ezasm documents; legacy .ezcad supported')]
 ]);
 document.addEventListener('pointerdown',e=>{if(menuOpen&&!bar.contains(e.target))closeMenu()},true);
 quick.addEventListener('click',e=>{
@@ -265,5 +288,45 @@ new MutationObserver(refresh).observe($('form'),{childList:true});
 window.addEventListener('beforeunload',e=>{
     if(draft||pending||documents.some(doc=>dirty(doc))){e.preventDefault();e.returnValue=''}
 });
+// Component editing: open an embedded part in its own tab, then push it back.
+// The component keeps its ID, placement, joint and mates, so assembly
+// relationships survive part-level design changes (Inventor open/edit/update).
+async function openComponent(componentId){
+    const owner=active,f=model.features.find(x=>x.id===componentId&&x.type==='component');
+    if(!f){status('Select a component to open',true);return false}
+    snapshot();
+    const name=String(f.name||'Component').replace(/\.(ezcad|json|ezpt|ezasm)$/i,'')+'.ezpt';
+    const ok=await openTab(copy(f.document),name);
+    if(ok){active.link={owner:owner.id,component:componentId};renderForm();status('Editing component '+name+'. Use Update Assembly to apply changes to the assembly.');refresh()}
+    return ok;
+}
+async function updateAssembly(){
+    const link=active.link;if(!link){status('This document is not linked to an assembly component',true);return false}
+    const owner=documents.find(d=>d.id===link.owner);if(!owner){status('The source assembly tab was closed',true);return false}
+    const part=copy(model);
+    if(part.features.some(f=>f.type==='component')){status('A component part cannot contain components',true);return false}
+    snapshot();const source=active;install(owner);
+    const next=copy(model),f=next.features.find(x=>x.id===link.component&&x.type==='component');
+    if(!f){status('The linked component no longer exists in the assembly',true);install(source);return false}
+    f.document=part;
+    const ok=await commit(next,f.id);
+    if(!ok){status('Assembly could not regenerate with the edited part; the previous assembly is kept. Check mates on changed faces.',true);snapshot();install(source);return false}
+    source.saved=fingerprint(part);
+    status('Assembly updated from edited component');refresh();return true;
+}
+window.EZComponents={open:openComponent,update:updateAssembly,linked:()=>!!active.link};
+// Inventor-style quick access toolbar in the title bar: icon buttons with
+// tooltips, so the viewport keeps the row the toolbar used to occupy.
+{
+    const menus=header.querySelector('.ez-menu-bar');
+    if(menus){menus.after(quick);quick.classList.add('in-title')}
+    const css=document.createElement('style');
+    css.textContent='header .ez-quickbar.in-title{border:0;background:none;padding:0 0 0 10px;margin-left:6px;border-left:1px solid var(--border);gap:1px}'
+        +'header .ez-quickbar.in-title button{height:28px;width:30px;justify-content:center;padding:0}'
+        +'header .ez-quickbar.in-title button>span{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}'
+        +'header .ez-quickbar.in-title>:not(button){display:none}'
+        +'@media (max-width:1500px){header .tag,header .badge{display:none}}';
+    document.head.append(css);
+}
 refresh();
 })();

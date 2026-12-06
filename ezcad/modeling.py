@@ -15,23 +15,36 @@ def pos(v):
 def axis(a):
     return {'X':(1,0,0),'Y':(0,1,0),'Z':(0,0,1)}[a]
 
-def hole_tool(f):
+def hole_tool(f,lead=0.):
+    """Cutting tool for a hole entering at ``offset`` along -plane normal.
+
+    ``lead`` extends the shaft (and any counterbore or countersink head
+    diameter) above the entry as one continuous cylinder. Building the lead
+    as a separate fused cylinder leaves a cleaned seam that made OCCT
+    booleans silently remove nothing for some patterned copies.
+    """
     plane=cq.Plane.named(f.get('plane','XY'))
     origin=plane.toWorldCoords((val(f['x']),val(f['y']),val(f['offset'])))
     direction=plane.zDir.multiply(-1)
+    lead=float(lead)
+    if not math.isfinite(lead) or lead<0: raise ValueError('Invalid hole lead')
+    start=origin.add(plane.zDir.multiply(lead))
     r=pos(f['diameter'])/2; depth=pos(f['depth'])
-    tool=cq.Solid.makeCylinder(r,depth,origin,direction)
+    tool=cq.Solid.makeCylinder(r,depth+lead,start,direction)
     kind=f.get('hole_kind','plain')
     if kind=='counterbore':
         R=pos(f['head_diameter'])/2; h=pos(f['head_depth'])
         if R<=r or h>=depth: raise ValueError('Counterbore must be wider and shallower than hole')
-        tool=tool.fuse(cq.Solid.makeCylinder(R,h,origin,direction)).clean()
+        tool=tool.fuse(cq.Solid.makeCylinder(R,h+lead,start,direction)).clean()
     elif kind=='countersink':
         R=pos(f['head_diameter'])/2; angle=pos(f['included_angle'])
         if R<=r or angle>=180: raise ValueError('Invalid countersink diameter or angle')
         h=(R-r)/math.tan(math.radians(angle/2))
         if h>=depth: raise ValueError('Countersink deeper than hole')
-        tool=tool.fuse(cq.Solid.makeCone(R,r,h,origin,direction)).clean()
+        tool=tool.fuse(cq.Solid.makeCone(R,r,h,origin,direction))
+        if lead:
+            tool=tool.fuse(cq.Solid.makeCylinder(R,lead,start,direction))
+        tool=tool.clean()
     elif kind=='tapped':
         pitch=pos(f['pitch'])
         if pitch>=2*r: raise ValueError('Thread pitch exceeds drill diameter')
@@ -53,18 +66,66 @@ def copies(f,tool):
     angle=val(f['angle'])
     if not 0<abs(angle)<=360: raise ValueError('Pattern angle must be within ±360°')
     step=angle/(n if abs(angle)==360 else n-1)
-    return [tool.rotate((0,0,0),a,step*i) for i in range(1,n)]
+    # Optional pattern center: a bolt circle need not sit on the global origin.
+    center=f.get('center',[0,0,0])
+    if not isinstance(center,(list,tuple)) or len(center)!=3:
+        raise ValueError('Pattern center must be [x, y, z]')
+    c=tuple(val(v) for v in center)
+    end=tuple(c[k]+a[k] for k in range(3))
+    return [tool.rotate(c,end,step*i) for i in range(1,n)]
+
+FUZZY_MM=1e-6
+
+
+def _occt_boolean(kind,shape,tool,fuzzy=FUZZY_MM):
+    """Direct OCCT Boolean with a small fuzzy tolerance."""
+    from OCP.BRepAlgoAPI import BRepAlgoAPI_Cut, BRepAlgoAPI_Fuse
+    from OCP.TopTools import TopTools_ListOfShape
+    op=(BRepAlgoAPI_Fuse if kind=='join' else BRepAlgoAPI_Cut)()
+    a=TopTools_ListOfShape();a.Append(shape.wrapped)
+    b=TopTools_ListOfShape();b.Append(tool.wrapped)
+    op.SetArguments(a);op.SetTools(b);op.SetFuzzyValue(fuzzy);op.Build()
+    if not op.IsDone() or op.Shape().IsNull():
+        return None
+    return cq.Shape.cast(op.Shape()).clean()
+
+
+def _boolean(kind,shape,tool):
+    """Join or cut with a validated fallback.
+
+    CadQuery's Boolean wrapper occasionally returns a null shape for valid
+    touching or coincident inputs (for example a boss whose axis lies in a
+    face plane). Retry once with a direct OCCT Boolean at a 1e-6 mm fuzzy
+    tolerance and accept it only if it is a valid solid whose volume lies
+    within the bounds the operation implies; otherwise explain the failure.
+    """
+    try:
+        result=(shape.fuse(tool) if kind=='join' else shape.cut(tool)).clean()
+        if result.isValid() and result.Solids():
+            return result
+    except (ValueError,RuntimeError,AttributeError):
+        result=None
+    retry=_occt_boolean(kind,shape,tool)
+    if retry is not None and retry.isValid() and retry.Solids():
+        a,b,v=shape.Volume(),tool.Volume(),retry.Volume()
+        eps=1e-6*max(a,b,1.)
+        bounded=(max(a,b)-eps<=v<=a+b+eps) if kind=='join' else (max(0.,a-b)-eps<=v<=a+eps)
+        if bounded:
+            return retry
+    raise ValueError('The geometry kernel could not '+('join' if kind=='join' else 'cut')+' this feature with the part '
+                     '(usually exactly coincident or tangent faces); change a dimension slightly or the feature extent')
+
 
 def combine(shape,tool,operation):
     if operation=='cut':
         if shape is None: raise ValueError('Cut requires existing solid')
-        result=shape.cut(tool).clean()
+        result=_boolean('cut',shape,tool)
         if shape.Volume()-result.Volume()<1e-9: raise ValueError('Cut does not intersect solid')
         return result
     if operation=='new_body':
         return tool if shape is None else cq.Compound.makeCompound(shape.Solids()+tool.Solids())
     if operation!='join': raise ValueError('Invalid operation')
-    return tool if shape is None else shape.fuse(tool).clean()
+    return tool if shape is None else _boolean('join',shape,tool)
 
 def targeted_cut(shape, tool, source):
     """Select a body by exact positive-volume overlap with its additive origin.
@@ -372,3 +433,98 @@ def unequal_chamfer(shape, edge, face, size, second):
     result=cq.Shape.cast(maker.Shape())
     if not result.isValid():raise ValueError('Two-distance chamfer produced invalid geometry')
     return result
+
+
+def default_pattern_axis(source):
+    """Circular patterns default to the source feature's plane normal."""
+    plane=(source or {}).get('plane','XY')
+    return {'XY':'Z','XZ':'Y','YZ':'X'}.get(plane,'Z')
+
+
+def revolve_axis_check(sketch):
+    """Reject profiles that straddle the revolve axis (the sketch Y axis).
+
+    Revolving such a profile makes a self-intersecting solid; OCCT reports
+    only a generic failure, so explain the actual cause before attempting it.
+    """
+    kind=sketch.get('kind')
+    tol=1e-7
+    if kind in ('rectangle','ellipse','slot'):
+        w,h=val(sketch['w']),val(sketch['h'])
+        t=math.radians(val(sketch.get('rotation',0))) if kind!='rectangle' else 0.
+        if kind=='ellipse':
+            half=math.hypot(w/2*math.cos(t),h/2*math.sin(t))
+        elif kind=='slot':
+            half=(w-h)/2*abs(math.cos(t))+h/2
+        else:
+            half=w/2
+        lo,hi=val(sketch['x'])-half,val(sketch['x'])+half
+    elif kind=='circle':
+        lo,hi=val(sketch['x'])-val(sketch['r']),val(sketch['x'])+val(sketch['r'])
+    elif kind=='polygon':
+        xs=[val(p[0]) for p in sketch['points']]
+        for loop in sketch.get('curve_loops') or []:
+            for e in loop.get('entities',[]):
+                xs+=[val(e[k][0]) for k in ('start','mid','end') if k in e]
+        lo,hi=min(xs),max(xs)
+    else:
+        return
+    if lo<-tol and hi>tol:
+        raise ValueError('Revolve profile crosses the revolve axis (sketch Y axis); '
+                         'keep the whole profile on one side of the axis')
+
+
+DRAFT_LIMIT_DEG=45
+
+
+def draft_faces(shape,f,faces=None):
+    """Apply a neutral-plane draft to faces parallel to the pull direction.
+
+    ``angle`` (degrees, nonzero, |angle| < 45): positive tapers the faces
+    inward as they rise along the pull direction (plane normal), which is the
+    usual mold draft for a part standing on the neutral plane.
+    ``plane`` (XY/XZ/YZ) sets the pull direction; ``neutral_offset`` places
+    the neutral plane, where drafted faces keep their position.
+    ``faces`` limits the draft to explicitly selected faces; otherwise every
+    planar face parallel to the pull direction and every cylinder/cone whose
+    axis is parallel to it is drafted.
+    """
+    from OCP.BRepOffsetAPI import BRepOffsetAPI_DraftAngle
+    from OCP.gp import gp_Dir, gp_Pln, gp_Pnt
+    if shape is None:raise ValueError('Draft requires a solid')
+    angle=val(f['angle'])
+    if angle==0 or abs(angle)>=DRAFT_LIMIT_DEG:
+        raise ValueError(f'Draft angle must be nonzero and smaller than {DRAFT_LIMIT_DEG}°')
+    plane=cq.Plane.named(f.get('plane','XY'))
+    n=plane.zDir
+    offset=val(f.get('neutral_offset',0))
+    origin=plane.origin.add(n.multiply(offset))
+    neutral=gp_Pln(gp_Pnt(origin.x,origin.y,origin.z),gp_Dir(n.x,n.y,n.z))
+    if faces is None:
+        faces=[]
+        for face in shape.Faces():
+            kind=face.geomType()
+            if kind=='PLANE':
+                if abs(face.normalAt().dot(n))<1e-7:faces.append(face)
+            elif kind=='CYLINDER':
+                from OCP.BRepAdaptor import BRepAdaptor_Surface
+                ax=BRepAdaptor_Surface(face.wrapped).Cylinder().Axis().Direction()
+                if abs(abs(ax.X()*n.x+ax.Y()*n.y+ax.Z()*n.z)-1)<1e-7:faces.append(face)
+    if not faces:raise ValueError('No faces parallel to the pull direction; choose faces or another pull plane')
+    if len(faces)>200:raise ValueError('Draft supports at most 200 faces')
+    # OCCT tilts a face about its intersection with the neutral plane by the
+    # given angle measured from the pull direction; the sign that tapers an
+    # outward-facing wall inward is negative for a +normal pull.
+    builder=BRepOffsetAPI_DraftAngle(shape.wrapped)
+    direction=gp_Dir(n.x,n.y,n.z)
+    for face in faces:
+        builder.Add(face.wrapped,direction,math.radians(angle),neutral,True)
+        if not builder.AddDone():
+            raise ValueError('A selected face cannot be drafted from this neutral plane; reselect faces or move the neutral plane')
+    builder.Build()
+    if not builder.IsDone():
+        raise ValueError('Draft could not be built; reduce the angle or reselect faces')
+    result=cq.Shape.cast(builder.Shape())
+    if not result.isValid() or result.Volume()<=1e-9:
+        raise ValueError('Draft produced an invalid solid; reduce the angle')
+    return result.clean()
