@@ -396,6 +396,23 @@ try:
         page.locator('#apply').click()
         page.wait_for_function("!draft && model.features.length===3",timeout=20000)
         assert abs(page.evaluate('mesh.properties.volume')-(400-38*8)*20)<.02
+        # Cross-track selection adapters must preserve feature-specific state.
+        page.locator('[data-feature=fillet]').click()
+        page.locator('#fillet_mode').select_option('individual')
+        assert page.evaluate('window.ezcadOwnsFeatureEdgePick()')
+        assert page.evaluate("""()=>{
+            const data=selectionGeometry();
+            return window.ezcadToggleFeatureEdge(data,0)&&window.ezcadToggleFeatureEdge(data,1)
+        }""")
+        page.locator('#individual_radius_0').fill('1 mm')
+        page.locator('#individual_radius_1').fill('2 mm')
+        assert page.evaluate("""()=>{
+            const data=selectionGeometry();
+            return !window.ezcadToggleFeatureEdge({...data},0)&&window.ezcadToggleFeatureEdge(data,0)
+        }""")
+        assert page.evaluate('draft.edge_refs.length===1 && draft.edge_radii.length===1 && draft.edge_radii[0]===2')
+        page.locator('#cancel').click()
+        assert page.evaluate('!window.ezcadOwnsFeatureEdgePick()')
         # Physical mass, independent appearance, and native undo/redo.
         page.evaluate("""async()=>await commit({version:1,units:'in',features:[
             {id:'base',name:'Material profile',type:'sketch',kind:'rectangle',plane:'XY',x:0,y:0,w:50.8,h:25.4},
