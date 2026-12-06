@@ -132,6 +132,7 @@ def rebuild(model, projection_receipts=None, holes=None):
     features, datum_planes, _ = materialize(features)
     sketches = {}
     paths = {}
+    construction_points = {}
     projection_sources={}
     region_source_ids={f.get('region_edge_source') for f in features if f.get('region_edge_source') and not f.get('suppressed')}
     projection_states={}
@@ -169,6 +170,7 @@ def rebuild(model, projection_receipts=None, holes=None):
                 raise ValueError('Assembly supports component placement only')
             if t == 'mesh_body':raise ValueError('Use hybrid preview/export for mesh documents')
             if t in ('datum_plane','datum_point','datum_axis'):
+                if t=='datum_point':construction_points[fid]=f['_construction']['position']
                 continue
             if t == 'sketch':
                 if f.get('face_source'):
@@ -222,7 +224,13 @@ def rebuild(model, projection_receipts=None, holes=None):
                         if f.get('region_ids') is not None:raise ValueError('Selected regions require a multi-region sketch; reselect profiles')
                         wp=profile(source_sketch)
                 if t == 'loft':
-                    solid = loft_solid([dependency(sketches, k, 'Loft section') for k in f['sections']], profile, f.get('ruled', False))
+                    sections=[dependency(sketches,k,'Loft section') for k in f['sections']]
+                    if f.get('point_ref'):
+                        from .advanced import loft_to_point
+                        apex=dependency(construction_points,f['point_ref'],'Loft point')
+                        solid=loft_to_point(sections,profile,apex,f.get('ruled',False))
+                    else:
+                        solid=loft_solid(sections,profile,f.get('ruled',False))
                 elif t == 'extrude':
                     from .modeling import extrusion_solid, extrusion_extent
                     context=None
