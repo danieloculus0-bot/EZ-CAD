@@ -745,6 +745,51 @@ try:
             assert {k:v for k,v in old.items() if k not in ('first','second')}=={k:v for k,v in new.items() if k not in ('first','second')}
             assert all(new[k]['native_slot']['extrusion']=='replacement-slot' for k in ('first','second'))
         assert [d['nominal_text'] for d in repaired.value.json()['dimensions']]==['1.500','1.125']
+        # Reopen the unrepaired native file from the standard File Open command
+        # with the changed linked model already open. Recovery must not depend
+        # on a prior valid drawing preview.
+        e3.get_by_role('button',name='Close',exact=True).click()
+        expect(e3).to_have_count(0)
+        with direct.expect_response(lambda r:'/api/drawing' in r.url and r.request.method=='POST') as failed_open:
+            direct.locator('#file').set_input_files(dict(name='drawing.EZdrw',mimeType='application/json',buffer=json.dumps(native).encode()))
+        assert not failed_open.value.ok
+        expect(e3.locator('[data-recovery-preview]')).to_be_visible()
+        expect(e3.locator('[data-drawing-source-state]')).to_contain_text('RECOVERY SESSION')
+        expect(e3.locator('[data-broken-reference]')).to_have_count(2)
+        expect(e3.get_by_role('button',name='Save native drawing',exact=True)).to_be_disabled()
+        expect(e3.get_by_role('button',name='Export native FAI',exact=True)).to_be_disabled()
+        e3.get_by_role('button',name='Repair all drawing references',exact=True).click()
+        hub=e3.get_by_role('dialog',name='Repair drawing references')
+        with direct.expect_response(lambda r:'/api/drawing' in r.url and r.request.method=='POST') as current:
+            hub.get_by_role('button',name='Stage point reference repair').click()
+        assert current.value.ok
+        repair=e3.get_by_role('dialog',name='Repair dimension references')
+        targets=current.value.json()['point_targets']
+        for spec in original_dims:
+            repair.get_by_label('Dimension to repair').select_option(spec['id'])
+            for key in ('first','second'):
+                repair.get_by_label('Reference to replace').select_option(key)
+                old=spec[key]
+                target=next(t for t in targets if t['view']==spec['view'] and
+                            t.get('native_slot',{}).get('end')==old['native_slot']['end'] and t['t']==old['t'])
+                xy=repair.locator('[data-repair-projection]').evaluate('(s,p)=>{const q=new DOMPoint(...p).matrixTransform(s.getScreenCTM());return [q.x,q.y]}',target['point'])
+                direct.mouse.click(*xy)
+        repair.get_by_role('button',name='Stage repaired point references').click()
+        with direct.expect_response(lambda r:'/api/drawing' in r.url and r.request.method=='POST') as recovered:
+            hub.get_by_role('button',name='Validate and apply all repairs').click()
+        assert recovered.value.ok
+        expect(e3.locator('[data-recovery-preview]')).to_have_count(0)
+        expect(e3.get_by_role('button',name='Save native drawing',exact=True)).to_be_enabled()
+        with direct.expect_download() as saved:
+            e3.get_by_role('button',name='Save native drawing',exact=True).click()
+        recovered_doc=json.loads(Path(saved.value.path()).read_text(encoding='utf-8'))
+        assert recovered_doc['drawing_id']==native['drawing_id']
+        assert recovered_doc['source_link']['document_id']==native['source_link']['document_id']
+        assert recovered_doc['source_sha256']!=native['source_sha256']
+        assert [d['id'] for d in recovered_doc['point_dimensions']]==[d['id'] for d in original_dims]
+        for old,new in zip(original_dims,recovered_doc['point_dimensions']):
+            assert {k:v for k,v in old.items() if k not in ('first','second')}=={k:v for k,v in new.items() if k not in ('first','second')}
+            assert all(new[k]['native_slot']['extrusion']=='replacement-slot' for k in ('first','second'))
         direct.close()
         # Native hole replacement: preserve an authored diameter and baseline.
         hp=browser.new_page(viewport={'width':1440,'height':900},accept_downloads=True)
