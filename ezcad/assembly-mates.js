@@ -2,16 +2,25 @@
 let assemblyMateSession=null;
 function mateSessionActive(s){return assemblyMateSession===s&&model===s.base&&$('mate_panel')===s.panel&&!draft}
 function closeAssemblyMates(s,restore=true){if(assemblyMateSession!==s)return;assemblyMateSession=null;s.serial++;if(restore&&model===s.base){showMesh(s.original);if(!draft)renderForm();draw()}}
-function assemblyMateOptions(a,b){if(a.kind==='PLANE'&&b.kind==='PLANE')return [['mate','Mate'],['flush','Flush'],['parallel','Parallel'],['perpendicular','Perpendicular']];if(a.kind==='CYLINDER'&&b.kind==='CYLINDER')return [['coaxial','Coaxial'],['parallel','Parallel'],['perpendicular','Perpendicular']];return [['parallel','Parallel'],['perpendicular','Perpendicular']]}
+function assemblyMateOptions(a,b){if(a.kind==='CIRCLE'||b.kind==='CIRCLE')return a.kind===b.kind?[['insert','Insert']]:[];if(a.kind==='PLANE'&&b.kind==='PLANE')return [['mate','Mate'],['flush','Flush'],['parallel','Parallel'],['perpendicular','Perpendicular']];if(a.kind==='CYLINDER'&&b.kind==='CYLINDER')return [['coaxial','Coaxial'],['parallel','Parallel'],['perpendicular','Perpendicular']];return [['parallel','Parallel'],['perpendicular','Perpendicular']]}
 function renderAssemblyMatePicks(s){
-    const label=f=>f?((s.parts.find(p=>p.id===f.component)?.name||f.component)+' · '+f.kind):'Click a visible face';
+    const label=f=>f?((s.parts.find(p=>p.id===f.component)?.name||f.component)+' · '+f.kind):($('mate_pick_mode').value==='rim'?'Click a circular rim':'Click a visible face');
     $('mate_a').textContent=label(s.picks[0]);$('mate_b').textContent=label(s.picks[1]);
     const choices=$('mate_kind'),previous=choices.value;choices.replaceChildren();
     if(s.picks.length===2)for(const [v,l] of assemblyMateOptions(...s.picks)){const o=document.createElement('option');o.value=v;o.textContent=l;choices.append(o)}
     if([...choices.options].some(o=>o.value===previous))choices.value=previous;
-    $('mate_offset').disabled=!['mate','flush'].includes(choices.value);
+    $('mate_pick_mode').disabled=s.busy||!!s.next;
+    updateMateOrientation(s);
     $('mate_add').disabled=s.picks.length!==2||s.busy||!!s.next;
     draw();
+}
+function updateMateOrientation(s){
+    const kind=$('mate_kind').value,locked=s.busy||!!s.next;
+    $('mate_offset').disabled=locked||!['mate','flush','insert'].includes(kind);
+    const flip=$('mate_flip');
+    flip.disabled=locked||!['mate','flush','insert'].includes(kind);
+    flip.textContent=kind==='insert'?(s.flip?'Orientation: Opposed':'Orientation: Aligned'):(kind==='flush'?'Orientation: Flush':'Orientation: Mate');
+    flip.setAttribute('aria-pressed',String(kind==='insert'?!!s.flip:kind==='flush'));
 }
 function matePartName(s,id){return s.parts.find(p=>p.id===id)?.name||id}
 function renderAssemblyMateRows(s){
@@ -19,13 +28,16 @@ function renderAssemblyMateRows(s){
         const line=document.createElement('div');line.className='field';
         const label=document.createElement('label');label.textContent=matePartName(s,r.a)+' / '+matePartName(s,r.b);
         const type=document.createElement('select');type.setAttribute('aria-label','Constraint '+(i+1)+' type');
-        const a=r.datum_a?.face_ref,b=r.datum_b?.face_ref;
+        const a=r.datum_a?.face_ref||r.datum_a?.edge_ref,b=r.datum_b?.face_ref||r.datum_b?.edge_ref;
         const options=a&&b?assemblyMateOptions(a,b):[[r.kind,r.kind]];
         for(const [value,name] of options){const o=document.createElement('option');o.value=value;o.textContent=name;type.append(o)}
         type.value=r.kind;type.disabled=s.busy||!!s.next;
-        type.onchange=()=>{r.kind=type.value;if(!['mate','flush'].includes(r.kind))r.offset_mm=0;renderAssemblyMateRows(s)};
+        type.onchange=()=>{r.kind=type.value;if(!['mate','flush','insert'].includes(r.kind))r.offset_mm=0;if(r.kind!=='insert')delete r.flip;renderAssemblyMateRows(s)};
         line.append(label,type);
-        if(['mate','flush'].includes(r.kind)){
+        if(['mate','flush','insert'].includes(r.kind)){
+            const flip=document.createElement('button');flip.type='button';flip.textContent=r.kind==='insert'?(r.flip?'Opposed':'Aligned'):(r.kind==='mate'?'Mate':'Flush');
+            flip.setAttribute('aria-label','Flip constraint '+(i+1)+' orientation');flip.disabled=s.busy||!!s.next;
+            flip.onclick=()=>{if(r.kind==='insert')r.flip=!r.flip;else r.kind=r.kind==='mate'?'flush':'mate';renderAssemblyMateRows(s)};line.append(flip);
             const offset=document.createElement('input');offset.type='number';offset.step='any';offset.value=String(r.offset_mm/lengthScale());offset.setAttribute('aria-label','Constraint '+(i+1)+' offset ('+lengthUnit()+')');offset.disabled=s.busy||!!s.next;
             offset.onchange=()=>{const value=Number(offset.value)*lengthScale();if(offset.value.trim()&&Number.isFinite(value))r.offset_mm=value;else offset.value=String(r.offset_mm/lengthScale())};line.append(offset);
         }
@@ -46,20 +58,42 @@ async function openAssemblyMates(){
     const parts=model.features.filter(f=>!f.suppressed);if(parts.length<2||parts.some(f=>f.type!=='component'||f.parent||(f.joint?.kind||'fixed')!=='fixed')){status('Select an assembly with at least two fixed root components',true);return}
     if(model.mechanical_relationships?.placements?.length){status('Directed placements must be removed before simultaneous constraints',true);return}
     const base=model,original=mesh,previous=base.mechanical_relationships?.simultaneous;
-    $('form').innerHTML='<section id="mate_panel"><h3>Assembly constraints</h3><p>Ground a component, select two visible faces, add a relationship, then preview.</p><div id="mate_grounds"></div><p>Face 1: <b id="mate_a"></b></p><p>Face 2: <b id="mate_b"></b></p><label for="mate_kind">Constraint</label><select id="mate_kind"></select><label for="mate_offset">Offset ('+lengthUnit()+')</label><input id="mate_offset" type="number" step="any" value="0"><div class="actions"><button id="mate_add">Add constraint</button><button id="mate_clear">Clear picks</button></div><div id="mate_rows"></div><p id="mate_result" role="status">Loading native faces…</p><div id="mate_diagnostics"></div><div id="mate_motion" hidden></div><div class="actions"><button id="mate_preview">Preview</button><button id="mate_reset" disabled>Reset preview</button></div><div class="actions"><button id="mate_apply" class="primary" disabled>Apply constraints</button><button id="mate_cancel">Cancel</button></div></section>';
-    const s={base,original,parts,panel:$('mate_panel'),rows:copy(previous?.constraints||[]),picks:[],faces:[],next:null,serial:0,busy:true,hadRows:!!previous?.constraints?.length,mobility:[],interferences:[],baseFaces:[],previewFaces:[],motionDrag:null};assemblyMateSession=s;
+    $('form').innerHTML='<section id="mate_panel"><h3>Assembly constraints</h3><p>Ground a component, pick two faces or circular rims, add a relationship, then preview.</p><div id="mate_grounds"></div><label for="mate_pick_mode">Select geometry</label><select id="mate_pick_mode"><option value="face">Faces / cylindrical axes</option><option value="rim">Circular rims (Insert)</option></select><p>Selection 1: <b id="mate_a"></b></p><p>Selection 2: <b id="mate_b"></b></p><label for="mate_kind">Constraint</label><select id="mate_kind"></select><button id="mate_flip" type="button" disabled>Flip orientation</button><label for="mate_offset">Offset ('+lengthUnit()+')</label><input id="mate_offset" type="number" step="any" value="0"><div class="actions"><button id="mate_add">Add constraint</button><button id="mate_clear">Clear picks</button></div><div id="mate_rows"></div><p id="mate_result" role="status">Loading native faces…</p><div id="mate_diagnostics"></div><div id="mate_motion" hidden></div><div class="actions"><button id="mate_preview">Preview</button><button id="mate_reset" disabled>Reset preview</button></div><div class="actions"><button id="mate_apply" class="primary" disabled>Apply constraints</button><button id="mate_cancel">Cancel</button></div></section>';
+    const s={base,original,parts,panel:$('mate_panel'),rows:copy(previous?.constraints||[]),picks:[],faces:[],rims:[],flip:false,next:null,serial:0,busy:true,hadRows:!!previous?.constraints?.length,mobility:[],interferences:[],baseFaces:[],previewFaces:[],motionDrag:null};assemblyMateSession=s;
     for(const f of parts){const label=document.createElement('label'),cb=document.createElement('input');cb.type='checkbox';cb.dataset.mateGround='';cb.value=f.id;cb.checked=(previous?.grounded||(base.document_kind==='assembly'?parts.filter(p=>p.grounded).map(p=>p.id):[parts[0].id])).includes(f.id);label.append(cb,document.createTextNode(' Ground '+(f.name||f.id)));$('mate_grounds').append(label,document.createElement('br'))}
-    $('mate_kind').onchange=()=>{$('mate_offset').disabled=!['mate','flush'].includes($('mate_kind').value)};
-    $('mate_clear').onclick=()=>{if(s.busy||s.next)return;s.picks=[];renderAssemblyMatePicks(s)};
-    $('mate_add').onclick=()=>{if(s.busy||s.next||s.picks.length!==2)return;const [a,b]=s.picks,kind=$('mate_kind').value,offset=['mate','flush'].includes(kind)?Number($('mate_offset').value)*lengthScale():0;if(!Number.isFinite(offset)||!$('mate_kind').value){status('Enter a valid offset and constraint',true);return}s.rows.push({kind,a:a.component,b:b.component,datum_a:copy(a.datum),datum_b:copy(b.datum),offset_mm:offset});s.picks=[];renderAssemblyMatePicks(s);renderAssemblyMateRows(s)};
+    $('mate_pick_mode').onchange=()=>{if(s.busy||s.next)return;s.picks=[];s.flip=false;renderAssemblyMatePicks(s);$('mate_result').textContent=$('mate_pick_mode').value==='rim'?'Pick two visible circular rims on different components':'Pick two faces on separate components'};
+    $('mate_kind').onchange=()=>{s.flip=false;updateMateOrientation(s)};
+    $('mate_flip').onclick=()=>{const k=$('mate_kind');if(k.value==='insert')s.flip=!s.flip;else if(k.value==='mate'||k.value==='flush')k.value=k.value==='mate'?'flush':'mate';updateMateOrientation(s)};
+    $('mate_clear').onclick=()=>{if(s.busy||s.next)return;s.picks=[];s.flip=false;renderAssemblyMatePicks(s)};
+    $('mate_add').onclick=()=>{if(s.busy||s.next||s.picks.length!==2)return;const [a,b]=s.picks,kind=$('mate_kind').value,offset=['mate','flush','insert'].includes(kind)?Number($('mate_offset').value)*lengthScale():0;if(!Number.isFinite(offset)||!$('mate_kind').value){status('Enter a valid offset and constraint',true);return}s.rows.push({kind,a:a.component,b:b.component,datum_a:copy(a.datum),datum_b:copy(b.datum),offset_mm:offset,...(kind==='insert'?{flip:!!s.flip}:{})});s.picks=[];s.flip=false;renderAssemblyMatePicks(s);renderAssemblyMateRows(s)};
     $('mate_cancel').onclick=()=>closeAssemblyMates(s);
     $('mate_preview').onclick=async()=>{if(s.busy||s.next)return;try{const next=assemblyMateDocument(s);s.busy=true;s.panel.querySelectorAll('[data-mate-ground]').forEach(e=>e.disabled=true);renderAssemblyMateRows(s);renderAssemblyMatePicks(s);const serial=++s.serial;$('mate_result').textContent='Solving constraints…';const d=await generationCall({operation:'mechanical_assembly_mate_preview',model:next});if(!mateSessionActive(s)||s.serial!==serial)return;s.next=next;s.previewFaces=d.face_meshes;showMesh(d.mesh);showMateDiagnostics(s,d);renderMateMotion(s,d);const receipt=d.relationship_receipts.find(r=>r.kind==='simultaneous_placement');$('mate_result').textContent=receipt?'Remaining DOF: '+receipt.remaining_dof+' · rank '+receipt.jacobian_rank:'Solved placement';$('mate_apply').disabled=false;$('mate_reset').disabled=false;s.panel.querySelectorAll('[data-mate-ground]').forEach(e=>e.disabled=true)}catch(e){if(mateSessionActive(s))$('mate_result').textContent=e.message}finally{if(mateSessionActive(s)){s.busy=false;if(!s.next)s.panel.querySelectorAll('[data-mate-ground]').forEach(e=>e.disabled=false);renderAssemblyMatePicks(s);renderAssemblyMateRows(s)}}};
     $('mate_reset').onclick=()=>{if(s.busy)return;s.next=null;s.motionDrag=null;s.previewFaces=[];$('mate_motion').hidden=true;s.mobility=[];s.interferences=[];$('mate_diagnostics').replaceChildren();showMesh(s.original);$('mate_apply').disabled=true;$('mate_reset').disabled=true;s.panel.querySelectorAll('[data-mate-ground]').forEach(e=>e.disabled=false);$('mate_result').textContent='Preview reset';renderAssemblyMatePicks(s);renderAssemblyMateRows(s)};
     $('mate_apply').onclick=async()=>{if(s.busy||!s.next||!mateSessionActive(s))return;s.busy=true;$('mate_apply').disabled=true;$('mate_cancel').disabled=true;const ok=await commit(copy(s.next),null);if(ok){assemblyMateSession=null;return}if(mateSessionActive(s)){s.busy=false;$('mate_apply').disabled=false;$('mate_cancel').disabled=false}};
     renderAssemblyMatePicks(s);renderAssemblyMateRows(s);
-    try{const d=await generationCall({operation:'mechanical_assembly_mate_preview',model:copy(base)});if(!mateSessionActive(s))return;s.faces=d.face_meshes;s.baseFaces=d.face_meshes;showMateDiagnostics(s,d);$('mate_result').textContent='Pick two faces on separate components';s.busy=false;renderAssemblyMatePicks(s);renderAssemblyMateRows(s)}catch(e){if(mateSessionActive(s)){$('mate_result').textContent=e.message;status(e.message,true)}}
+    try{const d=await generationCall({operation:'mechanical_assembly_mate_preview',model:copy(base)});if(!mateSessionActive(s))return;s.faces=d.face_meshes;s.baseFaces=d.face_meshes;s.rims=d.circular_rims||[];showMateDiagnostics(s,d);$('mate_result').textContent='Pick two faces on separate components';s.busy=false;renderAssemblyMatePicks(s);renderAssemblyMateRows(s)}catch(e){if(mateSessionActive(s)){$('mate_result').textContent=e.message;status(e.message,true)}}
 }
-c.addEventListener('pointerdown',e=>{const s=assemblyMateSession;if(!s||!mateSessionActive(s)||e.button!==0||keyMode)return;e.stopImmediatePropagation();if(s.busy)return;if(s.next){startMateDrag(s,e);return}const hit=frontFace(...loc(e),{face_meshes:s.faces}).hit;if(!hit?.datum){status('Select a visible planar or cylindrical face',true);return}if(s.picks.length===2)s.picks=[];if(s.picks[0]?.component===hit.component){status('Choose a face on a different component',true);return}s.picks.push(hit);renderAssemblyMatePicks(s)},true);
+function pickAssemblyRim(s,x,y){
+    let best=null,bestDistance=9,bestDepth=-Infinity;
+    for(const rim of s.rims){
+        if(s.picks[0]?.component===rim.component)continue;
+        const points=rim.points.map(p=>project(p));
+        for(let i=1;i<points.length;i++){
+            const a=points[i-1],b=points[i],dx=b[0]-a[0],dy=b[1]-a[1],den=dx*dx+dy*dy;
+            if(den<1e-10)continue;
+            const t=Math.max(0,Math.min(1,((x-a[0])*dx+(y-a[1])*dy)/den));
+            const px=a[0]+t*dx,py=a[1]+t*dy,z=a[2]+t*(b[2]-a[2]);
+            const distance=Math.hypot(x-px,y-py);
+            if(distance>bestDistance||distance===bestDistance&&z<=bestDepth)continue;
+            // Reject occluded rim segments using the existing face depth test.
+            const front=frontFace(px,py,{face_meshes:s.faces});
+            if(front.z>z+Math.max(.15,1/view.zoom))continue;
+            best=rim;bestDistance=distance;bestDepth=z;
+        }
+    }
+    return best;
+}
+c.addEventListener('pointerdown',e=>{const s=assemblyMateSession;if(!s||!mateSessionActive(s)||e.button!==0||keyMode)return;e.stopImmediatePropagation();if(s.busy)return;if(s.next){startMateDrag(s,e);return}const rimMode=$('mate_pick_mode').value==='rim';const hit=rimMode?pickAssemblyRim(s,...loc(e)):frontFace(...loc(e),{face_meshes:s.faces}).hit;if(!hit?.datum){status(rimMode?'Select a visible circular rim':'Select a visible planar or cylindrical face',true);return}if(s.picks.length===2)s.picks=[];if(s.picks[0]?.component===hit.component){status('Choose a face on a different component',true);return}s.picks.push(hit);renderAssemblyMatePicks(s)},true);
 function renderMateMotion(s,d){
     const panel=$('mate_motion');panel.replaceChildren();panel.hidden=true;
     const receipt=d.relationship_receipts.find(r=>r.kind==='simultaneous_placement');
@@ -140,7 +174,7 @@ c.addEventListener('pointerup',e=>{
     if(Math.hypot(p[0]-d.start[0],p[1]-d.start[1])>=3)requestMateMotion(s,d.component,'translation',amount);
 },true);
 c.addEventListener('pointercancel',()=>{if(assemblyMateSession)assemblyMateSession.motionDrag=null},true);
-const assemblyMateDraw=draw;draw=function(){assemblyMateDraw();const s=assemblyMateSession;if(!s||!mateSessionActive(s))return;ctx.save();if(s.next){drawMateMobility(s);ctx.restore();return}for(const [i,f] of s.picks.entries()){ctx.strokeStyle=i?'#62c9ff':'#bcf36b';ctx.lineWidth=1.4;for(const t of f.triangles){ctx.beginPath();t.forEach((j,k)=>{const p=project(f.vertices[j]);k?ctx.lineTo(p[0],p[1]):ctx.moveTo(p[0],p[1])});ctx.closePath();ctx.stroke()}}ctx.restore()};
+const assemblyMateDraw=draw;draw=function(){assemblyMateDraw();const s=assemblyMateSession;if(!s||!mateSessionActive(s))return;ctx.save();if(s.next){drawMateMobility(s);ctx.restore();return}for(const [i,f] of s.picks.entries()){ctx.strokeStyle=i?'#62c9ff':'#bcf36b';ctx.lineWidth=1.4;if(f.points){ctx.lineWidth=3;ctx.beginPath();f.points.forEach((v,j)=>{const p=project(v);j?ctx.lineTo(p[0],p[1]):ctx.moveTo(p[0],p[1])});ctx.stroke();continue}for(const t of f.triangles){ctx.beginPath();t.forEach((j,k)=>{const p=project(f.vertices[j]);k?ctx.lineTo(p[0],p[1]):ctx.moveTo(p[0],p[1])});ctx.closePath();ctx.stroke()}}ctx.restore()};
 function drawMateMobility(s){
     const length=Math.max(.001,Math.min(50,34/view.zoom));
     const bad=new Set(s.interferences.flatMap(h=>[h.a,h.b]));
