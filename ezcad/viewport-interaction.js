@@ -7,6 +7,7 @@
   function schedule(){
     clearTimeout(timer);preview=null;const serial=++epoch;
     if(!activeExtrusion()){draw();return}
+    const pending=$('extrusion_preview_note');if(pending)pending.textContent='Updating preview…';
     const f=draft,base=model,revision=requestId;
     timer=setTimeout(async()=>{
       if(draft!==f||model!==base||requestId!==revision||serial!==epoch)return;
