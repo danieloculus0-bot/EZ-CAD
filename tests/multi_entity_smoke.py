@@ -214,6 +214,41 @@ try:
         page.wait_for_function('!draft',timeout=20000)
         assert page.evaluate('model.features.at(-1).axis_ref')=='ax'
         assert abs(page.evaluate('mesh.properties.volume')-(80000-360*math.pi))<.02
+        # Direct solid geometry selection, without intermediate construction geometry.
+        for cylindrical in (False,True):
+            profile={'kind':'circle','x':5,'y':0,'r':40} if cylindrical else {'kind':'rectangle','x':0,'y':0,'w':100,'h':80}
+            page.evaluate("""async(profile)=>await commit({version:1,units:'in',features:[
+                {id:'base',name:'Solid axis profile',type:'sketch',plane:'XY',...profile},
+                {id:'plate',name:'Solid axis plate',type:'extrude',sketch:'base',distance:10},
+                {id:'hole',name:'Solid axis hole',type:'hole',plane:'XY',x:15,y:0,offset:10,diameter:6,depth:10,hole_kind:'plain',start:'plane',extent:'distance'}
+            ]},'hole')""",profile)
+            kind='circular_pattern' if cylindrical else 'linear_pattern'
+            page.locator('[data-view='+('front' if cylindrical else 'top')+']').click()
+            page.locator('#fit').click()
+            page.locator('[data-work='+kind+']').click()
+            page.locator('#f_source').select_option('hole')
+            page.locator('#f_count').fill('4' if cylindrical else '3')
+            if cylindrical:
+                page.locator('#f_angle').fill('360')
+                page.locator('#pattern_pick_axis_cylinder').click()
+                page.mouse.move(*model_screen([5,0,5]));page.mouse.click(*model_screen([5,0,5]))
+            else:
+                page.locator('#f_spacing').fill('10 mm')
+                page.locator('#pattern_pick_axis_edge').click()
+                page.mouse.move(*model_screen([0,-40,10]));page.mouse.click(*model_screen([0,-40,10]))
+            assert page.locator('#f_axis').is_disabled()
+            assert page.evaluate('draft.axis_geometry.kind')==('face' if cylindrical else 'edge')
+            page.locator('#apply').click()
+            page.wait_for_function('!draft && model.features.length===4',timeout=20000)
+            expected=(1600-36)*10*math.pi if cylindrical else 80000-270*math.pi
+            assert abs(page.evaluate('mesh.properties.volume')-expected)<.02
+            name=page.evaluate('model.features.at(-1).name')
+            page.locator('#tree').get_by_text(name,exact=True).dblclick()
+            page.locator('#pattern_pick_axis_'+('cylinder' if cylindrical else 'edge')).click()
+            page.wait_for_function('hasSelectionInput()',timeout=20000)
+            page.locator('#cancel').click()
+            assert not page.evaluate('!!draft')
+            assert abs(page.evaluate('mesh.properties.volume')-expected)<.02
         # Native point loft from one section and a real construction point.
         for kind,area in [('rectangle',200),('circle',25*math.pi)]:
             page.evaluate("""async(kind)=>await commit({version:1,units:'in',features:[
