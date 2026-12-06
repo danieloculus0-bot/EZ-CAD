@@ -427,6 +427,28 @@ try:
         page.locator('#apply').click()
         page.wait_for_function("!draft && Math.abs(model.features[1].distance-25.4)<1e-6",timeout=20000)
         assert abs(page.evaluate('mesh.part_properties.mass_kg')-2*expected)<1e-8
+        # Preview-ready draft values are updated before Apply, including
+        # mode defaults and controls previously read only by the Apply handler.
+        page.locator('[data-feature=fillet]').click()
+        page.locator('#fillet_mode').select_option('variable')
+        page.locator('#f_end_radius').fill('3/32 in')
+        page.locator('#flip_radius').check()
+        assert page.evaluate("draft.fillet_mode==='variable' && draft.flip_radius && Math.abs(draft.end_radius-2.38125)<1e-9")
+        page.locator('#f_end_radius').press('Escape')
+        assert page.evaluate('!draft')
+        page.locator('[data-feature=chamfer]').click()
+        page.locator('#chamfer_mode').select_option('two_distance')
+        assert page.evaluate("draft.chamfer_mode==='two_distance' && Number.isFinite(draft.second_size)")
+        page.locator('#f_second_size').fill('2 mm')
+        assert page.evaluate('draft.second_size')==2
+        page.locator('#f_second_size').press('Escape')
+        assert page.evaluate('!draft')
+        page.locator('[data-feature=shell]').click()
+        page.locator('#shell_direction').select_option('outward')
+        page.locator('#shell_join').select_option('intersection')
+        assert page.evaluate("draft.shell_direction==='outward' && draft.shell_join==='intersection'")
+        page.locator('#f_size').press('Escape')
+        assert page.evaluate('!draft')
         # A real delayed Apply must not commit after Cancel or duplicate history.
         page.evaluate("""async()=>await commit({version:1,units:'in',features:[
             {id:'base',name:'Transaction profile',type:'sketch',kind:'rectangle',plane:'XY',x:0,y:0,w:50.8,h:25.4},
@@ -446,9 +468,9 @@ try:
                 return receipt;
             };
         }""")
-        page.locator('#apply').click()
+        page.locator('#f_distance').press('Enter')
         page.wait_for_function('window.transactionWaiters.length===1',timeout=20000)
-        page.locator('#cancel').click()
+        page.locator('#f_distance').press('Escape')
         page.evaluate('window.transactionWaiters.shift()()')
         page.wait_for_function('pendingDocumentCommit===null')
         assert page.evaluate('JSON.stringify(model)')==baseline
@@ -456,7 +478,7 @@ try:
         page.evaluate('build=window.transactionBuild')
         page.locator('#tree').get_by_text('Transaction block',exact=True).dblclick()
         page.locator('#f_distance').fill('1')
-        page.locator('#apply').click()
+        page.locator('#f_distance').press('Enter')
         page.wait_for_function("!draft && Math.abs(model.features[1].distance-25.4)<1e-6")
         assert page.evaluate('history.length')==counts[0]+1
         page.locator('#undo').click()
