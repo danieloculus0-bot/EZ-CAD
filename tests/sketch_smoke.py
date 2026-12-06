@@ -90,6 +90,22 @@ try:
         page.wait_for_function("draft.region_constraints?.some(c=>c.type==='radius' && Math.abs(c.value-12)<1e-6)")
         page.locator('#finish_sketch').click();ready()
         assert page.evaluate("model.features.at(-1).region_constraints.some(c=>c.type==='radius' && Math.abs(c.value-12)<1e-6)")
+        # Drive distances and angles on independent geometry using the actual annotation editor.
+        page.locator('#new').click();ready();page.evaluate("model.units='mm'")
+        page.locator('#new_sketch').click();page.locator('[data-plane=XY]').click();page.locator('#multi_entity_start').click()
+        page.locator('#entity_line').click()
+        click_sketch([-20,0]);click_sketch([0,0]);page.locator('#entity_end').click()
+        click_sketch([10,10]);click_sketch([25,25]);page.locator('#entity_end').click()
+        page.locator('#entity_dimension').click();page.locator('#dim_mode_distance_x').click()
+        click_sketch([-20,0]);click_sketch([25,25]);click_sketch([5,-28])
+        inline=page.locator('#sketch_inline_dimension');inline.wait_for();inline.fill('40');inline.press('Enter')
+        page.wait_for_function("draft.region_constraints?.some(c=>c.type==='distance_x' && c.value===40)")
+        page.locator('#dim_mode_angle').click()
+        p,q=page.evaluate("draft.region_entities.map(e=>[(e[0][0]+e[1][0])/2,(e[0][1]+e[1][1])/2])")
+        click_sketch(p);click_sketch(q);click_sketch([0,35])
+        inline=page.locator('#sketch_inline_dimension');inline.wait_for();inline.fill('60');inline.press('Enter')
+        page.wait_for_function("draft.region_constraints?.some(c=>c.type==='angle' && c.value===60)")
+        page.locator('#cancel_sketch').click()
         # All three origin planes must be separately clickable from the same isometric view.
         for expected,world in [('XY',[-.5,-.5,0]),('XZ',[.5,0,.5]),('YZ',[0,.5,.5])]:
             page.locator('#new_sketch').click()
