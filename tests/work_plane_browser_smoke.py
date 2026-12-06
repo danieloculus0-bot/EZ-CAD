@@ -512,6 +512,54 @@ try:
             path=Path(tmp)/'closed-spatial.ezcad';result.value.save_as(path)
             page.locator('#file').set_input_files(str(path));ready()
             check_closed()
+        # Direct closing-edge dimension edit, then reopen without losing the
+        # coupled solver or named segment relationships.
+        page.get_by_text(equation_path_name,exact=True).dblclick()
+        page.wait_for_function("!document.querySelector('#apply')?.disabled")
+        closing_label=page.locator('[data-spatial-dimension="@closing"]')
+        closing_label.dblclick()
+        page.locator('#spatial_inline_dimension').fill('3 3/4')
+        page.locator('#spatial_inline_dimension').press('Enter')
+        page.wait_for_function("!document.querySelector('#apply')?.disabled")
+        assert 'Close: 3.75 in' in closing_label.inner_text()
+        apply()
+        receipt=page.evaluate('(id)=>mesh.spatial_paths.find(p=>p.id===id)',equation_path_id)
+        a,b,c=receipt['points']
+        assert abs(math.dist(a,c)-95.25)<1e-6
+        seeds=page.evaluate('(id)=>model.features.find(f=>f.id===id).path_sources',equation_path_id)
+        for row in seeds:
+            assert max(abs(a-b) for a,b in zip(row['position'],receipt['seed_positions'][row['id']]))<1e-6
+        page.get_by_text(equation_path_name,exact=True).dblclick()
+        page.wait_for_function("!document.querySelector('#apply')?.disabled")
+        page.locator('#spatial_close_path').uncheck()
+        page.wait_for_function("!document.querySelector('#apply')?.disabled")
+        assert page.locator('#spatial_coupled').is_checked()
+        assert not closing_label.is_visible()
+        page.locator('#spatial_segment').select_option(second_vertex)
+        page.locator('#spatial_segment_length').fill('')
+        page.locator('#spatial_segment_name').fill('')
+        page.locator('#spatial_segment_direction').select_option('perpendicular')
+        page.locator('#spatial_segment_reference').select_option(first_vertex)
+        page.locator('#spatial_set_segment').click()
+        page.wait_for_function("!document.querySelector('#apply')?.disabled")
+        assert 'Coupled numerical DOF: 3' in page.locator('#spatial_dof').inner_text()
+        apply()
+        def check_open_network():
+            p=page.evaluate('(id)=>mesh.spatial_paths.find(p=>p.id===id)',equation_path_id)
+            assert not p['closed'] and p['network_dof']==3
+            a,b,c=p['points']
+            u=[q-r for q,r in zip(b,a)]
+            v=[q-r for q,r in zip(c,b)]
+            assert abs(math.dist(a,b)-38.1)<1e-6
+            assert abs(sum(q*r for q,r in zip(u,v))/(math.hypot(*u)*math.hypot(*v)))<1e-7
+            assert page.evaluate("(id)=>model.features.find(f=>f.id===id).path_solver",equation_path_id)=='coupled'
+            assert page.evaluate("(id)=>!('closing_length' in model.features.find(f=>f.id===id))",equation_path_id)
+        check_open_network()
+        with tempfile.TemporaryDirectory() as tmp:
+            with page.expect_download() as result:page.locator('#save').click()
+            path=Path(tmp)/'open-coupled.ezcad';result.value.save_as(path)
+            page.locator('#file').set_input_files(str(path));ready()
+            check_open_network()
         assert not errors,errors
         browser.close()
     print('PASS: graphical face offset and midplane, exact preview, upstream regeneration and native reopen')
