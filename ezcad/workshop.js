@@ -2534,3 +2534,77 @@ style.textContent=`
   },true);
   draw();
 })();
+
+
+// Native Extrude / Revolve: in-canvas entry and exact, non-committing kernel preview.
+(function(){
+  let command=null,preview=null,epoch=0,timer=null,widget=null,editor=null,note=null,reverse=null;
+  const host=c.closest('.viewport');
+  const enabled=()=>mode==='model'&&draft&&['extrude','revolve'].includes(draft.type);
+  const fieldId=()=>draft?.type==='extrude'?'f_distance':'f_angle';
+  function remove(){clearTimeout(timer);++epoch;command=null;preview=null;widget?.remove();widget=editor=note=reverse=null}
+  function schedule(){
+    clearTimeout(timer);const serial=++epoch,f=draft,base=model,revision=requestId;preview=null;
+    if(!enabled()||!widget){draw();return}
+    note.textContent='Preview pending';draw();
+    timer=setTimeout(async()=>{
+      if(serial!==epoch||draft!==f||model!==base||revision!==requestId)return;
+      try{
+        const candidate=copy(f),next=copy(base),i=next.features.findIndex(x=>x.id===candidate.id);
+        if(i<0)next.features.push(candidate);else next.features[i]=candidate;
+        directEquations(next,candidate);
+        const data=await build(next);
+        if(serial!==epoch||draft!==f||model!==base||revision!==requestId)return;
+        preview={f,base,data};note.textContent='Exact preview';draw();
+      }catch(e){if(serial===epoch&&draft===f&&model===base){note.textContent=e.message;draw()}}
+    },240);
+  }
+  function position(){
+    if(!widget||!enabled())return;
+    const f=draft,sk=model.features.find(x=>x.id===f.sketch),frame=mesh.sketch_frames?.[sk?.id]||(sk&&currentConstructionFrame(sk));
+    let p=[W()/2,H()/2];
+    if(frame?.origin&&frame.normal){
+      const d=f.type==='extrude'&&Number.isFinite(f.distance)?f.distance:0;
+      const x=Number.isFinite(sk.x)?sk.x:0,y=Number.isFinite(sk.y)?sk.y:0;
+      p=project(frame.origin.map((v,i)=>v+x*frame.x_dir[i]+y*frame.y_dir[i]+d*frame.normal[i]));
+    }
+    widget.style.left=Math.max(5,Math.min(W()-widget.offsetWidth-5,p[0]+14))+'px';
+    widget.style.top=Math.max(5,Math.min(H()-widget.offsetHeight-5,p[1]-38))+'px';
+  }
+  function sync(){
+    if(!enabled()){if(command)remove();return}
+    const f=draft,field=$(fieldId());
+    if(!field)return;
+    const fresh=command!==f;
+    if(fresh||!widget){
+      remove();command=f;
+      widget=document.createElement('div');widget.id='native_feature_inline';widget.style.cssText='position:absolute;z-index:12;display:flex;align-items:center;gap:5px;max-width:240px;flex-wrap:wrap;padding:6px;background:#172021ee;border:1px solid #627781;border-radius:5px';
+      editor=document.createElement('input');editor.id='native_feature_value';editor.type='text';editor.autocomplete='off';editor.spellcheck=false;editor.style.cssText='width:94px;padding:4px;text-align:center';editor.setAttribute('aria-label',f.type==='extrude'?'Extrusion distance':'Revolution angle');
+      editor.addEventListener('input',()=>{const field=$(fieldId());if(!field||draft!==f)return;field.value=editor.value;field.dispatchEvent(new Event('input',{bubbles:true}));});
+      editor.addEventListener('keydown',e=>{e.stopPropagation();if(e.key==='Enter'){e.preventDefault();$('apply')?.click()}else if(e.key==='Escape'){e.preventDefault();$('cancel')?.click()}});
+      reverse=document.createElement('button');reverse.type='button';reverse.textContent='Reverse';reverse.onclick=()=>{const field=$(fieldId());if(!field||draft!==f)return;const raw=field.value.trim();const n=parseLength(raw);field.value=raw.startsWith('=')?'=-('+raw.slice(1)+')':String(-n/lengthScale());field.dispatchEvent(new Event('input',{bubbles:true}));editor.value=field.value;editor.focus();editor.select()};
+      note=document.createElement('small');note.style.cssText='width:100%;overflow-wrap:anywhere;color:#b5c8cf';note.setAttribute('role','status');
+      widget.append(editor,reverse,note);host.append(widget);
+    }
+    if(document.activeElement!==editor)editor.value=field.value;
+    editor.disabled=field.disabled||['through_all','to_face'].includes(f.extent);
+    reverse.hidden=f.type!=='extrude'||(f.extent||'one_side')!=='one_side'||editor.disabled;
+    position();schedule();
+    if(fresh&&!editor.disabled){editor.focus();editor.select()}
+  }
+  const originalRender=renderForm;
+  renderForm=function(){const result=originalRender();sync();return result};
+  document.addEventListener('input',e=>{
+    if(!enabled()||!$('form').contains(e.target)||!widget)return;
+    const field=$(fieldId());if(field&&document.activeElement!==editor)editor.value=field.value;
+    if(field){editor.disabled=field.disabled||['through_all','to_face'].includes(draft.extent);reverse.hidden=draft.type!=='extrude'||(draft.extent||'one_side')!=='one_side'||editor.disabled}
+    schedule()
+  });
+  const originalDraw=draw;
+  draw=function(){
+    if(preview&&enabled()&&preview.f===draft&&preview.base===model){
+      const saved=mesh;mesh=preview.data;try{originalDraw()}finally{mesh=saved}
+    }else originalDraw();
+    position();
+  };
+})();
