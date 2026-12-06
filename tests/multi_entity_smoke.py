@@ -109,6 +109,41 @@ try:
         page.locator('#cancel').click()
         assert page.evaluate('!draft && model.features.length===1')
         assert not errors,errors
+        # Actual Through All and To Face controls and mouse picks on
+        # independently specified fixture geometry. No injected feature result.
+        for extent in ('through_all','to_face'):
+            page.evaluate("""async()=>await commit({version:1,units:'in',features:[
+                {id:'plate-sk',name:'Plate profile',type:'sketch',kind:'rectangle',plane:'XY',x:0,y:0,w:101.6,h:50.8,offset:0},
+                {id:'plate-ex',name:'Plate thickness',type:'extrude',sketch:'plate-sk',distance:12.7},
+                {id:'cut-sk',name:'Cut profiles',type:'sketch',kind:'regions',plane:'XY',offset:0,
+                 regions:[{id:'left',outer:[[-30,-6],[-18,-6],[-18,6],[-30,6]],holes:[]},
+                          {id:'right',outer:[[18,-6],[30,-6],[30,6],[18,6]],holes:[]}]}
+            ]},'cut-sk')""")
+            page.wait_for_function("!draft && model.features.length===3 && model.features[2].id==='cut-sk'")
+            page.locator('[data-feature="extrude"]').click()
+            page.locator('[data-view=top]').click()
+            page.locator('#fit').click()
+            page.locator('#f_operation').select_option('cut')
+            page.locator('#f_extent').select_option(extent)
+            if extent=='to_face':
+                page.locator('#extent_pick_face').click()
+                page.mouse.click(*model_screen([0,0,12.7]))
+                assert page.locator('#termination_note').inner_text()=='Termination face selected'
+                reference=page.evaluate('JSON.stringify(draft.termination_face)')
+            page.mouse.click(*model_screen([-24,0,0]))
+            page.mouse.click(*model_screen([24,0,0]))
+            assert page.evaluate('draft.region_ids')==['left','right']
+            if extent=='to_face':
+                assert page.evaluate('JSON.stringify(draft.termination_face)')==reference
+            page.locator('#apply').click()
+            page.wait_for_function("!draft && model.features.length===4",timeout=20000)
+            area=101.6*50.8-288
+            assert abs(page.evaluate('mesh.properties.volume')-area*12.7)<.02
+            page.get_by_text('Plate thickness',exact=True).dblclick()
+            page.locator('#f_distance').fill('0.75')
+            page.locator('#apply').click()
+            page.wait_for_function("!draft && Math.abs(model.features[1].distance-19.05)<1e-8",timeout=20000)
+            assert abs(page.evaluate('mesh.properties.volume')-area*19.05)<.02
         print('PASS graphical line, tangent drag, closed region and extrusion')
 finally:
     server.terminate();server.wait(timeout=10)
