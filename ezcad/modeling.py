@@ -297,15 +297,56 @@ def boundary_fill(shape, source, tool, seed):
     remaining=[s for n,s in enumerate(bodies) if n not in (i,j)]+[result]
     return (remaining[0] if len(remaining)==1 else cq.Compound.makeCompound(remaining)),result
 
-def variable_fillet(shape, edge, radius, end_radius, flip=False):
+def tangent_edge_groups(shape, edges):
+    """Native OCCT tangent contours; indices are transient picker receipts."""
+    from OCP.BRepFilletAPI import BRepFilletAPI_MakeFillet
+    if len(edges)>160 or len(shape.Solids())!=1:return []
+    groups=[]
+    visited=set()
+    for i,edge in enumerate(edges):
+        if i in visited:continue
+        try:
+            maker=BRepFilletAPI_MakeFillet(shape.wrapped)
+            maker.Add(edge.wrapped)
+            contour=maker.Contour(edge.wrapped)
+            if contour<=0:continue
+            members=[maker.Edge(contour,j) for j in range(1,maker.NbEdges(contour)+1)]
+            indices=[k for k,e in enumerate(edges) if any(e.wrapped.IsSame(m) for m in members)]
+            if i in indices and len(indices)>1:
+                groups.append(indices)
+                visited.update(indices)
+        except Exception:
+            # Unavailable contour does not prevent ordinary edge selection.
+            continue
+    return groups
+
+
+def variable_fillet(shape, edge, radius, end_radius, flip=False, stations=None):
     """Linear radius evolution on one straight native edge."""
     from OCP.BRepFilletAPI import BRepFilletAPI_MakeFillet
     if shape is None or len(shape.Solids())!=1 or edge.geomType()!='LINE':
         raise ValueError('Variable fillet requires one solid and one straight edge')
     r1,r2=pos(radius),pos(end_radius)
-    if flip:r1,r2=r2,r1
     maker=BRepFilletAPI_MakeFillet(shape.wrapped)
-    maker.Add(r1,r2,edge.wrapped)
+    if stations is None or stations==[]:
+        if flip:r1,r2=r2,r1
+        maker.Add(r1,r2,edge.wrapped)
+    else:
+        from OCP.TColgp import TColgp_Array1OfPnt2d
+        from OCP.gp import gp_Pnt2d
+        if not isinstance(stations,list) or len(stations)>16:
+            raise ValueError('Variable fillet permits up to 16 intermediate radius stations')
+        values=[(0.,r1)]
+        for row in stations:
+            if not isinstance(row,dict):raise ValueError('Invalid fillet radius station')
+            u,r=val(row.get('position',-1)),pos(row.get('radius',0))
+            if not values[-1][0]<u<1:raise ValueError('Fillet stations must be strictly increasing between 0 and 1')
+            values.append((u,r))
+        values.append((1.,r2))
+        if flip:values=[(1-u,r) for u,r in reversed(values)]
+        law=TColgp_Array1OfPnt2d(1,len(values))
+        for i,(u,r) in enumerate(values,1):law.SetValue(i,gp_Pnt2d(u,r))
+        maker.Add(law,edge.wrapped)
     maker.Build()
     if not maker.IsDone():raise ValueError('Variable-radius fillet failed')
     result=cq.Shape.cast(maker.Shape())
