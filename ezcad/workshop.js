@@ -2532,7 +2532,7 @@ style.textContent=`
   },true);
   window.addEventListener('pointerup',e=>{if(labelDrag&&e.target===c){stop(e);labelDrag=null;draw();return}const p=primitivePress;primitivePress=null;if(e.target===c&&e.button===0&&p?.feature===draft&&p.hadAnchor&&!p.editing&&!points.length&&primitive()){draw();creationQueue=draft.kind==='circle'?['r']:['w','h'];const first=labels.find(l=>l.key===creationQueue.shift());if(first)editLabel(first)}},true);
   window.addEventListener('pointercancel',()=>{labelDrag=null;press=null},true);
-  window.addEventListener('dblclick',e=>{if(e.target!==c)return;if(primitive()){const o=hitLabel(e);if(o){stop(e);editLabel(o,e)}return}if(draft||mode!=='model'||keyMode||drag||!mesh.projection_source)return;const face=frontFace(...loc(e),mesh).hit;if(face?.ref.kind!=='PLANE')return;stop(e);const source=mesh.projection_source,ref=copy(face.ref);newSketchCommand();chooseSketchPlane('XY');if(draft?.type==='sketch'){draft.face_source=source;draft.sketch_face=ref;renderForm();draw()}},true);
+  window.addEventListener('dblclick',e=>{if(e.target!==c)return;if(primitive()){const o=hitLabel(e);if(o){stop(e);editLabel(o,e)}return}if(draft||mode!=='model'||keyMode||drag)return;if(selectVisibleSketchAt(e,true))return;if(!mesh.projection_source)return;const face=frontFace(...loc(e),mesh).hit;if(face?.ref.kind!=='PLANE')return;stop(e);const source=mesh.projection_source,ref=copy(face.ref);newSketchCommand();chooseSketchPlane('XY');if(draft?.type==='sketch'){draft.face_source=source;draft.sketch_face=ref;renderForm();draw()}},true);
   window.addEventListener('click',e=>{
     if(e.target!==c||e.button!==0||!setup()||keyMode||draft===faceSketchPick)return;
     const p=loc(e);if(press?.feature!==draft||Math.hypot(p[0]-press.p[0],p[1]-press.p[1])>5)return;press=null;
@@ -2679,10 +2679,11 @@ style.textContent=`
 })();
 
 
+let selectVisibleSketchAt=()=>false;
 // Explicit sketch visibility is presentation-only; the same native sketch identity
 // drives all consumers. Render resolved profiles, never mutate the solid mesh.
 (function(){
-  const previous=draw;
+  const previous=draw;let hoverId=null,press=null;
   function profilePaths(f){
     const paths=[];
     const add=(p,closed=false,construction=false)=>{if(Array.isArray(p)&&p.length>1&&p.every(v=>Array.isArray(v)&&v.length===2&&v.every(Number.isFinite)))paths.push({p,closed,construction})};
@@ -2691,6 +2692,8 @@ style.textContent=`
     }else if(f.kind==='polygon'){
       add(f.curve_loops?.[0]?.preview||f.points,true);
       (f.holes||[]).forEach((h,i)=>add(f.curve_loops?.[i+1]?.preview||h,true));
+    }else if(f.kind==='spline'&&f.spline_poles?.length>=4){
+      add(samplePeriodicSpline(f.spline_poles),true);
     }else if(f.kind==='rectangle'||f.kind==='slot'||f.kind==='ellipse'||f.kind==='circle'){
       const x=f.x||0,y=f.y||0,angle=(f.rotation||0)*Math.PI/180,co=Math.cos(angle),si=Math.sin(angle),local=(u,v)=>[x+co*u-si*v,y+si*u+co*v];
       if(f.kind==='circle')add(Array.from({length:96},(_,i)=>local(f.r*Math.cos(i*Math.PI/48),f.r*Math.sin(i*Math.PI/48))),true);
@@ -2701,22 +2704,70 @@ style.textContent=`
     for(const segment of f.region_construction||[])add(segment,false,true);
     return paths;
   }
+  function projectedSketches(){
+    const out=[];
+    for(const sketch of model.features){
+      if(sketch.type!=='sketch'||sketch.suppressed||sketch.browser_visible!==true)continue;
+      const resolved=mesh.sketch_frames?.[sketch.id];
+      const frame=resolved?.origin&&resolved?.x_dir&&resolved?.y_dir?resolved:currentConstructionFrame(sketch);
+      if(!frame?.origin||!frame.x_dir||!frame.y_dir)continue;
+      const paths=profilePaths({...sketch,...(resolved||{})}).map(path=>({...path,pts:path.p.map(([x,y])=>project(frame.origin.map((v,i)=>v+x*frame.x_dir[i]+y*frame.y_dir[i])))}));
+      if(paths.length)out.push({sketch,paths});
+    }
+    return out;
+  }
+  const idle=()=>mode==='model'&&!draft&&!keyMode&&!drag&&$('status').textContent!=='Regenerating geometry…'&&!$('tree').querySelector('.history-marker');
+  function hitVisibleSketch(p){
+    const hits=[];
+    for(const {sketch,paths} of projectedSketches()){
+      let best=null;
+      for(const {pts,closed} of paths)for(let i=0;i<(closed?pts.length:pts.length-1);i++){
+        const a=pts[i],b=pts[(i+1)%pts.length],dx=b[0]-a[0],dy=b[1]-a[1],n=dx*dx+dy*dy;
+        if(n<1e-10)continue;
+        const t=Math.max(0,Math.min(1,((p[0]-a[0])*dx+(p[1]-a[1])*dy)/n)),d=Math.hypot(p[0]-a[0]-t*dx,p[1]-a[1]-t*dy),z=a[2]+t*(b[2]-a[2]);
+        if(!best||d<best.d-0.5||(Math.abs(d-best.d)<=0.5&&z>best.z))best={sketch,d,z};
+      }
+      if(best&&best.d<=7)hits.push(best);
+    }
+    hits.sort((a,b)=>a.d-b.d);
+    if(!hits.length)return null;
+    const near=hits.filter(h=>h.d<=hits[0].d+1).sort((a,b)=>b.z-a.z);
+    if(near.length>1&&Math.abs(near[0].z-near[1].z)*view.zoom<1)return {ambiguous:true};
+    return near[0];
+  }
+  selectVisibleSketchAt=(e,editing=false)=>{
+    if(!idle()||e.target!==c||e.button!==0)return false;
+    const hit=hitVisibleSketch(loc(e));if(!hit)return false;
+    e.preventDefault();e.stopImmediatePropagation();
+    if(hit.ambiguous){status('Overlapping sketch outlines; select a definition in the model browser',true);return true}
+    const f=hit.sketch;
+    selected=f.id;points=[];
+    for(const item of $('tree').children)item.classList.toggle('selected',item.dataset.featureId===f.id);
+    if(editing){hoverId=null;edit(f)}
+    else{renderForm();draw();status('Selected '+(f.name||'sketch'))}
+    return true;
+  };
+  window.addEventListener('pointerdown',e=>{press=idle()&&e.target===c&&e.button===0?{p:loc(e),id:e.pointerId}:null},true);
+  window.addEventListener('pointercancel',()=>{press=null},true);
+  window.addEventListener('click',e=>{
+    const start=press;press=null;
+    if(start&&e.target===c&&Math.hypot(...loc(e).map((v,i)=>v-start.p[i]))<=5)selectVisibleSketchAt(e);
+  },true);
+  window.addEventListener('pointermove',e=>{
+    const h=idle()&&e.target===c?hitVisibleSketch(loc(e)):null,id=h?.sketch?.id||null;
+    if(id!==hoverId){hoverId=id;draw()}
+  },true);
+  c.addEventListener('pointerleave',()=>{if(hoverId){hoverId=null;draw()}});
   draw=function(){
     previous();
     if(mode!=='model')return;
     ctx.save();
     try{
-      for(const sketch of model.features){
-        if(sketch.type!=='sketch'||sketch.suppressed||sketch.browser_visible!==true)continue;
-        const resolved=mesh.sketch_frames?.[sketch.id];
-        const frame=resolved?.origin&&resolved?.x_dir&&resolved?.y_dir?resolved:currentConstructionFrame(sketch);
-        if(!frame?.origin||!frame.x_dir||!frame.y_dir)continue;
-        const f={...sketch,...(resolved||{})};
-        for(const path of profilePaths(f)){
-          const pts=path.p.map(([x,y])=>project(frame.origin.map((v,i)=>v+x*frame.x_dir[i]+y*frame.y_dir[i])));
-          ctx.strokeStyle=selected===sketch.id?'#bcf36b':'#69c4ed';ctx.lineWidth=1.5;ctx.setLineDash(path.construction?[5,4]:[]);
-          ctx.beginPath();pts.forEach((p,i)=>i?ctx.lineTo(p[0],p[1]):ctx.moveTo(p[0],p[1]));if(path.closed)ctx.closePath();ctx.stroke();
-        }
+      for(const {sketch,paths} of projectedSketches())for(const path of paths){
+        const pts=path.pts;
+        ctx.strokeStyle=selected===sketch.id?'#bcf36b':hoverId===sketch.id&&!draft?'#ffb85c':'#69c4ed';
+        ctx.lineWidth=selected===sketch.id||hoverId===sketch.id&&!draft?2.2:1.5;ctx.setLineDash(path.construction?[5,4]:[]);
+        ctx.beginPath();pts.forEach((p,i)=>i?ctx.lineTo(p[0],p[1]):ctx.moveTo(p[0],p[1]));if(path.closed)ctx.closePath();ctx.stroke();
       }
     }finally{ctx.restore()}
   };
