@@ -9,11 +9,76 @@ const validDocumentId=id=>typeof id==='string'&&/^[a-f0-9]{32}$/.test(id);
 const newDrawingId=()=>Array.from(crypto.getRandomValues(new Uint8Array(16)),n=>n.toString(16).padStart(2,'0')).join('');
 const sessions=new Map();
 window.ezDrawingBeforeSourceClose=id=>sessions.get(id)?.dispose()??true;
-function openEditor(){
+function canonical(value){
+  if(Array.isArray(value))return '['+value.map(canonical).join(',')+']';
+  if(value!==null&&typeof value==='object')return '{'+Object.keys(value).sort().map(k=>JSON.stringify(k)+':'+canonical(value[k])).join(',')+'}';
+  return JSON.stringify(value);
+}
+async function digest(value){
+  if(!globalThis.crypto?.subtle)throw Error('Drawing source fingerprint requires the local secure CAD origin');
+  const bytes=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(canonical(value)));
+  return Array.from(new Uint8Array(bytes),v=>v.toString(16).padStart(2,'0')).join('');
+}
+function validateNative(t){
+  const link=t?.source_link;
+  if(t?.version!==1||t.kind!=='native-drawing'||!['A','B'].includes(t.sheet)||!t.title_block
+      ||!validDocumentId(t.drawing_id)||!link||typeof link!=='object'||Array.isArray(link)
+      ||!['document','snapshot'].includes(link.mode)||typeof link.filename!=='string'||!link.filename
+      ||typeof t.source_sha256!=='string'||!/^[a-f0-9]{64}$/.test(t.source_sha256)
+      ||(link.mode==='document'&&!validDocumentId(link.document_id))
+      ||(link.mode==='snapshot'&&link.document_id!==null))throw Error('Invalid native drawing source link');
+  return link;
+}
+function sourceMatches(link,sha,candidate){
+  if(candidate?.version!==1||!Array.isArray(candidate.features))return false;
+  return link.mode==='document'?candidate.document_id===link.document_id:digest(candidate).then(d=>d===sha);
+}
+window.ezOpenNativeDrawing=async(t,name)=>{
+  try{
+    const link=validateNative(t);
+    const matches=candidate=>sourceMatches(link,t.source_sha256,candidate);
+    const located=await window.ezDrawingLocateSource(matches);
+    if(located==='found'){await openEditor(t);return;}
+    if(located==='blocked')return;
+    if(located==='ambiguous'){status('Multiple matching source tabs. Close duplicate revisions and reopen the drawing.',true);return;}
+    // File selection remains explicit: never guess a path or scan local disks.
+    const dialog=document.createElement('dialog');
+    dialog.id='ez-drawing-source-locator';dialog.setAttribute('aria-label','Locate drawing source');
+    dialog.style.cssText='background:#20282c;color:#eee;border:1px solid #617568;border-radius:6px;padding:20px;max-width:480px';
+    const h=document.createElement('h3');h.textContent='Locate linked source';
+    const info=document.createElement('p');info.textContent='Drawing: '+name+' · Expected source: '+link.filename;
+    const message=document.createElement('p');message.setAttribute('role','status');message.textContent='Select the original part or assembly, or its revised copy.';
+    const input=document.createElement('input');input.type='file';input.accept='.EZpt,.EZasm,.ezcad,.json';input.hidden=true;
+    const choose=btn('Locate source file',()=>input.click()),cancel=btn('Cancel',()=>dialog.close());
+    dialog.append(h,info,message,choose,cancel,input);document.body.append(dialog);
+    dialog.addEventListener('close',()=>dialog.remove(),{once:true});
+    input.onchange=async()=>{
+      const file=input.files[0];input.value='';if(!file)return;
+      choose.disabled=cancel.disabled=true;
+      try{
+        const candidate=JSON.parse(await file.text());
+        if(!await matches(candidate))throw Error('Wrong source document. Select the original linked source.');
+        if(!dialog.open)return;
+        const state=await window.ezDrawingLocateSource(matches);
+        if(state==='ambiguous')throw Error('Multiple matching source tabs. Close duplicate revisions first.');
+        if(state==='blocked')throw Error('Finish the current CAD operation before locating the source.');
+        if(state==='missing'&&!await window.ezDrawingOpenSource(candidate,file.name,file))throw Error('Source model could not be opened.');
+        if(!dialog.open)return;
+        dialog.close();await openEditor(t);
+      }catch(err){message.textContent=err.message;}
+      finally{choose.disabled=cancel.disabled=false;}
+    };
+    dialog.showModal();
+  }catch(err){status(err.message,true);}
+};
+async function openEditor(initial=null){
   if(document.getElementById('ez-drawing-editor')||window.EZWorkspace.active)return;
   const owner=window.ezDrawingSourceState?.();
   if(!owner?.ready){status('Finish or cancel the active CAD command first',true);return;}
-  if(sessions.has(owner.id)){sessions.get(owner.id).resume();return;}
+  if(sessions.has(owner.id)){
+    if(!initial){await sessions.get(owner.id).resume();return;}
+    if(!sessions.get(owner.id).dispose())return;
+  }
   let source=clone(model);
   const sourceTitle=String(documentName||'Drawing').replace(/\.(ezcad|ezpt|ezasm)$/i,'');
   let suspended=false,sourceStale=false,drawingId=newDrawingId();
@@ -91,17 +156,8 @@ function openEditor(){
     syncHistory();
   }
   // Canonical key order makes the fingerprint independent of JSON property order.
-  function canonical(value){
-    if(Array.isArray(value))return '['+value.map(canonical).join(',')+']';
-    if(value!==null&&typeof value==='object')return '{'+Object.keys(value).sort().map(k=>JSON.stringify(k)+':'+canonical(value[k])).join(',')+'}';
-    return JSON.stringify(value);
-  }
   async function fingerprint(){
-    if(sourceDigest===null){
-      if(!globalThis.crypto?.subtle)throw Error('Drawing source fingerprint requires the local secure CAD origin');
-      const bytes=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(canonical(source)));
-      sourceDigest=Array.from(new Uint8Array(bytes),v=>v.toString(16).padStart(2,'0')).join('');
-    }
+    if(sourceDigest===null)sourceDigest=await digest(source);
     return sourceDigest;
   }
   function setup(){return {version:1,kind:'drawing-setup',sheet,scale,display_mode:displayMode,section,detail,break_view:breakView,title_block:block,dimensions,hole_dimensions:holeDimensions,hole_locations:holeLocations,point_dimensions:pointDimensions,annotations,item_ledger:ledger,view_offsets:viewOffsets,balloon_positions:balloonPositions,auxiliary_views:auxiliaryViews,drawing_sketch:drawingSketch};}
@@ -1016,11 +1072,15 @@ function openEditor(){
   loadInput.onchange=async()=>{
     const f=loadInput.files[0];loadInput.value='';
     if(!f||busy||closed)return;
-    busy=true;
     try{
       if(f.size>1_500_000)throw Error('Drawing setup too large');
-      const t=JSON.parse(await f.text());
-      if(closed)return;
+      await applySetup(JSON.parse(await f.text()));
+    }catch(err){if(!closed)note.textContent=err.message;}
+  };
+  async function applySetup(t){
+    if(busy||closed)return false;
+    busy=true;
+    try{
       if(t.version!==1||!['A','B'].includes(t.sheet)||!t.title_block)throw Error('Invalid drawing setup or title block template');
       if(t.kind==='drawing-setup'||t.kind==='native-drawing'){
         const native=t.kind==='native-drawing';
@@ -1033,11 +1093,7 @@ function openEditor(){
         if(t.source_sha256!==undefined&&(typeof t.source_sha256!=='string'||!/^[a-f0-9]{64}$/.test(t.source_sha256)))throw Error('Invalid drawing source fingerprint');
         const matches=t.source_sha256===await fingerprint();
         if(native){
-          const link=t.source_link;
-          if(!validDocumentId(t.drawing_id)||!link||typeof link!=='object'||Array.isArray(link)
-             ||!['document','snapshot'].includes(link.mode)||typeof link.filename!=='string'
-             ||!t.source_sha256|| (link.mode==='document'&&!validDocumentId(link.document_id))
-             ||(link.mode==='snapshot'&&link.document_id!==null))throw Error('Invalid native drawing source link');
+          const link=validateNative(t);
           if(link.mode==='document'&&source.document_id!==link.document_id)
             throw Error('Wrong source document. Open the original linked part or assembly: '+link.filename);
           if(link.mode==='snapshot'&&!matches)
@@ -1050,13 +1106,14 @@ function openEditor(){
         if(ok){drawingId=native?t.drawing_id:newDrawingId();resetHistory();}
         if(ok&&matches){markClean();note.textContent=native?'Native drawing reopened; source and references verified.':'Drawing setup reopened and model references validated.';}
         else if(ok){cleanSnapshot='';updateSavedState();note.textContent=native?'Linked source revised. Drawing regenerated; review and save.':'Setup applied to current model. Review all dimensions and explicitly save a new setup.';}
+        return ok;
       }else{
         // A title block template is a drawing edit, not a saved drawing setup.
-        await refresh(t.title_block,t.sheet);
+        return await refresh(t.title_block,t.sheet);
       }
-    }catch(err){if(!closed)note.textContent=err.message;}
+    }catch(err){if(!closed)note.textContent=err.message;return false;}
     finally{busy=false;syncHistory();}
-  };
+  }
   function saveTemplate(){if(!last||busy)return;download(new Blob([JSON.stringify({version:1,sheet,title_block:block},null,2)],{type:'application/json'}),'drawing-title-block.json');}
   async function saveSetup(native=false){
     if(sourceStale){note.textContent='Regenerate the revised source before saving';return;}
@@ -1152,8 +1209,10 @@ function openEditor(){
   workspace.footer.append(savedState);
   overlay.append(logoInput,loadInput,menu);overlay.addEventListener('click',e=>{if(!menu.contains(e.target))closeMenu();});
   overlay.addEventListener('keydown',e=>{e.stopPropagation();if(e.key==='Escape'){if(menu.style.display!=='none')closeMenu();else close();return;}if((e.ctrlKey||e.metaKey)&&!e.altKey&&!e.target.closest('input,textarea,select,[contenteditable=true],form')&&!snapSession){const key=e.key.toLowerCase();if(key==='z'||key==='y'){e.preventDefault();if(key==='y'||e.shiftKey)restoreHistory(redoHistory,undoHistory);else restoreHistory(undoHistory,redoHistory);}}});
-  if(!workspace.mount()){observer.disconnect();return;}sessions.set(owner.id,{resume,dispose});window.addEventListener('beforeunload',guardUnload);syncHistory();refresh();
+  if(!workspace.mount()){observer.disconnect();return;}sessions.set(owner.id,{resume,dispose});window.addEventListener('beforeunload',guardUnload);syncHistory();
+  if(initial){if(!await applySetup(initial)){const error=note.textContent;dispose();status('Drawing not opened: '+error,true);}}
+  else await refresh();
 }
 const nav=document.querySelector('.cad-nav')||document.querySelector('header');
-if(nav)nav.append(btn('Drawing sheet editor',openEditor));
+if(nav)nav.append(btn('Drawing sheet editor',()=>openEditor()));
 })();

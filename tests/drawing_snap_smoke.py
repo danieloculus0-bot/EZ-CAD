@@ -662,6 +662,35 @@ try:
         assert updated['source_link']['document_id']==native['source_link']['document_id']
         assert updated['source_sha256']!=native['source_sha256']
         fresh.close()
+        # Standard File Open, no source initially open. Wrong selection must not
+        # replace the current document; a renamed correct source is accepted.
+        direct=browser.new_page(viewport={'width':1440,'height':900},accept_downloads=True)
+        direct.goto(URL)
+        direct.locator('#file').set_input_files(dict(name='drawing.EZdrw',mimeType='application/json',buffer=json.dumps(native).encode()))
+        locator=direct.get_by_role('dialog',name='Locate drawing source')
+        expect(locator).to_be_visible()
+        wrong=dict(revised,document_id='b'*32)
+        source_input=locator.locator('input[type=file]')
+        source_input.set_input_files(dict(name='wrong.EZpt',mimeType='application/json',buffer=json.dumps(wrong).encode()))
+        expect(locator.get_by_role('status')).to_contain_text('Wrong source document')
+        assert direct.evaluate('model.features.length')==0
+        with direct.expect_response(lambda r:'/api/drawing' in r.url and r.request.method=='POST') as direct_open:
+            source_input.set_input_files(dict(name='renamed-part.EZpt',mimeType='application/json',buffer=json.dumps(revised).encode()))
+        assert direct_open.value.ok
+        assert [d['nominal_text'] for d in direct_open.value.json()['dimensions']]==['1.500','1.125']
+        expect(locator).to_have_count(0)
+        e3=direct.locator('#ez-drawing-editor')
+        expect(e3.locator('[data-point-dimension]')).to_have_count(2)
+        direct.on('dialog',lambda d:d.accept())
+        e3.get_by_role('button',name='Close',exact=True).click()
+        expect(e3).to_have_count(0)
+        # The already-open source is selected without another file picker.
+        with direct.expect_response(lambda r:'/api/drawing' in r.url and r.request.method=='POST') as direct_again:
+            direct.locator('#file').set_input_files(dict(name='drawing.EZdrw',mimeType='application/json',buffer=json.dumps(native).encode()))
+        assert direct_again.value.ok
+        expect(locator).to_have_count(0)
+        expect(e3.locator('[data-point-dimension]')).to_have_count(2)
+        direct.close()
         browser.close()
         print('PASS: real browser rim, point and angular snapping, edit, Escape, physical labels, explicit setup and SVG export')
 finally:
