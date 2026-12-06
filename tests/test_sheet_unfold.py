@@ -403,6 +403,16 @@ class RefusesInaccurateBlanks(unittest.TestCase):
         widths = sorted(U.run(raw, {'body': b, 'k_factor': .5})['blank']['width'] for b in (0, 1))
         self.assertAlmostEqual(widths[0], 70 + F.ba(90, 3, 2, .5), places=6)
         self.assertAlmostEqual(widths[1], 90 + F.ba(90, 2, 1.5, .5) + F.ba(90, 5, 1.5, .5), places=6)
+        # whole assembly: sheet bodies developed, a non-sheet body explained
+        three = cq.Compound.makeCompound([F.bracket(), F.u_channel().translate(cq.Vector(0, 100, 0)),
+                                          F.stepped_plate().translate(cq.Vector(200, 0, 0))])   # varying thickness: not a sheet
+        out = U.execute({'operation': 'develop_all', 'source_b64': base64.b64encode(F.step_bytes(three)).decode(), 'filename': 'asm.step'})
+        self.assertEqual((out['bodies'], out['developed']), (3, 2))
+        self.assertIn('error', out['parts'][2])
+        import io
+        import zipfile
+        names = sorted(zipfile.ZipFile(io.BytesIO(base64.b64decode(out['zip_b64']))).namelist())
+        self.assertEqual(names, ['asm-body00-flat.dxf', 'asm-body01-flat.dxf', 'asm-flat-summary.json'])
         mesh = U.mesh(raw)
         self.assertEqual((mesh['bodies'], {f['body'] for f in mesh['faces']}), (2, {0, 1}))
         with self.assertRaises(U.SheetMetalError):

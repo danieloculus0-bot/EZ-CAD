@@ -41,6 +41,7 @@ and Inventor with *Convert to Sheet Metal → Unfold*.
 | CAM-ready option `closed_contours`: cut geometry chained into closed LWPOLYLINE loops with exact arc bulges (circles stay circles); refuses to write open contours; loop count = 1 + cut-outs (the GUI defaults to it) | Done | `test_closed_contours_for_cam` |
 | Native `.ezflat` document: embedded original STEP (SHA-256 guarded, never modified), settings, result; reopen, change K and regenerate | Done | `test_native_document_save_reopen_and_edit` |
 | Native round trip: fold with EZ-CAD `sheetmetal.build`, STEP, unfold → same developed length, area, BA, directions as the native flat pattern | Done | `NativeRoundTrip` |
+| **Assembly batch**: `develop_all` / CLI `--all-bodies` / GUI "All bodies → zip": every body developed with one STEP parse; non-sheet bodies reported with their reason; zip of closed-contour DXFs + JSON summary | Done | `test_multiple_bodies_require_choice_then_develop` |
 | HTTP API `POST /api/sheet-unfold` (`recognize`, `develop`, `regenerate`, `dxf`) | Done | `HttpRoute` |
 | CLI `python -m ezcad.sheet_unfold part.step -k .44 --units in --document part.ezflat` | Done | manual |
 
@@ -85,7 +86,8 @@ shell) and drawing-view integration (#77).
   (which wall owns the t×t corner: butt, overlap or gap) plus vertex-cube
   accounting. The same corner-treatment model is needed for #81's Closed
   Corner feature, so build it once in the shared kernel.
-- **Batch development** of every sheet body in an assembly STEP (one body at a time works now).
+- Batch mode develops every body with automatic stationary faces; per-body
+  face choice and overrides need the single-body workflow.
 - **Selective unfold / refold** of formed STEP (keep some bends formed).
   Planned: the forward-feature graph (P0 list in #81) will reuse `_Plane` /
   `_Bend` maps.

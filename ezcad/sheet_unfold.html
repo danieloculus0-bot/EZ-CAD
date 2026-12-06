@@ -68,6 +68,7 @@ td input{width:64px}
     <label><span>Bend tangent lines</span><input type="checkbox" id="tangent"></label>
     <label><span>Closed contours (CAM)</span><input type="checkbox" id="contours" checked></label>
     <div class="row"><button id="dxf" disabled>Flat DXF</button><button id="save" disabled>Save .ezflat</button></div>
+    <div class="row"><button id="all" disabled>All bodies → zip</button></div>
   </section>
 </aside>
 <div class="pane" id="view"><span class="tag">Formed part</span><canvas id="cv"></canvas></div>
@@ -106,7 +107,7 @@ $("stepFile").onchange=async e=>{
   S.name=f.name;$("file").textContent=f.name;S.b64=b64(await f.arrayBuffer());S.fixed=null;S.body=null;S.doc=null;S.overrides={};
   $("fixedLbl").textContent="Automatic";clearResult();status("Reading STEP…");
   try{S.mesh=await api({operation:"mesh",source_b64:S.b64}); if(S.mesh.error)throw new Error(S.mesh.error);
-    status(`${S.mesh.faces.length} faces · ${S.mesh.bodies} bod${S.mesh.bodies===1?"y":"ies"} · ${S.mesh.units}`);fit();draw();$("recognize").disabled=$("develop").disabled=false;
+    status(`${S.mesh.faces.length} faces · ${S.mesh.bodies} bod${S.mesh.bodies===1?"y":"ies"} · ${S.mesh.units}`);fit();draw();$("recognize").disabled=$("develop").disabled=false;$("all").disabled=S.mesh.bodies<2;
     if(S.mesh.bodies>1){$("summary").innerHTML=`<div class="hint">${S.mesh.bodies} bodies: click a planar face of the part to develop.</div>`;status("Multiple bodies: click a face of the sheet part");return}
     await recognize();
   }catch(err){status(err.message,true)}
@@ -165,6 +166,17 @@ $("dxf").onclick=async()=>{
     if(d.error)throw new Error(d.error);
     const bin=Uint8Array.from(atob(d.dxf_b64),c=>c.charCodeAt(0));
     download((S.name||"part").replace(/\.(step|stp)$/i,"")+"-flat.dxf",new Blob([bin],{type:"application/dxf"}));status(`DXF exported (${d.units}, ${d.bends} bend lines)`);
+  }catch(err){status(err.message,true)}
+};
+$("all").onclick=async()=>{
+  status("Developing every body…");
+  try{const st=settings();delete st.fixed_face;delete st.body;delete st.overrides;delete st.rips;
+    const d=await api({operation:"develop_all",source_b64:S.b64,filename:S.name,settings:st,closed_contours:$("contours").checked});
+    if(d.error)throw new Error(d.error);
+    $("summary").innerHTML=`<div class="kv"><span>Bodies</span><b>${d.bodies}</b><span>Developed</span><b>${d.developed}</b></div>`+
+      d.parts.map(p=>p.error?`<div class="issue">Body ${p.body}: ${esc(p.error)}</div>`:`<div class="good">Body ${p.body}: ${n(p.blank.width)} × ${n(p.blank.height)} ${p.units}, ${p.bends} bends</div>`).join("");
+    const bin=Uint8Array.from(atob(d.zip_b64),c=>c.charCodeAt(0));download(d.filename,new Blob([bin],{type:"application/zip"}));
+    status(`${d.developed} of ${d.bodies} bodies developed`);
   }catch(err){status(err.message,true)}
 };
 $("save").onclick=()=>download((S.name||"part").replace(/\.(step|stp)$/i,"")+".ezflat",new Blob([JSON.stringify(S.doc)],{type:"application/json"}));

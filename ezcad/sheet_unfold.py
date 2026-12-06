@@ -1871,13 +1871,14 @@ def run(raw: bytes, settings=None):
         _release_caches()
 
 
-def _run(raw: bytes, settings=None):
+def _run(raw: bytes, settings=None, solid=None):
     s = {**DEFAULTS, **(settings or {})}
     unit = detect_step_unit(raw)
     out_unit = s['output_units'] or unit
     if out_unit not in UNIT_MM:
         raise SheetMetalError('Output units must be "in" or "mm"')
-    solid = load_step(raw, s.get('body'))
+    if solid is None:
+        solid = load_step(raw, s.get('body'))
     table, ov, sharp_r = _settings_mm(s, out_unit)
     if s.get('forming') not in ('refuse', 'footprint'):
         raise SheetMetalError('forming must be "refuse" or "footprint"')
@@ -1885,6 +1886,52 @@ def _run(raw: bytes, settings=None):
     maps, bends = develop(rec, s['k_factor'], table, ov, sharp_r)
     ents, blank, exact = flatten(rec, maps)
     return _report(raw, unit, out_unit, s, rec, bends, ents, blank, exact)
+
+
+def run_all(raw: bytes, settings=None):
+    """Develop every body of an assembly STEP; non-sheet bodies are reported.
+
+    Each body uses the shared settings with an automatic stationary face
+    (per-body faces and overrides are not shared between bodies).
+    """
+    try:
+        solids = load_bodies(raw)
+        base = {k: v for k, v in (settings or {}).items() if k not in ('body', 'fixed_face', 'overrides', 'rips')}
+        out = []
+        for i, solid in enumerate(solids):
+            st = {**base, 'body': i}
+            try:
+                if not solid.isValid() or solid.Volume() <= 1e-9:
+                    raise SheetMetalError('Invalid body', [{'code': 'invalid_solid'}])
+                out.append({'body': i, 'result': _run(raw, st, solid)})
+            except SheetMetalError as exc:
+                out.append({'body': i, 'error': str(exc), 'issues': exc.issues})
+            finally:
+                _release_caches()
+        return {'bodies': len(solids), 'developed': sum('result' in o for o in out), 'parts': out}
+    finally:
+        _release_caches()
+
+
+def dxf_zip(batch, stem='part', closed_contours=True):
+    """Zip of one DXF per developed body plus a JSON summary."""
+    import io
+    import zipfile
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, 'w', zipfile.ZIP_DEFLATED) as z, tempfile.TemporaryDirectory() as d:
+        summary = []
+        for part in batch['parts']:
+            if 'result' not in part:
+                summary.append({'body': part['body'], 'error': part['error']})
+                continue
+            r = part['result']
+            name = f"{stem}-body{part['body']:02d}-flat.dxf"
+            write_dxf(r, Path(d) / name, closed_contours=closed_contours)
+            z.write(Path(d) / name, name)
+            summary.append({'body': part['body'], 'dxf': name, 'units': r['units'], 'thickness': r['thickness'],
+                            'blank': r['blank'], 'bends': len(r['bends'])})
+        z.writestr(f'{stem}-flat-summary.json', json.dumps(summary, indent=1, allow_nan=False))
+    return buf.getvalue()
 
 
 def recognize_only(raw: bytes, settings=None):
@@ -2217,6 +2264,15 @@ def execute(data):
             return mesh(raw)
         if op == 'recognize':
             return recognize_only(raw, settings)
+        if op == 'develop_all':
+            batch = run_all(raw, settings)
+            stem = Path(data.get('filename', 'part')).stem or 'part'
+            z = dxf_zip(batch, stem, closed_contours=bool(data.get('closed_contours', True)))
+            return {'bodies': batch['bodies'], 'developed': batch['developed'],
+                    'parts': [{'body': p['body'], **({'blank': p['result']['blank'], 'thickness': p['result']['thickness'],
+                                                       'units': p['result']['units'], 'bends': len(p['result']['bends'])}
+                                                      if 'result' in p else {'error': p['error']})} for p in batch['parts']],
+                    'zip_b64': base64.b64encode(z).decode('ascii'), 'filename': f'{stem}-flat-patterns.zip'}
         if op == 'develop':
             return make_document(raw, settings, data.get('filename', 'formed.step'), embed_source=bool(data.get('embed_source', True)))
         if op == 'regenerate':
@@ -2245,8 +2301,16 @@ def main(argv=None):
     ap.add_argument('--tangent-lines', action='store_true')
     ap.add_argument('--contours', action='store_true', help='write closed LWPOLYLINE contours (CAM-ready)')
     ap.add_argument('--document', default=None, help='also write native .ezflat document')
+    ap.add_argument('--all-bodies', action='store_true', help='develop every body; write a zip of DXFs')
     a = ap.parse_args(argv)
     raw = Path(a.step).read_bytes()
+    if a.all_bodies:
+        batch = run_all(raw, {'k_factor': a.k_factor, 'output_units': a.units})
+        out = a.output or str(Path(a.step).with_suffix('.flat.zip'))
+        Path(out).write_bytes(dxf_zip(batch, Path(a.step).stem, closed_contours=True))
+        print(json.dumps({'zip': out, 'bodies': batch['bodies'], 'developed': batch['developed'],
+                          'refused': [{'body': p['body'], 'error': p['error']} for p in batch['parts'] if 'error' in p]}, indent=1))
+        return 0
     st = {'k_factor': a.k_factor, 'fixed_face': a.fixed_face if a.fixed_face == 'auto' else int(a.fixed_face),
           'output_units': a.units, 'rips': a.rip}
     try:
