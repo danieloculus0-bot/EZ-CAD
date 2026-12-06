@@ -77,6 +77,44 @@ try:
         assert camera()['b'][2][2]>0,'Downward orbit direction incorrect'
         page.locator('[data-view=iso]').click()
         assert page.evaluate('view.orientation===null'),'Preset did not reset free orientation'
+        # Real clicks on all 26 canonical cube directions. Each orthogonal
+        # starting view exposes its face, four edge strips and four corners.
+        page.locator('#ez_viewcube').wait_for()
+        checked=set()
+        for preset in ('front','right','back','left','top','bottom'):
+            page.locator('[data-view="'+preset+'"]').click()
+            directions=page.locator('#ez_viewcube polygon').evaluate_all("(els)=>els.map(e=>e.dataset.cubeDir)")
+            assert len(directions)==9,(preset,directions)
+            for direction in directions:
+                if direction in checked:continue
+                page.locator('[data-view="'+preset+'"]').click()
+                target=page.locator('#ez_viewcube [data-cube-dir="'+direction+'"]')
+                assert target.count()==1
+                # Polygon centroid lies inside even an oblique projected patch.
+                point=target.evaluate("""e=>{
+                    const p=e.points,xy=[0,0];for(let i=0;i<p.numberOfItems;i++){
+                      xy[0]+=p.getItem(i).x/p.numberOfItems;xy[1]+=p.getItem(i).y/p.numberOfItems;
+                    }
+                    return new DOMPoint(...xy).matrixTransform(e.getScreenCTM()).toJSON();
+                }""")
+                page.mouse.click(point['x'],point['y'])
+                d=[int(v) for v in direction.split(',')]
+                n=math.sqrt(sum(v*v for v in d))
+                actual=camera()['b'][2]
+                assert all(abs(a-v/n)<1e-9 for a,v in zip(actual,d)),(direction,actual)
+                checked.add(direction)
+        assert len(checked)==26,checked
+        page.locator('[data-view=front]').click()
+        before=camera()
+        page.locator('[data-cube-roll="1"]').click()
+        rolled=camera()
+        assert all(abs(a-b)<1e-9 for a,b in zip(rolled['b'][2],before['b'][2]))
+        assert abs(sum(a*b for a,b in zip(rolled['b'][0],before['b'][0])))<1e-9
+        page.locator('[data-cube-roll="-1"]').click()
+        assert all(abs(a-b)<1e-9 for u,v in zip(camera()['b'],before['b']) for a,b in zip(u,v))
+        assert page.evaluate('project(view.center).slice(0,2)')==pivot
+        assert page.evaluate('JSON.stringify(model)')==original_model
+        page.locator('[data-view=iso]').click()
         # A drag followed by a click must not fit; two actual clicks must fit.
         middle_drag(24,12);before=camera()
         page.mouse.click(x,y,button='middle')
@@ -87,6 +125,7 @@ try:
         assert page.evaluate('JSON.stringify(model)')==original_model
         page.get_by_text('Sketch 1 · Plate',exact=True).dblclick()
         # Navigation remains available during an active 2D sketch edit.
+        assert not page.locator('#ez_viewcube').is_visible(),'2D sketch must remain plane-locked'
         sketch_before=page.evaluate('JSON.stringify(draft)')
         before=camera();middle_drag(20,10)
         assert abs(camera()['px']-before['px']-20)<.01
