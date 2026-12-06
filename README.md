@@ -22,9 +22,9 @@ Choose a published release in [GitHub Releases](https://github.com/danieloculus0
 - **EZ-CAD-Bootstrap.exe:** the standalone, user-controlled installation and update program, available in releases that include bootstrap assets. It verifies package digests, stages a complete installation, checks its health, and retains the previous version for rollback.
 - **EZ-CAD-Setup-x64.exe:** the full offline CAD installer. Includes the launcher, bundled Python, CAD dependencies, shortcuts and uninstaller.
 - Both executables are unsigned. SHA-256 receipts verify asset integrity, not publisher identity. Optional AI engines and weights are separate downloads.
-- Development previews are not approved beta releases. The integrated beta is in [release verification](https://github.com/danieloculus0-bot/EZ-CAD/pull/9).
+- For the BETA, use the full offline installer from a qualified `windows-beta-*` release. Development previews are not approved beta releases. The integrated beta is in [release verification](https://github.com/danieloculus0-bot/EZ-CAD/pull/9).
 
-The [hosted bootstrap development preview](https://github.com/danieloculus0-bot/EZ-CAD/releases/tag/bootstrap-preview-feb685672466) passed a fresh public HTTPS installation on Windows. The two-release hosted incremental update remains a separate acceptance gate.
+The [hosted bootstrap development preview](https://github.com/danieloculus0-bot/EZ-CAD/releases/tag/bootstrap-preview-feb685672466) passed a fresh public HTTPS installation on Windows. The two-release hosted incremental update remains a separate future-release acceptance gate, not a BETA blocker.
 
 ## Design locally
 
@@ -34,7 +34,7 @@ Start a 2D sketch, enter dimensions or draw a profile, finish the sketch, then e
 
 | Workspace | Capabilities in the integrated beta candidate |
 | --- | --- |
-| Parametric CAD | Sketches, constraints, formulas, extrude, revolve, sweep, loft, holes, fillets, chamfers, shell, patterns, mirror, native solid scaling, feature history, STEP/STL and sketch DXF |
+| Parametric CAD | Sketches, constraints, formulas, extrude, revolve, sweep, loft, holes, fillets, chamfers, shell, patterns, mirror, native solid scaling, feature history, STEP/STL/3MF and sketch DXF |
 | Sheet metal | Face, serial full-width flanges, tabs, slots, cuts, bend allowance, flat-pattern DXF |
 | Assemblies and motion | Component placement, revolute/slider joints, coupling, motion analysis, gears |
 | Drawings | Orthographic/isometric views, dimension placement and snapping, tolerances, GD&T, BOM balloons, section/detail/break tools, vector/PDF drawing workflows |
@@ -51,9 +51,13 @@ AI reconstruction is a core development direction, not an abandoned feature. The
 
 - Single-image TripoSR: optional local Python 3.11 inference environment, pinned source and official checksum-verified weights. Provision once with `tools/setup_triposr.py`; inference uses local files, without a paid inference API.
 - Auto background removal is the default for neural reconstruction. Original source bytes are not overwritten. Explicitly saved CAD documents can embed source geometry; generation does not automatically save projects.
-- Multi-view: photo sets and video frames, camera registration, calibrated silhouettes, local dense reconstruction and experimental human geometry workflows. COLMAP requires a compatible separately installed engine; full CUDA photogrammetry remains separately unverified.
+- Multi-view: photo sets and video frames, camera registration, calibrated silhouettes and local dense reconstruction.
+- **Human Reconstruction (core BETA feature):** head and whole-body modes; body mode requires a reviewed same-pose photo set and the local 33-point Pose Landmarker Full model. Body geometry follows the observed outer surface, including clothing where present; the solver does not remove clothing or substitute unseen anatomy. Body-specific grid allocation concentrates samples on the observed subject, with a full-bounds fallback. direct Model Generation ribbon command, 3–48 photographs, explicit compatible surface views, local pose estimates, silhouette fusion and supported dense stereo. Geometry-only output, preview, native insertion and explicit GLB export. Real-world likeness accuracy is not yet established. COLMAP requires a compatible separately installed engine; full CUDA photogrammetry remains separately unverified.
 - Mechanical reconstruction: reviewed dimensions, calibration and engineering nominal proposals support native editable part and assembly plans. Fully automatic reverse engineering of arbitrary product photos remains a development goal.
 - Advanced mesh editing and alternative TripoSG inference remain experimental. Native mesh insertion currently limits individual source meshes to 8 MB and 250,000 triangles. High-detail export has a separate budget.
+
+### Human Reconstruction setup
+Windows packages include local MediaPipe and ONNX Runtime. In Human Reconstruction, click **Install local human models** to download the pinned Face Landmarker, Pose Landmarker Full and U2Net assets (about 189 MB total) from their original publishers. No photos are sent; the downloaded weights are checksum-verified and cached separately from CAD documents. Source installations can also configure a local MediaPipe Face Landmarker runtime and a checksum-verified `.task` model. Set `EZCAD_FACE_LANDMARK_MODEL` to the absolute model path and `EZCAD_FACE_LANDMARK_SHA256` to its verified SHA-256; install MediaPipe in the Python interpreter actually running EZ-CAD. Automatic foreground segmentation also requires local `rembg` and the verified U2Net weights from the TripoSR setup. Transparent PNGs or matching binary PNG masks work without the foreground runtime. The ribbon panel reports runtime readiness; no photo is uploaded or saved automatically. The new first-run provisioning workflow requires installed-Windows qualification.
 
 ## Verification
 
@@ -87,3 +91,9 @@ Detailed development notes:
 - [Historical implementation notes](docs/HISTORICAL-WORKFLOW-NOTES.md) (older snapshots, not current release claims)
 
 MIT-licensed first-party source. Dependencies retain their own license terms. Do not commit confidential drawings, private photographs, generated private models or customer files.
+
+### Anatomical reference fitting (developer preview)
+
+The full-body API can accept an explicitly authorized local reference mesh via `anatomical_prior`, with matching source landmarks and independent holdouts. Its target landmarks come only from the current capture. An accepted fit is returned separately as an estimated candidate; the observed surface is unchanged even if the reference fails. Reference geometry does not establish hidden anatomical truth. No reference model is bundled yet. MakeHuman core assets are a candidate CC0 source (https://www.makehumancommunity.org/mpfb/faq/build_other_chargen.html); do not redistribute SMPL-X research-only weights without a separate license. Any eventual asset must be pinned, licensed, geometry-qualified and mapped to the supported landmark topology before use.
+
+**Pinned anatomical reference:** MakeHuman HM08 core mesh, CC0-1.0, source commit `a8bc2d54ff0ac92e78ff71431b1023eda42bf482`. Local model setup retrieves a 1.75 MB asset with SHA-256 and Git blob verification. EZ-CAD independently parses body quads and extracts approximate shoulder/elbow/wrist/hip/knee/ankle centers from named helper groups; helper geometry is excluded. Full-body mode offers an opt-in separate estimated reference candidate. No MakeHuman program logic is copied; real subject fit and correspondence accuracy still require qualification.

@@ -20,7 +20,7 @@ def validate_section(spec):
     return {'view':view, 'offset_in':float(offset)}
 
 
-def cutting_plane(el, text, spec, projected, transforms):
+def cutting_plane(el, text, spec, projected, transforms, letter='A'):
     parent, axis, sign = CUTS[spec['view']]
     _, _, lo, hi = projected[parent]
     other = 1-axis
@@ -35,7 +35,7 @@ def cutting_plane(el, text, spec, projected, transforms):
     points[1][other] += .07*direction
     a,b = points
     el('line',x1=a[0],y1=a[1],x2=b[0],y2=b[1],stroke='black',
-       stroke_width=.018,stroke_dasharray='.16 .035 .035 .035',data_cutting_plane='A-A')
+       stroke_width=.018,stroke_dasharray='.16 .035 .035 .035',data_cutting_plane=letter+'-'+letter)
     # Looking opposite the normal; screen Y is inverted.
     delta = -sign if axis == 0 else sign
     for p in points:
@@ -47,9 +47,9 @@ def cutting_plane(el, text, spec, projected, transforms):
         left[other] -= .035
         right[other] += .035
         el('line',x1=p[0],y1=p[1],x2=tip[0],y2=tip[1],stroke='black',
-           stroke_width=.018,data_cutting_arrow='A-A')
+           stroke_width=.018,data_cutting_arrow=letter+'-'+letter)
         el('polygon',points=' '.join(f'{x:.6f},{y:.6f}' for x,y in (tip,left,right)),
-           fill='black',data_cutting_arrowhead='A-A')
+           fill='black',data_cutting_arrowhead=letter+'-'+letter)
         label = tip[:]
         label[axis] += .07*delta
-        text(label[0],label[1]+.035,'A',.11,text_anchor='middle',data_cutting_label='A')
+        text(label[0],label[1]+.035,letter,.11,text_anchor='middle',data_cutting_label=letter)

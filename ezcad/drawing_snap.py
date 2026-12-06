@@ -30,5 +30,5 @@ def snap_targets(model, pose, projected, transforms, scale, display_mode):
                         edges.append({'axis':axis,'datum':side,'points':[list(transforms[view](v)) for v in path]})
         targets.append({'feature_id':ref['feature_id'],'role':ref['role'],'view':view,
                         'center':list(transforms[view](p)),'radius':r*scale/25.4,
-                        'diameter_in':ref['diameter_in'],'axes':list(AXES[view]),'datum_edges':edges})
+                        'diameter_in':ref['diameter_in'],**({'manufacturing':ref['manufacturing']} if 'manufacturing' in ref else {}),'axes':list(AXES[view]),'datum_edges':edges})
     return targets

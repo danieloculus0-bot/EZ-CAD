@@ -48,3 +48,49 @@ def pair(f,g):
     a,b=dimensions(f),dimensions(g)
     if abs(a['module']-b['module'])>1e-8 or abs(a['pressure_angle']-b['pressure_angle'])>1e-8: raise ValueError('Gear pitch and pressure angle must match')
     return {'center_distance_mm':(a['pitch_diameter']+b['pitch_diameter'])/2,'driven_deg_per_driver_deg':-a['teeth']/b['teeth']}
+
+
+def place_pair(model, gear, mate, parent, driver_id, driven_id, center_mm=(0,0,0), bearing_deg=0):
+    """Return an editable external spur gear pair in an existing parent frame.
+
+    Both axes are local +Z. The driver tooth faces the line of centers;
+    the driven gap faces it. Face midplanes align even for unequal widths.
+    Placement is nominal, not a collision or cutter-profile certification.
+    """
+    from copy import deepcopy
+    from .motion import vector
+    info=pair(gear,mate)
+    a,b=dimensions(gear),dimensions(mate)
+    if model.get('version')!=1: raise ValueError('Unsupported document version')
+    features=model.get('features',[])
+    if len(features)>198 or any(f.get('type')!='component' for f in features):
+        raise ValueError('Gear placement requires an assembly with room for two components')
+    ids={f['id'] for f in features}
+    if len(ids)!=len(features): raise ValueError('Duplicate component ID')
+    if not any(f['id']==parent and not f.get('suppressed') for f in features):
+        raise ValueError('Select an active support component')
+    if any(not isinstance(i,str) or not i.strip() or i in ids for i in (driver_id,driven_id)) or driver_id==driven_id:
+        raise ValueError('Choose two new component IDs')
+    x,y,z=vector(center_mm)
+    bearing=val(bearing_deg)%360
+    theta=math.radians(bearing)
+    distance=info['center_distance_mm']
+    angle=lambda v: (v+180)%360-180
+    driver_phase=angle(bearing)
+    driven_phase=angle(bearing+180-180/b['teeth'])
+    locations=[(x,y,z),(val(x+distance*math.cos(theta)),val(y+distance*math.sin(theta)),val(z+(a['width']-b['width'])/2))]
+    components=[]
+    for i,spec,phase,xyz in zip((driver_id,driven_id),(gear,mate),(driver_phase,driven_phase),locations):
+        f={**deepcopy(spec),'id':'gear','type':'gear','suppressed':False}
+        component={'type':'component','id':i,'name':i,'parent':parent,
+                   'document':{'version':1,'features':[f]},'tx':xyz[0],'ty':xyz[1],'tz':xyz[2],'rz':phase,
+                   'joint':{'kind':'revolute','axis':[0,0,1],'pivot':list(xyz),'value':0,'min':-180,'max':180}}
+        components.append(component)
+    ratio=info['driven_deg_per_driver_deg']
+    components[1]['joint'].update(min=-180*abs(ratio),max=180*abs(ratio),
+        coupling={'kind':'gear','source':driver_id,'driver_teeth':a['teeth'],'driven_teeth':b['teeth']})
+    result=deepcopy(model)
+    result['features']=deepcopy(features)+components
+    return {**info,'model':result,'driver_id':driver_id,'driven_id':driven_id,
+            'centers_mm':[list(p) for p in locations],'phase_deg':[driver_phase,driven_phase],
+            'placement_basis':'nominal_external_spur','collision_verified':False}

@@ -278,7 +278,7 @@ class UserInterfaceDefaults(unittest.TestCase):
     def test_no_browser_storage_and_geometry_only_checked(self):
         root = Path(generation.__file__).parent
         for name in ('index.html', 'workshop.js', 'workbenches.js', 'drawing_editor.js',
-                     'hybrid-region.js'):
+                     'hybrid-region.js', 'polish.js'):
             text = (root / name).read_text(encoding='utf-8')
             with self.subTest(file=name):
                 self.assertIsNone(re.search(r'localStorage|sessionStorage|indexedDB|caches\.open', text))

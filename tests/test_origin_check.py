@@ -48,7 +48,7 @@ class OriginCheck(unittest.TestCase):
 
     def test_all_routes_block_untrusted_authority(self):
         get_routes = ('/', '/api/workbenches', '/workbenches.js',
-                      '/workshop.js', '/drawing_editor.js', '/hybrid-region.js',
+                      '/workshop.js', '/drawing_editor.js', '/hybrid-region.js', '/polish.js', '/api/hole-standards',
                       '/unknown')
         post_routes = ('/api/rebuild', '/api/export', '/api/generation',
                        '/api/multiview', '/api/parameters', '/api/gear',

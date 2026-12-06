@@ -39,3 +39,22 @@ class DrawingHoleReferencesTests(unittest.TestCase):
         part['features'][-1]['suppressed']=True
         with self.assertRaisesRegex(ValueError,'Stale'):
             resolve_reference(part,'h')
+
+
+    def test_verified_manufacturing_termination_and_heads(self):
+        for kind in ('plain','counterbore','countersink'):
+            for through in (False,True):
+                with self.subTest(kind=kind,through=through):
+                    part=model()
+                    part['features'][-1].update(hole_kind=kind,head_diameter=7,head_depth=1,
+                                                included_angle=90,depth=8 if through else 3)
+                    bore=resolve_reference(part,'h')
+                    geo=bore['manufacturing']
+                    self.assertEqual(geo['termination'],'through' if through else 'blind')
+                    if not through:self.assertAlmostEqual(geo['depth_in'],3/25.4)
+                    if kind!='plain':self.assertAlmostEqual(geo['head_diameter_in'],7/25.4)
+                    if kind=='counterbore':self.assertAlmostEqual(geo['head_depth_in'],1/25.4)
+                    if kind=='countersink':self.assertAlmostEqual(geo['included_angle_deg'],90)
+        part=model()
+        part['features'][-1].update(hole_kind='tapped',pitch=.7,major_diameter=5)
+        self.assertNotIn('manufacturing',resolve_reference(part,'h'))

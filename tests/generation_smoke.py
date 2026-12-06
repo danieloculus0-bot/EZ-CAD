@@ -26,6 +26,22 @@ try:
             page.set_content(html)
         else:page.goto(url)
         page.evaluate("model.units='mm'")  # Explicit metric regression fixture.
+        page.locator('[data-cad-tab=generation]').click()
+        page.locator('#human_reconstruction').click()
+        assert page.get_by_role('heading',name='Human Reconstruction · BETA').is_visible()
+        page.wait_for_function("!document.querySelector('#hg_runtime').textContent.startsWith('Checking')")
+        state=page.evaluate("""async()=>{const r=await fetch('/api/multiview',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({operation:'status',human:true})});return (await r.json()).human}""")
+        assert isinstance(state['landmarks_ready'],bool)
+        assert page.locator('#hg_run').is_enabled()==state['landmarks_ready']
+        assert page.locator('#hg_photos').get_attribute('multiple') is not None
+        page.locator('#hg_scope').select_option('body')
+        assert isinstance(state['body_landmarks_ready'],bool)
+        assert page.locator('#hg_reference_panel').is_visible()
+        assert page.locator('#hg_reference').is_enabled()==state['anatomical_reference_ready']
+        assert page.locator('#hg_run').is_enabled()==state['body_landmarks_ready']
+        page.locator('#hg_scope').select_option('head')
+        page.locator('#hg_resolution').select_option('192')
+        page.locator('#hg_back').click()
         from test_generation import raster
         page.locator('[data-cad-tab=generation]').click();page.locator('#auto_sketch').click()
         page.locator('#gen_file').set_input_files({'name':'plate.png','mimeType':'image/png','buffer':raster()});page.locator('#gen_plane').select_option('XZ');page.locator('#gen_offset').fill('5');page.locator('#gen_scan').click();page.locator('#gen_apply').wait_for();page.locator('#gen_apply').click();page.locator('#finish_sketch').wait_for();assert page.evaluate('draft.holes.length')==1;assert page.evaluate('draft.plane')=='XZ';assert page.evaluate('draft.offset')==5

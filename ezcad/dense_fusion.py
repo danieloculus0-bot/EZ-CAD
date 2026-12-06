@@ -26,13 +26,10 @@ def measure(prior, patch, focal, cx, cy, step=2, max_depth_error=None, probe_poi
     ids=np.flatnonzero(support)
     # Exact perspective depth of all projected prior triangles covering each candidate ray.
     # Spatial bins bound the work; reject pathological projections instead of guessing visibility.
-    tri=project(v)[f];lo=tri.min(axis=1);hi=tri.max(axis=1);bins={};budget=0
-    for i in ids:bins.setdefault(tuple(np.floor(uv[i]/16).astype(int)),[]).append(i)
+    from .projected_bins import candidates
+    tri=project(v)[f];lo=tri.min(axis=1);hi=tri.max(axis=1)
     visible=[]
-    for (x,y),group in bins.items():
-        faces=np.flatnonzero((lo[:,0]<=16*(x+1))&(hi[:,0]>=16*x)&(lo[:,1]<=16*(y+1))&(hi[:,1]>=16*y))
-        budget+=len(faces)*len(group)+len(f)
-        if budget>30_000_000:raise ValueError('Prior visibility exceeds work budget; reduce mesh resolution')
+    for faces,group in candidates(lo,hi,uv,ids):
         a,b,c=np.moveaxis(tri[faces],1,0);ab=b-a;ac=c-a
         det=ab[:,0]*ac[:,1]-ab[:,1]*ac[:,0];ok=np.abs(det)>1e-10
         faces=faces[ok];a=a[ok];ab=ab[ok];ac=ac[ok];det=det[ok]

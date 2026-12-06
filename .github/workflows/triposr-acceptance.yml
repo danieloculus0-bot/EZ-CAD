@@ -1,7 +1,7 @@
 name: TripoSR real inference acceptance
 on:
   pull_request:
-    branches: [main]
+    branches: [main, release/beta-2026-12-04]
   workflow_dispatch:
   push:
     branches: [main, develop/model-generator]
@@ -21,7 +21,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   real-cpu:
-    if: github.event_name != 'pull_request' || startsWith(github.head_ref, 'release/beta-')
+    if: github.event_name != 'pull_request' || startsWith(github.head_ref, 'release/beta-') || startsWith(github.head_ref, 'co/chatgpt-consolidation-')
     runs-on: ubuntu-22.04
     timeout-minutes: 60
     env:
@@ -49,6 +49,19 @@ jobs:
       - name: Reconstruct matched synthetic engineering flange
         run: |
           "$HOME/.ezcad/triposr/venv/bin/python" -m tools.engineering_fixture --output inference-results/engineering-fixture --engine "$HOME/.ezcad/triposr/engine.json" --device cpu
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install current CAD runtime for exact generated mesh round-trip
+        run: python -m pip install .
+      - name: Verify synthetic CAD receipt regression
+        run: python -m unittest discover -s tests -p test_cad_import_receipt.py -v
+      - name: Insert exact real neural GLBs into CAD and reopen STL exports
+        run: |
+          set -euo pipefail
+          for resolution in 128 192 256 384; do
+            python -m tools.accept_cad_import --directory "inference-results/$resolution"
+          done
       - name: Publish generated mesh and acceptance receipt
         if: always()
         uses: actions/upload-artifact@v4
