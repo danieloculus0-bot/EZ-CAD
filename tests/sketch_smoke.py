@@ -553,6 +553,52 @@ try:
         ready()
         assert abs(volume()-expected)<expected*.025,volume()
         assert page.evaluate("(id)=>model.features.at(-1).sketch===id && model.features.at(-1).axis_ref.kind==='construction'",sketch_id)
+        # A regular hexagon is created by two clicks, with persistent regularity.
+        page.locator('#new').click();ready();page.evaluate("model.units='mm'")
+        page.locator('#new_sketch').click();page.locator('[data-plane=XY]').click()
+        page.locator('#multi_entity_start').click();page.locator('#entity_polygon').click()
+        page.locator('#polygon_sides').fill('6')
+        page.locator('#polygon_fit').select_option('circumscribed')
+        click_sketch([0,0]);click_sketch([20,0])
+        assert page.evaluate("""()=>{const es=draft.region_entities;
+            return es.length===6 && es.every(e=>Math.abs(Math.hypot(e[1][0]-e[0][0],e[1][1]-e[0][1])-40/Math.sqrt(3))<.2)
+            && draft.region_constraints.filter(c=>c.type==='equal').length===5}""")
+        page.locator('#finish_sketch').click();ready()
+        page.locator('[data-feature=extrude]').click()
+        page.locator('#f_distance').fill('5');apply()
+        assert abs(volume()-5*6*400*math.tan(math.pi/6))<50
+        # General Dimension infers spacing when two parallel lines are selected.
+        page.locator('#new').click();ready();page.evaluate("model.units='mm'")
+        page.locator('#new_sketch').click();page.locator('[data-plane=XY]').click()
+        page.locator('#multi_entity_start').click();page.locator('#entity_line').click()
+        click_sketch([-25,-12]);click_sketch([25,-12]);page.locator('#entity_end').click()
+        click_sketch([-25,12]);click_sketch([25,12]);page.locator('#entity_end').click()
+        page.keyboard.press('d')
+        click_sketch([-8,-12]);click_sketch([-8,12]);click_sketch([40,0])
+        inline=page.locator('#sketch_inline_dimension');inline.wait_for()
+        assert inline.get_attribute('aria-label')=='Parallel spacing'
+        inline.fill('30');inline.press('Enter')
+        page.wait_for_function("draft.region_constraints.some(c=>c.type==='parallel_distance' && c.value===30) && !document.querySelector('#sketch_inline_dimension')")
+        page.locator('#direct_relation_horizontal').click()
+        line_mid=page.evaluate("draft.region_entities[0].reduce((a,p)=>a.map((v,i)=>v+p[i]/2),[0,0])")
+        click_sketch(line_mid)
+        page.wait_for_function("draft.region_constraints.some(c=>c.type==='horizontal')")
+        page.locator('#cancel_sketch').click()
+        # One Hole command recognizes multiple native sketch-circle centers.
+        page.evaluate("""async()=>await commit({version:1,units:'mm',features:[
+            {id:'linked_plate',type:'sketch',kind:'rectangle',plane:'XY',x:0,y:0,w:50,h:30},
+            {id:'linked_base',type:'extrude',sketch:'linked_plate',distance:10,operation:'join'},
+            {id:'linked_centers',name:'Hole layout',type:'sketch',kind:'regions',plane:'XY',offset:10,
+             regions:[{id:'a',outer:{circle:[-10,0,1]},holes:[]},{id:'b',outer:{circle:[10,0,1]},holes:[]}],
+             region_entities:[{circle:[-10,0,1]},{circle:[10,0,1]}]}
+        ]},'linked_centers')""");ready()
+        page.locator('[data-work=hole]').click()
+        page.locator('#hole_center_sketch').select_option('linked_centers')
+        page.locator('#native_feature_value').fill('4')
+        page.wait_for_function("document.querySelector('#native_feature_inline [role=status]')?.textContent==='Exact preview'")
+        page.locator('#apply').click();ready()
+        assert page.evaluate("model.features.filter(f=>f.type==='hole' && f.center_ref?.sketch==='linked_centers').length===2")
+        assert abs(volume()-(15000-80*math.pi))<.05
         assert not errors,errors
         print('PASS: new sketch, plane offset, unconstrained extrusion, drag regeneration, soft snap and closure')
 finally:
