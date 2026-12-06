@@ -230,7 +230,7 @@ def render_points(root,specs,projected,transforms,slots,mode,occupied,sketch=Non
         raise ValueError('Point dimensions require visible-edge projection')
     rows=[]
     for s in specs:
-        if not isinstance(s,dict) or set(s)-{'id','view','first','second','vertex','direction','at','precision','plus','minus'}:
+        if not isinstance(s,dict) or set(s)-{'id','view','first','second','vertex','direction','at','precision','plus','minus','notation'}:
             raise ValueError('Invalid projected point dimension')
         ident=s.get('id');view=s.get('view');direction=s.get('direction')
         if not isinstance(ident,str) or not ident or ident in occupied or view not in AXES or direction not in ('horizontal','vertical','aligned','angular','circle_diameter'):
@@ -248,6 +248,8 @@ def render_points(root,specs,projected,transforms,slots,mode,occupied,sketch=Non
         derived={ (sketch or {}).get(s[k].get('sketch'),{}).get('kind') for k in ('first','second','vertex') if isinstance(s.get(k),dict) and isinstance(s[k].get('sketch'),str)}
         provenance=(' - VIRTUAL SHARP' if virtual else '')+(' - CENTERLINE' if 'centerline' in derived else '')+(' - BOLT CIRCLE' if 'bolt_circle' in derived else '')+(' - MANUAL DRAWING POINT' if manual else '')
         if direction == 'angular':
+            if s.get('notation','inline')!='inline':
+                raise ValueError('Angular dimensions support inline notation only')
             vertex = _resolve(s.get('vertex'),edges,arcs,sketch,view)
             d = resolve_angle(vertex,a,b,s)
             render_angle(root,ident,view,d,list(map(transforms[view],(vertex,a,b))),s.get('at'),slots[view])
@@ -267,8 +269,11 @@ def render_points(root,specs,projected,transforms,slots,mode,occupied,sketch=Non
         delta=(b[0]-a[0],b[1]-a[1])
         nominal=(abs(delta[0]) if direction=='horizontal' else abs(delta[1]) if direction=='vertical' else math.hypot(*delta))/25.4
         d=format_size(nominal,s)
-        if direction=='circle_diameter':
-            d['label']=('PCD ' if circle_kind=='bolt_circle' else '')+'Ø'+d['label']
+        prefix=('PCD ' if circle_kind=='bolt_circle' else '')+'Ø' if direction=='circle_diameter' else ''
+        if prefix:
+            d['label']=prefix+d['label']
+        if d['notation'] not in ('inline','stacked'):
+            raise ValueError('Point dimensions support inline or stacked notation only')
         at=s.get('at')
         if not isinstance(at,list) or len(at)!=2 or any(type(v) not in (float,int) or not math.isfinite(v) for v in at):
             raise ValueError('Invalid point dimension placement')
@@ -301,8 +306,26 @@ def render_points(root,specs,projected,transforms,slots,mode,occupied,sketch=Non
             pts=(p,(q[0]+.022*nx,q[1]+.022*ny),(q[0]-.022*nx,q[1]-.022*ny))
             ET.SubElement(g,NS+'polygon',{'points':' '.join(f'{x},{y}' for x,y in pts),'fill':'black'})
         angle=math.degrees(math.atan2(uy,ux))
-        ET.SubElement(g,NS+'text',{'x':str(tx),'y':str(ty),'font-size':'.105','font-family':'monospace',
-            'text-anchor':'middle','transform':f'rotate({angle} {tx} {ty})','data-location-label':'true'}).text=d['label']
+        if d['notation']=='inline':
+            ET.SubElement(g,NS+'text',{'x':str(tx),'y':str(ty),'font-size':'.105','font-family':'monospace',
+                'text-anchor':'middle','transform':f'rotate({angle} {tx} {ty})','data-location-label':'true'}).text=d['label']
+        else:
+            nominal=prefix+d['nominal_text']
+            nominal_width=len(nominal)*.063
+            tolerance_width=max(len(d['plus_text']),len(d['minus_text']))*.051
+            left=-(nominal_width+tolerance_width+.045)/2
+            # Place each baseline in absolute paper coordinates. This preserves
+            # the FAIR anchor and avoids nested-transform ambiguity in exports.
+            label=ET.SubElement(g,NS+'g',{'data-notation':'stacked'})
+            for value,px,py,size in ((nominal,left,-.035,'.105'),
+                    (d['plus_text'],left+nominal_width+.045,-.095,'.085'),
+                    (d['minus_text'],left+nominal_width+.045,0,'.085')):
+                qx,qy=tx+px*ux+py*nx,ty+px*uy+py*ny
+                if not x<=qx<=x+w or not y<=qy<=y+h:
+                    raise ValueError('Stacked dimension label must fit in its parent view')
+                ET.SubElement(label,NS+'text',{'x':str(qx),'y':str(qy),'font-size':size,
+                    'font-family':'monospace','text-anchor':'start',
+                    'transform':f'rotate({angle} {qx} {qy})'}).text=value
         occupied.add(ident)
         kinds=[s[k].get('t') for k in ('first','second')]
         # Distinguish inspection intent without asserting that arbitrary arcs form a slot.

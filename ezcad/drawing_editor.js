@@ -324,12 +324,15 @@ function openEditor(){
     function field(label,el){const row=document.createElement('label');row.style.cssText='display:grid;gap:4px';el.setAttribute('aria-label',label);row.append(document.createTextNode(label),el);form.append(row);return el;}
     function select(name,items,value){const el=document.createElement('select');el.name=name;for(const [v,t] of items){const o=document.createElement('option');o.value=v;o.textContent=t;el.append(o);}el.value=value;return el;}
     const explicit='plus' in existing||'minus' in existing;
-    const mode=field('Tolerance',select('tolerance',[['reference','Reference only'],['symmetric','Symmetric ±'],['bilateral','Asymmetric + / −']],!explicit?'reference':(existing.plus??0)===(existing.minus??0)?'symmetric':'bilateral'));
+    const stacked=group===2&&!angular;
+    const modes=[['reference','Reference only'],['symmetric','Symmetric ±'],['bilateral','Asymmetric + / −']];
+    if(stacked)modes.push(['stacked','Stacked + / −']);
+    const mode=field('Tolerance',select('tolerance',modes,stacked&&existing.notation==='stacked'?'stacked':!explicit?'reference':(existing.plus??0)===(existing.minus??0)?'symmetric':'bilateral'));
     const precision=field('Decimal places',select('precision',Array.from({length:7},(_,i)=>[String(i),String(i)]),String(existing.precision??(angular?2:3))));
     function numeric(name,value){const el=document.createElement('input');el.type='number';el.name=name;el.min='0';el.step='any';el.value=String(value);return el;}
     const plus=field('Plus tolerance ('+unit+')',numeric('plus',existing.plus??0));
     const minus=field('Minus tolerance ('+unit+')',numeric('minus',existing.minus??0));
-    function sync(){plus.parentElement.style.display=mode.value==='reference'?'none':'grid';minus.parentElement.style.display=mode.value==='bilateral'?'grid':'none';}
+    function sync(){plus.parentElement.style.display=mode.value==='reference'?'none':'grid';minus.parentElement.style.display=['bilateral','stacked'].includes(mode.value)?'grid':'none';}
     mode.onchange=sync;sync();
     const error=document.createElement('div');error.setAttribute('role','alert');form.append(error);
     const actions=document.createElement('div');actions.style.cssText='display:flex;gap:8px';
@@ -339,6 +342,7 @@ function openEditor(){
     form.onsubmit=e=>{
       e.preventDefault();if(busy)return;
       const d={...existing,precision:Number(precision.value)};delete d.plus;delete d.minus;
+      if(stacked){delete d.notation;if(mode.value==='stacked')d.notation='stacked';}
       if(mode.value!=='reference'){
         d.plus=plus.valueAsNumber;d.minus=mode.value==='symmetric'?d.plus:minus.valueAsNumber;
         if(!Number.isFinite(d.plus)||!Number.isFinite(d.minus)||Math.min(d.plus,d.minus)<0){error.textContent='Enter nonnegative finite tolerances.';return;}

@@ -23,6 +23,18 @@ class PointDimensionsTests(unittest.TestCase):
         self.assertEqual(native_rows(result)[0][0]['type'],'LINEAR')
         self.assertNotIn('point_targets',result['svg'])
         self.assertEqual(request,before)
+        # Editing notation must not change the exact reference or inspection limits.
+        from xml.etree import ElementTree as ET
+        request['drawing']['point_dimensions'][0]['notation']='stacked'
+        stacked=execute(dict(request,format='DRAWING_PREVIEW'))
+        node=ET.fromstring(stacked['svg']).find(".//*[@data-notation='stacked']")
+        self.assertIsNotNone(node)
+        self.assertEqual([t.text for t in node],['0.500','+0.005','-0.002'])
+        self.assertEqual(stacked['dimensions'][0]['notation'],'stacked')
+        row=native_rows(stacked)[0][0]
+        self.assertEqual((row['nominal'],row['lsl'],row['usl']),(.5,.498,.505))
+        self.assertEqual(row['metadata']['notation'],'stacked')
+        request['drawing']['point_dimensions'][0]['notation']='inline'
         m['features'][0]['w']=30
         with self.assertRaisesRegex(ValueError,'Stale projected edge'):
             execute(dict(request,format='DRAWING_PREVIEW'))
