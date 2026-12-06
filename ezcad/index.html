@@ -1409,8 +1409,8 @@ function moveMixedHandle(loop,handle,p){
   function applyPick(kind,items){
     if(mode!=='model'||!items.length)return;
     try{
-      if(['datum','datum_edge','datum_point'].includes(kind)){
-        const callback=session.callback,item=items[0],data=session.data;reset();draw();callback(kind==='datum'?item.face:item,data);return;
+      if(['datum','datum_edge','datum_point','datum_curve','datum_curved_face'].includes(kind)){
+        const callback=session.callback,item=items[0],data=session.data;reset();draw();callback(['datum','datum_curved_face'].includes(kind)?item.face:item,data);return;
       }
       if(kind==='normal'){
         const f=items[0].face;if(!f?.plane_frame?.normal)throw Error('Choose a planar face');
@@ -1439,7 +1439,7 @@ function moveMixedHandle(loop,handle,p){
   };
   window.ezcadPickDatumGeometry=(kind,callback)=>{
     reset();session={kind,model,draft,data:selectionGeometry(),callback};
-    say(kind==='datum_point'?'Click a construction point or straight-edge endpoint':'Click a straight edge; select through for hidden geometry');draw();
+    say(kind==='datum_point'?'Click a construction point or straight-edge endpoint':kind==='datum_curve'?'Click the desired position along a native edge':kind==='datum_curved_face'?'Click a curved face':'Click a straight edge; select through for hidden geometry');draw();
   };
   zoom.onclick=()=>arm('zoom');normal.onclick=()=>arm('normal');
   through.onclick=()=>{selectThrough=!selectThrough;through.setAttribute('aria-pressed',String(selectThrough));if(valid()){menu.hidden=true;hover=null;draw()}else say(selectThrough?'Select through enabled for navigation picks':'Select through disabled')};
@@ -1452,6 +1452,9 @@ function moveMixedHandle(loop,handle,p){
       if(Number.isFinite(z))faces.push(faceCandidate(f,i,z));
     }
     faces.sort((a,b)=>b.z-a.z);
+    if(kind==='datum_curved_face'){
+      return selectThrough?faces.filter(f=>!f.face.plane_frame):faces[0]&&!faces[0].face.plane_frame?[faces[0]]:[];
+    }
     if(kind==='datum_point'){
       const points=[];
       const add=(p,item)=>{
@@ -1464,20 +1467,27 @@ function moveMixedHandle(loop,handle,p){
       for(const [i,ends] of (data.edge_endpoints||[]).entries())for(const [endpoint,p] of ends.entries())add(p,{key:'endpoint:'+i+':'+endpoint,label:'Edge '+(i+1)+' endpoint',i,endpoint});
       return points.sort((a,b)=>selectThrough?b.z-a.z||a.distance-b.distance:a.distance-b.distance||b.z-a.z).slice(0,selectThrough?Infinity:1);
     }
-    if(kind==='zoom'||kind==='datum_edge'){
+    if(kind==='zoom'||kind==='datum_edge'||kind==='datum_curve'){
       for(const [i,path] of (data.edges||[]).entries()){
         if(kind==='datum_edge'&&data.edge_refs?.[i]?.kind!=='LINE')continue;
-        const p=path.map(v=>project(v));let best=null;
+        const samples=data.edge_curve_samples?.[i];
+        if(kind==='datum_curve'&&(!samples||samples.fractions.length!==path.length||path.length<2))continue;
+        const p=path.map(v=>project(v)),fractions=samples?[...samples.fractions]:[];
+        if(kind==='datum_curve'&&samples.closed){p.push(p[0]);fractions.push(1)}
+        let best=null;
         for(let j=1;j<p.length;j++){
           const a=p[j-1],b=p[j],dx=b[0]-a[0],dy=b[1]-a[1],k=Math.max(0,Math.min(1,((x-a[0])*dx+(y-a[1])*dy)/(dx*dx+dy*dy||1)));
           const q=[a[0]+k*dx,a[1]+k*dy,a[2]+k*(b[2]-a[2])],distance=Math.hypot(x-q[0],y-q[1]);
           if(distance>7||(!selectThrough&&q[2]<frontFace(q[0],q[1],data).z-Math.max(.2,1/view.zoom)))continue;
-          if(!best||distance<best.distance)best=edgeCandidate(data,i,q[2],distance);
+          if(!best||distance<best.distance){
+            best=edgeCandidate(data,i,q[2],distance);
+            if(kind==='datum_curve')best.fraction=fractions[j-1]+k*(fractions[j]-fractions[j-1]);
+          }
         }
         if(best)edges.push(best);
       }
     }
-    if(kind==='datum_edge')return edges.sort((a,b)=>selectThrough?b.z-a.z||a.distance-b.distance:a.distance-b.distance||b.z-a.z).slice(0,selectThrough?Infinity:1);
+    if(kind==='datum_edge'||kind==='datum_curve')return edges.sort((a,b)=>selectThrough?b.z-a.z||a.distance-b.distance:a.distance-b.distance||b.z-a.z).slice(0,selectThrough?Infinity:1);
     if(selectThrough)return [...faces.filter(f=>kind==='zoom'||f.face.plane_frame),...edges].sort((a,b)=>b.z-a.z||a.key.localeCompare(b.key));
     if(kind==='normal'||kind==='datum')return faces[0]?.face.plane_frame?[faces[0]]:[];
     edges.sort((a,b)=>a.distance-b.distance||b.z-a.z);
@@ -1540,7 +1550,7 @@ function moveMixedHandle(loop,handle,p){
 <script id="graphical-work-plane-script">
 (function(){
   let ticket=0,timer=0,preview=null;
-  const active=()=>draft?.type==='datum_plane'&&['face_offset','midplane','three_point','edge_angle','plane_offset','parallel_point','coplanar_edges'].includes(draft.datum_method);
+  const active=()=>draft?.type==='datum_plane'&&['face_offset','midplane','three_point','edge_angle','plane_offset','parallel_point','coplanar_edges','curve_normal','face_tangent'].includes(draft.datum_method);
   function candidate(f){const next=copy(model),i=next.features.findIndex(x=>x.id===f.id);if(i<0)next.features.push(copy(f));else next.features[i]=copy(f);directEquations(next,f);return next}
   function invalidate(){clearTimeout(timer);ticket++;preview=null}
   function schedule(){
@@ -1552,6 +1562,10 @@ function moveMixedHandle(loop,handle,p){
     if(['plane_offset','parallel_point'].includes(method)){
       if(!f.plane_source){note.textContent='Choose a reference plane';draw();return}
       if(method==='parallel_point'&&!f.point_source){note.textContent='Pick a point on the model';draw();return}
+    }else if(method==='curve_normal'||method==='face_tangent'){
+      if(method==='face_tangent'&&!f.tangent_face_source){note.textContent='Select a curved face';draw();return}
+      if(!f.curve_source){note.textContent='Select a position on a native edge';draw();return}
+      if(!Number.isFinite(f.curve_fraction)||f.curve_fraction<0||f.curve_fraction>1){note.textContent='Enter a curve parameter from 0 to 100 percent';draw();return}
     }else if(method==='coplanar_edges'){
       if(f.edge_sources.length!==2){note.textContent='Select two coplanar straight edges ('+f.edge_sources.length+'/2)';draw();return}
     }else if(method==='three_point'){
@@ -1572,9 +1586,9 @@ function moveMixedHandle(loop,handle,p){
   }
   function switchMethod(f,method){
     const prior=earlierFeatures(f).find(x=>x.id===selected&&x.type==='datum_plane');
-    invalidate();f.datum_method=method;f.face_sources=[];f.point_sources=[];f.edge_sources=[];delete f.edge_source;delete f.plane_source;delete f.point_source;f.angle=45;f.datum_ref='';f.point_ref='';f.axis_ref='';f.tilt_x=0;f.tilt_y=0;f.plane='XY';
+    invalidate();f.datum_method=method;f.face_sources=[];f.point_sources=[];f.edge_sources=[];delete f.curve_source;delete f.tangent_face_source;f.curve_fraction=.5;delete f.edge_source;delete f.plane_source;delete f.point_source;f.angle=45;f.datum_ref='';f.point_ref='';f.axis_ref='';f.tilt_x=0;f.tilt_y=0;f.plane='XY';
     f.offset=['face_offset','plane_offset'].includes(method)?(Number.isFinite(f.offset)?f.offset:25.4):0;
-    if(!model.features.some(x=>x.id===f.id))f.name=({midplane:'Midplane ',face_offset:'Face Offset Plane ',three_point:'Three Point Plane ',edge_angle:'Angle Plane ',plane_offset:'Offset Plane ',parallel_point:'Parallel Plane ',coplanar_edges:'Two Edge Plane '})[method]+(model.features.filter(x=>x.type==='datum_plane').length+1);
+    if(!model.features.some(x=>x.id===f.id))f.name=({midplane:'Midplane ',face_offset:'Face Offset Plane ',three_point:'Three Point Plane ',edge_angle:'Angle Plane ',plane_offset:'Offset Plane ',parallel_point:'Parallel Plane ',coplanar_edges:'Two Edge Plane ',curve_normal:'Normal Plane ',face_tangent:'Tangent Plane '})[method]+(model.features.filter(x=>x.type==='datum_plane').length+1);
     if(prior&&['plane_offset','parallel_point'].includes(method))f.plane_source={datum_ref:prior.id};
     renderForm();draw();
   }
@@ -1631,6 +1645,21 @@ function moveMixedHandle(loop,handle,p){
       });return;
     }
     if(source<0||(i>=0&&source>=i)){status('Reselect on earlier history before changing an existing work plane reference',true);return}
+    if(method==='face_tangent'&&!f.tangent_face_source){
+      window.ezcadPickDatumGeometry('datum_curved_face',(face,data)=>{
+        if(draft!==f||f.datum_method!==method||!face.ref)return;
+        f.tangent_face_source={source:data.projection_source,ref:copy(face.ref)};
+        renderForm();draw();
+      });return;
+    }
+    if(method==='curve_normal'||method==='face_tangent'){
+      window.ezcadPickDatumGeometry('datum_curve',(item,data)=>{
+        if(draft!==f||f.datum_method!==method||!Number.isFinite(item.fraction))return;
+        f.curve_source={source:data.projection_source,ref:copy(data.edge_refs[item.i])};
+        f.curve_fraction=item.fraction;
+        renderForm();draw();
+      });return;
+    }
     if(method==='coplanar_edges'){
       window.ezcadPickDatumGeometry('datum_edge',(item,data)=>{
         if(draft!==f||!active()||f.datum_method!=='coplanar_edges')return;
@@ -1654,8 +1683,8 @@ function moveMixedHandle(loop,handle,p){
       f.face_sources.push(row);renderForm();draw();
     });
   }
-  const methodButtons='<div class="actions"><button id="datum_graph_face">Offset from face</button><button id="datum_graph_mid">Midplane</button><button id="datum_graph_three">Three points</button><button id="datum_graph_angle">Angle about edge</button><button id="datum_graph_plane">Offset from plane</button><button id="datum_graph_parallel">Parallel through point</button><button id="datum_graph_edges">Two coplanar edges</button></div>';
-  function bindMethods(f){for(const [id,method] of [['face','face_offset'],['mid','midplane'],['three','three_point'],['angle','edge_angle'],['plane','plane_offset'],['parallel','parallel_point'],['edges','coplanar_edges']])$('datum_graph_'+id).onclick=()=>{if(f.datum_method!==method)switchMethod(f,method)}}
+  const methodButtons='<div class="actions"><button id="datum_graph_face">Offset from face</button><button id="datum_graph_mid">Midplane</button><button id="datum_graph_three">Three points</button><button id="datum_graph_angle">Angle about edge</button><button id="datum_graph_plane">Offset from plane</button><button id="datum_graph_parallel">Parallel through point</button><button id="datum_graph_edges">Two coplanar edges</button><button id="datum_graph_tangent">Tangent plane</button><button id="datum_graph_normal">Normal to curve</button></div>';
+  function bindMethods(f){for(const [id,method] of [['face','face_offset'],['mid','midplane'],['three','three_point'],['angle','edge_angle'],['plane','plane_offset'],['parallel','parallel_point'],['edges','coplanar_edges'],['tangent','face_tangent'],['normal','curve_normal']])$('datum_graph_'+id).onclick=()=>{if(f.datum_method!==method)switchMethod(f,method)}}
   const oldRender=renderForm;
   renderForm=function(){
     if(!active()){
@@ -1677,10 +1706,10 @@ function moveMixedHandle(loop,handle,p){
       }
       return;
     }
-    const f=draft,host=$('form'),method=f.datum_method,mid=method==='midplane',three=method==='three_point',angle=method==='edge_angle',plane=method==='plane_offset'||method==='parallel_point',parallel=method==='parallel_point',edges=method==='coplanar_edges';
+    const f=draft,host=$('form'),method=f.datum_method,mid=method==='midplane',three=method==='three_point',angle=method==='edge_angle',plane=method==='plane_offset'||method==='parallel_point',parallel=method==='parallel_point',edges=method==='coplanar_edges',tangent=method==='face_tangent',curve=tangent||method==='curve_normal';
     f.face_sources=f.face_sources||[];f.point_sources=f.point_sources||[];f.edge_sources=f.edge_sources||[];
-    const instruction=({midplane:'Select two distinct parallel faces.',face_offset:'Select a planar face and enter a signed offset.',three_point:'Select three distinct noncollinear endpoints or construction points.',edge_angle:'Select a planar face, then a straight edge on that face and enter a signed angle.',plane_offset:'Select an origin plane, earlier work plane or planar face and enter an offset.',parallel_point:'Select a reference plane and a construction point or native endpoint.',coplanar_edges:'Select two distinct coplanar straight edges. Parallel or intersecting edges are valid.'})[method];
-    const pickLabel=edges?'straight edge '+Math.min(f.edge_sources.length+1,2):plane?(parallel&&f.plane_source?'point':typeof window.ezcadBeginPlaneReferencePick==='function'?'reference plane':'reference face'):three?'point '+(Math.min(f.point_sources.length+1,3)):angle&&f.face_sources.length?'straight edge':mid&&f.face_sources.length===1?'second face':'reference face';
+    const instruction=({midplane:'Select two distinct parallel faces.',face_offset:'Select a planar face and enter a signed offset.',three_point:'Select three distinct noncollinear endpoints or construction points.',edge_angle:'Select a planar face, then a straight edge on that face and enter a signed angle.',plane_offset:'Select an origin plane, earlier work plane or planar face and enter an offset.',parallel_point:'Select a reference plane and a construction point or native endpoint.',coplanar_edges:'Select two distinct coplanar straight edges. Parallel or intersecting edges are valid.',curve_normal:'Click a position on a native edge. The plane is perpendicular to the exact local tangent.',face_tangent:'Select a curved face, then a position on one of its boundary edges.'})[method];
+    const pickLabel=curve?(tangent&&!f.tangent_face_source?'curved face':'curve position'):edges?'straight edge '+Math.min(f.edge_sources.length+1,2):plane?(parallel&&f.plane_source?'point':typeof window.ezcadBeginPlaneReferencePick==='function'?'reference plane':'reference face'):three?'point '+(Math.min(f.point_sources.length+1,3)):angle&&f.face_sources.length?'straight edge':mid&&f.face_sources.length===1?'second face':'reference face';
     const earlier=earlierFeatures(f).filter(x=>x.type==='datum_plane');
     const reference=f.plane_source?.datum_ref?'datum:'+f.plane_source.datum_ref:f.plane_source?.origin_plane?'origin:'+f.plane_source.origin_plane:'';
     const planeOptions=plane?select('Reference plane','datum_graph_plane_ref',[['','Pick face in viewport'],['origin:XY','Top (XY)'],['origin:XZ','Front (XZ)'],['origin:YZ','Right (YZ)'],...earlier.map(x=>['datum:'+x.id,x.name])],reference):'';
@@ -1688,8 +1717,8 @@ function moveMixedHandle(loop,handle,p){
       (plane&&f.plane_source?'<button id="datum_graph_repick_plane">Change reference plane</button>':'')+
       '<button id="datum_graph_pick">Pick '+pickLabel+'</button>'+
       '<button id="datum_graph_clear">Clear references</button>'+
-      '<p>'+(edges?f.edge_sources.length:plane?Number(!!f.plane_source)+Number(!!f.point_source):three?f.point_sources.length:f.face_sources.length+(f.edge_source?1:0))+' reference(s) selected</p>'+
-      (['face_offset','plane_offset'].includes(method)?field('Signed offset','f_offset',f.offset):angle?field('Signed angle (degrees)','datum_graph_angle_value',f.angle):'')+
+      '<p>'+(curve?Number(!!f.curve_source)+Number(!!f.tangent_face_source):edges?f.edge_sources.length:plane?Number(!!f.plane_source)+Number(!!f.point_source):three?f.point_sources.length:f.face_sources.length+(f.edge_source?1:0))+' reference(s) selected</p>'+
+      (['face_offset','plane_offset'].includes(method)?field('Signed offset','f_offset',f.offset):angle?field('Signed angle (degrees)','datum_graph_angle_value',f.angle):curve&&f.curve_source?field('Curve parameter (%)','datum_graph_curve_value',Number((100*f.curve_fraction).toPrecision(9))):'')+
       '<p id="datum_graph_status" aria-live="polite"></p><div class="actions"><button class="primary" id="apply" disabled>Apply</button><button id="cancel">Cancel</button></div>';
     bindMethods(f);
     $('datum_graph_pick').onclick=()=>pick(f);
@@ -1697,8 +1726,9 @@ function moveMixedHandle(loop,handle,p){
       $('datum_graph_plane_ref').onchange=()=>{const value=$('datum_graph_plane_ref').value;if(value.startsWith('datum:'))f.plane_source={datum_ref:value.slice(6)};else if(value.startsWith('origin:'))f.plane_source={origin_plane:value.slice(7)};else delete f.plane_source;renderForm();draw()};
       if($('datum_graph_repick_plane'))$('datum_graph_repick_plane').onclick=()=>{delete f.plane_source;renderForm();pick(f)};
     }
-    $('datum_graph_clear').onclick=()=>{f.face_sources=[];f.point_sources=[];f.edge_sources=[];delete f.edge_source;delete f.plane_source;delete f.point_source;renderForm();draw()};
+    $('datum_graph_clear').onclick=()=>{f.face_sources=[];f.point_sources=[];f.edge_sources=[];delete f.curve_source;delete f.tangent_face_source;f.curve_fraction=.5;delete f.edge_source;delete f.plane_source;delete f.point_source;renderForm();draw()};
     if(['face_offset','plane_offset'].includes(method))$('f_offset').oninput=()=>{f.offset=readNumeric('f_offset');schedule()};
+    if(curve&&$('datum_graph_curve_value'))$('datum_graph_curve_value').oninput=()=>{const raw=$('datum_graph_curve_value').value.trim();f.curve_fraction=raw?Number(raw)/100:NaN;schedule()};
     if(angle)$('datum_graph_angle_value').oninput=()=>{const raw=$('datum_graph_angle_value').value.trim();f.angle=raw?Number(raw):NaN;schedule()};
     $('apply').onclick=()=>{if(preview?.f!==f||preview.base!==model)return;invalidate();apply(copy(f))};
     $('cancel').onclick=()=>{invalidate();cancel()};
