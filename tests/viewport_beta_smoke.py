@@ -8,7 +8,7 @@ with sync_playwright() as p:
     errors = []
     page.on('pageerror', lambda e: errors.append(str(e)))
     page.goto(sys.argv[1])
-    assert page.evaluate("typeof window.ezcadDecodeSpaceMouseReport === 'function'"), 'Packaged viewport script missing'
+    assert page.evaluate("typeof window.ezcadDecodeSpaceMouseReport === 'function'"), ('Packaged viewport script missing', errors)
     page.evaluate("model.units='mm'")
     page.locator('[data-cad-tab=all]').click()
     def ready():

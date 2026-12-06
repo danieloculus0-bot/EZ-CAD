@@ -90,7 +90,7 @@
     }
     draw();
   }
-  let connected=false,timer=0,epoch=0,last=0,raw=[0,0,0,0,0,0];
+  let connected=false,motionTimer=0,motionEpoch=0,last=0,raw=[0,0,0,0,0,0];
   const control=document.createElement('button');control.id='ez_spacemouse';control.textContent='Connect SpaceMouse';
   const parent=document.querySelector('.viewcontrols');parent.append(control);control.style.gridColumn='span 2';
   const settings=document.createElement('details');settings.style.gridColumn='span 2';
@@ -112,28 +112,28 @@
     return response.json();
   }
   function reset(){
-    connected=false;epoch++;clearTimeout(timer);raw.fill(0);control.textContent='Connect SpaceMouse';
+    connected=false;motionEpoch++;clearTimeout(motionTimer);raw.fill(0);control.textContent='Connect SpaceMouse';
   }
   async function poll(serial){
-    if(!connected||serial!==epoch)return;
+    if(!connected||serial!==motionEpoch)return;
     try{
       const response=await fetch('/api/spacemouse',{cache:'no-store',signal:AbortSignal.timeout(1200)});
       if(!response.ok)throw Error('Local SpaceMouse service unavailable');
-      const data=await response.json();if(!connected||serial!==epoch)return;
+      const data=await response.json();if(!connected||serial!==motionEpoch)return;
       if(data.state==='error'||data.state==='disconnected'){reset();status('SpaceMouse: '+(data.message||data.state),true);return}
       raw=Array.isArray(data.axes)&&data.axes.length===6?data.axes.map(x=>Number.isFinite(x)?x:0):[0,0,0,0,0,0];
       const now=performance.now(),dt=Math.min(50,now-last)/16.67;last=now;
       if(!document.hidden&&document.hasFocus()&&document.activeElement?.tagName!=='INPUT'&&document.activeElement?.tagName!=='TEXTAREA')applyMotion(raw,dt);
       control.textContent=data.state==='connected'?'Disconnect '+data.name:'Connecting SpaceMouse…';
       if(settings.open)settings.querySelector('#ez_sm_readout').textContent=raw.join(' | ');
-      timer=setTimeout(()=>poll(serial),25);
-    }catch(e){if(serial===epoch){reset();status('SpaceMouse: '+e.message,true)}}
+      motionTimer=setTimeout(()=>poll(serial),25);
+    }catch(e){if(serial===motionEpoch){reset();status('SpaceMouse: '+e.message,true)}}
   }
   control.onclick=async()=>{
     control.disabled=true;
     try{
       if(connected){reset();await command('disconnect');return}
-      await command('connect');connected=true;last=performance.now();poll(++epoch);
+      await command('connect');connected=true;last=performance.now();poll(++motionEpoch);
     }catch(e){reset();status('SpaceMouse: '+e.message,true)}
     finally{control.disabled=false}
   };
