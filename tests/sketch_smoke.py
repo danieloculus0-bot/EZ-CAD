@@ -164,6 +164,21 @@ try:
         assert page.evaluate("Math.abs(draft.region_entities[0][0][0]-15)<1e-6 && draft.region_entities.length===1 && draft.region_construction.length===1")
         page.locator('#entity_undo').click()
         assert page.evaluate("draft.region_constraints.length===0 && Math.abs(draft.region_entities[0][0][0]-12)<.5")
+        # Dimension the dashed reference itself, then rotate it with a persistent angle.
+        page.locator('#entity_dimension').click()
+        page.locator('#dim_mode_construction_length').click()
+        click_sketch([0,5]);click_sketch([-20,0])
+        inline.wait_for();inline.fill('axis_length=35');inline.press('Enter')
+        page.wait_for_function("draft.region_constraints?.some(c=>c.type==='construction_length' && c.value===35) && !document.querySelector('#sketch_inline_dimension')")
+        assert page.evaluate("""()=>{const [a,b]=draft.region_construction[0];
+            return Math.abs(Math.hypot(b[0]-a[0],b[1]-a[1])-35)<1e-6 && draft.region_entities.length===1}""")
+        page.locator('#dim_mode_construction_angle').click()
+        midpoint=page.evaluate("draft.region_construction[0].reduce((p,q)=>[p[0]+q[0]/2,p[1]+q[1]/2],[0,0])")
+        click_sketch(midpoint);click_sketch([-15,-20])
+        inline.wait_for();inline.fill('0');inline.press('Enter')
+        page.wait_for_function("draft.region_constraints?.some(c=>c.type==='construction_angle' && c.value===0) && !document.querySelector('#sketch_inline_dimension')")
+        assert page.evaluate("""()=>{const [a,b]=draft.region_construction[0];
+            return Math.abs(b[0]-a[0]-35)<1e-6 && Math.abs(b[1]-a[1])<1e-6}""")
         page.locator('#cancel_sketch').click()
         # Dynamic line input: draw by keyboard after selecting only the start point.
         page.locator('#new_sketch').click();page.locator('[data-plane=XY]').click()
