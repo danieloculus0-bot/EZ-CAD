@@ -381,9 +381,9 @@ async function openEditor(initial=null){
     if((section&&kind!=='section')||(detail&&kind!=='detail')||(breakView&&kind!=='break')){
       note.textContent='Remove the existing auxiliary view first';return;
     }
-    if(viewAlignment?.visible&&(kind!=='section'||multi)){note.textContent='Detail, break and multiple auxiliary views currently require Automatic Layout';return;}
-    if(viewAlignment?.visible?.includes('ISO')&&kind==='section'){note.textContent='Remove the isometric view to free the section region';return;}
-    if(Object.keys(viewOffsets).length&&!(kind==='section'&&viewAlignment?.visible)){note.textContent='Reset view positions before adding an auxiliary view';return;}
+    if(viewAlignment?.visible&&(!['section','detail'].includes(kind)||multi)){note.textContent='Break and multiple auxiliary views currently require Automatic Layout';return;}
+    if(viewAlignment?.visible?.includes('ISO')&&['section','detail'].includes(kind)){note.textContent='Remove the isometric view before creating a section or detail';return;}
+    if(Object.keys(viewOffsets).length&&!(['section','detail'].includes(kind)&&viewAlignment?.visible)){note.textContent='Reset view positions before adding an auxiliary view';return;}
     cancelSnap();closeMenu();
     const svg=paper.querySelector('svg'),frames=last.view_frames||{};
     const controls=document.createElement('div');controls.dataset.auxiliaryControls=kind;
@@ -400,12 +400,12 @@ async function openEditor(initial=null){
     linkCut.setAttribute('aria-label','Link section to native geometry');
     if(kind==='section'){const label=document.createElement('label');label.append(linkCut,document.createTextNode(' Link to native geometry'));controls.append(label);}
     if(kind!=='section'||multi)controls.append('View scale',magnification);
-    if(!multi)controls.append(btn('Exact coordinates',()=>{cancelSnap();({section:numericSection,detail:numericDetail,break:numericBreak})[kind]();}));
+    if(!multi&&!viewAlignment?.visible)controls.append(btn('Exact coordinates',()=>{cancelSnap();({section:numericSection,detail:numericDetail,break:numericBreak})[kind]();}));
     controls.append(btn('Cancel selection',()=>{cancelSnap();note.textContent='Auxiliary view selection cancelled';}));
     commandPanel.append(controls);
     const layer=document.createElementNS(NS,'g');layer.dataset.auxiliaryOverlay=kind;layer.setAttribute('pointer-events','none');svg.append(layer);
     const cursor=svg.style.cursor;svg.style.cursor='crosshair';
-    let first=null,view=null,hover=null;
+    let first=null,view=null,hover=null,pendingDetail=null;
     const cut={FRONT:['TOP',1],RIGHT:['TOP',0],TOP:['FRONT',1]};
     const point=e=>{const p=new DOMPoint(e.clientX,e.clientY).matrixTransform(svg.getScreenCTM().inverse());return [p.x,p.y];};
     const round=n=>Math.round(n*1e6)/1e6;
@@ -432,6 +432,7 @@ async function openEditor(initial=null){
     function redraw(){
       layer.replaceChildren();
       if(!hover)return;
+      if(pendingDetail){const r=pendingDetail.radius_in*pendingDetail.scale;make('circle',{cx:hover[0],cy:hover[1],r,stroke:'#2185c5','stroke-width':.02,fill:'none'});make('text',{x:hover[0]-r,y:hover[1]-r-.1,fill:'#2185c5','font-size':.12});layer.lastElementChild.textContent='DETAIL B';return;}
       const v=candidate(hover);if(!v)return;
       const f=frames[v],[x,y,w,h]=f.region;
       const stroke={stroke:'#2185c5','stroke-width':.016,fill:'none','stroke-dasharray':'.08 .04'};
@@ -451,6 +452,7 @@ async function openEditor(initial=null){
     function click(e){
       e.preventDefault();e.stopImmediatePropagation();
       const p=point(e),v=candidate(p);
+      if(pendingDetail){const spec={...pendingDetail,at:p};cancelSnap();refresh(block,sheet,dimensions,ledger,annotations,scale,displayMode,null,spec,null);return;}
       if(!v){note.textContent='Select within the highlighted parent drawing view';return;}
       if(kind==='section'){
         const witness=linkedWitness(p);
@@ -466,6 +468,7 @@ async function openEditor(initial=null){
         const radius=round(Math.hypot(p[0]-first[0],p[1]-first[1])/frames[view].scale);
         if(radius<=0){note.textContent='Choose a nonzero detail radius';return;}
         const spec={view,center_in:a,radius_in:radius,scale:k};
+        if(viewAlignment?.visible&&!multi){pendingDetail=spec;note.textContent='Click sheet to place the detail view';redraw();return;}
         cancelSnap();if(multi)addAuxiliary('detail',spec,k);else refresh(block,sheet,dimensions,ledger,annotations,scale,displayMode,null,spec,null);
       }else{
         const [start,end]=[a[0],b[0]].sort((x,y)=>x-y);

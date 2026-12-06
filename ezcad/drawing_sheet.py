@@ -117,7 +117,7 @@ def render_sheet(model, posed_shapes, prior_items=None, scale=None, title='Assem
         raise ValueError('Remove legacy auxiliary view before using multiple auxiliary views')
     view_offsets = normalize_view_offsets(view_offsets)
     view_alignment = normalize_view_alignment(view_alignment)
-    if view_offsets and any(v is not None for v in (section, detail, break_view)) and not (section and view_alignment and 'visible' in view_alignment):
+    if view_offsets and any(v is not None for v in (section, detail, break_view)) and not ((section or detail) and view_alignment and 'visible' in view_alignment):
         raise ValueError('Reset view positions before creating section, detail or break views')
     if sum(v is not None for v in (section, detail, break_view)) > 1:
         raise ValueError('Section, detail and break share the fourth view slot; choose one')
@@ -128,10 +128,10 @@ def render_sheet(model, posed_shapes, prior_items=None, scale=None, title='Assem
     sw, sh = SIZES[sheet]
     is_assembly = any(f.get('type')=='component' and not f.get('suppressed') for f in model.get('features', []))
     flexible=view_alignment is not None and 'visible' in view_alignment
-    if flexible and (is_assembly or detail or break_view or auxiliary_views):
-        raise ValueError('Flexible placement currently supports part drawings and a single section view')
-    if flexible and section and 'ISO' in view_alignment['visible']:
-        raise ValueError('Remove the isometric view before placing a section in its reserved area')
+    if flexible and (is_assembly or break_view or auxiliary_views):
+        raise ValueError('Flexible placement currently supports part drawings and a single section or detail view')
+    if flexible and (section or detail) and 'ISO' in view_alignment['visible']:
+        raise ValueError('Remove the isometric view before adding a section or detail')
     active_views=set(view_alignment['visible']) if flexible else set(VIEWS)
     if flexible and section:
         parent={'FRONT':'TOP','RIGHT':'TOP','TOP':'FRONT'}[section['view']]
@@ -326,6 +326,20 @@ def render_sheet(model, posed_shapes, prior_items=None, scale=None, title='Assem
     if section:
         cutting_plane(el, text, section, projected, transforms)
     if detail:
+        if flexible:
+            if detail['view'] not in active_views:
+                raise ValueError('Place the parent view before creating a detail')
+            if 'at' not in detail:
+                raise ValueError('Select the detail view position on the sheet')
+            cx,cy = detail['at']
+            r=detail['radius_in']*detail['scale']
+            box=(cx-r-.15,cy-r-.28,cx+r+.15,cy+r+.15)
+            if box[0]<usable[0] or box[1]<usable[1] or box[2]>usable[2] or box[3]>usable[3]:
+                raise ValueError('Detail exceeds usable drawing area')
+            if any(box[0]<b[2] and box[2]>b[0] and box[1]<b[3] and box[3]>b[1] for b in placed_boxes):
+                raise ValueError('Detail overlaps another drawing view')
+            w,h=2*r+.30,2*r+.40
+            slots['ISO']=(cx-w/2,cy-h/2,w,h)
         draw_detail(el, text, detail, projected, transforms, slots, scale, display_mode)
     if break_view:
         draw_break(el, text, break_view, projected, slots, display_mode)
