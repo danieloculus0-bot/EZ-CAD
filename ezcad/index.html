@@ -112,7 +112,7 @@ async function build(next){const res=await fetch('/api/rebuild',{method:'POST',h
 function download(blob,name){const a=document.createElement('a'),url=URL.createObjectURL(blob);a.href=url;a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(url),1000)}function save(){const name=documentName==='Untitled part'?'part.ezcad':documentName.replace(/\.(ezcad|json)$/i,'')+'.ezcad';download(new Blob([JSON.stringify(model,null,2)],{type:'application/json'}),name);status('Native document saved')}async function output(fmt,view='iso'){try{status('Exporting '+fmt+'…');const r=await fetch('/api/export',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({model,format:fmt,sketch:selectedSketch()?.id,view})});if(!r.ok)throw Error((await r.json()).error);download(await r.blob(),'part.'+fmt.toLowerCase());status(fmt+' exported')}catch(e){status(e.message,true)}}function exportPanel(drawing=false){cancel();const p=$('form');p.innerHTML=`<h3>${drawing?'Drawing projection':'Export geometry'}</h3><p>${drawing?'Exact CAD projection as SVG. No dimensioned drawing sheet yet.':'STEP retains solid geometry. STL and 3MF export tessellated geometry. DXF exports the selected sketch.'}</p>${drawing?select('View','outview',[['iso','Isometric'],['front','Front'],['top','Top'],['right','Right']],'iso'):''}<div class="actions">${(drawing?['SVG']:['STEP','STL','3MF','DXF']).map(f=>`<button data-out="${f}">${f}</button>`).join('')}<button id="back">Back</button></div>`;p.querySelectorAll('[data-out]').forEach(b=>b.onclick=()=>output(b.dataset.out,$('outview')?.value||'iso'));$('back').onclick=renderForm}
 // Register before command-specific capture listeners. The navigation picker
 // handles only an explicitly armed left-click; MMB, wheel and shortcuts pass through.
-for(const type of ['pointerdown','pointerup','pointercancel','click','keydown']){
+for(const type of ['pointerdown','pointermove','pointerup','pointercancel','click','keydown']){
   window.addEventListener(type,e=>window.ezcadNavigationPickEvent?.(e),true);
 }
 function loc(e){const r=c.getBoundingClientRect();return[e.clientX-r.left,e.clientY-r.top]}c.addEventListener('contextmenu',e=>e.preventDefault());c.addEventListener('pointerdown',e=>{c.focus();const [x,y]=loc(e);if(e.button===1){e.preventDefault();if(e.shiftKey||keyMode)lastMiddle=0}else lastMiddle=0;if(e.button===1||e.button===2||(e.button===0&&keyMode)){drag={x,y,kind:mode==='sketch'?'pan':keyMode||(e.shiftKey?'orbit':'pan'),id:e.pointerId,button:e.button,startX:x,startY:y,moved:false,fitClick:e.button===1&&!e.shiftKey&&!keyMode,started:performance.now()};c.setPointerCapture(e.pointerId);return}if(e.button!==0||mode!=='sketch'||!draft)return;const p=sketchUnproject(x,y);if(draft.kind==='polygon'){points.push(p);draft.points=copy(points);renderForm();draw()}else if(!points.length){points=[p];draft.x=p[0];draft.y=p[1];draw()}else{if(['rectangle','ellipse','slot'].includes(draft.kind)){draft.x=(p[0]+points[0][0])/2;draft.y=(p[1]+points[0][1])/2;draft.w=Math.abs(p[0]-points[0][0]);draft.h=Math.abs(p[1]-points[0][1])}else draft.r=Math.hypot(p[0]-points[0][0],p[1]-points[0][1]);points=[];renderForm();draw()}});c.addEventListener('pointermove',e=>{const [x,y]=loc(e);if(drag){if(e.pointerId!==drag.id)return;const dx=x-drag.x,dy=y-drag.y;if(Math.hypot(x-drag.startX,y-drag.startY)>4){drag.moved=true;lastMiddle=0}if(drag.kind==='orbit'){orbitCamera(-dx*.008,dy*.008)}else if(drag.kind==='zoom')view.zoom=Math.max(.02,Math.min(500,view.zoom*Math.exp(-dy*.012)));else{view.px+=dx;view.py+=dy}drag.x=x;drag.y=y;draw();return}if(mode==='sketch'&&draft){cursor=sketchUnproject(x,y);if(points.length===1&&draft.kind!=='polygon'){const p=points[0],q=cursor;if(draft.kind==='circle')draft.r=Math.hypot(q[0]-p[0],q[1]-p[1]);else{draft.x=(p[0]+q[0])/2;draft.y=(p[1]+q[1])/2;draft.w=Math.abs(q[0]-p[0]);draft.h=Math.abs(q[1]-p[1])}}draw()}});c.addEventListener('pointerup',e=>{if(!drag||e.pointerId!==drag.id)return;const ended=drag;drag=null;const [x,y]=loc(e),now=performance.now();if(!ended.fitClick||ended.moved||e.shiftKey||keyMode||e.button!==ended.button||now-ended.started>300||Math.hypot(x-ended.startX,y-ended.startY)>4){lastMiddle=0;return}if(lastMiddle&&now-lastMiddle.at<=300&&Math.hypot(x-lastMiddle.x,y-lastMiddle.y)<=12){lastMiddle=0;fit()}else lastMiddle={at:now,x,y}});const cancelNavigation=e=>{if(drag&&e.pointerId===drag.id){drag=null;lastMiddle=0}};c.addEventListener('pointercancel',cancelNavigation);c.addEventListener('lostpointercapture',cancelNavigation);c.addEventListener('wheel',e=>{e.preventDefault();const [x,y]=loc(e),z=view.zoom,delta=e.deltaY*(e.deltaMode===1?16:e.deltaMode===2?H():1),n=Math.max(.02,Math.min(500,z*Math.exp(-delta*.001))),k=n/z;view.px=x-W()/2-(x-W()/2-view.px)*k;view.py=y-H()/2-(y-H()/2-view.py)*k;view.zoom=n;lastMiddle=0;draw()},{passive:false});window.addEventListener('keydown',e=>{if(['INPUT','SELECT','TEXTAREA'].includes(e.target.tagName))return;if(['F2','F3','F4'].includes(e.key)){e.preventDefault();keyMode={F2:'pan',F3:'zoom',F4:'orbit'}[e.key]}if(e.key==='Escape')cancel();if(e.key==='Enter'&&mode==='sketch'&&draft?.kind==='polygon'){points=[];renderForm();draw()}if(e.ctrlKey&&e.key.toLowerCase()==='z'){e.preventDefault();e.shiftKey?redo():undo()}if(e.ctrlKey&&e.key.toLowerCase()==='s'){e.preventDefault();save()}});window.addEventListener('keyup',e=>{if(['F2','F3','F4'].includes(e.key))keyMode=null});window.addEventListener('blur',()=>{keyMode=null;drag=null;lastMiddle=0});document.querySelectorAll('[data-tool]').forEach(b=>b.onclick=()=>startSketch(b.dataset.tool));document.querySelectorAll('[data-feature]').forEach(b=>b.onclick=()=>startFeature(b.dataset.feature));document.querySelectorAll('[data-view]').forEach(b=>b.onclick=()=>setView(b.dataset.view));$('fit').onclick=fit;$('undo').onclick=undo;$('redo').onclick=redo;$('save').onclick=save;async function replaceDocument(next,name){
@@ -1581,6 +1581,13 @@ function moveMixedHandle(loop,handle,p){
         z.pointer=e.pointerId;z.start=loc(e);z.end=z.start;z.stamp=cameraStamp();
         c.setPointerCapture(e.pointerId);draw();return;
       }
+      if(e.type==='pointermove'&&e.target===c){
+        if(z.pointer===e.pointerId){
+          consume(e);
+          const [x,y]=loc(e);z.end=[Math.max(0,Math.min(W(),x)),Math.max(0,Math.min(H(),y))];draw();
+        }else if(!drag)consume(e);
+        return;
+      }
       if(z.pointer===e.pointerId&&(e.type==='pointerup'||e.type==='pointercancel')){
         consume(e);
         const frame=e.type==='pointerup'&&z.stamp===cameraStamp()?navigationWindowFrame(z.start,loc(e),W(),H(),view):null;
@@ -1625,12 +1632,7 @@ function moveMixedHandle(loop,handle,p){
   window.addEventListener('blur',()=>{if(windowZoom){stopWindow();draw()}});
   const kindOfMovingPoint=item=>item?.key==='free-plane-point';
   c.addEventListener('pointermove',e=>{
-    if(windowValid()){
-      if(windowZoom.pointer===e.pointerId){
-        const [x,y]=loc(e);windowZoom.end=[Math.max(0,Math.min(W(),x)),Math.max(0,Math.min(H(),y))];draw();
-      }
-      return;
-    }
+    if(windowValid())return;
     if(drag||e.buttons||!menu.hidden)return;
     if(!valid())featureEdgeSession();
     if(!valid())return;
