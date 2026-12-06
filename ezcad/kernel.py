@@ -102,7 +102,39 @@ def materialize_constrained_regions(sketch):
     rows=retain_line_region_ids(sketch.get('region_materialized_entities',sketch['region_entities']),sketch['regions'],expanded,rows)
     return {**sketch,'region_entities':entities,'region_materialized_entities':expanded,'regions':rows,'region_partition':True}
 
-def rebuild(model, projection_receipts=None, holes=None):
+def materialize_part_datums(model, source_cache=None):
+    """Resolve face-linked datum definitions against earlier native history.
+
+    The full parameter graph has already been evaluated. A cached prefix shape
+    and topology context are shared within this rebuild, never across revisions.
+    """
+    from .datum import materialize, face_frame
+    features=model.get('features',[])
+    cache={} if source_cache is None else source_cache
+
+    def resolve_face(row,index):
+        if not isinstance(row,dict) or not isinstance(row.get('source'),str) or not isinstance(row.get('ref'),dict):
+            raise ValueError('Invalid work plane face reference; reselect')
+        source=row['source']
+        matches=[i for i,f in enumerate(features[:index]) if f.get('id')==source and not f.get('suppressed')]
+        if len(matches)!=1:
+            raise ValueError('Work plane source must identify an earlier active solid feature; reselect')
+        end=matches[0]+1
+        if features[end-1].get('type') in ('sketch','path','datum_plane','datum_axis','datum_point'):
+            raise ValueError('Work plane source must produce solid geometry')
+        if source not in cache:
+            receipt={}
+            prefix={'version':1,'units':model.get('units','in'),'features':features[:end]}
+            shape=rebuild(prefix, _datum_sources=cache, _datum_receipt=receipt)
+            if shape is None or not shape.Solids():
+                raise ValueError('Work plane source has no solid geometry')
+            cache[source]=(shape,prism_context(receipt['materialized'][0],shape))
+        shape,context=cache[source]
+        return face_frame(resolve_persistent(shape.Faces(),row['ref'],context))
+
+    return materialize(features, resolve_face)
+
+def rebuild(model, projection_receipts=None, holes=None, *, _datum_sources=None, _datum_receipt=None):
     """Regenerate the model. ``holes``, if a dict, receives each hole
     feature resolved to the concrete entry offset and depth actually cut."""
     from .parameters import resolve as resolve_parameters
@@ -128,8 +160,10 @@ def rebuild(model, projection_receipts=None, holes=None):
     if any(f.get("type")=="component" and not f.get("suppressed") for f in features):
         from .motion import Assembly
         return Assembly(model, rebuild).compound()
-    from .datum import materialize
-    features, datum_planes, _ = materialize(features)
+    materialized = materialize_part_datums(model, _datum_sources)
+    features, datum_planes, _ = materialized
+    if _datum_receipt is not None:
+        _datum_receipt['materialized']=materialized
     sketches = {}
     paths = {}
     projection_sources={}
@@ -447,7 +481,8 @@ def preview(model, before_feature=None, history_before=None):
     sheet=sheet_active(model)
     projections={}
     holes = {}
-    shape = rebuild(model, projection_receipts=projections, holes=holes)
+    datum_receipt={}
+    shape = rebuild(model, projection_receipts=projections, holes=holes, _datum_receipt=datum_receipt)
     if model.get('sheet_flat_view'):
         if sheet:shape=sheet_build(model,True)
         elif len([f for f in model['features'] if not f.get('suppressed')])==1 and any(f['type']=='sheet_metal' and not f.get('suppressed') for f in model['features']):
@@ -455,8 +490,7 @@ def preview(model, before_feature=None, history_before=None):
         else:raise ValueError('Flat pattern requires a native sheet metal document')
     from .surfaces import active as surface_active
     surface=surface_active(model)
-    from .datum import materialize
-    resolved_features, planes, sketch_frames = materialize(model.get('features',[])) if not sheet and not surface else ([],{}, {})
+    resolved_features, planes, sketch_frames = (datum_receipt.get('materialized') or materialize_part_datums(model)) if not sheet and not surface else ([],{}, {})
     from .datum import frame
     datums=[{'id':key,'plane':base,'offset':distance,**frame(p)} for key,(base,distance,p) in planes.items()]
     construction=[{'id':f['id'],**f['_construction']} for f in resolved_features if '_construction' in f]
@@ -531,8 +565,7 @@ def export_model(model, path, fmt, sketch_id=None, view='iso', body_id=None):
         exporters.export(sheet_flat(f),str(path),exportType='DXF')
         return
     if fmt == 'DXF':
-        from .datum import materialize
-        _, _, sketches = materialize(model['features'])
+        _, _, sketches = materialize_part_datums(model)
         s = sketches.get(sketch_id)
         if s and (s.get('projection_profile') or s.get('face_source')):
             receipts={}

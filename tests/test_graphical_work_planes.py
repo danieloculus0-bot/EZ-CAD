@@ -1,0 +1,46 @@
+"""Face-linked construction plane regeneration, independent of UI tessellation."""
+import json
+import unittest
+from ezcad.kernel import preview, rebuild
+
+def base():
+    return {'version':1,'units':'in','features':[
+        {'id':'s','type':'sketch','kind':'rectangle','plane':'XY','x':0,'y':0,'w':40,'h':20,'offset':0},
+        {'id':'e','type':'extrude','sketch':'s','distance':10}]}
+
+def refs(doc):
+    data=preview(doc)
+    faces={tuple(f['ref']['topology']['role']):{'source':data['projection_source'],'ref':f['ref']} for f in data['face_meshes']}
+    return faces
+
+def datum(id,method,sources,offset=0):
+    return {'id':id,'type':'datum_plane','name':id,'plane':'XY','offset':offset,'datum_method':method,'face_sources':sources}
+
+class GraphicalWorkPlanes(unittest.TestCase):
+    def test_offset_midplane_and_child_follow_parameter_edit(self):
+        doc=base();r=refs(doc)
+        top=r['mid','mid','max'];bottom=r['mid','mid','min']
+        doc['features'] += [datum('off','face_offset',[top],6.35),datum('mid','midplane',[top,bottom]),
+                            {'id':'child','type':'datum_plane','plane':'XY','datum_ref':'off','offset':2}]
+        def origins(doc):
+            return {f['id']:f['origin'][2] for f in preview(doc)['datums']}
+        self.assertEqual({k:round(v,5) for k,v in origins(doc).items()},{'off':16.35,'mid':5,'child':18.35})
+        doc=json.loads(json.dumps(doc))
+        doc['parameters']={'thickness':{'feature':'e','field':'distance','expression':'1'}}
+        self.assertEqual({k:round(v,5) for k,v in origins(doc).items()},{'off':31.75,'mid':12.7,'child':33.75})
+        doc['features'].extend([{'id':'p','type':'sketch','kind':'rectangle','plane':'XY','datum_ref':'off','offset':0,'x':0,'y':0,'w':10,'h':5},
+                                {'id':'pe','type':'extrude','sketch':'p','distance':2,'operation':'new_body'}])
+        shape=rebuild(doc)
+        self.assertEqual(len(shape.Solids()),2)
+        self.assertAlmostEqual(shape.BoundingBox().zmax,33.75)
+
+    def test_reject_invalid_midplanes_and_source(self):
+        doc=base();r=refs(doc)
+        top=r['mid','mid','max'];side=r['max','mid','mid']
+        for sources,message in (([top,side],'parallel'),([top,top],'distinct')):
+            with self.subTest(message=message):
+                with self.assertRaisesRegex(ValueError,message):
+                    preview({**doc,'features':doc['features']+[datum('m','midplane',sources)]})
+        bad={**top,'source':'missing'}
+        with self.assertRaisesRegex(ValueError,'earlier active'):
+            preview({**doc,'features':doc['features']+[datum('off','face_offset',[bad],2)]})

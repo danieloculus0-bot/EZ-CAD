@@ -23,13 +23,13 @@ def from_frame(f):
 def offset_plane(p, distance):
     return cq.Plane(p.origin+p.zDir.multiply(length(distance)),xDir=p.xDir,normal=p.zDir)
 
-def materialize(features):
+def materialize(features, resolve_face=None):
     planes, sketches, out = {}, {}, []
     points,axes={},{}
     def earlier(mapping,key,label):
         if key not in mapping:raise ValueError(label+' must identify an earlier active construction feature')
         return mapping[key]
-    for f in features:
+    for index, f in enumerate(features):
         if f.get('suppressed'):
             out.append(f)
             continue
@@ -52,6 +52,33 @@ def materialize(features):
         elif typ=='datum_plane':
             base=f.get('plane','XY')
             offset=length(f.get('offset',0))
+            method=f.get('datum_method')
+            if method:
+                if method not in ('face_offset','midplane'):
+                    raise ValueError('Unknown graphical work plane method')
+                if any(f.get(key) for key in ('datum_ref','point_ref','axis_ref','tilt_x','tilt_y')):
+                    raise ValueError('Choose a single work plane definition')
+                sources=f.get('face_sources')
+                count=1 if method=='face_offset' else 2
+                if not isinstance(sources,list) or len(sources)!=count or resolve_face is None:
+                    raise ValueError('Select the required earlier planar faces')
+                picked=[resolve_face(row,index) for row in sources]
+                p=picked[0]
+                if method=='midplane':
+                    q=picked[1]
+                    if abs(abs(p.zDir.dot(q.zDir))-1)>1e-7:
+                        raise ValueError('Midplane requires parallel planar faces')
+                    distance=(q.origin-p.origin).dot(p.zDir)
+                    if abs(distance)<1e-7:
+                        raise ValueError('Midplane requires distinct noncoincident faces')
+                    if abs(offset)>1e-9:
+                        raise ValueError('Midplane has no additional offset')
+                    p=offset_plane(p,distance/2)
+                else:
+                    p=offset_plane(p,offset)
+                planes[f['id']]=(base,0,p)
+                out.append(f)
+                continue
             if f.get('datum_ref'):
                 base,parent,p=earlier(planes,f['datum_ref'],'Datum parent')
             else:
