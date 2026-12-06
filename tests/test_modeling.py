@@ -114,3 +114,26 @@ class Modeling(unittest.TestCase):
                                 second_axis='X',second_count=2,second_spacing=15)
         with self.assertRaisesRegex(ValueError,'directions must be distinct'):
             rebuild(m)
+
+    def test_loft_to_point_regenerates_pyramid_and_cone(self):
+        import json
+        for sketch,area in [
+            (dict(kind='rectangle',w=20,h=10),200),
+            (dict(kind='circle',r=5),25*math.pi)]:
+            with self.subTest(kind=sketch['kind']):
+                m=doc(dict(id='s',type='sketch',plane='XY',x=0,y=0,**sketch),
+                      dict(id='p',type='datum_point',position=[0,0,12]),
+                      dict(id='l',type='loft',sections=['s'],point_ref='p',ruled=True))
+                for height in (12,18):
+                    m['features'][1]['position']=[0,0,height]
+                    shape=rebuild(json.loads(json.dumps(m)))
+                    self.assertTrue(shape.isValid())
+                    self.assertEqual(len(shape.Solids()),1)
+                    self.assertAlmostEqual(shape.Volume(),area*height/3,places=5)
+                    self.assertAlmostEqual(shape.BoundingBox().zlen,height,places=5)
+                m['features'][1]['position']=[1,1,0]
+                with self.assertRaisesRegex(ValueError,'off the section planes'):
+                    rebuild(m)
+                m['features'][1]['suppressed']=True
+                with self.assertRaisesRegex(ValueError,'earlier active feature'):
+                    rebuild(m)
