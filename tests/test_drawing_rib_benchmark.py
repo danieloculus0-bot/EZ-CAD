@@ -76,6 +76,21 @@ class RibDrawingBenchmark(unittest.TestCase):
         self.assertTrue(root.findall(".//*[@data-view='AUXILIARY A'][@data-edge='visible']"))
         self.assertTrue(root.findall(".//*[@data-auxiliary-direction='A']"))
         self.assertEqual(result['auxiliary_views'][0]['spec'],spec)
+        targets=[t for t in result['point_targets'] if t['view']=='AUXILIARY A' and t['kind']=='endpoint']
+        a=next(t for t in targets if math.dist(*t['edge'])>12.7)
+        b=next(t for t in targets if t['edge']==a['edge'] and t['t']!=a['t'])
+        expected=math.dist(*a['edge'])/25.4
+        dim=dict(id='aux-size',view='AUXILIARY A',auxiliary_ref=spec,first=dict(edge=a['edge'],t=a['t']),second=dict(edge=b['edge'],t=b['t']),direction='aligned',at=[(a['point'][i]+b['point'][i])/2 for i in (0,1)],precision=4,plus=.005,minus=.002)
+        measured=execute(dict(model=part,format='DRAWING_PREVIEW',drawing=dict(opts,point_dimensions=[dim])))
+        row=measured['dimensions'][0]
+        self.assertAlmostEqual(row['nominal_in'],expected,places=7)
+        self.assertEqual(row['id'],'aux-size')
+        self.assertNotAlmostEqual(row['nominal_in'],math.dist(a['point'],b['point']),places=4)
+        wrong=copy.deepcopy(dim);wrong['auxiliary_ref']['reverse']=True
+        with self.assertRaisesRegex(ValueError,'Stale auxiliary dimension source'):
+            execute(dict(model=part,format='DRAWING_PREVIEW',drawing=dict(opts,point_dimensions=[wrong])))
+        with self.assertRaisesRegex(ValueError,'Parent view unavailable'):
+            execute(dict(model=part,format='DRAWING_PREVIEW',drawing=dict(opts,auxiliary_views=[],point_dimensions=[dim])))
         self.assertEqual(part,original)
         revised=copy.deepcopy(part);revised['features'][2]['points'][-1][1]=38.1
         with self.assertRaisesRegex(ValueError,'Stale inclined auxiliary edge'):

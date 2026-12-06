@@ -171,11 +171,11 @@ def native_prism_edges(model, pose, projected, mode):
     return result
 
 
-def point_targets(projected,transforms,display_mode,sketch=None,native=None,prisms=None):
+def point_targets(projected,transforms,display_mode,sketch=None,native=None,prisms=None,auxiliary_refs=None):
     if display_mode=='wireframe':
         return []
     targets=[]
-    for view in AXES:
+    for view in (*AXES,*(auxiliary_refs or {})):
         if view not in projected:
             continue
         for edge in _edges(projected,view):
@@ -198,6 +198,9 @@ def point_targets(projected,transforms,display_mode,sketch=None,native=None,pris
             for i,point in enumerate(entity['points']):
                 targets.append({'view':view,'sketch':ident,'t':i,'kind':'sketch_point',
                                 'manual':entity['manual'][i],'point':list(transforms[view](point))})
+    for target in targets:
+        if target['view'] in (auxiliary_refs or {}):
+            target['auxiliary_ref']=auxiliary_refs[target['view']]
     return targets
 
 
@@ -393,7 +396,18 @@ def render_sketch(root,specs,projected,transforms,slots,mode):
     return entities
 
 
-def diagnose_point_references(specs,projected,mode,sketch=None,native=None,prisms=None):
+def validate_point_view(spec,projected,auxiliary_refs):
+    view=spec.get('view')
+    if view not in projected or view not in AXES and view not in (auxiliary_refs or {}):
+        raise ValueError('Parent view unavailable for exact point references')
+    if view in (auxiliary_refs or {}):
+        if spec.get('auxiliary_ref')!=auxiliary_refs[view]:
+            raise ValueError('Stale auxiliary dimension source; reselect geometry')
+    elif 'auxiliary_ref' in spec:
+        raise ValueError('Auxiliary reference requires an inclined auxiliary view')
+
+
+def diagnose_point_references(specs,projected,mode,sketch=None,native=None,prisms=None,auxiliary_refs=None):
     """Resolve every witness independently using the same strict renderer resolver.
 
     No geometry is reassigned and no partial dimension is manufactured.
@@ -410,26 +424,28 @@ def diagnose_point_references(specs,projected,mode,sketch=None,native=None,prism
         fields=('vertex','first','second') if spec.get('direction')=='angular' else ('first','second')
         for field in fields:
             try:
-                if mode=='wireframe' or view not in AXES or view not in projected:
+                if mode=='wireframe':
                     raise ValueError('Parent view unavailable for exact point references')
+                validate_point_view(spec,projected,auxiliary_refs)
                 _resolve(spec.get(field),_edges(projected,view),_arcs(projected,view),sketch,view,native,prisms)
             except (ValueError,TypeError,KeyError) as exc:
                 issues.append({'id':spec['id'],'view':view,'field':field,'message':str(exc)})
     return issues
 
 
-def render_points(root,specs,projected,transforms,slots,mode,occupied,sketch=None,native=None,prisms=None):
+def render_points(root,specs,projected,transforms,slots,mode,occupied,sketch=None,native=None,prisms=None,auxiliary_refs=None):
     if not isinstance(specs,list) or len(specs)>80:
         raise ValueError('Expected up to 80 projected point dimensions')
     if specs and mode=='wireframe':
         raise ValueError('Point dimensions require visible-edge projection')
     rows=[]
     for s in specs:
-        if not isinstance(s,dict) or set(s)-{'id','view','first','second','vertex','direction','at','precision','plus','minus','notation'}:
+        if not isinstance(s,dict) or set(s)-{'id','view','first','second','vertex','direction','at','precision','plus','minus','notation','auxiliary_ref'}:
             raise ValueError('Invalid projected point dimension')
         ident=s.get('id');view=s.get('view');direction=s.get('direction')
-        if not isinstance(ident,str) or not ident or ident in occupied or view not in AXES or direction not in ('horizontal','vertical','aligned','angular','circle_diameter'):
+        if not isinstance(ident,str) or not ident or ident in occupied or direction not in ('horizontal','vertical','aligned','angular','circle_diameter'):
             raise ValueError('Invalid or duplicate projected point dimension')
+        validate_point_view(s,projected,auxiliary_refs)
         edges=_edges(projected,view)
         arcs=_arcs(projected,view)
         a,b=(_resolve(s.get(k),edges,arcs,sketch,view,native,prisms) for k in ('first','second'))

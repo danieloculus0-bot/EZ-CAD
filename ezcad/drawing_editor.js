@@ -287,7 +287,21 @@ async function openEditor(initial=null){
   function cancelSnap(){if(snapSession){snapSession.cleanup();snapSession=null;}}
   function changeAuxiliary(items){
     if(busy||closed||dragging||!last||section||detail||breakView)return;
-    refresh(block,sheet,dimensions,ledger,annotations,scale,displayMode,null,null,null,holeDimensions,holeLocations,pointDimensions,true,viewOffsets,balloonPositions,items);
+    const dependent=pointDimensions.filter(d=>d.auxiliary_ref);
+    for(const d of dependent){
+      const old=auxiliaryViews.find(a=>'AUXILIARY '+a.label===d.view);
+      const next=items.find(a=>'AUXILIARY '+a.label===d.view);
+      if(!old||!next||canonical(old.spec)!==canonical(next.spec)||old.scale!==next.scale){
+        note.textContent='Remove or reselect dependent auxiliary dimensions before replacing this view';return;
+      }
+    }
+    const points=pointDimensions.map(d=>{
+      if(!d.auxiliary_ref)return d;
+      const old=auxiliaryViews.find(a=>'AUXILIARY '+a.label===d.view),next=items.find(a=>'AUXILIARY '+a.label===d.view);
+      const frame=last.inclined_view_receipts.find(r=>'AUXILIARY '+r.label===d.view);
+      return {...d,at:[d.at[0],d.at[1]+(next.slot-old.slot)*(frame.region[3]+.24)]};
+    });
+    refresh(block,sheet,dimensions,ledger,annotations,scale,displayMode,null,null,null,holeDimensions,holeLocations,points,true,viewOffsets,balloonPositions,items);
   }
   function addAuxiliary(kind,spec,k){
     const slot=[0,1].find(n=>!auxiliaryViews.some(a=>a.slot===n));
@@ -955,7 +969,7 @@ async function openEditor(initial=null){
         cancelSnap();
         try{const tol=toleranceInput(old,angular);if(!tol){note.textContent='Dimension cancelled';return;}
           const ref=pointReference;
-          const d={id:id||(globalThis.crypto?.randomUUID?.()||'point-'+Date.now()),view:first.view,first:ref(first),second:ref(second),direction,at:p,...(angular?{vertex:ref(vertex)}:{}),...tol};
+          const d={id:id||(globalThis.crypto?.randomUUID?.()||'point-'+Date.now()),view:first.view,first:ref(first),second:ref(second),direction,at:p,...(first.auxiliary_ref?{auxiliary_ref:clone(first.auxiliary_ref)}:{}),...(angular?{vertex:ref(vertex)}:{}),...tol};
           refresh(block,sheet,dimensions,ledger,annotations,scale,displayMode,section,detail,breakView,holeDimensions,holeLocations,[...pointDimensions.filter(v=>v.id!==id),d]);
         }catch(err){note.textContent=err.message;}return;
       }

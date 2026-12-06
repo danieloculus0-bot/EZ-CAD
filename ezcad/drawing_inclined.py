@@ -76,4 +76,5 @@ def draw_inclined(el,text,spec,projected,transforms,views,shapes,region,scale,mo
     text(tail[0],tail[1],label,.12,data_auxiliary_direction=label)
     return {'label':label,'parent':spec['view'],'basis':[list(v) for v in basis],
             'normal':list(cross(*basis)),'extent_in':[(hi[i]-lo[i])/25.4 for i in (0,1)],
-            'selected_edge_length_in':math.dist(*spec['edge'])/25.4,'scale':scale}
+            'selected_edge_length_in':math.dist(*spec['edge'])/25.4,'scale':scale,
+            'region':list(region),'origin':list(xy((0,0)))},(paths['visible'],paths['hidden'],lo,hi),xy

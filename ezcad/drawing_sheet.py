@@ -258,7 +258,7 @@ def render_sheet(model, posed_shapes, prior_items=None, scale=None, title='Assem
         draw_detail(el, text, detail, projected, transforms, slots, scale, display_mode)
     if break_view:
         draw_break(el, text, break_view, projected, slots, display_mode)
-    inclined_receipts=[]
+    inclined_receipts=[]; auxiliary_projected={}; auxiliary_transforms={}; auxiliary_regions={}; auxiliary_refs={}
     if auxiliary_views:
         ax,ay,aw,ah = slots['ISO']
         # Keep two nonoverlapping independently assigned cells; no scale guessing.
@@ -271,7 +271,11 @@ def render_sheet(model, posed_shapes, prior_items=None, scale=None, title='Assem
                 draw_detail(el,text,spec,projected,transforms,{**slots,'ISO':region},scale,display_mode,label)
                 continue
             if kind=='inclined':
-                inclined_receipts.append(draw_inclined(el,text,spec,projected,transforms,VIEWS,posed_shapes.values(),region,k,display_mode,label))
+                receipt,geometry,transform=draw_inclined(el,text,spec,projected,transforms,VIEWS,posed_shapes.values(),region,k,display_mode,label)
+                inclined_receipts.append(receipt)
+                name='AUXILIARY '+label
+                auxiliary_projected[name]=geometry; auxiliary_transforms[name]=transform; auxiliary_regions[name]=region
+                auxiliary_refs[name]=spec
                 continue
             basis=VIEWS[spec['view']]
             offset=spec['offset_in']*25.4*CUTS[spec['view']][2]
@@ -310,9 +314,12 @@ def render_sheet(model, posed_shapes, prior_items=None, scale=None, title='Assem
     resolved_dims += render_locations(root,model,posed_shapes,hole_locations if hole_locations is not None else [],
                                       projected,transforms,slots,{d['id'] for d in resolved_dims})
     hole_issues=diagnose_holes(model,posed_shapes,projected,transforms,slots,scale,hole_snaps,diagnose_hole_specs) if diagnose_hole_specs is not None else []
-    point_issues=diagnose_point_references(diagnose_points,projected,display_mode,sketch,native_points,prism_points) if diagnose_points is not None else []
+    point_projected={**projected,**auxiliary_projected}
+    point_transforms={**transforms,**auxiliary_transforms}
+    point_regions={**slots,**auxiliary_regions}
+    point_issues=diagnose_point_references(diagnose_points,point_projected,display_mode,sketch,native_points,prism_points,auxiliary_refs) if diagnose_points is not None else []
     resolved_dims += render_points(root,point_dimensions if point_dimensions is not None else [],
-                                   projected,transforms,slots,display_mode,{d['id'] for d in resolved_dims},sketch,native_points,prism_points)
+                                   point_projected,point_transforms,point_regions,display_mode,{d['id'] for d in resolved_dims},sketch,native_points,prism_points,auxiliary_refs)
     if flexible:
         # A removed view must never silently lose manufacturing annotations.
         if any(n.get('data-view') in VIEWS and n.get('data-view') not in active_views for n in root.iter()):
@@ -374,7 +381,7 @@ def render_sheet(model, posed_shapes, prior_items=None, scale=None, title='Assem
             'item_ledger':bom['item_ledger'], 'scale':scale, 'sheet':sheet, 'title_block':block,
             'snap_targets':[r for r in hole_snaps if not flexible or r['view'] in active_views],
             **({'hole_reference_issues':hole_issues} if diagnose_hole_specs is not None else {}),
-            'point_targets':[r for r in point_targets(projected,transforms,display_mode,sketch,native_points,prism_points) if not flexible or r['view'] in active_views],
+            'point_targets':[r for r in point_targets(point_projected,point_transforms,display_mode,sketch,native_points,prism_points,auxiliary_refs) if not flexible or r['view'] in active_views],
             **({'placement_frames':placement_frames,'placement_paths':placement_paths,'placement_bounds':list(usable)} if flexible else {}),
             **({'point_reference_issues':point_issues} if diagnose_points is not None else {}),
             'dimensions':resolved_dims, 'annotations':gdt, 'display_mode':display_mode, 'section':section, 'detail':detail, 'break_view':break_view,

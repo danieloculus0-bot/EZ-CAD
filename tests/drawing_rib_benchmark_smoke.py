@@ -107,6 +107,23 @@ try:
             editor.get_by_role('button',name='Save native drawing',exact=True).click()
         native=json.loads(Path(ev.value.path()).read_text(encoding='utf-8'))
         assert native['auxiliary_views'][0]['spec']['edge']==target['edge']
+        points=[t for t in inclined.value.json()['point_targets'] if t['view']=='AUXILIARY A' and t['kind']=='endpoint']
+        a=next(t for t in points if math.dist(*t['edge'])>12.7)
+        b=next(t for t in points if t['edge']==a['edge'] and t['t']!=a['t'])
+        answers=iter(['aligned','4','.005,.002'])
+        page.on('dialog',lambda d:d.accept(next(answers)))
+        editor.get_by_role('button',name='Point dimension',exact=True).click()
+        for point in (a['point'],b['point']):
+            xy=svg.evaluate('(s,p)=>{const q=new DOMPoint(...p).matrixTransform(s.getScreenCTM());return [q.x,q.y]}',point)
+            page.mouse.click(*xy)
+        placement=[(a['point'][i]+b['point'][i])/2 for i in (0,1)]
+        xy=svg.evaluate('(s,p)=>{const q=new DOMPoint(...p).matrixTransform(s.getScreenCTM());return [q.x,q.y]}',placement)
+        with page.expect_response(lambda r:'/api/drawing' in r.url and r.request.method=='POST') as measured:
+            page.mouse.click(*xy)
+        assert measured.value.ok
+        dim=measured.value.json()['dimensions'][-1]
+        assert dim['view']=='AUXILIARY A'
+        assert abs(dim['nominal_in']-math.dist(*a['edge'])/25.4)<1e-6
         assert not errors,errors
         browser.close()
         print('PASS: original rib bracket, graphical section, dimensional revision, native save and vector exports')
