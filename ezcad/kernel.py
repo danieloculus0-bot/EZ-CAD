@@ -86,11 +86,12 @@ def materialize_constrained_regions(sketch):
     """Re-evaluate persistent constraints before using cached region geometry."""
     if not sketch.get('region_constraints') and not sketch.get('region_patterns'):
         return sketch
-    from .entity_constraints import solve_entities
+    from .entity_constraints import solve_sketch_entities
     from .region_arrangement import detect_regions
     entities=sketch['region_entities']
+    construction=sketch.get('region_construction',[])
     if sketch.get('region_constraints'):
-        entities, report = solve_entities(entities, sketch['region_constraints'], projected=sketch.get('region_projected_entities') if sketch.get('region_edge_source') else None)
+        entities,construction,report = solve_sketch_entities(entities, sketch['region_constraints'], construction=construction, projected=sketch.get('region_projected_entities') if sketch.get('region_edge_source') else None)
     from .sketch_patterns import expand_patterns
     expanded=expand_patterns(entities,sketch.get('region_patterns',[]))
     if any(isinstance(e,dict) for e in expanded):
@@ -100,7 +101,7 @@ def materialize_constrained_regions(sketch):
         rows=detect_regions(expanded)
     from .region_identity import retain_line_region_ids
     rows=retain_line_region_ids(sketch.get('region_materialized_entities',sketch['region_entities']),sketch['regions'],expanded,rows)
-    return {**sketch,'region_entities':entities,'region_materialized_entities':expanded,'regions':rows,'region_partition':True}
+    return {**sketch,'region_entities':entities,'region_construction':construction,'region_materialized_entities':expanded,'regions':rows,'region_partition':True}
 
 def rebuild(model, projection_receipts=None, holes=None):
     """Regenerate the model. ``holes``, if a dict, receives each hole
