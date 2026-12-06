@@ -3379,7 +3379,8 @@ function nativeAngleDelta(previous,next){return ((next-previous+540)%360)-180}
             node.hidden=!p||(!gesture&&(p[0]<20||p[0]>W()-20||p[1]<14||p[1]>H()-14));node.style.display=node.hidden?'none':'block';
             if(node.hidden)continue;
             node.style.left=Math.max(20,Math.min(W()-20,p[0]))+'px';node.style.top=Math.max(14,Math.min(H()-14,p[1]))+'px';
-            node.textContent=spec.angular?Number(n.toPrecision(6))+'°':(spec.id==='reverse'?'− ':'+ ')+Number((n/spec.factor/lengthScale()).toPrecision(6))+' '+lengthUnit();
+            node.textContent=spec.angular?Number(n.toPrecision(9))+'°':(spec.id==='reverse'?'− ':'+ ')+Number((n/spec.factor/lengthScale()).toPrecision(9))+' '+lengthUnit();
+            node.title=spec.angular?'Revolution angle: '+n+' degrees':spec.factor===2?'Symmetric total thickness: '+Number((n/lengthScale()).toPrecision(12))+' '+lengthUnit():'Independent '+spec.id+' distance: '+Number((n/lengthScale()).toPrecision(12))+' '+lengthUnit();
             if(spec.angular){
                 let old=null;for(let i=0;i<=72;i++){const t=i*Math.PI/36,q=[g.center[0]+Math.cos(t)*g.u[0]+Math.sin(t)*g.v[0],g.center[1]+Math.cos(t)*g.u[1]+Math.sin(t)*g.v[1]];if(old)line(old,q,'#69c4ed',1);old=q}
                 line(g.center,p,'#bcf36b',2);
@@ -3401,7 +3402,7 @@ function nativeAngleDelta(previous,next){return ((next-previous+540)%360)-180}
                 const g=spec.angular?revolution():extrusion(spec),start=read(spec);if(e.button!==0||!g||!Number.isFinite(start)||start<=0||pendingDocumentCommit)return;
                 if(!spec.angular&&g.n<.0025)return;
                 const angle=spec.angular?nativeAngleCoordinates(loc(e),g.center,g.u,g.v):null;if(spec.angular&&angle===null)return;
-                e.preventDefault();e.stopPropagation();gesture={f:draft,id:e.pointerId,g,start,raw:$(spec.field).value,x:e.clientX,y:e.clientY,angle,total:start};
+                e.preventDefault();e.stopPropagation();node.focus({preventScroll:true});gesture={f:draft,id:e.pointerId,g,start,raw:$(spec.field).value,x:e.clientX,y:e.clientY,angle,total:start};
                 node.setPointerCapture(e.pointerId);node.style.cursor='grabbing';
             });
             node.addEventListener('pointermove',e=>{
