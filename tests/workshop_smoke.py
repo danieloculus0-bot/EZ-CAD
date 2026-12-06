@@ -354,7 +354,65 @@ try:
         assert abs(constraint['offset_mm']-3.175)<1e-9
         assert constraint['datum_a']['edge_ref']['kind']=='CIRCLE'
         assert constraint['datum_b']['edge_ref']['kind']=='CIRCLE'
+        # Nested workflow uses original independent source definitions and actual
+        # UI insertion, disclosure, source editing, save/open and cycle rejection.
+        import copy
+        nested_part=copy.deepcopy(part_doc)
+        nested_part['document_id']='1'*32
+        nested_sub={'version':1,'units':'in','document_kind':'assembly','document_id':'2'*32,'features':[
+            {'id':'leg','name':'Leg','type':'component','document':nested_part,'grounded':True,
+             'source_link':{'document_id':'1'*32,'filename':'Leg.EZpt'}}]}
+        sub_bytes=json.dumps(nested_sub).encode()
+        # Avoid accumulating tabs from unrelated benchmarks.
+        page.reload()
+        ready()
+        new_native('assembly')
+        page.locator('[data-cad-tab=all]').click()
+        for i in range(2):
+            page.locator('#component_file').set_input_files({
+                'name':'Frame.EZasm','mimeType':'application/json','buffer':sub_bytes})
+            if i:page.locator('#f_tx').fill('6')
+            apply()
+        assert abs(volume()-2)<1e-6
+        root_ids=page.evaluate('model.features.map(f=>f.id)')
+        for root_id in root_ids:
+            path_json=json.dumps([root_id],separators=(',',':'))
+            page.locator('#tree .ez-occurrence-toggle').filter(has_text='▸').first.click()
+        rows=page.locator('#tree .ez-occurrence-row')
+        assert rows.count()==2
+        assert rows.first.get_attribute('data-occurrence-path')!=rows.last.get_attribute('data-occurrence-path')
+        rows.last.locator('.ez-occurrence-label').click()
+        page.wait_for_function("document.querySelector('#docname').textContent==='Leg.EZpt'")
+        ready()
+        page.locator('#tree .node').last.dblclick()
+        page.locator('#f_distance').fill('1')
+        apply()
+        assert abs(volume()-2)<1e-6
+        page.get_by_role('tab',name='Untitled assembly *',exact=True).click()
+        page.wait_for_function("model.features.every(f=>f.document.features[0].document.features.find(x=>x.type==='extrude').distance===25.4)")
+        ready()
+        assert abs(volume()-4)<1e-6
+        assert page.evaluate('model.features.map(f=>f.id)')==root_ids
+        with page.expect_download() as d:
+            page.locator('#save').click()
+        parent_bytes=d.value.path().read_bytes()
+        # Placing a document into itself must never create even a draft.
+        page.locator('#component_file').set_input_files({
+            'name':'assembly.EZasm','mimeType':'application/json','buffer':parent_bytes})
+        page.wait_for_function("document.querySelector('#status').textContent.includes('Circular assembly reference')")
+        assert page.evaluate('draft===null')
+        assert page.evaluate('model.features.map(f=>f.id)')==root_ids
+        page.reload()
+        ready()
+        page.locator('#file').set_input_files({
+            'name':'assembly.EZasm','mimeType':'application/json','buffer':parent_bytes})
+        page.wait_for_function("document.querySelector('#docname').textContent==='assembly.EZasm'")
+        ready()
+        assert abs(volume()-4)<1e-6
+        assert page.evaluate('model.features.map(f=>f.id)')==root_ids
+        page.locator('#tree .ez-occurrence-toggle').first.click()
+        assert page.locator('#tree .ez-occurrence-row').count()==1
         assert not errors, errors
-        browser.close();print('PASS: workshop, typed native round trip and graphical circular Insert')
+        browser.close();print('PASS: workshop, graphical Insert and nested linked source round trip')
 finally:
     server.terminate();server.wait(timeout=10)
