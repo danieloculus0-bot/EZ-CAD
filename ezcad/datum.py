@@ -355,6 +355,8 @@ def materialize(features, resolve_face=None, resolve_edge=None, resolve_native_f
             if solver not in ('sequential','coupled'):
                 raise ValueError('Unknown 3D sketch solver')
             coupled=closed or solver=='coupled'
+            if closed and len(sources)<3:
+                raise ValueError('Closed 3D sketch requires at least three vertices')
             if not closed and 'closing_length' in f:
                 raise ValueError('Closing length requires a closed 3D sketch')
             world=[];vertex_ids=set();endpoint_dof=[];frames=[]
