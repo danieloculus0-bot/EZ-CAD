@@ -61,3 +61,37 @@ class HardwareMates(unittest.TestCase):
         removed=detach_hardware(m,'hw',remove=True)
         self.assertEqual(len(removed['features']),2)
         self.assertEqual(len(m['features']),6)
+
+
+class HardwarePatternMates(unittest.TestCase):
+    def test_whole_pattern_stacks_and_spacing_regeneration(self):
+        from test_fasteners import BoltPatterns
+        from ezcad.hardware import plan_hardware_pattern,place_hardware_pattern
+        model=BoltPatterns.pattern_stack()
+        for f in model['features']:
+            f['document']['features'][-1]['spacing']=20
+        before=deepcopy(model)
+        review=plan_hardware_pattern(model,'top','p')
+        self.assertEqual(review['stack_count'],3)
+        placed=place_hardware_pattern(model,'top','p','fasteners')
+        self.assertEqual(model,before)
+        self.assertEqual(len(placed['stack_ids']),3)
+        self.assertEqual(len(placed['model']['hardware_mates']),3)
+        self.assertEqual(len(rebuild(placed['model']).Solids()),14)
+        updated=deepcopy(placed['model'])
+        for f in updated['features']:
+            if f['id'] in ('top','bottom'):f['document']['features'][-1]['spacing']=22
+        regenerated=refresh_hardware(updated)
+        self.assertEqual([r['ids'] for r in regenerated['hardware_mates']],[r['ids'] for r in placed['model']['hardware_mates']])
+        bolts=[f for f in regenerated['features'] if f['id'].startswith('fasteners-') and f['id'].endswith('-bolt')]
+        self.assertEqual([round(f['tx'],6) for f in bolts],[-15,7,29])
+
+    def test_pattern_missing_mate_fails_atomically(self):
+        from test_fasteners import BoltPatterns
+        from ezcad.hardware import place_hardware_pattern
+        model=BoltPatterns.pattern_stack()
+        model['features'][0]['document']['features'][-1]['count']=2
+        before=deepcopy(model)
+        with self.assertRaises(ValueError):
+            place_hardware_pattern(model,'top','p','fasteners')
+        self.assertEqual(model,before)
