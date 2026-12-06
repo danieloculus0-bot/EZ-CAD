@@ -249,6 +249,84 @@ try:
             page.locator('#cancel').click()
             assert not page.evaluate('!!draft')
             assert abs(page.evaluate('mesh.properties.volume')-expected)<.02
+        # Direction reversal preserves the reference and only changes the signed amount.
+        page.evaluate("""async()=>await commit({version:1,units:'in',features:[
+            {id:'base',name:'Reverse profile',type:'sketch',kind:'rectangle',plane:'XY',x:0,y:0,w:100,h:80},
+            {id:'plate',name:'Reverse plate',type:'extrude',sketch:'base',distance:10},
+            {id:'hole',name:'Reverse hole',type:'hole',plane:'XY',x:10,y:0,offset:10,diameter:6,depth:10,hole_kind:'plain',start:'plane',extent:'distance'}
+        ]},'hole')""")
+        page.locator('[data-work=linear_pattern]').click()
+        page.locator('#f_source').select_option('hole')
+        page.locator('#f_count').fill('3')
+        page.locator('#f_spacing').fill('10 mm')
+        page.locator('#pattern_reverse_axis').click()
+        assert page.evaluate("parseLength(document.querySelector('#f_spacing').value)")==-10
+        page.locator('#pattern_second_direction').check()
+        page.locator('#pattern_second_spacing').fill('1/2 in')
+        page.locator('#pattern_reverse_second_axis').click()
+        assert abs(page.evaluate("parseLength(document.querySelector('#pattern_second_spacing').value)")+12.7)<1e-9
+        page.locator('#pattern_second_direction').uncheck()
+        page.locator('#apply').click()
+        page.wait_for_function('!draft && model.features.length===4',timeout=20000)
+        assert page.evaluate('model.features.at(-1).spacing')==-10
+        assert abs(page.evaluate('mesh.properties.volume')-(80000-270*math.pi))<.02
+        # Real mouse drag of both independent extrusion handles.
+        page.evaluate("""async()=>await commit({version:1,units:'in',features:[
+            {id:'base',name:'Extent profile',type:'sketch',kind:'rectangle',plane:'XY',x:0,y:0,w:40,h:20}
+        ]},'base')""")
+        page.locator('[data-view=iso]').click();page.locator('#fit').click()
+        page.locator('[data-feature=extrude]').click()
+        page.locator('#f_extent').select_option('two_sided')
+        page.locator('#f_distance').fill('10 mm')
+        page.locator('#f_back_distance').fill('6 mm')
+        axis=page.evaluate("nativeSignedAxis([0,0,0],[0,0,1])")
+        for key,sign,field,expected in [('forward',1,'f_distance',12),('reverse',-1,'f_back_distance',8)]:
+            handle=page.locator('#native_extent_'+key+'_handle')
+            handle.wait_for(state='visible')
+            box=handle.bounding_box();x=box['x']+box['width']/2;y=box['y']+box['height']/2
+            page.mouse.move(x,y);page.mouse.down()
+            page.mouse.move(x+2*sign*axis['dx'],y+2*sign*axis['dy'],steps=8)
+            page.mouse.up()
+            assert abs(page.evaluate("parseLength(document.getElementById("+repr(field)+").value)")-expected)<.5
+        page.locator('#f_distance').fill('12 mm')
+        page.locator('#f_back_distance').fill('8 mm')
+        page.locator('#f_back_distance').press('Enter')
+        page.wait_for_function("!draft && Math.abs(mesh.properties.volume-16000)<.02",timeout=20000)
+        page.locator('#tree').get_by_text(page.evaluate('model.features.at(-1).name'),exact=True).dblclick()
+        page.locator('#f_extent').select_option('symmetric')
+        page.locator('#f_distance').fill('20 mm')
+        handle=page.locator('#native_extent_forward_handle')
+        handle.wait_for(state='visible')
+        box=handle.bounding_box();x=box['x']+box['width']/2;y=box['y']+box['height']/2
+        page.mouse.move(x,y);page.mouse.down()
+        page.mouse.move(x+2*axis['dx'],y+2*axis['dy'],steps=8);page.mouse.up()
+        assert abs(page.evaluate("parseLength(document.querySelector('#f_distance').value)")-24)<1
+        page.locator('#f_distance').fill('1 in')
+        page.locator('#f_distance').press('Enter')
+        page.wait_for_function("!draft && Math.abs(mesh.properties.volume-20320)<.02",timeout=20000)
+        # Revolve a rectangle off the default local Y axis; move the angle
+        # handle on its projected circular track and enter the exact angle.
+        page.evaluate("""async()=>await commit({version:1,units:'in',features:[
+            {id:'base',name:'Revolve profile',type:'sketch',kind:'rectangle',plane:'XY',x:10,y:0,w:4,h:8}
+        ]},'base')""")
+        page.locator('[data-view=iso]').click();page.locator('#fit').click()
+        page.locator('[data-feature=revolve]').click()
+        page.locator('#f_angle').fill('90')
+        handle=page.locator('#native_extent_angle_handle')
+        handle.wait_for(state='visible')
+        box=handle.bounding_box();x=box['x']+box['width']/2;y=box['y']+box['height']/2
+        target=page.evaluate("""()=>{
+            const r=55/Math.max(.02,view.zoom),a=135*Math.PI/180;
+            return project([r*Math.cos(a),0,-r*Math.sin(a)]);
+        }""")
+        rect=page.locator('#canvas').bounding_box()
+        page.mouse.move(x,y);page.mouse.down()
+        page.mouse.move(rect['x']+target[0],rect['y']+target[1],steps=12);page.mouse.up()
+        assert abs(float(page.locator('#f_angle').input_value())-135)<5
+        page.locator('#f_angle').fill('135')
+        page.locator('#f_angle').press('Enter')
+        page.wait_for_function('!draft && model.features.length===2',timeout=20000)
+        assert abs(page.evaluate('mesh.properties.volume')-240*math.pi)<.02
         # Native point loft from one section and a real construction point.
         for kind,area in [('rectangle',200),('circle',25*math.pi)]:
             page.evaluate("""async(kind)=>await commit({version:1,units:'in',features:[
