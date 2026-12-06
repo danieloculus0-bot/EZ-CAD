@@ -3407,7 +3407,7 @@ function nativeAngleDelta(previous,next){return ((next-previous+540)%360)-180}
 (()=>{
     const host=c.closest('.viewport');if(!host)return;
     let command=null,handles=[],gesture=null;
-    const active=()=>mode==='model'&&draft&&['extrude','revolve'].includes(draft.type);
+    const active=()=>mode==='model'&&draft&&['extrude','revolve','linear_pattern','circular_pattern'].includes(draft.type);
     function source(){
         if(!active())return null;
         const sk=model.features.find(x=>x.id===draft.sketch&&!x.suppressed);if(!sk)return null;
@@ -3443,6 +3443,39 @@ function nativeAngleDelta(previous,next){return ((next-previous+540)%360)-180}
         if(Math.abs(U[0]*V[1]-U[1]*V[0])<80)return null;
         return {center,u:U,v:V};
     }
+    function patternAxis(key){
+        const f=draft,data=selectionGeometry(),pick=f[key+'_geometry'],ref=f[key+'_ref'];
+        if(model.features.some(x=>x.id===f.id)&&pick&&!hasSelectionInput())return null;
+        if(pick?.kind==='face'){
+            return data.face_meshes?.find(x=>same(x.ref,pick.ref))?.pattern_axis||null;
+        }
+        if(pick?.kind==='edge'){
+            const i=data.edge_refs?.findIndex(x=>same(x,pick.ref)),path=data.edges?.[i];
+            if(!path||path.length<2)return null;
+            let d=sub(path.at(-1),path[0]),n=Math.hypot(...d);if(n<1e-9)return null;
+            d=d.map(x=>x/n);if(d.find(x=>Math.abs(x)>1e-8)<0)d=d.map(x=>-x);
+            return {origin:pick.ref.center,direction:d};
+        }
+        if(ref)return data.construction?.find(x=>x.kind==='axis'&&x.id===ref)||null;
+        const direction={X:[1,0,0],Y:[0,1,0],Z:[0,0,1]}[f[key]||(key==='second_axis'?'Y':'X')];
+        return direction?{origin:[0,0,0],direction}:null;
+    }
+    function patternGuide(spec){
+        const a=patternAxis(spec.key);if(!a?.origin||!a.direction)return null;
+        if(!spec.angular){
+            const center=committedGeometry().properties?.center||a.origin;
+            return nativeSignedAxis(center,a.direction);
+        }
+        const n=a.direction,seed=Math.abs(n[0])<.8?[1,0,0]:[0,1,0];
+        let u=seed.map((x,i)=>x-dot(seed,n)*n[i]);const len=Math.hypot(...u);if(len<1e-8)return null;u=u.map(x=>x/len);
+        const v=[n[1]*u[2]-n[2]*u[1],n[2]*u[0]-n[0]*u[2],n[0]*u[1]-n[1]*u[0]];
+        const r=55/Math.max(.02,view.zoom),center=project(a.origin);
+        const U=project(a.origin.map((x,i)=>x+r*u[i])).map((x,i)=>x-center[i]);
+        const V=project(a.origin.map((x,i)=>x+r*v[i])).map((x,i)=>x-center[i]);
+        if(Math.abs(U[0]*V[1]-U[1]*V[0])<80)return null;
+        return {center,u:U,v:V};
+    }
+    function geometry(spec){return spec.pattern?patternGuide(spec):spec.angular?revolution():extrusion(spec)}
     function read(spec){const field=$(spec.field);if(!field||field.disabled)return NaN;const raw=field.value.trim();return raw.startsWith('=')?NaN:spec.angular?Number(raw):parseLength(raw)}
     function write(spec,value){
         const field=$(spec.field);if(!field)return;
@@ -3452,13 +3485,15 @@ function nativeAngleDelta(previous,next){return ((next-previous+540)%360)-180}
     function desired(){
         if(!active())return [];
         if(draft.type==='revolve')return [{id:'angle',field:'f_angle',angular:true}];
+        if(draft.type==='circular_pattern')return [{id:'pattern_angle',field:'f_angle',key:'axis',angular:true,pattern:true}];
+        if(draft.type==='linear_pattern')return [{id:'pattern_primary',field:'f_spacing',key:'axis',pattern:true,factor:1},...($('pattern_second_direction')?.checked?[{id:'pattern_secondary',field:'pattern_second_spacing',key:'second_axis',pattern:true,factor:1}]:[])];
         return nativeExtentHandleSpecs($('f_extent')?.value||draft.extent||'one_side');
     }
     function position(){
         for(const {spec,node} of handles){
-            const n=read(spec),g=spec.angular?revolution():extrusion(spec);
+            const n=read(spec),g=geometry(spec);
             let p=null;
-            if(g&&Number.isFinite(n)&&n>0&&!pendingDocumentCommit){
+            if(g&&Number.isFinite(n)&&(spec.pattern?n!==0:n>0)&&!pendingDocumentCommit){
                 if(spec.angular){
                     const rad=n*Math.PI/180;p=[g.center[0]+Math.cos(rad)*g.u[0]+Math.sin(rad)*g.v[0],g.center[1]+Math.cos(rad)*g.u[1]+Math.sin(rad)*g.v[1]];
                 }else if(g.n>=.0025)p=[g.a[0]+n/spec.factor*g.dx,g.a[1]+n/spec.factor*g.dy];
@@ -3466,7 +3501,7 @@ function nativeAngleDelta(previous,next){return ((next-previous+540)%360)-180}
             node.hidden=!p||(!gesture&&(p[0]<20||p[0]>W()-20||p[1]<14||p[1]>H()-14));node.style.display=node.hidden?'none':'block';
             if(node.hidden)continue;
             node.style.left=Math.max(20,Math.min(W()-20,p[0]))+'px';node.style.top=Math.max(14,Math.min(H()-14,p[1]))+'px';
-            node.textContent=spec.angular?Number(n.toPrecision(9))+'°':(spec.id==='reverse'?'− ':'+ ')+Number((n/spec.factor/lengthScale()).toPrecision(9))+' '+lengthUnit();
+            node.textContent=spec.angular?Number(n.toPrecision(9))+'°':(spec.pattern?'':spec.id==='reverse'?'− ':'+ ')+Number((n/spec.factor/lengthScale()).toPrecision(9))+' '+lengthUnit();
             node.title=spec.angular?'Revolution angle: '+n+' degrees':spec.factor===2?'Symmetric total thickness: '+Number((n/lengthScale()).toPrecision(12))+' '+lengthUnit():'Independent '+spec.id+' distance: '+Number((n/lengthScale()).toPrecision(12))+' '+lengthUnit();
             if(spec.angular){
                 let old=null;for(let i=0;i<=72;i++){const t=i*Math.PI/36,q=[g.center[0]+Math.cos(t)*g.u[0]+Math.sin(t)*g.v[0],g.center[1]+Math.cos(t)*g.u[1]+Math.sin(t)*g.v[1]];if(old)line(old,q,'#69c4ed',1);old=q}
@@ -3481,12 +3516,12 @@ function nativeAngleDelta(previous,next){return ((next-previous+540)%360)-180}
         reset();if(!specs.length)return;command={f:draft,signature};
         for(const spec of specs){
             const node=document.createElement('button');node.type='button';node.id='native_extent_'+spec.id+'_handle';
-            node.setAttribute('aria-label',spec.angular?'Drag revolution angle':'Drag '+spec.id+' extrusion extent');
+            node.setAttribute('aria-label',spec.pattern?(spec.angular?'Drag circular pattern angle':'Drag pattern spacing'):spec.angular?'Drag revolution angle':'Drag '+spec.id+' extrusion extent');
             node.title=spec.angular?'Drag angle; enter exact degrees in Properties':'Drag extent; enter exact distance in Properties';
             node.style.cssText='position:absolute;z-index:13;transform:translate(-50%,-50%);padding:4px 7px;border-radius:12px;background:#bcf36b;color:#172021;border:1px solid #e3ffbd;cursor:grab;touch-action:none;white-space:nowrap;font-size:11px';
             host.append(node);handles.push({spec,node});
             node.addEventListener('pointerdown',e=>{
-                const g=spec.angular?revolution():extrusion(spec),start=read(spec);if(e.button!==0||!g||!Number.isFinite(start)||start<=0||pendingDocumentCommit)return;
+                const g=geometry(spec),start=read(spec);if(e.button!==0||!g||!Number.isFinite(start)||(spec.pattern?start===0:start<=0)||pendingDocumentCommit)return;
                 if(!spec.angular&&g.n<.0025)return;
                 const angle=spec.angular?nativeAngleCoordinates(loc(e),g.center,g.u,g.v):null;if(spec.angular&&angle===null)return;
                 e.preventDefault();e.stopPropagation();node.focus({preventScroll:true});gesture={f:draft,id:e.pointerId,g,start,raw:$(spec.field).value,x:e.clientX,y:e.clientY,angle,total:start};
@@ -3497,10 +3532,10 @@ function nativeAngleDelta(previous,next){return ((next-previous+540)%360)-180}
                 e.preventDefault();e.stopPropagation();
                 if(spec.angular){
                     const a=nativeAngleCoordinates(loc(e),h.g.center,h.g.u,h.g.v);if(a===null)return;
-                    h.total=Math.max(.001,Math.min(360,h.total+nativeAngleDelta(h.angle,a)));h.angle=a;write(spec,h.total);
+                    h.total=Math.max(spec.pattern?-360:.001,Math.min(360,h.total+nativeAngleDelta(h.angle,a)));h.angle=a;write(spec,spec.pattern&&Math.abs(h.total)<.001?(h.total<0?-.001:.001):h.total);
                 }else{
                     const n=nativeSignedDragDistance(h.g,h.start/spec.factor,e.clientX-h.x,e.clientY-h.y);
-                    if(n!==null)write(spec,Math.max(.00001,n*spec.factor));
+                    if(n!==null)write(spec,spec.pattern?(Math.abs(n)<.00001?(n<0?-.00001:.00001):n):Math.max(.00001,n*spec.factor));
                 }
             });
             function end(e,cancelled=false){
