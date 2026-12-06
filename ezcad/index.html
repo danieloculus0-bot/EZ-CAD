@@ -1540,7 +1540,7 @@ function moveMixedHandle(loop,handle,p){
 <script id="graphical-work-plane-script">
 (function(){
   let ticket=0,timer=0,preview=null;
-  const active=()=>draft?.type==='datum_plane'&&['face_offset','midplane','three_point','edge_angle','plane_offset','parallel_point'].includes(draft.datum_method);
+  const active=()=>draft?.type==='datum_plane'&&['face_offset','midplane','three_point','edge_angle','plane_offset','parallel_point','coplanar_edges'].includes(draft.datum_method);
   function candidate(f){const next=copy(model),i=next.features.findIndex(x=>x.id===f.id);if(i<0)next.features.push(copy(f));else next.features[i]=copy(f);directEquations(next,f);return next}
   function invalidate(){clearTimeout(timer);ticket++;preview=null}
   function schedule(){
@@ -1552,6 +1552,8 @@ function moveMixedHandle(loop,handle,p){
     if(['plane_offset','parallel_point'].includes(method)){
       if(!f.plane_source){note.textContent='Choose a reference plane';draw();return}
       if(method==='parallel_point'&&!f.point_source){note.textContent='Pick a point on the model';draw();return}
+    }else if(method==='coplanar_edges'){
+      if(f.edge_sources.length!==2){note.textContent='Select two coplanar straight edges ('+f.edge_sources.length+'/2)';draw();return}
     }else if(method==='three_point'){
       if(f.point_sources.length!==3){note.textContent='Select three points ('+f.point_sources.length+'/3)';draw();return}
     }else if(f.face_sources.length!==need){note.textContent='Select '+need+' planar face'+(need===1?'':'s')+' ('+f.face_sources.length+'/'+need+')';draw();return}
@@ -1570,9 +1572,9 @@ function moveMixedHandle(loop,handle,p){
   }
   function switchMethod(f,method){
     const prior=earlierFeatures(f).find(x=>x.id===selected&&x.type==='datum_plane');
-    invalidate();f.datum_method=method;f.face_sources=[];f.point_sources=[];delete f.edge_source;delete f.plane_source;delete f.point_source;f.angle=45;f.datum_ref='';f.point_ref='';f.axis_ref='';f.tilt_x=0;f.tilt_y=0;f.plane='XY';
+    invalidate();f.datum_method=method;f.face_sources=[];f.point_sources=[];f.edge_sources=[];delete f.edge_source;delete f.plane_source;delete f.point_source;f.angle=45;f.datum_ref='';f.point_ref='';f.axis_ref='';f.tilt_x=0;f.tilt_y=0;f.plane='XY';
     f.offset=['face_offset','plane_offset'].includes(method)?(Number.isFinite(f.offset)?f.offset:25.4):0;
-    if(!model.features.some(x=>x.id===f.id))f.name=({midplane:'Midplane ',face_offset:'Face Offset Plane ',three_point:'Three Point Plane ',edge_angle:'Angle Plane ',plane_offset:'Offset Plane ',parallel_point:'Parallel Plane '})[method]+(model.features.filter(x=>x.type==='datum_plane').length+1);
+    if(!model.features.some(x=>x.id===f.id))f.name=({midplane:'Midplane ',face_offset:'Face Offset Plane ',three_point:'Three Point Plane ',edge_angle:'Angle Plane ',plane_offset:'Offset Plane ',parallel_point:'Parallel Plane ',coplanar_edges:'Two Edge Plane '})[method]+(model.features.filter(x=>x.type==='datum_plane').length+1);
     if(prior&&['plane_offset','parallel_point'].includes(method))f.plane_source={datum_ref:prior.id};
     renderForm();draw();
   }
@@ -1629,6 +1631,15 @@ function moveMixedHandle(loop,handle,p){
       });return;
     }
     if(source<0||(i>=0&&source>=i)){status('Reselect on earlier history before changing an existing work plane reference',true);return}
+    if(method==='coplanar_edges'){
+      window.ezcadPickDatumGeometry('datum_edge',(item,data)=>{
+        if(draft!==f||!active()||f.datum_method!=='coplanar_edges')return;
+        const row={source:data.projection_source,ref:copy(data.edge_refs[item.i])};
+        if(f.edge_sources.length>=2)f.edge_sources=[];
+        if(f.edge_sources.some(x=>x.source===row.source&&same(x.ref,row.ref))){status('Choose a distinct second straight edge',true);return}
+        f.edge_sources.push(row);renderForm();draw();
+      });return;
+    }
     if(method==='edge_angle'&&f.face_sources.length===1){
       window.ezcadPickDatumGeometry('datum_edge',(item,data)=>{
         if(draft!==f||!active())return;
@@ -1643,8 +1654,8 @@ function moveMixedHandle(loop,handle,p){
       f.face_sources.push(row);renderForm();draw();
     });
   }
-  const methodButtons='<div class="actions"><button id="datum_graph_face">Offset from face</button><button id="datum_graph_mid">Midplane</button><button id="datum_graph_three">Three points</button><button id="datum_graph_angle">Angle about edge</button><button id="datum_graph_plane">Offset from plane</button><button id="datum_graph_parallel">Parallel through point</button></div>';
-  function bindMethods(f){for(const [id,method] of [['face','face_offset'],['mid','midplane'],['three','three_point'],['angle','edge_angle'],['plane','plane_offset'],['parallel','parallel_point']])$('datum_graph_'+id).onclick=()=>{if(f.datum_method!==method)switchMethod(f,method)}}
+  const methodButtons='<div class="actions"><button id="datum_graph_face">Offset from face</button><button id="datum_graph_mid">Midplane</button><button id="datum_graph_three">Three points</button><button id="datum_graph_angle">Angle about edge</button><button id="datum_graph_plane">Offset from plane</button><button id="datum_graph_parallel">Parallel through point</button><button id="datum_graph_edges">Two coplanar edges</button></div>';
+  function bindMethods(f){for(const [id,method] of [['face','face_offset'],['mid','midplane'],['three','three_point'],['angle','edge_angle'],['plane','plane_offset'],['parallel','parallel_point'],['edges','coplanar_edges']])$('datum_graph_'+id).onclick=()=>{if(f.datum_method!==method)switchMethod(f,method)}}
   const oldRender=renderForm;
   renderForm=function(){
     if(!active()){
@@ -1666,10 +1677,10 @@ function moveMixedHandle(loop,handle,p){
       }
       return;
     }
-    const f=draft,host=$('form'),method=f.datum_method,mid=method==='midplane',three=method==='three_point',angle=method==='edge_angle',plane=method==='plane_offset'||method==='parallel_point',parallel=method==='parallel_point';
-    f.face_sources=f.face_sources||[];f.point_sources=f.point_sources||[];
-    const instruction=({midplane:'Select two distinct parallel faces.',face_offset:'Select a planar face and enter a signed offset.',three_point:'Select three distinct noncollinear endpoints or construction points.',edge_angle:'Select a planar face, then a straight edge on that face and enter a signed angle.',plane_offset:'Select an origin plane, earlier work plane or planar face and enter an offset.',parallel_point:'Select a reference plane and a construction point or native endpoint.'})[method];
-    const pickLabel=plane?(parallel&&f.plane_source?'point':typeof window.ezcadBeginPlaneReferencePick==='function'?'reference plane':'reference face'):three?'point '+(Math.min(f.point_sources.length+1,3)):angle&&f.face_sources.length?'straight edge':mid&&f.face_sources.length===1?'second face':'reference face';
+    const f=draft,host=$('form'),method=f.datum_method,mid=method==='midplane',three=method==='three_point',angle=method==='edge_angle',plane=method==='plane_offset'||method==='parallel_point',parallel=method==='parallel_point',edges=method==='coplanar_edges';
+    f.face_sources=f.face_sources||[];f.point_sources=f.point_sources||[];f.edge_sources=f.edge_sources||[];
+    const instruction=({midplane:'Select two distinct parallel faces.',face_offset:'Select a planar face and enter a signed offset.',three_point:'Select three distinct noncollinear endpoints or construction points.',edge_angle:'Select a planar face, then a straight edge on that face and enter a signed angle.',plane_offset:'Select an origin plane, earlier work plane or planar face and enter an offset.',parallel_point:'Select a reference plane and a construction point or native endpoint.',coplanar_edges:'Select two distinct coplanar straight edges. Parallel or intersecting edges are valid.'})[method];
+    const pickLabel=edges?'straight edge '+Math.min(f.edge_sources.length+1,2):plane?(parallel&&f.plane_source?'point':typeof window.ezcadBeginPlaneReferencePick==='function'?'reference plane':'reference face'):three?'point '+(Math.min(f.point_sources.length+1,3)):angle&&f.face_sources.length?'straight edge':mid&&f.face_sources.length===1?'second face':'reference face';
     const earlier=earlierFeatures(f).filter(x=>x.type==='datum_plane');
     const reference=f.plane_source?.datum_ref?'datum:'+f.plane_source.datum_ref:f.plane_source?.origin_plane?'origin:'+f.plane_source.origin_plane:'';
     const planeOptions=plane?select('Reference plane','datum_graph_plane_ref',[['','Pick face in viewport'],['origin:XY','Top (XY)'],['origin:XZ','Front (XZ)'],['origin:YZ','Right (YZ)'],...earlier.map(x=>['datum:'+x.id,x.name])],reference):'';
@@ -1677,7 +1688,7 @@ function moveMixedHandle(loop,handle,p){
       (plane&&f.plane_source?'<button id="datum_graph_repick_plane">Change reference plane</button>':'')+
       '<button id="datum_graph_pick">Pick '+pickLabel+'</button>'+
       '<button id="datum_graph_clear">Clear references</button>'+
-      '<p>'+(plane?Number(!!f.plane_source)+Number(!!f.point_source):three?f.point_sources.length:f.face_sources.length+(f.edge_source?1:0))+' reference(s) selected</p>'+
+      '<p>'+(edges?f.edge_sources.length:plane?Number(!!f.plane_source)+Number(!!f.point_source):three?f.point_sources.length:f.face_sources.length+(f.edge_source?1:0))+' reference(s) selected</p>'+
       (['face_offset','plane_offset'].includes(method)?field('Signed offset','f_offset',f.offset):angle?field('Signed angle (degrees)','datum_graph_angle_value',f.angle):'')+
       '<p id="datum_graph_status" aria-live="polite"></p><div class="actions"><button class="primary" id="apply" disabled>Apply</button><button id="cancel">Cancel</button></div>';
     bindMethods(f);
@@ -1686,7 +1697,7 @@ function moveMixedHandle(loop,handle,p){
       $('datum_graph_plane_ref').onchange=()=>{const value=$('datum_graph_plane_ref').value;if(value.startsWith('datum:'))f.plane_source={datum_ref:value.slice(6)};else if(value.startsWith('origin:'))f.plane_source={origin_plane:value.slice(7)};else delete f.plane_source;renderForm();draw()};
       if($('datum_graph_repick_plane'))$('datum_graph_repick_plane').onclick=()=>{delete f.plane_source;renderForm();pick(f)};
     }
-    $('datum_graph_clear').onclick=()=>{f.face_sources=[];f.point_sources=[];delete f.edge_source;delete f.plane_source;delete f.point_source;renderForm();draw()};
+    $('datum_graph_clear').onclick=()=>{f.face_sources=[];f.point_sources=[];f.edge_sources=[];delete f.edge_source;delete f.plane_source;delete f.point_source;renderForm();draw()};
     if(['face_offset','plane_offset'].includes(method))$('f_offset').oninput=()=>{f.offset=readNumeric('f_offset');schedule()};
     if(angle)$('datum_graph_angle_value').oninput=()=>{const raw=$('datum_graph_angle_value').value.trim();f.angle=raw?Number(raw):NaN;schedule()};
     $('apply').onclick=()=>{if(preview?.f!==f||preview.base!==model)return;invalidate();apply(copy(f))};
