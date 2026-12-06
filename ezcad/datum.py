@@ -23,7 +23,28 @@ def from_frame(f):
 def offset_plane(p, distance):
     return cq.Plane(p.origin+p.zDir.multiply(length(distance)),xDir=p.xDir,normal=p.zDir)
 
-def materialize(features, resolve_face=None):
+def three_point_plane(a,b,c):
+    ab,ac=b-a,c-a
+    if min(ab.Length,ac.Length,(c-b).Length)<1e-7:
+        raise ValueError('Three-point plane requires three distinct points')
+    n=ab.cross(ac)
+    if n.Length/(ab.Length*ac.Length)<1e-7:
+        raise ValueError('Three-point plane requires noncollinear points')
+    return cq.Plane(a,xDir=ab.normalized(),normal=n.normalized())
+
+def edge_angle_plane(p,a,b,angle):
+    axis=(b-a)
+    if axis.Length<1e-7:
+        raise ValueError('Angle plane requires a nonzero straight edge')
+    axis=axis.normalized()
+    n=p.zDir
+    if max(abs((a-p.origin).dot(n)),abs((b-p.origin).dot(n)))>1e-6:
+        raise ValueError('Selected straight edge must lie in the reference plane')
+    rad=math.radians(length(angle))
+    normal=n.multiply(math.cos(rad))+axis.cross(n).multiply(math.sin(rad))
+    return cq.Plane(a,xDir=axis,normal=normal.normalized())
+
+def materialize(features, resolve_face=None, resolve_edge=None):
     planes, sketches, out = {}, {}, []
     points,axes={},{}
     def earlier(mapping,key,label):
@@ -54,10 +75,38 @@ def materialize(features, resolve_face=None):
             offset=length(f.get('offset',0))
             method=f.get('datum_method')
             if method:
-                if method not in ('face_offset','midplane'):
+                if method not in ('face_offset','midplane','three_point','edge_angle'):
                     raise ValueError('Unknown graphical work plane method')
                 if any(f.get(key) for key in ('datum_ref','point_ref','axis_ref','tilt_x','tilt_y')):
                     raise ValueError('Choose a single work plane definition')
+                if method in ('three_point','edge_angle'):
+                    if abs(offset)>1e-9:
+                        raise ValueError('This work plane method has no additional offset')
+                    if method=='three_point':
+                        sources=f.get('point_sources')
+                        if not isinstance(sources,list) or len(sources)!=3:
+                            raise ValueError('Select three construction points or straight-edge endpoints')
+                        picked=[]
+                        for row in sources:
+                            if not isinstance(row,dict):
+                                raise ValueError('Invalid point reference')
+                            if row.get('point_ref'):
+                                picked.append(earlier(points,row['point_ref'],'Plane point'))
+                            else:
+                                if resolve_edge is None or type(row.get('endpoint')) is not int or row['endpoint'] not in (0,1):
+                                    raise ValueError('Select a valid straight-edge endpoint')
+                                picked.append(resolve_edge(row,index)[row['endpoint']])
+                        p=three_point_plane(*picked)
+                    else:
+                        sources=f.get('face_sources')
+                        if not isinstance(sources,list) or len(sources)!=1 or resolve_face is None or resolve_edge is None:
+                            raise ValueError('Select a planar face and a straight edge')
+                        p=resolve_face(sources[0],index)
+                        a,b=resolve_edge(f.get('edge_source'),index)
+                        p=edge_angle_plane(p,a,b,f.get('angle',45))
+                    planes[f['id']]=(base,0,p)
+                    out.append(f)
+                    continue
                 sources=f.get('face_sources')
                 count=1 if method=='face_offset' else 2
                 if not isinstance(sources,list) or len(sources)!=count or resolve_face is None:

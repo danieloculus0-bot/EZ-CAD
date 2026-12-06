@@ -44,3 +44,36 @@ class GraphicalWorkPlanes(unittest.TestCase):
         bad={**top,'source':'missing'}
         with self.assertRaisesRegex(ValueError,'earlier active'):
             preview({**doc,'features':doc['features']+[datum('off','face_offset',[bad],2)]})
+
+    def test_three_point_and_edge_angle_regenerate(self):
+        import math
+        doc=base();data=preview(doc);r=refs(doc)
+        def edge(role):
+            i=next(i for i,v in enumerate(data['edge_refs']) if v['topology']['role']==list(role))
+            return {'source':'e','ref':data['edge_refs'][i]}
+        a=edge(('mid','min','max'))
+        b=edge(('min','mid','min'))
+        pts=[dict(a,endpoint=0),dict(a,endpoint=1),dict(b,endpoint=1)]
+        doc['features'] += [
+            dict(datum('three','three_point',[]),point_sources=pts),
+            dict(datum('angle','edge_angle',[r['mid','mid','max']]),edge_source=a,angle=30)]
+        def check(doc,height):
+            frames={f['id']:f for f in preview(doc)['datums']}
+            n=frames['three']['normal']
+            for p in [[-20,-10,height],[20,-10,height],[-20,10,0]]:
+                self.assertAlmostEqual(sum((v-o)*w for v,o,w in zip(p,frames['three']['origin'],n)),0,places=6)
+            f=frames['angle'];n=f['normal']
+            self.assertAlmostEqual(n[2],math.cos(math.pi/6),places=6)
+            self.assertAlmostEqual(n[1],-0.5,places=6)
+            self.assertAlmostEqual(f['origin'][2],height,places=6)
+        check(doc,10)
+        doc=json.loads(json.dumps(doc));doc['features'][1]['distance']=20
+        check(doc,20)
+        bad=json.loads(json.dumps(doc))
+        bad['features'][2]['point_sources'][2]=pts[0]
+        with self.assertRaisesRegex(ValueError,'distinct'):
+            preview(bad)
+        bad=json.loads(json.dumps(doc))
+        bad['features'][3]['edge_source']=b
+        with self.assertRaisesRegex(ValueError,'lie in the reference plane'):
+            preview(bad)

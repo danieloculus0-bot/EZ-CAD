@@ -112,9 +112,9 @@ def materialize_part_datums(model, source_cache=None):
     features=model.get('features',[])
     cache={} if source_cache is None else source_cache
 
-    def resolve_face(row,index):
+    def source_shape(row,index):
         if not isinstance(row,dict) or not isinstance(row.get('source'),str) or not isinstance(row.get('ref'),dict):
-            raise ValueError('Invalid work plane face reference; reselect')
+            raise ValueError('Invalid work plane geometry reference; reselect')
         source=row['source']
         matches=[i for i,f in enumerate(features[:index]) if f.get('id')==source and not f.get('suppressed')]
         if len(matches)!=1:
@@ -129,10 +129,23 @@ def materialize_part_datums(model, source_cache=None):
             if shape is None or not shape.Solids():
                 raise ValueError('Work plane source has no solid geometry')
             cache[source]=(shape,prism_context(receipt['materialized'][0],shape))
-        shape,context=cache[source]
+        return cache[source]
+
+    def resolve_face(row,index):
+        shape,context=source_shape(row,index)
         return face_frame(resolve_persistent(shape.Faces(),row['ref'],context))
 
-    return materialize(features, resolve_face)
+    def resolve_edge(row,index):
+        shape,context=source_shape(row,index)
+        edge=resolve_persistent(shape.Edges(),row['ref'],context)
+        if edge.geomType()!='LINE':
+            raise ValueError('Select a straight native edge')
+        vertices=sorted((v.Center() for v in edge.Vertices()),key=lambda v:tuple(round(x,8) for x in v.toTuple()))
+        if len(vertices)!=2:
+            raise ValueError('Straight edge requires two distinct endpoints')
+        return vertices
+
+    return materialize(features, resolve_face, resolve_edge)
 
 def rebuild(model, projection_receipts=None, holes=None, *, _datum_sources=None, _datum_receipt=None):
     """Regenerate the model. ``holes``, if a dict, receives each hole
@@ -519,6 +532,7 @@ def preview(model, before_feature=None, history_before=None):
     verts, faces = shape.tessellate(0.12, 0.15)
     edges = []
     edge_refs = []
+    edge_endpoints = []
     face_meshes = []
     for face in shape.Faces():
         v,t = face.tessellate(0.12, 0.15)
@@ -529,6 +543,7 @@ def preview(model, before_feature=None, history_before=None):
         face_meshes.append(record)
     for e in shape.Edges():
         edge_refs.append(persistent_reference(e, context))
+        edge_endpoints.append(sorted((list(v.Center().toTuple()) for v in e.Vertices()),key=lambda p:tuple(round(x,8) for x in p)) if e.geomType()=='LINE' else [])
         pts, _ = e.sample(2 if e.geomType() == 'LINE' else 36)
         edges.append([list(p.toTuple()) for p in pts])
     callouts = []
@@ -538,7 +553,7 @@ def preview(model, before_feature=None, history_before=None):
             callouts = model_callouts(model, shape, holes)
         except Exception:
             callouts = []
-    return {'hole_callouts':callouts,'surface_document':surface,'projected_geometry':projected,'projection_source':source_id,'construction':construction,'datums':datums,'sketch_frames':frames,'conversions':conversions,'sheet':sheet_info(model) if sheet else None,'sheet_flat_view':bool(model.get('sheet_flat_view')), 'vertices': [list(v.toTuple()) for v in verts], 'triangles': [list(t) for t in faces], 'edges': edges, 'edge_refs': edge_refs, 'face_meshes': face_meshes,
+    return {'hole_callouts':callouts,'surface_document':surface,'projected_geometry':projected,'projection_source':source_id,'construction':construction,'datums':datums,'sketch_frames':frames,'conversions':conversions,'sheet':sheet_info(model) if sheet else None,'sheet_flat_view':bool(model.get('sheet_flat_view')), 'vertices': [list(v.toTuple()) for v in verts], 'triangles': [list(t) for t in faces], 'edges': edges, 'edge_refs': edge_refs, 'edge_endpoints': edge_endpoints, 'face_meshes': face_meshes,
             'properties': {'volume': sum(s.Volume() for s in shape.Solids()) if surface else shape.Volume(), 'area': shape.Area(), 'solids': len(shape.Solids()),
                            'bounds': [bb.xlen, bb.ylen, bb.zlen], 'center': list(bb.center.toTuple())}}
 
