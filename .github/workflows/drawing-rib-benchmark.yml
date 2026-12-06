@@ -16,6 +16,10 @@ jobs:
           python-version: '3.12'
       - run: python -m pip install . ezdxf PyMuPDF==1.27.2.3
       - run: python -m unittest discover -s tests -p test_drawing_rib_benchmark.py -v
+      - run: python -m unittest discover -s tests -p test_drawing_native_export.py -v
+        if: always()
+      - run: python -m unittest discover -s tests -p test_drawing_point_dimensions.py -v
+        if: always()
   browser-rib:
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -27,3 +31,14 @@ jobs:
       - run: python -m pip install . playwright ezdxf PyMuPDF==1.27.2.3
       - run: python -m playwright install --with-deps chromium
       - run: python tests/drawing_rib_benchmark_smoke.py
+  browser-snap:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install . playwright ezdxf PyMuPDF==1.27.2.3
+      - run: python -m playwright install --with-deps chromium
+      - run: python tests/drawing_snap_smoke.py

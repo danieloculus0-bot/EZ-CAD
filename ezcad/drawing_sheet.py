@@ -78,7 +78,7 @@ def validate_view_alignment(layout,frames):
     for view,axis in (('TOP',0),('RIGHT',1)):
         if view not in layout['breaks'] and view in frames and 'FRONT' in frames:
             if abs(frames[view]['origin'][axis]-frames['FRONT']['origin'][axis])>1e-5:
-                raise ValueError('Orthographic view alignment must be maintained: '+view)
+                raise ValueError(('First' if first else 'Third')+'-angle view alignment must be maintained: '+view)
             delta=(frames[view]['center'][1]-frames['FRONT']['center'][1]) if view=='TOP' else (frames['FRONT']['center'][0]-frames[view]['center'][0])
             if (first and delta<=0) or (not first and delta>=0):
                 raise ValueError('Invalid '+('first' if first else 'third')+'-angle projected view placement: '+view)
