@@ -105,6 +105,14 @@ jobs:
           foreach($name in @('EZ-CAD.exe','runtime\python.exe','runtime\pythonw.exe','unins000.exe','ezcad.ico')){
             if(!(Test-Path (Join-Path $dest $name))){throw "Missing installed file: $name"}
           }
+          # Test the shipped executable itself, including redirected Python
+          # output, ephemeral port discovery and HTTP readiness, not just Python.
+          $launcher=Start-Process -FilePath (Join-Path $dest 'EZ-CAD.exe') -ArgumentList '--smoke' -WorkingDirectory $env:RUNNER_TEMP -Wait -PassThru
+          $logDir=Join-Path $env:LOCALAPPDATA 'EZ-CAD/logs'
+          $latest=Get-ChildItem $logDir -Filter 'startup-*.log' -ErrorAction SilentlyContinue | Sort-Object LastWriteTimeUtc -Descending | Select-Object -First 1
+          if($latest){Get-Content $latest.FullName}
+          if($launcher.ExitCode -ne 0){throw "Installed executable startup failed: $($launcher.ExitCode)"}
+          if(!$latest -or !(Select-String -Path $latest.FullName -SimpleMatch 'Launcher smoke passed.' -Quiet)){throw 'Missing launcher readiness receipt'}
           $port=18765
           $worker=Start-Process -FilePath (Join-Path $dest 'runtime\python.exe') -ArgumentList @('-m','ezcad','--no-browser','--port',$port) -WorkingDirectory $dest -PassThru -WindowStyle Hidden
           try {
