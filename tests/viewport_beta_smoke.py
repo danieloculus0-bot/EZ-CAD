@@ -51,26 +51,39 @@ with sync_playwright() as p:
     assert abs(page.evaluate('mesh.properties.volume')-12000)<1e-6
     canvas=page.locator('#canvas').bounding_box()
     x=canvas['x']+canvas['width']*.5;y=canvas['y']+canvas['height']*.5
-    yaw=page.evaluate('view.yaw')
+    page.evaluate("setView('front');lastMiddle=0")
     page.mouse.move(x,y)
     page.keyboard.down('Shift')
     page.mouse.down(button='middle')
     page.mouse.move(x+30,y,steps=3)
     page.mouse.up(button='middle')
     page.keyboard.up('Shift')
-    assert page.evaluate('view.yaw')<yaw, 'Right orbit still uses old direction'
-    page.evaluate("view.pitch=0;lastMiddle=0")
+    assert page.evaluate('basis()[2][0]')<0, 'Right orbit direction incorrect'
+    page.evaluate("setView('front');lastMiddle=0")
     page.mouse.move(x,y)
     page.keyboard.down('Shift')
     page.mouse.down(button='middle')
     page.mouse.move(x,y+30,steps=3)
     page.mouse.up(button='middle')
     page.keyboard.up('Shift')
-    assert page.evaluate('view.pitch')>0, 'Downward orbit still inverted'
+    assert page.evaluate('basis()[2][2]')>0, 'Downward orbit direction incorrect'
     assert page.evaluate("""() => {
-      view.pitch=0;view.yaw=0;view.roll=0;view.px=0;view.py=0;view.zoom=1;
+      setView('front');
+      orbitCamera(0,Math.PI,0);
+      if(basis()[2][1]<.999999)return false;
+      orbitCamera(0,Math.PI,0);
+      if(basis()[2][1]>-.999999)return false;
+      for(let i=0;i<500;i++)orbitCamera(.021,-.017,.009);
+      const b=basis(),eps=1e-9;
+      return b.every(v=>Math.abs(Math.hypot(...v)-1)<eps)
+        && Math.abs(dot(b[0],b[1]))<eps&&Math.abs(dot(b[1],b[2]))<eps
+        && Math.abs(dot(b[2],b[0]))<eps;
+    }"""), 'Camera cannot pass poles or preserve orthonormal frame'
+    assert page.evaluate("""() => {
+      setView('front');view.px=0;view.py=0;view.zoom=1;
       ezcadApplySpaceMouseMotion([100,100,100,100,100,100],1);
-      return view.px>0&&view.py>0&&view.zoom<1&&view.pitch>0&&view.yaw<0&&view.roll>0;
+      const b=basis();
+      return view.px>0&&view.py>0&&view.zoom<1&&b[2][2]>0&&b[2][0]<0&&b[0][2]<0;
     }"""), 'Six-axis simultaneous viewport mapping failed'
     assert page.evaluate("""() => {
       const a=new DataView(new ArrayBuffer(12)),b=new DataView(new ArrayBuffer(6));

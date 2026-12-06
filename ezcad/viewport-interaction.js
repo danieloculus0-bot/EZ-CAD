@@ -85,12 +85,11 @@
     view.px+=v[0]*8*dt;view.py+=v[1]*8*dt;
     view.zoom=Math.max(.02,Math.min(500,view.zoom*Math.exp(-v[2]*.035*dt)));
     if(mode==='model'){
-      view.pitch=Math.max(-Math.PI/2,Math.min(Math.PI/2,view.pitch+v[3]*.025*dt));
-      view.yaw-=v[4]*.025*dt;view.roll=(view.roll||0)+v[5]*.025*dt;
+      orbitCamera(-v[4]*.025*dt,v[3]*.025*dt,v[5]*.025*dt);
     }
     draw();
   }
-  let connected=false,motionTimer=0,motionEpoch=0,last=0,raw=[0,0,0,0,0,0];
+  let connected=false,motionTimer=0,motionEpoch=0,last=0,raw=[0,0,0,0,0,0],filtered=[0,0,0,0,0,0],motionFrame=0,sampleAt=0;
   const control=document.createElement('button');control.id='ez_spacemouse';control.textContent='Connect SpaceMouse';
   const parent=document.querySelector('.viewcontrols');parent.append(control);control.style.gridColumn='span 2';
   const settings=document.createElement('details');settings.style.gridColumn='span 2';
@@ -112,7 +111,23 @@
     return response.json();
   }
   function reset(){
-    connected=false;motionEpoch++;clearTimeout(motionTimer);raw.fill(0);control.textContent='Connect SpaceMouse';
+    connected=false;motionEpoch++;clearTimeout(motionTimer);cancelAnimationFrame(motionFrame);raw.fill(0);filtered.fill(0);control.textContent='Connect SpaceMouse';
+  }
+  function animateMotion(now){
+    if(!connected)return;
+    const elapsed=Math.max(0,Math.min(40,now-last));last=now;
+    const focused=!document.hidden&&document.hasFocus()&&!drag&&!['INPUT','TEXTAREA','SELECT'].includes(document.activeElement?.tagName);
+    if(!focused||now-sampleAt>125){filtered.fill(0)}
+    else{
+      const alpha=1-Math.exp(-elapsed/45);
+      for(let i=0;i<6;i++){
+        const target=Math.abs(raw[i])<config.deadzone?0:raw[i];
+        filtered[i]+=(target-filtered[i])*alpha;
+        if(target===0&&Math.abs(filtered[i])<config.deadzone)filtered[i]=0;
+      }
+      if(elapsed>0)applyMotion(filtered,elapsed/16.67);
+    }
+    motionFrame=requestAnimationFrame(animateMotion);
   }
   async function poll(serial){
     if(!connected||serial!==motionEpoch)return;
@@ -122,8 +137,7 @@
       const data=await response.json();if(!connected||serial!==motionEpoch)return;
       if(data.state==='error'||data.state==='disconnected'){reset();status('SpaceMouse: '+(data.message||data.state),true);return}
       raw=Array.isArray(data.axes)&&data.axes.length===6?data.axes.map(x=>Number.isFinite(x)?x:0):[0,0,0,0,0,0];
-      const now=performance.now(),dt=Math.min(50,now-last)/16.67;last=now;
-      if(!document.hidden&&document.hasFocus()&&document.activeElement?.tagName!=='INPUT'&&document.activeElement?.tagName!=='TEXTAREA')applyMotion(raw,dt);
+      sampleAt=performance.now();
       control.textContent=data.state==='connected'?'Disconnect '+data.name:'Connecting SpaceMouse…';
       if(settings.open)settings.querySelector('#ez_sm_readout').textContent=raw.join(' | ');
       motionTimer=setTimeout(()=>poll(serial),25);
@@ -133,7 +147,7 @@
     control.disabled=true;
     try{
       if(connected){reset();await command('disconnect');return}
-      await command('connect');connected=true;last=performance.now();poll(++motionEpoch);
+      await command('connect');connected=true;last=performance.now();sampleAt=0;poll(++motionEpoch);motionFrame=requestAnimationFrame(animateMotion);
     }catch(e){reset();status('SpaceMouse: '+e.message,true)}
     finally{control.disabled=false}
   };
