@@ -55,6 +55,41 @@ try:
         pts=json.loads(page.locator('#f_points').input_value());assert len(pts)==4,pts
         assert pts[0][1]==pts[1][1] and pts[1][0]==pts[2][0] and pts[2][1]==pts[3][1],pts
         page.locator('#finish_sketch').click();ready();page.locator('[data-feature="extrude"]').click();apply();assert volume()>1900
+        # Direct viewport selection and inline driving dimensions, then downstream regeneration.
+        page.locator('#new').click();ready();page.evaluate("model.units='mm'")
+        page.locator('#new_sketch').click()
+        box=page.locator('#canvas').bounding_box()
+        # Click the actual projected Top plane, not the legacy Properties button.
+        x,y=page.evaluate("""()=>{const s=Math.min(120,Math.max(12,Math.min(W(),H())*.23/view.zoom));return project([s/2,s/2,0])}""")[:2]
+        page.mouse.move(box['x']+x,box['y']+y);page.mouse.click(box['x']+x,box['y']+y)
+        assert page.evaluate("draft.type==='sketch' && draft.plane==='XY'")
+        page.locator('[data-profile=rectangle]').click()
+        # Double-click the rendered width dimension below the rectangle.
+        x,y=page.evaluate("()=>{const p=sketchProject([draft.x,draft.y-draft.h/2]);return [p[0],p[1]+32]}")
+        page.mouse.dblclick(box['x']+x,box['y']+y)
+        inline=page.locator('#profile_inline_dimension');inline.wait_for();inline.fill('25');inline.press('Enter')
+        assert abs(page.evaluate('draft.w')-25)<1e-6
+        page.locator('#f_h').fill('10');page.locator('#finish_sketch').click();ready()
+        page.locator('[data-feature=extrude]').click();apply();assert abs(volume()-2500)<.02
+        # Edit a native circle diameter through the displayed dimension.
+        page.locator('#new').click();ready();page.evaluate("model.units='mm'")
+        page.locator('#new_sketch').click();page.locator('[data-plane=XY]').click();page.locator('[data-profile=circle]').click()
+        x,y=page.evaluate("()=>{const p=sketchProject([draft.x,draft.y]);return [p[0],p[1]+32]}")
+        page.mouse.dblclick(box['x']+x,box['y']+y)
+        inline=page.locator('#profile_inline_dimension');inline.wait_for();inline.fill('20');inline.press('Enter')
+        assert abs(page.evaluate('draft.r')-10)<1e-6
+        page.locator('#cancel_sketch').click()
+        # Multi-entity circle: D, select, place, enter, then finish a solver-backed sketch.
+        page.locator('#new_sketch').click();page.locator('[data-plane=XY]').click()
+        page.locator('#multi_entity_start').click();page.locator('#entity_circle').click()
+        def click_sketch(pt):
+            x,y=page.evaluate('(p)=>sketchProject(p)',pt);page.mouse.click(box['x']+x,box['y']+y)
+        click_sketch([0,0]);click_sketch([10,0])
+        page.keyboard.press('d');click_sketch([10,0]);click_sketch([23,12])
+        inline=page.locator('#sketch_inline_dimension');inline.wait_for();inline.fill('24');inline.press('Enter')
+        page.wait_for_function("draft.region_constraints?.some(c=>c.type==='radius' && Math.abs(c.value-12)<1e-6)")
+        page.locator('#finish_sketch').click();ready()
+        assert page.evaluate("model.features.at(-1).region_constraints.some(c=>c.type==='radius' && Math.abs(c.value-12)<1e-6)")
         # Exercise real projection controls, no injected geometry receipts.
         page.evaluate("""async()=>await commit({version:1,units:'mm',features:[
             {id:'ps',type:'sketch',name:'Projection base',kind:'rectangle',plane:'XY',x:0,y:0,w:40,h:20,offset:0},
