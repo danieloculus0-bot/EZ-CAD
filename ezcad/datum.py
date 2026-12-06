@@ -32,6 +32,22 @@ def three_point_plane(a,b,c):
         raise ValueError('Three-point plane requires noncollinear points')
     return cq.Plane(a,xDir=ab.normalized(),normal=n.normalized())
 
+def coplanar_edge_plane(a,b,c,d):
+    """Plane containing two distinct straight supporting lines."""
+    u,v=b-a,d-c
+    if min(u.Length,v.Length)<1e-7:
+        raise ValueError('Select two nonzero straight edges')
+    u,v=u.normalized(),v.normalized()
+    n=u.cross(v)
+    if n.Length<1e-7:
+        n=u.cross(c-a)
+        if n.Length<1e-7:
+            raise ValueError('Collinear edges do not define a unique plane')
+    n=n.normalized()
+    if max(abs((c-a).dot(n)),abs((d-a).dot(n)))>1e-6:
+        raise ValueError('Selected edges are skew; choose coplanar straight edges')
+    return cq.Plane(a,xDir=u,normal=n)
+
 def edge_angle_plane(p,a,b,angle):
     axis=(b-a)
     if axis.Length<1e-7:
@@ -93,7 +109,7 @@ def materialize(features, resolve_face=None, resolve_edge=None):
             offset=length(f.get('offset',0))
             method=f.get('datum_method')
             if method:
-                if method not in ('face_offset','midplane','three_point','edge_angle','plane_offset','parallel_point'):
+                if method not in ('face_offset','midplane','three_point','edge_angle','plane_offset','parallel_point','coplanar_edges'):
                     raise ValueError('Unknown graphical work plane method')
                 if any(f.get(key) for key in ('datum_ref','point_ref','axis_ref','tilt_x','tilt_y')):
                     raise ValueError('Choose a single work plane definition')
@@ -105,6 +121,18 @@ def materialize(features, resolve_face=None, resolve_edge=None):
                         p=cq.Plane(point_source(f.get('point_source'),index),xDir=p.xDir,normal=p.zDir)
                     else:
                         p=offset_plane(p,offset)
+                    planes[f['id']]=(base,0,p)
+                    out.append(f)
+                    continue
+                if method=='coplanar_edges':
+                    sources=f.get('edge_sources')
+                    if abs(offset)>1e-9 or not isinstance(sources,list) or len(sources)!=2 or resolve_edge is None:
+                        raise ValueError('Select two straight edges with no additional offset')
+                    if sources[0]==sources[1]:
+                        raise ValueError('Select two distinct straight edges')
+                    a,b=resolve_edge(sources[0],index)
+                    c,d=resolve_edge(sources[1],index)
+                    p=coplanar_edge_plane(a,b,c,d)
                     planes[f['id']]=(base,0,p)
                     out.append(f)
                     continue
