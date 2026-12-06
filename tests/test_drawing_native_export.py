@@ -18,6 +18,28 @@ def model():
 
 
 class NativeDrawingExportTests(unittest.TestCase):
+    def test_flexible_view_layout_and_dependency_guard(self):
+        part=model()
+        original=copy.deepcopy(part)
+        layout={'base':'FRONT','breaks':[],'visible':['FRONT']}
+        options={'scale':1,'view_alignment':layout,'view_offsets':{'FRONT':[3,-2]}}
+        def preview(**changes):
+            return execute(dict(model=part,format='DRAWING_PREVIEW',drawing=dict(options,**changes)))
+        data=preview()
+        self.assertEqual(set(data['view_frames']),{'FRONT'})
+        self.assertEqual(set(data['placement_frames']),{'TOP','FRONT','RIGHT','ISO'})
+        self.assertEqual({r['view'] for r in data['point_targets']},{'FRONT'})
+        root=ET.fromstring(data['svg'])
+        self.assertEqual({n.get('data-view') for n in root.iter() if n.get('data-edge')},{'FRONT'})
+        with self.assertRaisesRegex(ValueError,'dependent dimensions'):
+            preview(dimensions=[dict(id='width',axis='X',precision=3,plus=.005,minus=.002)])
+        with self.assertRaisesRegex(ValueError,'exceeds usable drawing area'):
+            preview(view_offsets={'FRONT':[10,0]})
+        restored=preview(view_alignment={'base':'FRONT','breaks':['TOP'],'visible':['FRONT','TOP']},
+                         view_offsets={'FRONT':[3,-2],'TOP':[0,0]})
+        self.assertEqual(set(restored['view_frames']),{'FRONT','TOP'})
+        self.assertEqual(part,original)
+
     def test_third_angle_view_alignment_and_explicit_break(self):
         part=model()
         original=copy.deepcopy(part)
