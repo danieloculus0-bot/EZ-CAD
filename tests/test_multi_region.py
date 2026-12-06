@@ -54,3 +54,68 @@ class MultiRegion(unittest.TestCase):
         m['features'][:0]=[s,{'id':'plate','type':'extrude','sketch':'base','distance':5}]
         m['features'][-1]['operation']='cut'
         self.assertAlmostEqual(rebuild(m).Volume(),12000-365,places=5)
+
+    def extent_fixture(self, offset=0):
+        m={'version':1,'units':'in','features':[
+            {'id':'base','type':'sketch','kind':'rectangle','plane':'XY','x':0,'y':0,'w':40,'h':20},
+            {'id':'plate','type':'extrude','sketch':'base','distance':10},
+            {'id':'holes','type':'sketch','kind':'regions','plane':'XY','offset':offset,'regions':[
+                {'id':'left','outer':square(-15,-2,4)},
+                {'id':'right','outer':square(7,-2,4)},
+                {'id':'unused','outer':square(-2,-2,4)}]}]}
+        return m
+
+    def test_through_all_selected_regions_survive_thickness_edits(self):
+        for direction,offset in [('forward',0),('reverse',20),('both',5)]:
+            with self.subTest(direction=direction):
+                m=self.extent_fixture(offset)
+                m['features'].append({'id':'cut','type':'extrude','sketch':'holes',
+                    'operation':'cut','extent':'through_all','direction':direction,
+                    'region_ids':['left','right']})
+                for thickness in (10,16):
+                    m['features'][1]['distance']=thickness
+                    reopened=json.loads(json.dumps(m))
+                    shape=rebuild(reopened)
+                    self.assertTrue(shape.isValid())
+                    self.assertEqual(len(shape.Solids()),1)
+                    self.assertAlmostEqual(shape.Volume(),(800-32)*thickness,places=5)
+                    for z in (.1,thickness-.1):
+                        self.assertFalse(shape.isInside(cq.Vector(-13,0,z),1e-6))
+                        self.assertFalse(shape.isInside(cq.Vector(9,0,z),1e-6))
+                        self.assertTrue(shape.isInside(cq.Vector(0,0,z),1e-6))
+
+    def test_to_face_tracks_native_parallel_cap(self):
+        from ezcad.kernel import preview
+        m=self.extent_fixture()
+        cap=next(f['ref'] for f in preview(m)['face_meshes']
+                 if f['ref']['topology']['role']==['mid','mid','max'])
+        m['features'].append({'id':'cut','type':'extrude','sketch':'holes',
+            'operation':'cut','extent':'to_face','termination_face':cap,
+            'region_ids':['left','right']})
+        for thickness in (10,18):
+            m['features'][1]['distance']=thickness
+            shape=rebuild(json.loads(json.dumps(m)))
+            self.assertTrue(shape.isValid())
+            self.assertAlmostEqual(shape.Volume(),768*thickness,places=5)
+        # The opposite cap lies on the profile plane; it is not an extent.
+        m=self.extent_fixture()
+        bottom=next(f['ref'] for f in preview(m)['face_meshes']
+                    if f['ref']['topology']['role']==['mid','mid','min'])
+        m['features'].append({'id':'cut','type':'extrude','sketch':'holes',
+            'operation':'cut','extent':'to_face','termination_face':bottom,
+            'region_ids':['left','right']})
+        with self.assertRaisesRegex(ValueError,'lies on the sketch plane'):
+            rebuild(m)
+
+    def test_termination_validation_and_multiregion_taper(self):
+        for fields,message in [
+            ({'operation':'join','extent':'through_all'},'cuts only'),
+            ({'operation':'cut','extent':'through_all','direction':'sideways'},'Unknown Through All direction'),
+            ({'operation':'join','extent':'one_side','distance':3,'taper':5},'untapered'),
+        ]:
+            with self.subTest(fields=fields):
+                m=self.extent_fixture()
+                m['features'].append({'id':'e','type':'extrude','sketch':'holes',
+                    'region_ids':['left','right'],**fields})
+                with self.assertRaisesRegex(ValueError,message):
+                    rebuild(m)
