@@ -50,6 +50,27 @@ class NativeJointConversion(unittest.TestCase):
         with self.assertRaises(ValueError):asm.pose({'b':16})
         self.assertAlmostEqual(rebuild(result).Volume(),math.pi*1500,places=5)
 
+    def test_fully_constrained_pair_becomes_rigid_native_joint(self):
+        model,row,_=fixture()
+        model['document_kind']='assembly'
+        model['features'][0]['grounded']=False
+        model['features'][1]['grounded']=True
+        model['mechanical_relationships']['simultaneous']['constraints'].extend([
+            row('mate','top','base',4),row('parallel','X','X')])
+        before=copy.deepcopy(model)
+        self.assertEqual(candidate(apply(model)[1][0])['kind'],'fixed')
+        out=execute({'operation':'mechanical_joint_conversion','model':model,
+                     'joint':{'kind':'fixed','min':0,'max':0,'samples':1}})
+        self.assertEqual(model,before)
+        child=out['model']['features'][1]
+        self.assertEqual(child['joint']['kind'],'fixed')
+        self.assertFalse(child['grounded'])
+        self.assertTrue(out['model']['features'][0]['grounded'])
+        self.assertEqual(child['parent'],'a')
+        self.assertEqual(len(out['conversion']['frames']),1)
+        self.assertLess(out['conversion']['max_position_difference_mm'],1e-6)
+        self.assertTrue(rebuild(out['model']).isValid())
+
     def test_revolute_and_fail_closed_conversion(self):
         model,row,r=fixture()
         model['mechanical_relationships']['simultaneous']['constraints'].append(row('mate','top','base',4))

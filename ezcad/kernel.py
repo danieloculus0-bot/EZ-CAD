@@ -86,11 +86,12 @@ def materialize_constrained_regions(sketch):
     """Re-evaluate persistent constraints before using cached region geometry."""
     if not sketch.get('region_constraints') and not sketch.get('region_patterns'):
         return sketch
-    from .entity_constraints import solve_entities
+    from .entity_constraints import solve_sketch_entities
     from .region_arrangement import detect_regions
     entities=sketch['region_entities']
+    construction=sketch.get('region_construction',[])
     if sketch.get('region_constraints'):
-        entities, report = solve_entities(entities, sketch['region_constraints'], projected=sketch.get('region_projected_entities') if sketch.get('region_edge_source') else None)
+        entities,construction,report = solve_sketch_entities(entities, sketch['region_constraints'], construction=construction, projected=sketch.get('region_projected_entities') if sketch.get('region_edge_source') else None)
     from .sketch_patterns import expand_patterns
     expanded=expand_patterns(entities,sketch.get('region_patterns',[]))
     if any(isinstance(e,dict) for e in expanded):
@@ -100,11 +101,26 @@ def materialize_constrained_regions(sketch):
         rows=detect_regions(expanded)
     from .region_identity import retain_line_region_ids
     rows=retain_line_region_ids(sketch.get('region_materialized_entities',sketch['region_entities']),sketch['regions'],expanded,rows)
-    return {**sketch,'region_entities':entities,'region_materialized_entities':expanded,'regions':rows,'region_partition':True}
+    return {**sketch,'region_entities':entities,'region_construction':construction,'region_materialized_entities':expanded,'regions':rows,'region_partition':True}
 
-def rebuild(model, projection_receipts=None, holes=None):
+def validate_document_kind(model):
+    """Typed native documents reject cross-kind features; legacy files remain valid."""
+    kind = model.get('document_kind')
+    if kind is None:
+        return
+    if kind not in ('part', 'assembly'):
+        raise ValueError('Unknown native document type')
+    features = model.get('features', [])
+    if kind == 'part' and any(f.get('type') == 'component' for f in features):
+        raise ValueError('Part documents cannot contain component occurrences; create a New Assembly')
+    if kind == 'assembly' and any(f.get('type') != 'component' for f in features):
+        raise ValueError('Assembly documents accept component occurrences only; create or edit a separate Part')
+
+
+def rebuild(model, projection_receipts=None, holes=None, occurrence_shapes=None):
     """Regenerate the model. ``holes``, if a dict, receives each hole
     feature resolved to the concrete entry offset and depth actually cut."""
+    validate_document_kind(model)
     from .parameters import resolve as resolve_parameters
     if model.get('closed_loop') is not None:
         from .closed_loop import refresh_loop
@@ -127,7 +143,12 @@ def rebuild(model, projection_receipts=None, holes=None):
         raise ValueError('Maximum 200 features in this prototype')
     if any(f.get("type")=="component" and not f.get("suppressed") for f in features):
         from .motion import Assembly
-        return Assembly(model, rebuild).compound()
+        assembly = Assembly(model, rebuild)
+        if occurrence_shapes is not None:
+            poses = assembly.pose()
+            occurrence_shapes.update(poses)
+            return cq.Compound.makeCompound(list(poses.values()))
+        return assembly.compound()
     from .datum import materialize
     features, datum_planes, _ = materialize(features)
     sketches = {}
@@ -218,7 +239,7 @@ def rebuild(model, projection_receipts=None, holes=None):
             if t in ('extrude', 'revolve', 'sweep', 'loft'):
                 if t != 'loft':
                     source_sketch=dependency(sketches,f.get('sketch'),'Sketch')
-                    if t!='extrude' or source_sketch.get('kind')!='regions':
+                    if t not in ('extrude','revolve') or source_sketch.get('kind')!='regions':
                         if f.get('region_ids') is not None:raise ValueError('Selected regions require a multi-region sketch; reselect profiles')
                         wp=profile(source_sketch)
                 if t == 'loft':
@@ -254,10 +275,44 @@ def rebuild(model, projection_receipts=None, holes=None):
                     angle = positive(f['angle'])
                     if angle > 360:
                         raise ValueError('Revolution angle cannot exceed 360°')
-                    s = sketches[f['sketch']]
-                    if s['kind'] in ('rectangle', 'circle', 'ellipse', 'slot'):
-                        wp = wp.center(-number(s['x']), -number(s['y']))
-                    solid = wp.revolve(angle, (0, 0), (0, 1), combine=False).val()
+                    s = source_sketch
+                    axis = f.get('axis_ref')
+                    if axis is None:
+                        start,end = (0,0),(0,1)
+                    else:
+                        if not isinstance(axis,dict) or axis.get('kind') not in ('construction','entity','polygon'):
+                            raise ValueError('Invalid revolve axis; reselect a sketch line')
+                        index=axis.get('index')
+                        kind=axis['kind']
+                        lines=s.get('region_construction',[]) if kind=='construction' else s.get('region_entities',[])
+                        if kind=='polygon':
+                            pts=s.get('points',[])
+                            lines=[[p,pts[(j+1)%len(pts)]] for j,p in enumerate(pts)]
+                        if type(index) is not int or not 0<=index<len(lines):
+                            raise ValueError('Revolve axis no longer exists; reselect')
+                        row=lines[index]
+                        if not isinstance(row,list) or len(row)!=2 or any(not isinstance(p,list) or len(p)!=2 for p in row):
+                            raise ValueError('Revolve axis must be a straight sketch line')
+                        start,end=tuple(number(v) for v in row[0]),tuple(number(v) for v in row[1])
+                        if math.dist(start,end)<1e-7:
+                            raise ValueError('Revolve axis is collapsed')
+                    if s['kind']=='regions':
+                        from .regions import selected_regions
+                        from .region_curves import wire
+                        plane=sketch_workplane(s).plane
+                        ids=f.get('region_ids')
+                        if ids is None and len(s.get('regions',[]))==1:ids=[s['regions'][0]['id']]
+                        rows=selected_regions(s,ids)
+                        a=plane.toWorldCoords((*start,0))
+                        b=plane.toWorldCoords((*end,0))
+                        solids=[cq.Solid.revolve(wire(outer,plane),[wire(h,plane) for h in holes],angle,a,b) for outer,holes in rows]
+                        solid=solids[0] if len(solids)==1 else solids[0].fuse(*solids[1:]).clean()
+                    else:
+                        if s['kind'] in ('rectangle', 'circle', 'ellipse', 'slot'):
+                            wp = wp.center(-number(s['x']), -number(s['y']))
+                        solid = wp.revolve(angle, start, end, combine=False).val()
+                    if not solid.isValid() or solid.Volume()<=1e-9:
+                        raise ValueError('Revolution did not create valid solid geometry')
                 op = f.get('operation', 'join')
                 shape = apply_tool(shape, solid, op, f.get('body_target'))
                 tools[fid] = (solid, op)
@@ -325,6 +380,26 @@ def rebuild(model, projection_receipts=None, holes=None):
                 tools[fid] = (solid, 'join')
             elif t == 'hole':
                 from .hole_extent import hole_solid
+                if f.get('center_ref') is not None:
+                    ref=f['center_ref']
+                    if not isinstance(ref,dict):raise ValueError('Invalid hole center reference')
+                    s=dependency(sketches,ref.get('sketch'),'Hole center sketch')
+                    index=ref.get('index')
+                    if s.get('kind')=='circle' and index==0:
+                        center=[number(s['x']),number(s['y'])]
+                    else:
+                        entities=s.get('region_entities',[])
+                        if type(index) is not int or not 0<=index<len(entities) or not isinstance(entities[index],dict) or 'circle' not in entities[index]:
+                            raise ValueError('Linked hole center missing; reselect sketch circle')
+                        center=[number(v) for v in entities[index]['circle'][:2]]
+                    plane=sketch_workplane(s).plane
+                    world=plane.toWorldCoords((*center,0))
+                    candidates=[(name,cq.Plane.named(name)) for name in PLANES]
+                    matches=[(name,p) for name,p in candidates if p.zDir.dot(plane.zDir)>1-1e-7]
+                    if len(matches)!=1:raise ValueError('Linked hole sketch requires a supported principal-plane normal')
+                    name,target=matches[0]
+                    f={**f,'plane':name,'x':world.dot(target.xDir),'y':world.dot(target.yDir),
+                       'offset':world.dot(target.zDir),'start':'surface'}
                 resolved_hole, solid = hole_solid(f, shape)
                 if holes is not None:
                     holes[fid] = resolved_hole
@@ -428,6 +503,7 @@ def history_prefix(model, feature_id):
     return {**model, 'features': features[:ids[0]]}
 
 def preview(model, before_feature=None, history_before=None):
+    validate_document_kind(model)
     from .parameters import resolve as resolve_parameters
     model, _ = resolve_parameters(model)
     if history_before is not None:
@@ -437,7 +513,7 @@ def preview(model, before_feature=None, history_before=None):
         # Resolve the complete parameter graph before slicing feature history:
         # an earlier dimension may depend on a later named dimension.
         ids = [i for i, f in enumerate(model.get('features', []))
-               if f['id'] == before_feature and f['type'] in ('fillet', 'chamfer', 'shell', 'sketch','press_pull','offset_face','extrude')]
+               if f['id'] == before_feature and f['type'] in ('fillet', 'chamfer', 'shell', 'sketch','press_pull','offset_face','extrude','hole')]
         if len(ids) != 1:
             raise ValueError('Unknown edge or face treatment feature')
         model = {**model, 'features': model['features'][:ids[0]]}
@@ -447,7 +523,9 @@ def preview(model, before_feature=None, history_before=None):
     sheet=sheet_active(model)
     projections={}
     holes = {}
-    shape = rebuild(model, projection_receipts=projections, holes=holes)
+    occurrence_shapes = {} if model.get('document_kind') == 'assembly' else None
+    shape = rebuild(model, projection_receipts=projections, holes=holes,
+                    occurrence_shapes=occurrence_shapes)
     if model.get('sheet_flat_view'):
         if sheet:shape=sheet_build(model,True)
         elif len([f for f in model['features'] if not f.get('suppressed')])==1 and any(f['type']=='sheet_metal' and not f.get('suppressed') for f in model['features']):
@@ -497,6 +575,19 @@ def preview(model, before_feature=None, history_before=None):
         edge_refs.append(persistent_reference(e, context))
         pts, _ = e.sample(2 if e.geomType() == 'LINE' else 36)
         edges.append([list(p.toTuple()) for p in pts])
+    # These meshes use the exact already-solved occurrence transforms. They
+    # are display-only, not independent solids or additional feature rebuilds.
+    occurrence_meshes = []
+    triangle_count = 0
+    for fid, occurrence in (occurrence_shapes or {}).items():
+        ov, ot = occurrence.tessellate(.12, .15)
+        triangle_count += len(ot)
+        if triangle_count > 200000:
+            occurrence_meshes = []
+            break
+        occurrence_meshes.append({'component': fid,
+                                  'vertices': [list(v.toTuple()) for v in ov],
+                                  'triangles': [list(t) for t in ot]})
     callouts = []
     if holes and not model.get('sheet_flat_view') and not surface:
         try:
@@ -504,7 +595,7 @@ def preview(model, before_feature=None, history_before=None):
             callouts = model_callouts(model, shape, holes)
         except Exception:
             callouts = []
-    return {'hole_callouts':callouts,'surface_document':surface,'projected_geometry':projected,'projection_source':source_id,'construction':construction,'datums':datums,'sketch_frames':frames,'conversions':conversions,'sheet':sheet_info(model) if sheet else None,'sheet_flat_view':bool(model.get('sheet_flat_view')), 'vertices': [list(v.toTuple()) for v in verts], 'triangles': [list(t) for t in faces], 'edges': edges, 'edge_refs': edge_refs, 'face_meshes': face_meshes,
+    return {'hole_callouts':callouts,'surface_document':surface,'projected_geometry':projected,'projection_source':source_id,'construction':construction,'datums':datums,'sketch_frames':frames,'conversions':conversions,'sheet':sheet_info(model) if sheet else None,'sheet_flat_view':bool(model.get('sheet_flat_view')), 'vertices': [list(v.toTuple()) for v in verts], 'triangles': [list(t) for t in faces], 'edges': edges, 'edge_refs': edge_refs, 'face_meshes': face_meshes, 'occurrence_meshes': occurrence_meshes,
             'properties': {'volume': sum(s.Volume() for s in shape.Solids()) if surface else shape.Volume(), 'area': shape.Area(), 'solids': len(shape.Solids()),
                            'bounds': [bb.xlen, bb.ylen, bb.zlen], 'center': list(bb.center.toTuple())}}
 

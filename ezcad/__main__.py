@@ -77,6 +77,8 @@ class Handler(BaseHTTPRequestHandler):
             self.send(200, HTML.with_name('assembly-mates.js').read_bytes(), 'application/javascript; charset=utf-8')
         elif self.path == '/workshop.js':
             self.send(200, HTML.with_name('workshop.js').read_bytes(), 'application/javascript; charset=utf-8')
+        elif self.path == '/sheet-unfold':
+            self.send(200, HTML.with_name('sheet_unfold.html').read_bytes(), 'text/html; charset=utf-8')
         elif self.path == '/':
             self.send(200, HTML.read_bytes(), 'text/html; charset=utf-8')
         else:
@@ -107,7 +109,7 @@ class Handler(BaseHTTPRequestHandler):
                     or self.headers.get_all('Transfer-Encoding', [])):
                 raise ValueError('Invalid request framing')
             n = int(lengths[0])
-            if not 0 < n < (35_000_000 if self.path=='/api/fair' else 90_000_000 if self.path=='/api/multiview' else 14_000_000 if self.path=='/api/generation' else 16_000_000 if self.path in ('/api/rebuild','/api/export','/api/fea') else 4_000_000):
+            if not 0 < n < (35_000_000 if self.path=='/api/fair' else 90_000_000 if self.path=='/api/multiview' else 14_000_000 if self.path=='/api/generation' else 16_000_000 if self.path in ('/api/rebuild','/api/export','/api/fea','/api/sheet-unfold') else 4_000_000):
                 raise ValueError('Invalid request size')
             previous_timeout = self.connection.gettimeout()
             try:
@@ -159,7 +161,7 @@ class Handler(BaseHTTPRequestHandler):
             with LOCK:
                 if self.path=='/api/hardware':
                     from .agent import execute
-                    if data.get('operation') not in ('hardware_stack_plan','hardware_stack_place','bolt_pattern_place','gear_pair_place','hardware_mate_detach','radial_support_plan','radial_support_place','mate_faces','mate_suggest','mate_solve','mate_save','mate_remove','mate_refresh','mate_pick_geometry','mate_motion_info','mate_motion_move','loop_save','loop_refresh','loop_remove','loop_drive_info','loop_drive'):
+                    if data.get('operation') not in ('hardware_stack_plan','hardware_stack_place','hardware_pattern_plan','hardware_pattern_place','bolt_pattern_place','gear_pair_place','hardware_mate_detach','radial_support_plan','radial_support_place','mate_faces','mate_suggest','mate_solve','mate_save','mate_remove','mate_refresh','mate_pick_geometry','mate_motion_info','mate_motion_move','loop_save','loop_refresh','loop_remove','loop_drive_info','loop_drive'):
                         raise ValueError('Unsupported hardware operation')
                     self.send(200,json.dumps(execute(data),allow_nan=False).encode(),'application/json')
                 elif self.path == '/api/fea':
@@ -214,16 +216,17 @@ class Handler(BaseHTTPRequestHandler):
                         payload={'candidates':edge_candidates(shape,prefix,target)}
                     self.send(200,json.dumps(payload,allow_nan=False).encode(),'application/json')
                 elif self.path == '/api/sketch-constraints':
-                    from .entity_constraints import solve_entities
-                    entities,report=solve_entities(data['segments'],data['constraints'],drag=data.get('drag'),projected=data.get('projected'))
-                    self.send(200,json.dumps({'entities':entities,'report':report},allow_nan=False).encode(),'application/json')
+                    from .entity_constraints import solve_sketch_entities
+                    entities,construction,report=solve_sketch_entities(data['segments'],data['constraints'],construction=data.get('construction'),drag=data.get('drag'),projected=data.get('projected'))
+                    self.send(200,json.dumps({'entities':entities,'construction':construction,'report':report},allow_nan=False).encode(),'application/json')
                 elif self.path == '/api/sketch-regions':
                     from .region_arrangement import detect_regions
                     entities=data['segments']
                     report=None
+                    construction=data.get('construction',[])
                     if data.get('constraints'):
-                        from .entity_constraints import solve_entities
-                        entities,report=solve_entities(entities,data['constraints'],projected=data.get('projected'))
+                        from .entity_constraints import solve_sketch_entities
+                        entities,construction,report=solve_sketch_entities(entities,data['constraints'],construction=construction,projected=data.get('projected'))
                     from .sketch_patterns import expand_patterns
                     expanded=expand_patterns(entities,data.get('patterns',[])) if data.get('patterns') else entities
                     if isinstance(expanded,list) and any(isinstance(e,dict) for e in expanded):
@@ -235,7 +238,7 @@ class Handler(BaseHTTPRequestHandler):
                     if isinstance(previous,dict):
                         from .region_identity import retain_line_region_ids
                         rows=retain_line_region_ids(previous.get('entities'),previous.get('regions'),expanded,rows)
-                    self.send(200,json.dumps({'regions':rows,'entities':entities,'expanded':expanded,'report':report},allow_nan=False).encode(),'application/json')
+                    self.send(200,json.dumps({'regions':rows,'entities':entities,'construction':construction,'expanded':expanded,'report':report},allow_nan=False).encode(),'application/json')
                 elif self.path == '/api/rebuild':
                     model=data['model']
                     if model.get('closed_loop') is not None:
@@ -244,14 +247,20 @@ class Handler(BaseHTTPRequestHandler):
                     if model.get('assembly_mates'):
                         from .persistent_mates import refresh_mates
                         model=refresh_mates(model)
+                    if model.get('component_patterns'):
+                        from .component_patterns import refresh_patterns
+                        model=refresh_patterns(model)
                     if model.get('hardware_mates'):
                         from .hardware import refresh_hardware
                         model=refresh_hardware(model)
                     geometry_model={k:v for k,v in model.items() if k not in ('hardware_mates','assembly_mates','closed_loop')}
                     result = preview(geometry_model, before_feature=data.get('before_feature'), history_before=data.get('history_before'))
-                    if model.get('hardware_mates') or model.get('assembly_mates') or model.get('closed_loop'):
+                    if model.get('hardware_mates') or model.get('assembly_mates') or model.get('closed_loop') or model.get('component_patterns'):
                         result['resolved_model']=model
                     self.send(200, json.dumps(result).encode(), 'application/json')
+                elif self.path == '/api/sheet-unfold':
+                    from .sheet_unfold import execute as sheet_unfold
+                    self.send(200, json.dumps(sheet_unfold(data), allow_nan=False).encode(), 'application/json')
                 elif self.path == '/api/gear':
                     from .gears import dimensions, pair
                     result = pair(data['gear'],data['mate']) if 'mate' in data else dimensions(data['gear'])

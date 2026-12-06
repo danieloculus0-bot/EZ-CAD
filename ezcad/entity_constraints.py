@@ -97,6 +97,70 @@ def solve_entities(entities,constraints,drag=None,projected=None):
                     v=float(c.get('value'))
                     if not math.isfinite(v) or not TOL<v<=1e6:raise ValueError('Invalid dimension')
                     out.append(size(x,i)-v)
+            elif t=='line_angle':
+                if kinds[i]!='line':raise ValueError('Line direction requires a straight line')
+                value=float(c.get('value'))
+                if not math.isfinite(value) or not 0<=value<360:
+                    raise ValueError('Line direction must be in [0, 360) degrees')
+                target=math.radians(value)
+                u=direction(x,i,'start')
+                out.extend([u[0]-math.cos(target),u[1]-math.sin(target)])
+            elif t=='centerline_diameter':
+                # Construction lines are fixed sketch references, not material
+                # entities. Store their endpoints with the dimension so the
+                # solver and native regeneration use the same infinite axis.
+                axis=c.get('axis')
+                if not isinstance(axis,list) or len(axis)!=2:
+                    raise ValueError('Select a construction centerline')
+                start,end=map(_vec,axis)
+                if _norm(end-start)<=TOL:
+                    raise ValueError('Centerline must have nonzero length')
+                value=float(c.get('value'))
+                side=c.get('side',1)
+                if not math.isfinite(value) or not TOL<value<=1e6 or side not in (-1,1):
+                    raise ValueError('Invalid centerline diameter')
+                out.append(_cross(_unit(end-start),point(x,i,ra)-start)-side*value/2)
+            elif t=='parallel_distance':
+                j=idx(c,'b')
+                if i==j or kinds[i]!='line' or kinds[j]!='line':
+                    raise ValueError('Parallel spacing requires two distinct lines')
+                value=float(c.get('value'));side=c.get('side',1)
+                if not math.isfinite(value) or not 0<=value<=1e6 or side not in (-1,1):
+                    raise ValueError('Invalid parallel spacing')
+                u,w=direction(x,i,'start'),direction(x,j,'start')
+                out.extend([_cross(u,w),_cross(u,row(x,j)[:2]-q[:2])-side*value])
+            elif t=='point_line_distance':
+                j=idx(c,'b')
+                if i==j or kinds[j]!='line':raise ValueError('Select a point and a separate straight line')
+                value=float(c.get('value'))
+                side=c.get('side',1)
+                if not math.isfinite(value) or not 0<=value<=1e6 or side not in (-1,1):
+                    raise ValueError('Invalid point-to-line distance')
+                line=row(x,j)
+                # Signed perpendicular distance to the infinite supporting line.
+                # Preserving the selected side avoids a mirror solution.
+                out.append(_cross(_unit(line[2:]-line[:2]),point(x,i,ra)-line[:2])-side*value)
+            elif t in ('distance','distance_x','distance_y','angle'):
+                j=idx(c,'b')
+                v=float(c.get('value'))
+                if t=='angle':
+                    if i==j or kinds[i]!='line' or kinds[j]!='line':raise ValueError('Angle requires two distinct lines')
+                    if not math.isfinite(v) or not 0<v<180:raise ValueError('Angle must be between 0 and 180 degrees')
+                    u,w=direction(x,i,ra),direction(x,j,rb)
+                    # Oriented angle, preserving the chosen side of the initial geometry.
+                    side=c.get('side',1)
+                    if side not in (-1,1):raise ValueError('Invalid angle side')
+                    target=math.radians(v)*side
+                    out.extend([_cross(u,w)-math.sin(target),float(np.dot(u,w))-math.cos(target)])
+                else:
+                    if i==j and ra==rb:raise ValueError('Select two distinct points')
+                    if not math.isfinite(v) or v>1e6 or (v<=TOL if t=='distance' else v<0):raise ValueError('Invalid distance')
+                    d=point(x,j,rb)-point(x,i,ra)
+                    if t=='distance':out.append(_norm(d)-v)
+                    else:
+                        side=c.get('side',1)
+                        if side not in (-1,1):raise ValueError('Invalid distance side')
+                        out.append(d[0 if t=='distance_x' else 1]-side*v)
             else:
                 j=idx(c,'b')
                 if i==j:raise ValueError('Constraint requires two distinct entities')
@@ -140,9 +204,25 @@ def solve_entities(entities,constraints,drag=None,projected=None):
     if not np.isfinite(initial).all():raise ValueError('Nonfinite constraint residual')
     x=x0
     if len(initial) and np.max(np.abs(initial))>1e-9:
-        fit=least_squares(residual,x0,bounds=(lo,hi),max_nfev=400,ftol=1e-12,xtol=1e-12,gtol=1e-12)
+        def solve(seed):
+            return least_squares(residual,seed,bounds=(lo,hi),max_nfev=400,ftol=1e-12,xtol=1e-12,gtol=1e-12)
+        def valid(fit):
+            return fit.success and np.max(np.abs(residual(fit.x)),initial=0)<=TOL
+        fit=solve(x0)
+        if not valid(fit) and any(c.get('type')=='line_angle' for c in constraints):
+            # A 180-degree reversal can be a stationary point of the unit-vector
+            # residual. Retry with the requested direction as an initial seed.
+            # Every constraint is still evaluated on the final solution.
+            seed=x0.copy()
+            for c in constraints:
+                if c.get('type')!='line_angle':continue
+                i=idx(c,'a')
+                q=row(seed,i)
+                theta=math.radians(float(c['value']))
+                q[2:]=q[:2]+size(seed,i)*np.array([math.cos(theta),math.sin(theta)])
+            if np.all(seed>=lo) and np.all(seed<=hi):fit=solve(seed)
         x=fit.x
-        if not fit.success or np.max(np.abs(residual(x)),initial=0)>TOL:raise ValueError('Conflicting or unsolved entity constraints')
+        if not valid(fit):raise ValueError('Conflicting or unsolved entity constraints')
     for i,k in enumerate(kinds):
         if k=='line' and size(x,i)<TOL:raise ValueError('Constraint collapsed a line')
     for c in constraints:
@@ -214,3 +294,52 @@ def solve_entities(entities,constraints,drag=None,projected=None):
     else:
         rank=0;fixed=[False]*len(slices)
     return solved,{'rank':rank,'degrees_of_freedom':len(x)-rank,'max_residual':float(np.max(np.abs(f),initial=0)),'fixed_entities':fixed}
+
+
+def solve_sketch_entities(entities, constraints, construction=None, drag=None, projected=None):
+    """Resolve dimensioned reference lines before solving material geometry.
+
+    A construction line is an anchored reference: its first endpoint stays
+    fixed, and its undimensioned length/direction is preserved. Indexed
+    centerline constraints follow the resulting reference, not a stale copy.
+    Construction lines never participate in material-region detection.
+    """
+    axes=copy.deepcopy(construction or [])
+    if not isinstance(axes,list) or len(axes)>100:
+        raise ValueError('Invalid construction geometry')
+    if not isinstance(constraints,list) or len(constraints)>200:
+        raise ValueError('Invalid constraint count')
+    material=[]
+    settings={}
+    for c in constraints:
+        if not isinstance(c,dict):raise ValueError('Invalid constraint')
+        kind=c.get('type')
+        if kind not in ('construction_length','construction_angle'):
+            material.append(copy.deepcopy(c));continue
+        i=c.get('axis_index')
+        if type(i) is not int or not 0<=i<len(axes):
+            raise ValueError('Construction reference missing; reselect')
+        values=settings.setdefault(i,{})
+        if kind in values:raise ValueError('Duplicate construction dimension')
+        value=float(c.get('value'))
+        if not math.isfinite(value) or not (TOL<value<=1e6 if kind=='construction_length' else 0<=value<360):
+            raise ValueError('Invalid construction dimension')
+        values[kind]=value
+    for i,values in settings.items():
+        axis=axes[i]
+        if not isinstance(axis,list) or len(axis)!=2:raise ValueError('Invalid construction line')
+        a,b=map(_vec,axis);v=b-a
+        if _norm(v)<=TOL:raise ValueError('Collapsed construction line')
+        length=values.get('construction_length',_norm(v))
+        theta=math.radians(values['construction_angle']) if 'construction_angle' in values else math.atan2(v[1],v[0])
+        end=a+length*np.array([math.cos(theta),math.sin(theta)])
+        axes[i]=[a.tolist(),_vec(end).tolist()]
+    for c in material:
+        if c.get('type')=='centerline_diameter' and 'axis_index' in c:
+            i=c['axis_index']
+            if type(i) is not int or not 0<=i<len(axes):raise ValueError('Centerline reference missing; reselect')
+            c['axis']=copy.deepcopy(axes[i])
+    if not entities and not material and drag is None:
+        return [],axes,{'rank':0,'degrees_of_freedom':0,'max_residual':0.0,'fixed_entities':[]}
+    solved,report=solve_entities(entities,material,drag=drag,projected=projected)
+    return solved,axes,report

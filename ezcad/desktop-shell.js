@@ -50,9 +50,17 @@ const spacer=document.createElement('div');spacer.className='spacer';quick.appen
 const sessionNote=document.createElement('span');sessionNote.className='tag';sessionNote.textContent='EXPLICIT SAVE';quick.append(sessionNote);
 const empty=()=>({version:1,units:'in',features:[]});
 const fingerprint=m=>JSON.stringify(m);
+const newDocumentId=()=>Array.from(crypto.getRandomValues(new Uint8Array(16)),n=>n.toString(16).padStart(2,'0')).join('');
+const validDocumentId=id=>typeof id==='string'&&/^[a-f0-9]{32}$/.test(id);
+// Explicit native document kinds coexist with legacy, untyped .ezcad files.
+const nativeKind=name=>/\.ezasm$/i.test(name)?'assembly':/\.ezpt$/i.test(name)?'part':null;
+$('file').accept='.ezcad,.json,.EZpt,.EZasm';
+$('component_file').accept='.ezcad,.json,.EZpt,.EZasm';
 const documents=[{id:uid(),name:documentName,saved:fingerprint(model),model:null}];
 let active=documents[0], pending=0, changing=false, menuOpen=null;
 const recent=[]; // Only explicitly opened or saved documents, never autosaved drafts.
+// Drawing sessions bind to this tab, not its filename or current selection.
+window.ezDrawingSourceState=()=>({id:active.id,ready:!changing&&!pending&&!draft});
 function dirty(doc=active){
     return fingerprint(doc===active?model:doc.model)!==doc.saved;
 }
@@ -82,6 +90,8 @@ function install(doc){
 function switchTo(doc){
     if(doc===active||blocked())return;
     snapshot();install(doc);
+    // Reconcile the live open definitions when returning to an assembly.
+    if(model.document_kind==='assembly')refreshOpenSources();
 }
 function pristine(){
     return !dirty()&&!model.features.length&&documentName==='Untitled part'&&!history.length&&!future.length;
@@ -95,6 +105,10 @@ async function openTab(next,name,source=null){
     if(!next||next.version!==1||!Array.isArray(next.features)||!['in','mm',undefined].includes(next.units)){
         status('Invalid native CAD document',true);return false;
     }
+    const fileKind=nativeKind(name);
+    if(fileKind&&next.document_kind&&fileKind!==next.document_kind){status('Filename does not match the native document type',true);return false}
+    if(fileKind&&!next.document_kind)next={...next,document_kind:fileKind};
+    if(next.document_kind&&!next.document_id)next={...next,document_id:newDocumentId()};
     const reuse=pristine();
     if(!reuse&&documents.length>=12){status('Close a document before opening another (12 tab limit)',true);return false}
     changing=true;refresh();
@@ -112,18 +126,38 @@ async function openTab(next,name,source=null){
     }finally{changing=false;refresh()}
 }
 function newTab(){return openTab(empty(),'Untitled part')}
-function openFile(){if(!blocked())$('file').click()}
+function newNativeTab(kind){return openTab({...empty(),document_kind:kind,document_id:newDocumentId()},'Untitled '+kind)}
+function openFile(){if(!blocked()){$('file').accept='.ezcad,.json,.EZpt,.EZasm,.EZdrw';$('file').click()}}
 async function readFile(file,name=file.name){
     if(blocked())return;
     changing=true;status('Opening document…');refresh();
     let next;
     try{next=JSON.parse(await file.text())}catch(e){status(e.message,true);return}
     finally{changing=false;refresh()}
-    await openTab(next,name,file);
+    if(next?.kind==='native-drawing'||/\.ezdrw$/i.test(name)){
+        if(typeof window.ezOpenNativeDrawing!=='function'){status('Drawing editor unavailable',true);return;}
+        await window.ezOpenNativeDrawing(next,name);return;
+    }
+    if(await openTab(next,name,file)&&model.document_kind==='assembly')await refreshOpenSources();
 }
+window.ezDrawingLocateSource=async matches=>{
+    if(blocked())return 'blocked';
+    const original=active,originalModel=model, tabs=documents.slice();
+    const hits=[];
+    for(const doc of tabs)if(await matches(doc===active?model:doc.model))hits.push(doc);
+    if(active!==original||model!==originalModel||tabs.length!==documents.length||tabs.some((d,i)=>documents[i]!==d)||blocked())return 'blocked';
+    if(hits.length!==1)return hits.length?'ambiguous':'missing';
+    if(hits[0]!==active){snapshot();install(hits[0]);}
+    return 'found';
+};
+window.ezDrawingOpenSource=async (next,name,file)=>{
+    if(blocked())return false;
+    return await openTab(next,name,file);
+};
 function closeTab(doc){
     if(blocked())return;
     if(dirty(doc)&&!confirm('Close '+(doc===active?documentName:doc.name)+' without saving its changes?'))return;
+    if(window.ezDrawingBeforeSourceClose?.(doc.id)===false)return;
     if(doc!==active){documents.splice(documents.indexOf(doc),1);refresh();return}
     if(documents.length===1){
         // Keep the last tab intact if an empty document cannot be generated.
@@ -137,15 +171,15 @@ function closeTab(doc){
     install(documents[Math.min(index,documents.length-1)]);
 }
 function nativeName(name){
-    const clean=String(name).trim().replace(/\.(ezcad|json)$/i,'');
+    const clean=String(name).trim().replace(/\.(ezcad|json|ezpt|ezasm)$/i,'');
     if(!clean||/[<>:"/\\|?*\x00-\x1f]/.test(clean)||clean.endsWith('.')||clean.length>180)throw Error('Enter a valid document filename');
     if (/^(?:CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(?:\.|$)/i.test(clean)||clean.endsWith(' '))throw Error('Choose a Windows-compatible document filename');
-    return clean+'.ezcad';
+    return clean+(model.document_kind==='assembly'?'.EZasm':model.document_kind==='part'?'.EZpt':'.ezcad');
 }
 function saveDocument(as=false){
     if(blocked())return false;
     try{
-        let name=documentName==='Untitled part'?'part.ezcad':nativeName(documentName);
+        let name=nativeName(documentName==='Untitled part'?'part':documentName==='Untitled assembly'?'assembly':documentName);
         if(as){
             const value=prompt('Save native CAD document as',name);
             if(value===null)return false;name=nativeName(value);
@@ -164,12 +198,301 @@ commit=async function(...args){
     try{return await coreCommit(...args)}
     finally{pending--;refresh()}
 };
+// Source identity survives renames and repeated placements. The embedded
+// native definition is an explicitly labelled last-known cache for offline use.
+function sourceTabs(id){
+    if(!validDocumentId(id))return [];
+    return documents.filter(d=>(d===active?model:d.model)?.document_id===id);
+}
+function currentSource(tab){return tab===active?model:tab.model}
+function linkedOccurrences(doc=model){return doc.features.filter(f=>f.type==='component'&&f.source_link)}
+function sourceIdentity(doc){return doc?.version===1&&Array.isArray(doc.features)&&validDocumentId(doc.document_id)&&['part','assembly'].includes(doc.document_kind)}
+// Resolve every open definition through all cached levels, including closed
+// intermediate assemblies. Work on a copy; never mutate source tabs.
+function resolveSourceTree(doc,overrides=new Map(),useTabs=true){
+    let count=0;
+    function visit(input,ancestors,depth){
+        if(depth>12)throw Error('Nested assembly depth exceeds 12');
+        if(input.document_id&&ancestors.has(input.document_id))throw Error('Circular assembly reference');
+        const chain=new Set(ancestors);if(input.document_id)chain.add(input.document_id);
+        const next=copy(input);
+        for(const f of next.features){
+            if(f.type!=='component')continue;
+            if(++count>500)throw Error('Expanded assembly exceeds 500 occurrences');
+            if(!f.document||!Array.isArray(f.document.features))throw Error('Missing component definition');
+            if(f.source_link){
+                const id=f.source_link.document_id;
+                const tabs=useTabs?sourceTabs(id):[];
+                if(!overrides.has(id)&&tabs.length>1)throw Error('Close duplicate source tabs before refreshing '+f.source_link.filename);
+                const t=tabs[0],replacement=overrides.get(id)||(t?{source:currentSource(t),name:t.name}:null);
+                if(replacement){
+                    if(!sourceIdentity(replacement.source)||replacement.source.document_id!==id||replacement.source.document_kind!==f.document.document_kind)throw Error('Wrong linked source document identity or type');
+                    f.document=replacement.source;f.source_link={document_id:id,filename:replacement.name};
+                }
+            }
+            f.document=visit(f.document,chain,depth+1);
+        }
+        return next;
+    }
+    return visit(doc,new Set(),0);
+}
+function occurrenceAt(doc,path){
+    let f;
+    for(const id of path){f=doc.features.find(x=>x.id===id&&x.type==='component');if(!f)return null;doc=f.document}
+    return f;
+}
+async function refreshOpenSources(){
+    if(blocked()||model.document_kind!=='assembly')return;
+    try{
+        const next=resolveSourceTree(model);
+        if(fingerprint(next)!==fingerprint(model))await commit(next,selected);
+    }catch(e){status(e.message,true)}
+}
+const relinkInput=document.createElement('input');
+relinkInput.type='file';relinkInput.id='assembly_relink_file';relinkInput.accept='.EZpt,.EZasm,.ezcad,.json';relinkInput.hidden=true;document.body.append(relinkInput);
+let relinkRequest=null;
+function requestRelink(id){
+    if(blocked())return;
+    const path=Array.isArray(id)?id:[id];
+    relinkRequest={base:model,path};relinkInput.click();
+}
+relinkInput.onchange=async()=>{
+    const request=relinkRequest,file=relinkInput.files[0];relinkRequest=null;relinkInput.value='';
+    if(!request||!file)return;
+    try{
+        const source=JSON.parse(await file.text());
+        if(model!==request.base||blocked())return;
+        const f=occurrenceAt(model,request.path);
+        if(!f?.source_link||!sourceIdentity(source)||source.document_id!==f.source_link.document_id||source.document_kind!==f.document.document_kind)throw Error('Wrong source document identity; select the original linked document or its revised copy');
+        const open=sourceTabs(source.document_id);
+        if(open.length>1||open.length===1&&fingerprint(currentSource(open[0]))!==fingerprint(source))throw Error('Close the different open revision of this part before relinking');
+        const next=resolveSourceTree(model,new Map([[source.document_id,{source,name:file.name}]]));
+        if(fingerprint(next)!==fingerprint(model))await commit(next,request.path[0]);
+        else status('Linked source matches cached definition');
+    }catch(e){status(e.message,true)}
+};
+const originalInsert=$('component_file').onchange;
+$('component_file').onchange=async()=>{
+    if(model.document_kind!=='assembly')return originalInsert();
+    const file=$('component_file').files[0],base=model;
+    $('component_file').value='';
+    if(!file||blocked())return;
+    try{
+        let source=JSON.parse(await file.text());
+        if(model!==base||blocked())return;
+        if(source.version!==1||!Array.isArray(source.features))throw Error('Select a native Part or Assembly');
+        const linked=sourceIdentity(source);
+        if((source.document_kind==='assembly'||source.features.some(f=>f.type==='component'))&&(!linked||source.document_kind!=='assembly'))throw Error('Nested assemblies require a saved native Assembly with persistent identity');
+        let sourceName=file.name;
+        if(linked){
+            const tabs=sourceTabs(source.document_id);
+            if(tabs.length>1)throw Error('Close duplicate source tabs before placing this part');
+            if(tabs.length===1){source=currentSource(tabs[0]);sourceName=tabs[0].name;}
+            const previous=model.features.find(f=>f.source_link?.document_id===source.document_id);
+            if(previous&&fingerprint(previous.document)!==fingerprint(source))throw Error('Refresh the existing linked occurrences before placing a revised source');
+        }
+        if(!linked&&!confirm('This legacy part has no persistent identity. Insert an embedded copy instead?'))return;
+        if(linked)source=resolveSourceTree(source);
+        const existing=model.features.find(f=>f.source_link?.document_id===source.document_id&&linked);
+        if(existing&&fingerprint(existing.document)!==fingerprint(source))throw Error('Refresh linked occurrences before placing this updated definition');
+        // Validate proposed hierarchy before displaying an insertion draft.
+        const trial=copy(model);trial.features.push({id:'pending-occurrence',type:'component',document:source,...(linked?{source_link:{document_id:source.document_id,filename:sourceName}}:{})});
+        resolveSourceTree(trial,new Map(),false);
+        const first=!model.features.some(f=>f.type==='component');
+        const occurrence={id:uid(),type:'component',name:file.name,document:source,tx:0,ty:0,tz:0,rx:0,ry:0,rz:0,grounded:first};
+        if(linked)occurrence.source_link={document_id:source.document_id,filename:sourceName};
+        draft=occurrence;mode='model';renderForm();draw();
+    }catch(e){status(e.message,true)}
+};
+async function toggleGround(id){
+    if(blocked())return;
+    const next=copy(model),f=next.features.find(x=>x.id===id);
+    if(!f||f.type!=='component')return;
+    if(f.parent||(f.joint?.kind||'fixed')!=='fixed'){status('Only root rigid components can be grounded',true);return}
+    if(next.assembly_mates?.length||next.closed_loop||next.hardware_mates?.length||next.mechanical_relationships?.placements?.length){
+        status('Edit the existing directed assembly constraints before changing grounding',true);return
+    }
+    f.grounded=!f.grounded;
+    const simultaneous=next.mechanical_relationships?.simultaneous;
+    if(simultaneous){
+        simultaneous.grounded=next.features.filter(x=>x.type==='component'&&!x.suppressed&&x.grounded).map(x=>x.id);
+        if(!simultaneous.grounded.length){status('Ground another component before releasing the last anchor of this constraint network',true);return}
+    }
+    await commit(next,id);
+}
+// Called by the existing model-browser context menu, retaining its mouse and
+// keyboard behaviour. No second context menu or competing tree renderer.
+function componentPatternPanel(seed,record=null){
+    if(blocked())return;
+    const base=model,host=$('form'),id=record?.id||uid();
+    host.innerHTML='<section id="cp_panel"><h3>Component Pattern</h3><label>Type<select id="cp_kind"><option value="rectangular">Rectangular</option><option value="circular">Circular</option><option value="hole">Follow hole pattern</option></select></label><div id="cp_fields"></div><p id="cp_result" role="status"></p><div class="actions"><button id="cp_apply" class="primary">Apply pattern</button><button id="cp_cancel">Cancel</button></div></section>';
+    const panel=$('cp_panel'),active=()=>model===base&&$('cp_panel')===panel;
+    const report=t=>{if(active())$('cp_result').textContent=t};
+    $('cp_kind').value=record?.kind||'rectangular';
+    function fields(){
+        const root=$('cp_fields');root.replaceChildren();
+        function field(id,label,value,choices=null){
+            const l=document.createElement('label');l.textContent=label;
+            const el=document.createElement(choices?'select':'input');el.id=id;
+            if(choices)for(const v of choices){const o=document.createElement('option');o.value=v;o.textContent=v;el.append(o)}
+            else el.type='text';el.value=String(value);l.append(el);root.append(l);
+        }
+        const unit=lengthUnit();
+        if($('cp_kind').value==='rectangular'){
+            field('cp_plane','Pattern plane',record?.plane||'XY',['XY','XZ','YZ']);
+            field('cp_nx','First direction count',record?.nx||2);field('cp_ny','Second direction count',record?.ny||1);
+            field('cp_dx','First direction spacing ('+unit+')',displayLength(record?.dx??25.4));field('cp_dy','Second direction spacing ('+unit+')',displayLength(record?.dy??25.4));
+        }else if($('cp_kind').value==='hole'){
+            const drivers=base.features.filter(f=>f.id!==seed.id&&f.type==='component'&&!f.suppressed&&!f.pattern_owner&&!f.parent&&(f.document?.features||[]).some(p=>['linear_pattern','circular_pattern'].includes(p.type)&&!p.suppressed));
+            field('cp_driver','Hole-pattern component',record?.driver||drivers[0]?.id||'',drivers.map(f=>f.id));
+            const driver=$('cp_driver');
+            for(const o of driver.options)o.textContent=drivers.find(f=>f.id===o.value)?.name||o.value;
+            field('cp_feature','Native hole pattern','',[]);
+            const feature=$('cp_feature');
+            function choices(){feature.replaceChildren();const doc=drivers.find(f=>f.id===driver.value)?.document;
+                for(const p of doc?.features||[]){if(p.suppressed||!['linear_pattern','circular_pattern'].includes(p.type)||!doc.features.some(h=>h.id===p.source&&h.type==='hole'&&!h.suppressed))continue;
+                    const o=document.createElement('option');o.value=p.id;o.textContent=p.name||p.id;feature.append(o)}
+                if([...feature.options].some(o=>o.value===record?.feature))feature.value=record.feature;
+            }
+            driver.onchange=choices;choices();
+        }else{
+            field('cp_axis','Origin axis',record?.axis||'Z',['X','Y','Z']);field('cp_count','Occurrence count',record?.count||4);
+            field('cp_angle','Total angle (degrees)',record?.angle??360);
+        }
+    }
+    $('cp_kind').onchange=fields;fields();
+    $('cp_cancel').onclick=()=>renderForm();
+    $('cp_apply').onclick=async()=>{
+        if(!active()||blocked())return;
+        const kind=$('cp_kind').value;
+        const rec=kind==='rectangular'?{id,seed:seed.id,kind,plane:$('cp_plane').value,nx:Number($('cp_nx').value),ny:Number($('cp_ny').value),dx:parseLength($('cp_dx').value),dy:parseLength($('cp_dy').value)}:kind==='hole'?{id,seed:seed.id,kind,driver:$('cp_driver').value,feature:$('cp_feature').value}:{id,seed:seed.id,kind,axis:$('cp_axis').value,count:Number($('cp_count').value),angle:Number($('cp_angle').value),center_mm:[0,0,0]};
+        if(Object.values(rec).some(x=>typeof x==='number'&&!Number.isFinite(x))){report('Enter valid pattern dimensions');return}
+        const next=copy(base);next.component_patterns=(next.component_patterns||[]).filter(p=>p.id!==id);next.component_patterns.push(rec);
+        $('cp_apply').disabled=true;
+        try{if(!await commit(next,seed.id)&&active())report('Pattern regeneration failed; original assembly retained.')}
+        finally{if(active())$('cp_apply').disabled=false}
+    };
+    if(record){
+        const remove=document.createElement('button');remove.textContent='Remove pattern';remove.id='cp_remove';
+        remove.onclick=async()=>{if(!active()||blocked())return;const next=copy(base);next.features=next.features.filter(f=>f.pattern_owner!==id);next.component_patterns=next.component_patterns.filter(p=>p.id!==id);if(!next.component_patterns.length)delete next.component_patterns;await commit(next,seed.id)};
+        panel.append(remove);
+    }
+}
+window.ezAssemblyOccurrenceCommands=(f,command)=>{
+    if(f.type!=='component'||model.document_kind!=='assembly')return;
+    const patterns=(model.component_patterns||[]).filter(p=>p.seed===f.id||p.id===f.pattern_owner);
+    if(!f.pattern_owner)command('component_pattern','Pattern component…',()=>componentPatternPanel(f));
+    for(const [i,p] of patterns.entries())command('edit_pattern_'+i,'Edit '+p.kind+' pattern…',()=>componentPatternPanel(model.features.find(x=>x.id===p.seed),p));
+    if(!f.pattern_owner)command('grounded',f.grounded?'✓ Grounded':'Grounded',()=>toggleGround(f.id));
+    if(f.source_link){command('open_definition','Open source definition',()=>openDefinition([f.id]));command('relink','Locate / refresh linked source…',()=>requestRelink(f.id));}
+};
+async function openDefinition(path){
+    if(blocked())return;
+    const f=occurrenceAt(model,path);
+    if(!f?.source_link)return;
+    const tabs=sourceTabs(f.source_link.document_id);
+    if(tabs.length>1){status('Close duplicate source tabs before opening definition',true);return}
+    if(tabs.length===1){switchTo(tabs[0]);return}
+    // Opening a cached definition is explicit; no claim of disk resolution.
+    if(await openTab(copy(f.document),f.source_link.filename)){
+        if(model.document_kind==='assembly')await refreshOpenSources();
+        status('Opened cached source definition; save explicitly to update a file');
+    }
+}
+// Extend the shared model browser with disclosure rows, not a second tree.
+const occurrenceDisclosure=new Map();
+const treeStyle=document.createElement('style');
+treeStyle.textContent='#tree .ez-occurrence-branch{margin-left:14px;border-left:1px solid #48545b;padding-left:5px}#tree .ez-occurrence-row{display:flex;align-items:center;gap:4px;min-width:0;padding:2px 0}#tree .ez-occurrence-label{flex:1;text-align:left;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;padding:3px 4px;background:transparent;border:0}#tree .ez-occurrence-toggle{flex:none;padding:2px 5px;font-size:11px}#tree .ez-occurrence-row small{color:var(--muted);font-size:10px}';
+document.head.append(treeStyle);
+function disclosureKey(path){return JSON.stringify([model.document_id||active.id,...path])}
+function isExpanded(path){return occurrenceDisclosure.get(disclosureKey(path))===true}
+function toggleDisclosure(path){occurrenceDisclosure.set(disclosureKey(path),!isExpanded(path));renderTree()}
+function disclosure(path,name){
+    const button=document.createElement('button');button.type='button';button.className='ez-occurrence-toggle';
+    button.textContent=isExpanded(path)?'▾':'▸';button.setAttribute('aria-expanded',String(isExpanded(path)));
+    button.setAttribute('aria-label','Expand or collapse '+name);button.dataset.occurrencePath=JSON.stringify(path);
+    button.onclick=e=>{e.stopPropagation();if(blocked())return;toggleDisclosure(path);
+        [...$('tree').querySelectorAll('.ez-occurrence-toggle')].find(b=>b.dataset.occurrencePath===JSON.stringify(path))?.focus()};
+    button.ondblclick=e=>e.stopPropagation();
+    button.onkeydown=e=>{if(e.key===' '||e.key==='Enter')e.stopPropagation()};
+    return button;
+}
+function occurrenceBranch(doc,parentPath){
+    const branch=document.createElement('div');branch.className='ez-occurrence-branch';
+    for(const f of doc.features.filter(x=>x.type==='component')){
+        const path=[...parentPath,f.id],name=f.name||f.id,nested=f.document?.document_kind==='assembly';
+        const row=document.createElement('div');row.className='ez-occurrence-row';row.dataset.occurrencePath=JSON.stringify(path);
+        if(nested)row.append(disclosure(path,name));
+        const label=document.createElement('button');label.type='button';label.className='ez-occurrence-label';
+        label.textContent=(f.grounded?'⚓ ':'')+name;label.title=path.join(' / ')+' · '+(f.source_link?'Open source definition':'Embedded part');
+        label.disabled=!f.source_link;label.onclick=()=>openDefinition(path);row.append(label);
+        if(f.source_link){
+            const locate=document.createElement('button');locate.type='button';locate.textContent='…';locate.className='ez-occurrence-toggle';
+            locate.setAttribute('aria-label','Locate source for '+name);locate.onclick=()=>requestRelink(path);row.append(locate);
+        }
+        if(f.suppressed)row.style.opacity='.55';
+        branch.append(row);
+        if(nested&&isExpanded(path))branch.append(occurrenceBranch(f.document,path));
+    }
+    return branch;
+}
+const baseOccurrenceTree=renderTree;
+renderTree=function(){
+    baseOccurrenceTree();
+    if(model.document_kind!=='assembly')return;
+    const tree=$('tree'),rows=[...tree.children].filter(n=>n.classList.contains('node'));
+    for(const [i,f] of model.features.entries()){
+        if(f.type!=='component'||f.document?.document_kind!=='assembly')continue;
+        const row=rows.find(n=>n.dataset.featureId===f.id)||rows[i];if(!row)continue;
+        const path=[f.id];row.prepend(disclosure(path,f.name||f.id));
+        if(isExpanded(path))row.after(occurrenceBranch(f.document,path));
+    }
+};
+const baseOccurrenceEdit=edit;
+edit=function(f){
+    if(f?.pattern_owner){
+        const p=(model.component_patterns||[]).find(x=>x.id===f.pattern_owner);
+        if(p){componentPatternPanel(model.features.find(x=>x.id===p.seed),p);return}
+    }
+    return baseOccurrenceEdit(f)
+};
+const previousRenderForm=renderForm;
+renderForm=function(){
+    previousRenderForm();
+    if(model.document_kind!=='assembly')return;
+    if(draft?.type==='component'){
+        const form=$('form');
+        if(draft.source_link){
+            const p=[...form.querySelectorAll('p')].find(p=>p.textContent.includes('Imported part history is embedded'));
+            if(p)p.textContent='Linked native '+(draft.document.document_kind==='assembly'?'assembly':'part')+' · cached geometry retained for offline access.';
+        }
+        if(draft.grounded){
+            for(const id of ['f_tx','f_ty','f_tz','f_rx','f_ry','f_rz','joint_parent','joint_kind','joint_axis','joint_pivot','joint_min','joint_max','joint_value']){
+                const el=$(id);if(el)el.disabled=true;
+            }
+            const note=document.createElement('p');note.textContent='Grounded at its placement. Right-click the occurrence to toggle Grounded after insertion.';form.append(note);
+        }
+    }else if(!draft){
+        const f=model.features.find(x=>x.id===selected&&x.type==='component');
+        if(!f)return;
+        const form=$('form'),p=document.createElement('p');
+        p.textContent=f.grounded?'Grounded':'Not grounded';form.append(p);
+        if(f.source_link){
+            const tabs=sourceTabs(f.source_link.document_id),info=document.createElement('p');
+            info.textContent=(tabs.length===1?'Source open':tabs.length>1?'Ambiguous source tabs; close duplicates':'Source not open · cached geometry')+' · '+f.source_link.filename;form.append(info);
+            const button=document.createElement('button');button.id='assembly_relink';button.textContent='Locate / refresh linked source…';button.onclick=()=>requestRelink(f.id);form.append(button);
+        }
+    }
+};
 const coreUndo=undo,coreRedo=redo;
 undo=async function(){if(blocked()||!history.length)return;await coreUndo();refresh()};
 redo=async function(){if(blocked()||!future.length)return;await coreRedo();refresh()};
 save=()=>saveDocument(false);
 $('new').onclick=newTab;$('open').onclick=openFile;$('save').onclick=save;
 $('file').onchange=()=>{const input=$('file'),file=input.files[0];input.value='';if(file)readFile(file)};
+$('add_component').addEventListener('click',e=>{
+    if(model.document_kind==='part'){e.preventDefault();e.stopImmediatePropagation();status('Create a New Assembly to place components',true)}
+},true);
 $('undo').onclick=undo;$('redo').onclick=redo;
 $('qa_undo').onclick=undo;$('qa_redo').onclick=redo;$('qa_fit').onclick=()=>fit();
 function command(id){return ()=>{if(!blocked())$(id)?.click()}}
@@ -204,7 +527,10 @@ function menu(label,items){
     });
 }
 menu('File',()=>[
-    ['New','Ctrl+N',newTab,false,'ez_file_new'],['Open…','Ctrl+O',openFile,false,'ez_file_open'],
+    ['New','Ctrl+N',newTab,false,'ez_file_new'],
+    ['New Part','',()=>newNativeTab('part'),false,'ez_file_new_part'],
+    ['New Assembly','',()=>newNativeTab('assembly'),false,'ez_file_new_assembly'],
+    ['Open…','Ctrl+O',openFile,false,'ez_file_open'],
     ['Save','Ctrl+S',()=>saveDocument(),false,'ez_file_save'],['Save As…','Ctrl+Shift+S',()=>saveDocument(true),false,'ez_file_save_as'],
     ['Close Document','Ctrl+W',()=>closeTab(active),false,'ez_file_close'],null,
     ['Export…','',command('export')],['Drawing…','',command('drawing')],null,
