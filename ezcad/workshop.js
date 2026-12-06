@@ -2872,3 +2872,73 @@ style.textContent=`
     }finally{ctx.restore()}
   };
 })();
+
+
+// Physical properties are independent of the displayed part color. Assignments
+// use the ordinary document transaction, preserving native save and undo/redo.
+(()=>{
+  const stats=$('ez_geometry_stats')||document.querySelector('.stats');
+  if(!stats)return;
+  const panel=document.createElement('div');panel.id='native_part_material';
+  const button=document.createElement('button');button.type='button';button.id='part_material_edit';button.textContent='Material / Appearance';
+  const summary=document.createElement('p');summary.id='part_material_summary';summary.style.cssText='font-size:11px;color:var(--muted);margin:6px 0';
+  panel.append(button,summary);stats.append(panel);
+  const densityFactor=.45359237/(.0254**3);
+  const fmtValue=n=>Number(n.toPrecision(7));
+  const supported=()=>!mesh.hybrid&&!mesh.surface_document&&!model.features.some(f=>!f.suppressed&&['component','mesh_body','faceted_brep'].includes(f.type));
+  function refresh(){
+    const p=mesh.part_properties,material=p?.material,imperial=lengthUnit()==='in';
+    button.disabled=!!draft||!supported()||!p;
+    if(!supported()){summary.textContent='Physical mass unavailable for this document type';return}
+    if(!material){summary.textContent='Material unassigned · mass not calculated';return}
+    let label=material.name+' · '+fmtValue(material.density_kg_m3/(imperial?densityFactor:1))+' '+(imperial?'lb/in³':'kg/m³');
+    if(Number.isFinite(p.mass_kg))label+=' · Mass '+fmtValue(p.mass_kg/(imperial?.45359237:1))+' '+(imperial?'lb':'kg');
+    if(p.center_of_mass_mm)label+=' · COM ('+p.center_of_mass_mm.map(x=>fmtValue(x/lengthScale())).join(', ')+') '+lengthUnit();
+    summary.textContent=label;
+  }
+  button.onclick=()=>{
+    if(draft||!supported())return;
+    const base=model,props=mesh.part_properties||{},presets=mesh.material_presets||{},imperial=lengthUnit()==='in';
+    const factor=imperial?densityFactor:1,unit=imperial?'lb/in³':'kg/m³';
+    const dialog=document.createElement('dialog');dialog.id='part_material_dialog';
+    dialog.style.cssText='color:#e1e7e9;background:#20272c;border:1px solid #52666e;border-radius:8px;width:min(430px,90vw);padding:16px';
+    dialog.innerHTML='<h3>Part properties</h3><p>Material determines calculated mass. Appearance changes only the viewport color.</p>'+
+      '<div class="field"><label for="part_material_preset">Physical material</label><select id="part_material_preset"></select></div>'+
+      '<div class="field"><label for="part_material_name">Material name</label><input id="part_material_name" maxlength="100"></div>'+
+      '<div class="field"><label for="part_material_density">Density ('+unit+')</label><input id="part_material_density" type="number" step="any" min="0"></div>'+
+      '<p style="font-size:11px">Presets are nominal densities; enter an actual density if required.</p>'+
+      '<label><input id="part_appearance_enabled" type="checkbox"> Override viewport color</label>'+
+      '<div class="field"><label for="part_appearance_color">Appearance color</label><input id="part_appearance_color" type="color"></div>'+
+      '<p id="part_material_error" role="status" style="color:#ffb7a9"></p>'+
+      '<div class="actions"><button type="button" class="primary" id="part_material_apply">Apply</button><button type="button" id="part_material_cancel">Cancel</button></div>';
+    document.body.append(dialog);
+    const q=id=>dialog.querySelector('#'+id),preset=q('part_material_preset'),name=q('part_material_name'),density=q('part_material_density'),enabled=q('part_appearance_enabled'),color=q('part_appearance_color');
+    preset.append(new Option('Unassigned',''),new Option('Custom','custom'),...Object.entries(presets).map(([id,row])=>new Option(row[0],id)));
+    const current=props.material;
+    preset.value=current?'custom':'';
+    if(current){name.value=current.name;density.value=String(current.density_kg_m3/factor)}
+    enabled.checked=!!props.appearance;color.value='#'+(props.appearance?.color||[154,179,188]).map(v=>v.toString(16).padStart(2,'0')).join('');
+    function sync(){name.disabled=density.disabled=!preset.value;color.disabled=!enabled.checked}
+    preset.onchange=()=>{const p=presets[preset.value];if(p){name.value=p[0];density.value=String(p[1]/factor)}sync()};
+    enabled.onchange=sync;sync();
+    q('part_material_cancel').onclick=()=>dialog.close();
+    dialog.addEventListener('close',()=>dialog.remove(),{once:true});
+    q('part_material_apply').onclick=async()=>{
+      const error=q('part_material_error'),applyButton=q('part_material_apply');
+      if(model!==base||draft){error.textContent='Document changed; close and reopen part properties.';return}
+      const next=copy(base);
+      if(preset.value){
+        const d=Number(density.value)*factor;
+        if(!name.value.trim()||!Number.isFinite(d)||d<=0||d>100000){error.textContent='Enter a material name and positive density.';return}
+        next.material={name:name.value.trim(),density_kg_m3:d};
+      }else delete next.material;
+      if(enabled.checked)next.appearance={color:color.value.slice(1).match(/../g).map(v=>parseInt(v,16))};else delete next.appearance;
+      applyButton.disabled=true;
+      if(await commit(next,selected)){dialog.close()}else{applyButton.disabled=false;error.textContent=$('status').textContent}
+    };
+    dialog.showModal();
+  };
+  const prior=showMesh;showMesh=function(data,doFit=false){prior(data,doFit);refresh()};
+  const render=renderForm;renderForm=function(){const result=render();refresh();return result};
+  refresh();
+})();
