@@ -489,6 +489,52 @@ try:
         import csv,io
         records=list(csv.DictReader(io.StringIO(Path(ev.value.path()).read_text(encoding='utf-8'))))
         assert len(records)==3 and all(r['ACTUAL']=='' for r in records)
+        # Reopen a real mouse-authored dimension against a revised native part.
+        answers.append(True)
+        editor.get_by_role('button',name='Close',exact=True).click()
+        expect(editor).to_have_count(0)
+        prism={'version':1,'units':'in','features':[dict(f) for f in model['features'][:2]]}
+        assert page.evaluate('(m)=>commit(m,null)',prism)
+        with page.expect_response(lambda r:'/api/drawing' in r.url and r.request.method=='POST') as opened:
+            page.get_by_role('button',name='Drawing sheet editor').click()
+        assert opened.value.ok
+        with page.expect_response(lambda r:'/api/drawing' in r.url and r.request.method=='POST') as scaled:
+            editor.get_by_role('combobox',name='Drawing scale').select_option('1')
+        assert scaled.value.ok
+        refs=scaled.value.json()['point_targets']
+        def midpoint(role):
+            return next(r for r in refs if r['view']=='TOP' and r['t']==.5
+                        and r.get('native_edge',{}).get('role')==role)
+        answers.extend(['horizontal','3','.005,.002'])
+        editor.get_by_role('button',name='Point dimension',exact=True).click()
+        click(midpoint(['min','mid'])['point'])
+        click(midpoint(['max','mid'])['point'])
+        with page.expect_response(lambda r:'/api/drawing' in r.url and r.request.method=='POST') as width:
+            click([3,2.8])
+        assert width.value.ok
+        spec=width.value.request.post_data_json['drawing']['point_dimensions'][0]
+        assert all('native_edge' in spec[k] for k in ('first','second'))
+        assert width.value.json()['dimensions'][0]['nominal_text']=='1.000'
+        with page.expect_download() as ev:
+            editor.get_by_role('button',name='Save drawing setup',exact=True).click()
+        prism_setup=json.loads(Path(ev.value.path()).read_text(encoding='utf-8'))
+        editor.get_by_role('button',name='Close',exact=True).click()
+        expect(editor).to_have_count(0)
+        prism['features'][0]['w']=38.1
+        assert page.evaluate('(m)=>commit(m,null)',prism)
+        page.get_by_role('button',name='Drawing sheet editor').click()
+        svg.wait_for()
+        answers.append(True)
+        with page.expect_response(lambda r:'/api/drawing' in r.url and r.request.method=='POST') as revision:
+            load_setup(prism_setup)
+        assert revision.value.ok
+        assert revision.value.request.post_data_json['drawing']['point_dimensions'][0]==spec
+        d=revision.value.json()['dimensions'][0]
+        assert (d['nominal_text'],d['lower_text'],d['upper_text'])==('1.500','1.498','1.505')
+        expect(editor.locator('[data-point-dimension] text')).to_have_text('1.500 +0.005/-0.002')
+        expect(state).to_have_text('Unsaved drawing changes')
+        assert not answers,answers
+        assert not errors,errors
         browser.close()
         print('PASS: real browser rim, point and angular snapping, edit, Escape, physical labels, explicit setup and SVG export')
 finally:
