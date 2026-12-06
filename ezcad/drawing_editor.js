@@ -126,6 +126,7 @@ async function openEditor(initial=null){
     }
     node('sheet','Sheet 1 · ANSI '+sheet,'ANSI '+sheet+' · '+(sheet==='A'?'11 × 8.5 in':'17 × 11 in')+' · Scale '+(data.scale??scale??'Auto'));
     heading('Drawing views');
+    if(!Object.keys(data.view_frames||{}).length){const hint=document.createElement('p');hint.className='drawing-tree-hint';hint.textContent='No views placed. Use Base to insert the first view.';tree.append(hint)}
     for(const name of Object.keys(data.view_frames||{})){
       const suffix=viewAlignment?(name===viewAlignment.base?' · Base':viewAlignment.breaks.includes(name)?' · Alignment broken':' · Projected'):'';
       node('view:'+name,name+suffix,'Drawing view: '+name+'. Drag its label to reposition; right-click for alignment commands.');
@@ -153,7 +154,7 @@ async function openEditor(initial=null){
   const savedState=document.createElement('span');savedState.setAttribute('aria-live','polite');savedState.dataset.drawingSaveState='true';
   const sourceState=document.createElement('p');sourceState.dataset.drawingSourceState='true';sourceState.setAttribute('role','alert');sourceState.hidden=true;sourceState.style.cssText='color:#ffd27a;font-weight:bold';workspace.properties.prepend(sourceState);
   let cleanSnapshot=null,sourceDigest=null;
-  let viewOffsets={},viewAlignment=null,balloonPositions={},auxiliaryViews=[],drawingSketch=[];
+  let viewOffsets={},viewAlignment=initial||source.features.some(f=>f.type==='component'&&!f.suppressed)?null:{base:'FRONT',breaks:[],angle:'third',visible:[]},balloonPositions={},auxiliaryViews=[],drawingSketch=[];
   const undoHistory=[],redoHistory=[];
   let dragging=false;
   const undoBtn=btn('Undo drawing',()=>restoreHistory(undoHistory,redoHistory));
@@ -264,7 +265,7 @@ async function openEditor(initial=null){
       if(recordHistory&&previous&&canonical(previous)!==canonical(setup())){remember(undoHistory,previous);redoHistory.length=0;}
       sourceStale=false;updateSourceState();
       if(cleanSnapshot===null)markClean();else updateSavedState();
-      note.textContent='Drag view names or dimension labels to reposition; double-click dimensions to edit tolerances.';
+      note.textContent=Object.keys(data.view_frames||{}).length?'Select or drag a view; Dimension (D) selects an edge or two points. Double-click a dimension to edit.':'Blank ANSI '+sheet+' sheet. Select Base, choose orientation and scale, then click the sheet.';
       return true;
     }catch(err){if(!closed&&seq===request){select.value=sheet;modeSelect.value=displayMode;scaleSelect.value=scale===null?'auto':String(scale);note.textContent=err.message;
       if(sourceStale&&last&&(pointDimensions.length||holeDimensions.length||holeLocations.length)&&!overlay.querySelector('[data-reference-repair]')){
@@ -378,7 +379,9 @@ async function openEditor(initial=null){
     if((section&&kind!=='section')||(detail&&kind!=='detail')||(breakView&&kind!=='break')){
       note.textContent='Remove the existing auxiliary view first';return;
     }
-    if(Object.keys(viewOffsets).length){note.textContent='Reset view positions before adding an auxiliary view';return;}
+    if(viewAlignment?.visible&&(kind!=='section'||multi)){note.textContent='Detail, break and multiple auxiliary views currently require Automatic Layout';return;}
+    if(viewAlignment?.visible?.includes('ISO')&&kind==='section'){note.textContent='Remove the isometric view to free the section region';return;}
+    if(Object.keys(viewOffsets).length&&!(kind==='section'&&viewAlignment?.visible)){note.textContent='Reset view positions before adding an auxiliary view';return;}
     cancelSnap();closeMenu();
     const svg=paper.querySelector('svg'),frames=last.view_frames||{};
     const controls=document.createElement('div');controls.dataset.auxiliaryControls=kind;
@@ -1189,9 +1192,10 @@ async function openEditor(initial=null){
     if(!last||busy||closed)return;
     cancelSnap();closeMenu();
     const old=pointDimensions.find(d=>d.id===id);
+    const automatic=requestedDirection==='auto';
     const choice=requestedDirection||(old?.direction==='circle_diameter'?'circle_diameter':old?.direction==='angular'?'angular':prompt('Dimension direction: horizontal, vertical, aligned',old?.direction||'aligned'));
     if(choice===null)return;
-    const direction=choice.trim().toLowerCase();
+    let direction=automatic?'aligned':choice.trim().toLowerCase();
     if(!['horizontal','vertical','aligned','angular','circle_diameter'].includes(direction)){note.textContent='Invalid dimension direction';return;}
     const svg=paper.querySelector('svg'),diameter=direction==='circle_diameter';
     const refs=(last.point_targets||[]).filter(r=>!diameter||(r.sketch&&(!circleId||r.sketch===circleId)&&['bolt_circle','construction_circle'].includes(drawingSketch.find(s=>s.id===r.sketch)?.kind)&&[1,2,3,4].includes(r.t)));
@@ -1210,8 +1214,35 @@ async function openEditor(initial=null){
       const scored=refs.filter(r=>selected.every(s=>r.view===s.view&&dist(r.point,s.point)>1e-7)&&(!diameter||!first||r.sketch===first.sketch&&r.t===opposite[first.t])).map(r=>({r,d:dist(r.point,p)})).sort((a,b)=>a.d-b.d);
       return scored[0]?.d<=tolerance?scored[0].r:null;
     }
+    function edgePair(p){
+      if(!automatic||first)return null;
+      const m=svg.getScreenCTM(),tol=9/Math.max(.001,Math.hypot(m.a,m.b));
+      let best=null;
+      for(const r of refs.filter(r=>r.kind==='midpoint'&&r.edge)){
+        const ends=refs.filter(q=>q.view===r.view&&q.edge&&canonical(q.edge)===canonical(r.edge)&&q.kind==='endpoint');
+        if(ends.length!==2)continue;
+        const a=ends[0].point,b=ends[1].point,dx=b[0]-a[0],dy=b[1]-a[1],l=dx*dx+dy*dy;
+        if(l<1e-12)continue;
+        const t=((p[0]-a[0])*dx+(p[1]-a[1])*dy)/l;
+        if(t<.13||t>.87)continue;
+        const d=dist(p,[a[0]+t*dx,a[1]+t*dy]);
+        if(d<=tol&&(!best||d<best.d))best={ends,d};
+      }
+      return best?.ends||null;
+    }
+    function chooseDirection(p){if(!automatic||!first||!second)return;
+      const a=first.point,b=second.point,dx=Math.abs(b[0]-a[0]),dy=Math.abs(b[1]-a[1]);
+      if(dx<1e-8)direction='vertical';else if(dy<1e-8)direction='horizontal';else {
+        const outsideX=p[0]<Math.min(a[0],b[0])||p[0]>Math.max(a[0],b[0]);
+        const outsideY=p[1]<Math.min(a[1],b[1])||p[1]>Math.max(a[1],b[1]);
+        direction=outsideY&&!outsideX?'horizontal':outsideX&&!outsideY?'vertical':'aligned';
+      }
+    }
     function redraw(p){
       layer.replaceChildren();
+      if(p)chooseDirection(p);
+      const pair=p?edgePair(p):null;
+      if(pair)make('line',{x1:pair[0].point[0],y1:pair[0].point[1],x2:pair[1].point[0],y2:pair[1].point[1],stroke:'#147fbc','stroke-width':'.035','pointer-events':'none'});
       const hover=p&&!second?candidate(p):null;
       for(const r of refs){
         if((vertex||first)&&r.view!==(vertex||first).view)continue;
@@ -1247,11 +1278,11 @@ async function openEditor(initial=null){
       if(e.button!==0)return;e.preventDefault();e.stopImmediatePropagation();
       const p=point(e);
       if(angular&&!vertex){vertex=candidate(p);if(!vertex)return;note.textContent='Snap to a point on the first ray';}
-      else if(!first){first=candidate(p);if(!first)return;note.textContent=angular?'Snap to a point on the second ray':'Snap to second endpoint, midpoint, arc center or apex';}
+      else if(!first){const pair=edgePair(p);if(pair){[first,second]=pair;chooseDirection(p);note.textContent='Click to place dimension';}else{first=candidate(p);if(!first)return;note.textContent=angular?'Snap to a point on the second ray':'Select second point or endpoint';}}
       else if(!second){second=candidate(p);if(!second)return;note.textContent=angular?'Click to place the angular dimension arc':'Click to place point dimension';}
       else{
         cancelSnap();
-        try{const tol=toleranceInput(old,angular);if(!tol){note.textContent='Dimension cancelled';return;}
+        try{chooseDirection(p);const tol=automatic?{precision:3}:toleranceInput(old,angular);if(!tol){note.textContent='Dimension cancelled';return;}
           const ref=pointReference;
           const d={id:id||(globalThis.crypto?.randomUUID?.()||'point-'+Date.now()),view:first.view,first:ref(first),second:ref(second),direction,at:p,...(first.auxiliary_ref?{auxiliary_ref:clone(first.auxiliary_ref)}:{}),...(angular?{vertex:ref(vertex)}:{}),...tol};
           refresh(block,sheet,dimensions,ledger,annotations,scale,displayMode,section,detail,breakView,holeDimensions,holeLocations,[...pointDimensions.filter(v=>v.id!==id),d]);
@@ -1262,7 +1293,7 @@ async function openEditor(initial=null){
     const move=e=>redraw(point(e)),key=e=>{if(e.key==='Escape'){e.preventDefault();e.stopImmediatePropagation();cancelSnap();note.textContent='Dimension command cancelled';}};
     svg.addEventListener('pointermove',move);svg.addEventListener('click',click,true);document.addEventListener('keydown',key,true);
     snapSession={cleanup(){svg.removeEventListener('pointermove',move);svg.removeEventListener('click',click,true);document.removeEventListener('keydown',key,true);layer.remove();svg.style.cursor=cursor;}};
-    note.textContent=diameter?'Select opposite points on the same construction or bolt circle. Esc cancels.':angular?'Snap to the angle vertex. Esc cancels.':'Snap: endpoint □, midpoint △, arc center ○, arc apex ◇. Esc cancels.';redraw();
+    note.textContent=automatic?'Select an edge or two points, then click to place the dimension. Esc ends command.':diameter?'Select opposite points on the same construction or bolt circle. Esc cancels.':angular?'Snap to the angle vertex. Esc cancels.':'Snap: endpoint □, midpoint △, arc center ○, arc apex ◇. Esc cancels.';redraw();
   }
   function beginHoleGroup(id=null){
     if(!last||busy||closed||dragging)return;
@@ -1554,6 +1585,7 @@ async function openEditor(initial=null){
   }
   function beginViewPlacement(kind){
     if(busy||closed||dragging||sourceStale||!last)return;
+    if(kind!=='base'&&viewAlignment?.visible?.length===0){note.textContent='Place a Base view first';return;}
     if(section||detail||breakView){note.textContent='Remove the auxiliary view before placing orthographic views';return;}
     cancelSnap();closeMenu();
     const svg=paper.querySelector('svg'),frames=last.placement_frames||last.view_frames;
@@ -1562,7 +1594,7 @@ async function openEditor(initial=null){
     const orientation=document.createElement('select');orientation.setAttribute('aria-label',kind==='base'?'Base orientation':'Projection parent');
     for(const view of (kind==='iso'?['ISO']:orthographic.filter(v=>kind!=='projected'||!viewAlignment?.visible||viewAlignment.visible.includes(v)))){const o=document.createElement('option');o.value=view;o.textContent=view;orientation.append(o);}
     orientation.value=kind==='iso'?'ISO':viewAlignment?.base||'FRONT';
-    controls.append(kind==='base'?'Base orientation':kind==='iso'?'Isometric orientation':'Project from',orientation,btn('Cancel view placement',()=>{cancelSnap();note.textContent='View placement cancelled';}));commandPanel.append(controls);
+    controls.append(kind==='base'?'Orientation':kind==='iso'?'Isometric orientation':'Project from',orientation,btn('Done',()=>{cancelSnap();note.textContent='View placement finished';}));commandPanel.append(controls);
     const layer=document.createElementNS(NS,'g');layer.dataset.viewPlacementPreview=kind;layer.setAttribute('pointer-events','none');svg.append(layer);
     const cursor=svg.style.cursor;svg.style.cursor='crosshair';
     const pos=e=>{const p=new DOMPoint(e.clientX,e.clientY).matrixTransform(svg.getScreenCTM().inverse());return [p.x,p.y];};
@@ -1577,6 +1609,7 @@ async function openEditor(initial=null){
         else view=dx<0?'FRONT':null;
         if(!view)return null;
       }
+      if(!frames[view])return null;
       if(layout.visible&&!layout.visible.includes(view))layout={...layout,visible:[...layout.visible,view]};
       const c=frames[view].center;
       const offsets=movedView(view,p[0]-c[0],p[1]-c[1],layout);
@@ -1929,11 +1962,13 @@ async function openEditor(initial=null){
     const field=document.createElement('label');field.className='field';const caption=document.createElement('span');caption.textContent=label;field.append(caption,control);sheetProps.append(field);
   }
   const baseViewBtn=btn('Place base view',()=>beginViewPlacement('base')),projectedViewBtn=btn('Place projected view',()=>beginViewPlacement('projected'));
+  const smartDimension=btn('Dimension',()=>pointDialog(null,'auto'));
+  const autoLayout=btn('Automatic Layout',()=>{if(busy||closed||!last)return;if(dimensions.length||pointDimensions.length||holeDimensions.length||holeLocations.length||annotations.length||drawingSketch.length||section||detail||breakView||auxiliaryViews.length){note.textContent='Automatic Layout is available before annotating the sheet';return}moveViews({},null)});
   const projectionBtn=btn('First-angle projection',changeProjectionAngle);
   const flexibleBtn=btn('Flexible sheet layout',enableFlexibleLayout),isoViewBtn=btn('Place isometric view',()=>{if(viewAlignment?.visible)beginViewPlacement('iso');else note.textContent='Enable flexible sheet layout first';});
   const resetViews=btn('Reset view positions',()=>moveViews(alignedOffsets({},viewAlignment))),resetBalloons=btn('Reset BOM balloons',()=>moveBalloon(null,null));
   const multiSection=btn('Add section (multi)',()=>beginAuxiliary('section',true)),multiDetail=btn('Add detail (multi)',()=>beginAuxiliary('detail',true)),inclinedView=btn('Inclined auxiliary view',beginInclinedAuxiliary),clearAux=btn('Clear auxiliary views',()=>changeAuxiliary([]));
-  const dimensionTools=[btn('Add dimension',()=>dimensionDialog()),btn('Point dimension',()=>pointDialog()),btn('Angular dimension',()=>pointDialog(null,'angular')),btn('Hole diameter',()=>holeDialog()),btn('Grouped hole callout',()=>beginHoleGroup()),btn('Manufacturing hole callout',()=>beginSnap('manufacturing')),btn('Hole radius',()=>beginSnap('radius')),btn('Hole location / spacing',()=>locationDialog())];
+  const dimensionTools=[smartDimension,btn('Add dimension',()=>dimensionDialog()),btn('Point dimension',()=>pointDialog()),btn('Angular dimension',()=>pointDialog(null,'angular')),btn('Hole diameter',()=>holeDialog()),btn('Grouped hole callout',()=>beginHoleGroup()),btn('Manufacturing hole callout',()=>beginSnap('manufacturing')),btn('Hole radius',()=>beginSnap('radius')),btn('Hole location / spacing',()=>locationDialog())];
   const annotationTools=[btn('GD&T frame',()=>gdtDialog('frame')),btn('Datum',()=>gdtDialog('datum')),btn('Manufacturing note',()=>gdtDialog('note')),btn('General tolerances',()=>gdtDialog('general_tolerance')),btn('Surface finish',()=>gdtDialog('surface_finish'))];
   const template=btn('Save template',saveTemplate),save=btn('Save drawing setup',()=>saveSetup()),nativeSave=btn('Save native drawing',()=>saveSetup(true)),load=btn('Load template / setup',()=>loadInput.click()),closeButton=btn('Close',close);
   const editSource=btn('Edit source model',suspend),retrySource=btn('Regenerate drawing',()=>{if(!busy&&!closed)refresh();}),repairSource=btn('Repair dimension references',()=>repairPointReferences()),repairHoles=btn('Repair hole references',()=>repairHoleReferences()),repairAux=btn('Repair auxiliary source',()=>repairAuxiliarySource()),repairAll=btn('Repair all drawing references',()=>repairAllReferences());
@@ -1959,7 +1994,7 @@ async function openEditor(initial=null){
   workspace.close=close;
   workspace.footer.append(savedState);
   overlay.append(logoInput,loadInput,menu);overlay.addEventListener('click',e=>{if(!menu.contains(e.target))closeMenu();});
-  overlay.addEventListener('keydown',e=>{e.stopPropagation();if(e.key==='Escape'){if(overlay.querySelector('[data-reference-repair]'))return;if(menu.style.display!=='none')closeMenu();else close();return;}if((e.ctrlKey||e.metaKey)&&!e.altKey&&!e.target.closest('input,textarea,select,[contenteditable=true],form')&&!snapSession){const key=e.key.toLowerCase();if(key==='z'||key==='y'){e.preventDefault();if(key==='y'||e.shiftKey)restoreHistory(redoHistory,undoHistory);else restoreHistory(undoHistory,redoHistory);}}});
+  overlay.addEventListener('keydown',e=>{e.stopPropagation();if(e.key.toLowerCase()==='d'&&!e.ctrlKey&&!e.altKey&&!e.metaKey&&!e.target.closest('input,textarea,select,[contenteditable=true],form')){e.preventDefault();smartDimension.click();return;}if(e.key==='Escape'){if(overlay.querySelector('[data-reference-repair]'))return;if(menu.style.display!=='none')closeMenu();else if(snapSession)cancelSnap();else {selectedNode=null;renderBrowser(last||{});note.textContent='Ready'}return;}if((e.ctrlKey||e.metaKey)&&!e.altKey&&!e.target.closest('input,textarea,select,[contenteditable=true],form')&&!snapSession){const key=e.key.toLowerCase();if(key==='z'||key==='y'){e.preventDefault();if(key==='y'||e.shiftKey)restoreHistory(redoHistory,undoHistory);else restoreHistory(undoHistory,redoHistory);}}});
   if(!workspace.mount()){observer.disconnect();return;}sessions.set(owner.id,{resume,dispose});window.addEventListener('beforeunload',guardUnload);syncHistory();
   if(initial){if(!await applySetup(initial,true)){const error=note.textContent;dispose();status('Drawing not opened: '+error,true);}}
   else await refresh();
