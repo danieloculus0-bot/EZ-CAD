@@ -234,3 +234,11 @@ def cone_flat_area(alpha_deg, sweep_deg, rho0, rho1, L, t, k):
     beta = math.radians(sweep_deg) * math.sin(a)
     d = k * t / math.tan(a)
     return 2 * L * (rho1 - rho0) + beta / 2 * ((rho1 + d) ** 2 - (rho0 + d) ** 2), math.degrees(beta)
+
+
+def as_nurbs(shape):
+    """Re-encode every surface and curve as B-spline (as some exporters do)."""
+    from OCP.BRepBuilderAPI import BRepBuilderAPI_NurbsConvert
+    out = cq.Shape.cast(BRepBuilderAPI_NurbsConvert(shape.wrapped, True).Shape())
+    assert out.isValid() and {f.geomType() for f in out.Faces()} == {'BSPLINE'}
+    return out.Solids()[0] if out.Solids() else out

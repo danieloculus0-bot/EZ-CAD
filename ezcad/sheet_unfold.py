@@ -175,21 +175,60 @@ def _adaptor(face):
     return BRepAdaptor_Surface(face.wrapped)
 
 
-def _surface_kind(face):
+_ANALYTIC = {}
+SURF_TOL = 1e-6      # mm: B-spline faces within this of a canonical surface are treated as it
+
+
+def _analytic(face):
+    """(kind, gp geometry) for a face, recognising canonical B-spline faces.
+
+    Some exporters write planes, cylinders and cones as B-spline or swept
+    surfaces.  They are recognised only if they deviate from the canonical
+    surface by at most SURF_TOL, so the development stays exact.
+    """
+    key = face.wrapped.__hash__()
+    hit = _ANALYTIC.get(key)
+    if hit is not None and hit[0].IsSame(face.wrapped):
+        return hit[1]
     from OCP.GeomAbs import GeomAbs_Plane, GeomAbs_Cylinder, GeomAbs_Cone
-    t = _adaptor(face).GetType()
+    ad = _adaptor(face)
+    t = ad.GetType()
     if t == GeomAbs_Plane:
-        return 'plane'
-    if t == GeomAbs_Cylinder:
-        return 'cylinder'
-    if t == GeomAbs_Cone:
-        return 'cone'
-    return face.geomType().lower()
+        res = ('plane', ad.Plane())
+    elif t == GeomAbs_Cylinder:
+        res = ('cylinder', ad.Cylinder())
+    elif t == GeomAbs_Cone:
+        res = ('cone', ad.Cone())
+    else:
+        res = (face.geomType().lower(), None)
+        try:
+            from OCP.GeomConvert import GeomConvert_SurfToAnaSurf
+            from OCP.BRep import BRep_Tool
+            conv = GeomConvert_SurfToAnaSurf(BRep_Tool.Surface_s(face.wrapped))
+            g = conv.ConvertToAnalytical(SURF_TOL)
+            if g is not None and conv.Gap() <= SURF_TOL:
+                name = type(g).__name__
+                if name == 'Geom_Plane':
+                    res = ('plane', g.Pln())
+                elif name == 'Geom_CylindricalSurface':
+                    res = ('cylinder', g.Cylinder())
+                elif name == 'Geom_ConicalSurface':
+                    res = ('cone', g.Cone())
+        except Exception:
+            pass
+    if len(_ANALYTIC) > 50_000:
+        _ANALYTIC.clear()
+    _ANALYTIC[key] = (face.wrapped, res)
+    return res
+
+
+def _surface_kind(face):
+    return _analytic(face)[0]
 
 
 def _cone(face):
     """(apex, opening axis, half-angle) of a conical face."""
-    c = _adaptor(face).Cone()
+    c = _analytic(face)[1]
     apex = _v(c.Apex().Coord())
     axis = _unit(_v(c.Axis().Direction().XYZ().Coord()))
     p = _v(face.Center().toTuple())
@@ -199,28 +238,53 @@ def _cone(face):
 
 
 def _cyl(face):
-    c = _adaptor(face).Cylinder()
+    c = _analytic(face)[1]
     ax = c.Axis()
     return (_v(ax.Location().XYZ().Coord()), _unit(_v(ax.Direction().XYZ().Coord())), c.Radius())
+
+
+_SAS = {}
 
 
 def _uv(face, p):
     from OCP.ShapeAnalysis import ShapeAnalysis_Surface
     from OCP.BRep import BRep_Tool
     from OCP.gp import gp_Pnt
-    sas = ShapeAnalysis_Surface(BRep_Tool.Surface_s(face.wrapped))
-    uv = sas.ValueOfUV(gp_Pnt(*p), 1e-7)
+    key = face.wrapped.__hash__()
+    hit = _SAS.get(key)
+    if hit is None or not hit[0].IsSame(face.wrapped):
+        if len(_SAS) > 50_000:
+            _SAS.clear()
+        hit = (face.wrapped, ShapeAnalysis_Surface(BRep_Tool.Surface_s(face.wrapped)))
+        _SAS[key] = hit
+    uv = hit[1].ValueOfUV(gp_Pnt(*p), 1e-7)
     return uv.X(), uv.Y()
+
+
+_ADAPT = {}
+
+
+def _cached_adaptor(face):
+    key = face.wrapped.__hash__()
+    hit = _ADAPT.get(key)
+    if hit is None or not hit[0].IsSame(face.wrapped):
+        if len(_ADAPT) > 50_000:
+            _ADAPT.clear()
+        hit = (face.wrapped, _adaptor(face))
+        _ADAPT[key] = hit
+    return hit[1]
 
 
 def _point_normal(face, u, v):
     """Point and *outward* (orientation-aware) unit normal at (u, v)."""
-    from OCP.BRepGProp import BRepGProp_Face
     from OCP.gp import gp_Pnt, gp_Vec
-    prop = BRepGProp_Face(face.wrapped)
-    p, n = gp_Pnt(), gp_Vec()
-    prop.Normal(u, v, p, n)
-    return _v(p.Coord()), _unit(_v(n.Coord()))
+    from OCP.TopAbs import TopAbs_REVERSED
+    p, du, dv = gp_Pnt(), gp_Vec(), gp_Vec()
+    _cached_adaptor(face).D1(u, v, p, du, dv)
+    n = _unit(_cross(_v(du.Coord()), _v(dv.Coord())))
+    if face.wrapped.Orientation() == TopAbs_REVERSED:
+        n = _mul(n, -1)
+    return _v(p.Coord()), n
 
 
 def _value(face, u, v):
@@ -251,7 +315,7 @@ def _interior_samples(face, n=4):
     return out
 
 
-def _ray_hits(solid, origin, direction, faces):
+def _ray_hits(solid, origin, direction, faces, fmap=None):
     """Sorted (distance, face_index) for a ray through the solid."""
     from OCP.BRepIntCurveSurface import BRepIntCurveSurface_Inter
     from OCP.gp import gp_Lin, gp_Pnt, gp_Dir
@@ -262,7 +326,10 @@ def _ray_hits(solid, origin, direction, faces):
         w = inter.W()
         if w > 1e-6:
             f = inter.Face()
-            idx = next((i for i, g in enumerate(faces) if g.wrapped.IsSame(f)), -1)
+            if fmap is not None:
+                idx = fmap.FindIndex(f) - 1
+            else:
+                idx = next((i for i, g in enumerate(faces) if g.wrapped.IsSame(f)), -1)
             hits.append((w, idx))
         inter.Next()
     hits.sort()
@@ -271,7 +338,7 @@ def _ray_hits(solid, origin, direction, faces):
 
 def _tangent_across(edge, fa, fb):
     """True when faces fa/fb are G1-continuous along ``edge``."""
-    pts = [edge.positionAt(t) for t in (0.2, 0.5, 0.8)]
+    pts = [edge.positionAt(t) for t in (0.5, 0.2, 0.8)]   # mid first: early reject
     for p in pts:
         p = _v(p.toTuple())
         na = _point_normal(fa, *_uv(fa, p))[1]
@@ -281,11 +348,20 @@ def _tangent_across(edge, fa, fb):
     return True
 
 
+def _area(face):
+    """Face area with adaptive integration (exact enough for B-spline faces)."""
+    from OCP.GProp import GProp_GProps
+    from OCP.BRepGProp import BRepGProp
+    g = GProp_GProps()
+    BRepGProp.SurfaceProperties_s(face.wrapped, g, 1e-10)
+    return g.Mass()
+
+
 def face_signature(face):
     c = face.Center().toTuple()
     p, n = _point_normal(face, *_uv(face, _v(c)))
     return {'kind': _surface_kind(face), 'center': [round(x, 6) for x in c],
-            'normal': [round(x, 6) for x in n], 'area': round(face.Area(), 6)}
+            'normal': [round(x, 6) for x in n], 'area': round(_area(face), 6)}
 
 
 # --------------------------------------------------------------------------
@@ -295,7 +371,7 @@ def _pick_fixed(faces, fixed):
     if not planes:
         raise SheetMetalError('No planar face to hold stationary', [{'code': 'no_plane'}])
     if fixed in (None, 'auto'):
-        return max(planes, key=lambda i: faces[i].Area())
+        return max(planes, key=lambda i: _area(faces[i]))
     if isinstance(fixed, dict):
         idx = fixed.get('index')
         sig = fixed.get('signature')
@@ -324,6 +400,11 @@ def _sig_match(a, b, tol=1e-3):
 def recognize(solid, fixed_face=None, rips=(), thickness_tol=None):
     """Recognise sheet topology.  Returns a dict used by :func:`develop`."""
     faces, edges = _topology(solid)
+    from OCP.TopExp import TopExp
+    from OCP.TopTools import TopTools_IndexedMapOfShape
+    from OCP.TopAbs import TopAbs_FACE
+    fmap = TopTools_IndexedMapOfShape()
+    TopExp.MapShapes_s(solid.wrapped, TopAbs_FACE, fmap)
     f0 = _pick_fixed(faces, fixed_face)
     rips = {int(r) for r in rips}
     issues = []
@@ -331,7 +412,7 @@ def recognize(solid, fixed_face=None, rips=(), thickness_tol=None):
     # thickness from the stationary face
     samples = _interior_samples(faces[f0])
     p, n = samples[0]
-    hits = _ray_hits(solid, p, _mul(n, -1), faces)
+    hits = _ray_hits(solid, p, _mul(n, -1), faces, fmap)
     if not hits:
         raise SheetMetalError('Cannot measure thickness at stationary face', [{'code': 'thickness'}])
     t = hits[0][0]
@@ -371,7 +452,7 @@ def recognize(solid, fixed_face=None, rips=(), thickness_tol=None):
     b_side, measured, opposite = set(), [], {}
     for i in sorted(skin):
         for q, nq in _interior_samples(faces[i], 3):
-            h = _ray_hits(solid, q, _mul(nq, -1), faces)
+            h = _ray_hits(solid, q, _mul(nq, -1), faces, fmap)
             if not h:
                 issues.append({'code': 'thickness', 'face': i, 'message': 'Ray left the material without an opposite face'})
                 continue
@@ -410,13 +491,13 @@ def recognize(solid, fixed_face=None, rips=(), thickness_tol=None):
     for i in skin:
         f = faces[i]
         if kinds[i] == 'plane':
-            mid_area += f.Area()
-            b_expected += f.Area()
+            mid_area += _area(f)
+            b_expected += _area(f)
         elif kinds[i] == 'cylinder':
             ra, ri, concave = _bend_radii(faces[i], cyl[i], t)
             rb = ra + t if concave else ra - t
-            mid_area += f.Area() * (ri + t / 2) / ra
-            b_expected += f.Area() * rb / ra
+            mid_area += _area(f) * (ri + t / 2) / ra
+            b_expected += _area(f) * rb / ra
             if ri <= tol:
                 issues.append({'code': 'sharp_bend', 'face': i, 'message': 'Inside bend radius is zero or negative'})
         elif kinds[i] == 'cone':
@@ -427,12 +508,12 @@ def recognize(solid, fixed_face=None, rips=(), thickness_tol=None):
                 issues.append({'code': 'cone_opposite', 'face': i, 'message': 'Conical bend has no single opposite conical face'})
                 continue
             fb = faces[next(iter(opp))]
-            mid_area += (f.Area() + fb.Area()) / 2
-            b_expected += fb.Area()
+            mid_area += (_area(f) + _area(fb)) / 2
+            b_expected += _area(fb)
     vol = solid.Volume()
     vol_expected = mid_area * t
     vol_err = abs(vol - vol_expected) / max(vol, 1e-12)
-    b_area = sum(faces[i].Area() for i in b_side)
+    b_area = sum(_area(faces[i]) for i in b_side)
     b_err = abs(b_area - b_expected) / max(b_expected, 1e-12)
     if vol_err > 2e-3:
         issues.append({'code': 'volume_mismatch', 'relative_error': round(vol_err, 6),
@@ -587,7 +668,7 @@ def _develop_cone(rec, i, gi, edge, q, pm, bid, k_factor, overrides, t):
         raise SheetMetalError('Conical bend entry passes through the apex', [{'code': 'cone_apex', 'face': i}])
     e1 = _unit(r0)
     e2 = _unit(_cross(a, e1))
-    if _enter_sign(faces[i], edge, a, e1) < 0:
+    if _enter_sign(faces[i], edge, a, e1, apex) < 0:
         e2 = _mul(e2, -1)
     p, n = _interior_samples(faces[i], 1)[0]
     radial = _reject(_sub(p, apex), a)
@@ -683,7 +764,7 @@ def develop(rec, k_factor=0.5, bend_table=None, overrides=None):
     # stationary plane: right-handed frame with A-normal = +Z of the flat
     f0 = rec['fixed']
     pf, nf = _interior_samples(faces[f0], 1)[0]
-    pl = _adaptor(faces[f0]).Plane()
+    pl = _analytic(faces[f0])[1]
     e1 = _unit(_v(pl.XAxis().Direction().XYZ().Coord()))
     e2 = _cross(nf, e1)
     maps[f0] = _Plane(pf, e1, e2, (0.0, 0.0), (1.0, 0.0), (0.0, 1.0))
@@ -723,7 +804,7 @@ def develop(rec, k_factor=0.5, bend_table=None, overrides=None):
             r0 = _unit(_reject(_sub(q, origin), axis))
             tdir = _unit(_cross(axis, r0))
             g_faces = rec['groups'][gi]
-            if _enter_sign(faces[i], edge, axis, r0) < 0:
+            if _enter_sign(faces[i], edge, axis, r0, origin) < 0:
                 tdir = _mul(tdir, -1)
             lin = _lin2(pm, q)
             a2 = lin(axis)
@@ -803,40 +884,91 @@ def develop(rec, k_factor=0.5, bend_table=None, overrides=None):
     return maps, bends
 
 
-def _enter_sign(face, edge, axis, r0):
-    """+1 when the cylinder face continues along +cross(axis, r0) from edge.
+def _rotate(p, origin, axis, ang):
+    """Rotate point p about the line (origin, unit axis) by ang (Rodrigues)."""
+    v = _sub(p, origin)
+    c, sn = math.cos(ang), math.sin(ang)
+    r = _add(_add(_mul(v, c), _mul(_cross(axis, v), sn)), _mul(axis, _dot(axis, v) * (1 - c)))
+    return _add(origin, r)
 
-    Uses the face's own parametrisation: the entry edge sits at one end of
-    the angular parameter range, and the face extends towards the other end.
-    This is valid for any bend angle below 360 degrees (hems included).
+
+def _inside_face(face, p):
+    from OCP.BRepClass import BRepClass_FaceClassifier
+    from OCP.TopAbs import TopAbs_IN
+    from OCP.gp import gp_Pnt2d
+    u, v = _uv(face, p)
+    return BRepClass_FaceClassifier(face.wrapped, gp_Pnt2d(u, v), 1e-9).State() == TopAbs_IN
+
+
+def _enter_sign(face, edge, axis, r0, origin=None):
+    """+1 when the bend face continues along +cross(axis, r0) from edge.
+
+    Independent of the surface parametrisation (works for B-spline-encoded
+    cylinders and cones): rotate points of the entry tangent line slightly
+    about the bend axis and ask which side lies inside the face.  For bends
+    over 180 degrees only the near side of the entry line is tested.
     """
-    q = _v(edge.positionAt(0.5).toTuple())
-    u, v = _uv(face, q)
-    u0, u1, _, _ = face._uvBounds()
-    period = 2 * math.pi
-
-    def gap(a, b):
-        d = (a - b) % period
-        return min(d, period - d)
-    step = 1e-3 * (u1 - u0)
-    du = step if gap(u, u0) <= gap(u, u1) else -step
-    ahead = _value(face, u + du, v)
-    return 1 if _dot(_sub(ahead, q), _cross(axis, r0)) > 0 else -1
+    if origin is None:
+        origin = _cyl(face)[0]
+    for s in (0.5, 0.3, 0.7, 0.15, 0.85):
+        q = _v(edge.positionAt(s).toTuple())
+        for ang in (1e-3, 1e-2):
+            plus = _inside_face(face, _rotate(q, origin, axis, ang))
+            minus = _inside_face(face, _rotate(q, origin, axis, -ang))
+            if plus != minus:
+                sign = 1 if plus else -1
+                # rotation by +ang about axis moves q along +cross(axis, r0)
+                return sign
+    raise SheetMetalError('Cannot orient bend from its entry edge', [{'code': 'bend_orientation'}])
 
 
 # --------------------------------------------------------------------------
 # flat geometry
+def _edge_geometry(edge):
+    """('LINE', None) | ('CIRCLE', (center, radius, normal)) | (other, None).
+
+    Native lines/circles are used directly; B-spline-encoded edges are
+    recognised numerically (9 samples within 1e-7 relative) so exported
+    curves stay exact lines and arcs in the DXF.
+    """
+    gt = edge.geomType()
+    if gt == 'LINE':
+        return 'LINE', None
+    if gt == 'CIRCLE':
+        c = edge._geomAdaptor().Circle()
+        return 'CIRCLE', (_v(c.Location().Coord()), c.Radius(), _v(c.Axis().Direction().XYZ().Coord()))
+    pts = [_v(edge.positionAt(i / 8).toTuple()) for i in range(9)]
+    L = max(edge.Length(), 1e-12)
+    tol = 1e-7 * max(1.0, L)
+    a, b = pts[0], pts[-1]
+    if _norm(_sub(b, a)) > tol:
+        d = _unit(_sub(b, a))
+        if all(_norm(_reject(_sub(p, a), d)) <= tol for p in pts) and abs(_norm(_sub(b, a)) - L) <= tol:
+            return 'LINE', None
+    p1, p2, p3 = pts[0], pts[4], pts[8] if _norm(_sub(pts[8], pts[0])) > tol else pts[6]
+    n = _cross(_sub(p2, p1), _sub(p3, p1))
+    if _norm(n) > 1e-12:
+        n = _unit(n)
+        # circumcentre of p1 p2 p3
+        a_, b_ = _sub(p1, p3), _sub(p2, p3)
+        axb = _cross(a_, b_)
+        c = _add(p3, _mul(_cross(_sub(_mul(b_, _dot(a_, a_)), _mul(a_, _dot(b_, b_))), axb), 1 / (2 * _dot(axb, axb))))
+        r = _norm(_sub(p1, c))
+        if all(abs(_norm(_sub(p, c)) - r) <= tol and abs(_dot(_sub(p, c), n)) <= tol for p in pts):
+            return 'CIRCLE', (c, r, n)
+    return gt, None
+
+
 def _entity_for(edge, m, kind):
     """Map one boundary edge into flat 2D entities."""
-    gt = edge.geomType()
+    gt, circ = _edge_geometry(edge)
     if isinstance(m, _Plane):
         if gt == 'LINE':
             a, b = _v(edge.startPoint().toTuple()), _v(edge.endPoint().toTuple())
             return {'type': 'line', 'points': [m(a), m(b)]}
         if gt == 'CIRCLE':
-            c = edge._geomAdaptor().Circle()
-            center = m(_v(c.Location().Coord()))
-            r = c.Radius()
+            center = m(circ[0])
+            r = circ[1]
             if edge.IsClosed():
                 return {'type': 'circle', 'center': center, 'radius': r}
             a, mid, b = (m(_v(edge.positionAt(s).toTuple())) for s in (0.0, 0.5, 1.0))
@@ -846,8 +978,7 @@ def _entity_for(edge, m, kind):
         if gt == 'LINE':
             return {'type': 'line', 'points': [m(a), m(b)]}
         if gt == 'CIRCLE':
-            c = edge._geomAdaptor().Circle()
-            cn = _v(c.Axis().Direction().XYZ().Coord())
+            cn = circ[2]
             if abs(abs(_dot(cn, m.a)) - 1) < 1e-7:   # parallel circle -> arc about apex
                 r = m.rho(a)
                 pts = [m(_v(edge.positionAt(s).toTuple())) for s in (0.0, 0.5, 1.0)]
@@ -857,8 +988,7 @@ def _entity_for(edge, m, kind):
         if gt == 'LINE' and _norm(_reject(_sub(b, a), m.a)) < 1e-7 * max(1, _norm(_sub(b, a))):
             return {'type': 'line', 'points': [m(a), m(b)]}
         if gt == 'CIRCLE':
-            c = edge._geomAdaptor().Circle()
-            cn = _v(c.Axis().Direction().XYZ().Coord())
+            cn = circ[2]
             if abs(abs(_dot(cn, m.a)) - 1) < 1e-7:   # bend end: straight in flat
                 return {'type': 'line', 'points': [m(a), m(b)]}
     n = max(16, min(256, int(edge.Length() / 0.25) + 1))
@@ -951,11 +1081,11 @@ def flatten(rec, maps):
         m = maps[f]
         if isinstance(m, _Cone):
             # area is linear in the normal offset on a developable cone
-            fa = faces[f].Area()
-            fb = faces[next(iter(rec['opposite'][f]))].Area()
+            fa = _area(faces[f])
+            fb = _area(faces[next(iter(rec['opposite'][f]))])
             exact += fa + m.frac * (fb - fa)
         else:
-            exact += faces[f].Area() * (m.rn / m.ra if isinstance(m, _Bend) else 1.0)
+            exact += _area(faces[f]) * (m.rn / m.ra if isinstance(m, _Bend) else 1.0)
     if abs(exact - union.area) > 5e-3 * exact:
         raise SheetMetalError('Developed outline does not enclose the developed sheet area',
                               [{'code': 'outline_area', 'exact_mm2': exact, 'outline_mm2': union.area}])
@@ -976,8 +1106,21 @@ def _r(p, nd=7):
 DEFAULTS = {'fixed_face': 'auto', 'k_factor': 0.5, 'bend_table': [], 'overrides': {}, 'rips': [], 'output_units': None}
 
 
+def _release_caches():
+    _SAS.clear()
+    _ADAPT.clear()
+    _ANALYTIC.clear()
+
+
 def run(raw: bytes, settings=None):
     """Recognise + develop formed STEP bytes.  Returns a JSON-safe result."""
+    try:
+        return _run(raw, settings)
+    finally:
+        _release_caches()
+
+
+def _run(raw: bytes, settings=None):
     s = {**DEFAULTS, **(settings or {})}
     unit = detect_step_unit(raw)
     out_unit = s['output_units'] or unit
@@ -992,6 +1135,13 @@ def run(raw: bytes, settings=None):
 
 def recognize_only(raw: bytes, settings=None):
     """Preview: recognition without development (issues are returned, not raised)."""
+    try:
+        return _recognize_only(raw, settings)
+    finally:
+        _release_caches()
+
+
+def _recognize_only(raw: bytes, settings=None):
     s = {**DEFAULTS, **(settings or {})}
     solid = load_step(raw)
     rec = recognize(solid, s['fixed_face'], s['rips'])

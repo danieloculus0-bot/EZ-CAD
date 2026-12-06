@@ -22,6 +22,8 @@ and Inventor with *Convert to Sheet Metal → Unfold*.
 | Cylindrical bends: axis, inside radius (concave/convex side), angle 0–<360° (hems, 270° curls), UP/DOWN | Done | bracket, U, Z, hem, curl, arbitrary orientation |
 | Tangent bend-to-bend S-curves (no flat between bends, parallel axes) | Done | `test_tangent_s_curve_without_flat_between_bends` |
 | **Conical bends** (tapered bends; building block of lofted rectangle-to-round transitions): exact development onto the K-offset neutral cone (apex shift d·cot α, flat angle ψ·sin α); per-bend K | Done | `test_conical_bend_exact_development` (both sides, area to 1e-5 mm², β to 1e-7°) |
+| Exporter encodings: planes/cylinders/cones written as B-spline surfaces (≤1e-6 mm from canonical) and lines/arcs written as B-spline curves are recognised exactly; bend orientation is independent of the surface parametrisation | Done | `ExporterEncodings` (identical to 1e-5 mm² / 1e-8 mm) |
+| Performance: 542-face enclosure with 504 holes: STEP read 4.5 s (OCC), recognition 1.2 s, development + verification 0.5 s | Measured | manual benchmark |
 | Split cylinder faces merged into one bend; interrupted bend lines reported per segment | Done | `test_holes_slots_and_window_across_bend_preserved` |
 | BA = θ(R + K t); global K, K-by-R/t table (interpolated), exact BA table rows, per-bend K or BA override | Done | `test_per_bend_override_and_bend_table`, `test_k_factor_variation_changes_blank_exactly` |
 | Bend deduction and outside setback reported (θ < 180°) | Done | bracket test |

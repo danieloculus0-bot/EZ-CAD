@@ -214,6 +214,22 @@ class FormedStepDevelopment(unittest.TestCase):
         self.assertAlmostEqual(r['blank']['width'], 2 * (40 + 30) + 4 * F.ba(90, 4, 1.5, .5), places=6)
 
 
+class ExporterEncodings(unittest.TestCase):
+    """Exporters that write planes/cylinders/cones/lines/arcs as B-splines."""
+
+    def test_nurbs_encoded_parts_develop_identically(self):
+        for name, shape in (('cutouts', F.bracket_with_cutouts()), ('enclosure', F.enclosure()),
+                            ('cone', F.cone_bend()), ('hem', F.hem()), ('z', F.z_bend())):
+            with self.subTest(name):
+                a = run(shape, k_factor=.45)
+                b = run(F.as_nurbs(shape), k_factor=.45)
+                self.assertAlmostEqual(a['blank']['area'], b['blank']['area'], places=5)
+                self.assertAlmostEqual(a['blank']['width'], b['blank']['width'], places=8)
+                self.assertAlmostEqual(a['blank']['height'], b['blank']['height'], places=8)
+                self.assertEqual(sorted(e['type'] for e in a['entities']), sorted(e['type'] for e in b['entities']))
+                self.assertEqual(sorted(x['direction'] for x in a['bends']), sorted(x['direction'] for x in b['bends']))
+
+
 class RefusesInaccurateBlanks(unittest.TestCase):
     def codes(self, shape):
         with self.assertRaises(U.SheetMetalError) as cm:
