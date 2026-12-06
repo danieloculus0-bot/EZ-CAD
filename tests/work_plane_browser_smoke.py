@@ -298,6 +298,64 @@ try:
             path=Path(tmp)/'reselected-datum.ezcad';result.value.save_as(path)
             page.locator('#file').set_input_files(str(path));ready()
             assert abs(page.evaluate('(id)=>mesh.datums.find(d=>d.id===id).origin[2]',edited_id)-31.75)<1e-6
+        # Whole native line projection onto an associative work plane.
+        page.once('dialog',lambda dialog:dialog.accept())
+        page.locator('#new').click();ready()
+        page.locator('[data-tool=rectangle]').click()
+        page.locator('#f_w').fill('2');page.locator('#f_h').fill('1');apply()
+        page.locator('[data-feature=extrude]').click()
+        page.locator('#f_distance').fill('1');apply()
+        page.locator('[data-view=top]').click()
+        page.locator('#offset_datum').click();page.locator('#datum_graph_mid').click()
+        page.locator('#datum_graph_pick').click();click_world([0,0,25.4])
+        page.locator('[data-view=bottom]').click()
+        page.locator('#datum_graph_pick').click();click_world([0,0,0]);live();apply()
+        plane_id=page.evaluate('selected')
+        page.locator('[data-feature=path]').click()
+        page.locator('#spatial_sketch_plane').select_option('datum:'+plane_id)
+        page.locator('#spatial_project_edge').click()
+        page.locator('[data-view=top]').click()
+        click_world([0,-12.7,25.4])
+        page.wait_for_function("document.querySelector('#spatial_sketch_note')?.textContent.includes('1 projected reference edge')")
+        apply()
+        proj_id=page.evaluate('selected')
+        def check_whole_projection(width,height):
+            p=page.evaluate('(id)=>mesh.spatial_paths.find(p=>p.id===id)',proj_id)
+            assert p['points']==[]
+            curve=p['projected'][0]
+            assert curve['kind']=='line'
+            for actual,expected in zip(curve['points'],[[-width/2,-12.7,height/2],[width/2,-12.7,height/2]]):
+                assert max(abs(a-b) for a,b in zip(actual,expected))<1e-6
+            return curve['vertex_ids']
+        ids=check_whole_projection(50.8,25.4)
+        page.get_by_text('Extrude 1',exact=True).dblclick()
+        page.locator('#f_distance').fill('2');apply()
+        assert check_whole_projection(50.8,50.8)==ids
+        with tempfile.TemporaryDirectory() as tmp:
+            with page.expect_download() as result:page.locator('#save').click()
+            path=Path(tmp)/'whole-edge.ezcad';result.value.save_as(path)
+            page.locator('#file').set_input_files(str(path));ready()
+            assert check_whole_projection(50.8,50.8)==ids
+        # Editing shows the earlier history rather than the completed path.
+        name=page.evaluate('(id)=>model.features.find(f=>f.id===id).name',proj_id)
+        page.get_by_text(name,exact=True).dblclick()
+        page.wait_for_function("selectionGeometry()!==mesh")
+        assert page.evaluate("(id)=>!(selectionGeometry().spatial_paths||[]).some(p=>p.id===id)",proj_id)
+        page.locator('#cancel').click()
+        assert page.evaluate('selectionGeometry()===mesh')
+        # Project a whole native circular rim; retain analytic curve parameters.
+        page.once('dialog',lambda dialog:dialog.accept())
+        page.locator('#new').click();ready()
+        page.locator('[data-tool=circle]').click();page.locator('#f_r').fill('1');apply()
+        page.locator('[data-feature=extrude]').click();page.locator('#f_distance').fill('1');apply()
+        page.locator('[data-feature=path]').click();page.locator('#spatial_project_edge').click()
+        page.locator('[data-view=top]').click();click_world([0,25.4,25.4])
+        page.wait_for_function("document.querySelector('#spatial_sketch_note')?.textContent.includes('1 projected reference edge')")
+        apply()
+        circle=page.evaluate("mesh.spatial_paths.find(p=>p.id===selected).projected[0]")
+        assert circle['kind']=='circle'
+        assert abs(math.hypot(*circle['u'])-25.4)<1e-6
+        assert abs(math.hypot(*circle['v'])-25.4)<1e-6
         assert not errors,errors
         browser.close()
     print('PASS: graphical face offset and midplane, exact preview, upstream regeneration and native reopen')
