@@ -53,6 +53,26 @@ try:
         page.locator('#f_distance').fill('1');apply()
         assert abs(page.evaluate("(id)=>mesh.datums.find(d=>d.id===id).origin[2]",offset_id)-31.75)<1e-7
         assert abs(page.evaluate("(id)=>mesh.datums.find(d=>d.id===id).origin[2]",mid_id)-12.7)<1e-7
+        # Three selected native endpoints define an inclined plane.
+        page.locator('[data-view=top]').click()
+        page.locator('#offset_datum').click();page.locator('#datum_graph_three').click()
+        for point in [[-25.4,-12.7,25.4],[25.4,-12.7,25.4]]:
+            page.locator('#datum_graph_pick').click();click_world(point)
+        page.locator('[data-view=bottom]').click()
+        page.locator('#datum_graph_pick').click();click_world([-25.4,12.7,0]);live();apply()
+        three_id=page.evaluate('selected')
+        frame=page.evaluate("(id)=>mesh.datums.find(d=>d.id===id)",three_id)
+        assert abs(abs(frame['normal'][1])-math.sqrt(.5))<1e-6
+        assert abs(abs(frame['normal'][2])-math.sqrt(.5))<1e-6
+        page.locator('[data-view=top]').click()
+        page.locator('#offset_datum').click();page.locator('#datum_graph_angle').click()
+        page.locator('#datum_graph_angle_value').fill('30')
+        page.locator('#datum_graph_pick').click();click_world([0,0,25.4])
+        page.locator('#datum_graph_pick').click();click_world([0,-12.7,25.4]);live();apply()
+        angle_id=page.evaluate('selected')
+        frame=page.evaluate("(id)=>mesh.datums.find(d=>d.id===id)",angle_id)
+        assert abs(frame['normal'][1]+.5)<1e-6
+        assert abs(frame['normal'][2]-math.cos(math.pi/6))<1e-6
         import tempfile
         with tempfile.TemporaryDirectory() as tmp:
             with page.expect_download() as result:page.locator('#save').click()
