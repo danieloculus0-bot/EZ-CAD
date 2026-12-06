@@ -80,6 +80,31 @@ try:
         # Real clicks on all 26 canonical cube directions. Each orthogonal
         # starting view exposes its face, four edge strips and four corners.
         page.locator('#ez_viewcube').wait_for()
+        # Drag the actual ViewCube, including outside its bounds. The shared
+        # orbit must preserve pan/zoom/pivot and must not snap on release.
+        page.locator('[data-view=front]').click()
+        cube=page.locator('#ez_viewcube')
+        cb=cube.bounding_box()
+        cx,cy=cb['x']+cb['width']/2,cb['y']+cb['height']/2
+        before=camera()
+        page.mouse.move(cx,cy);page.mouse.down()
+        page.mouse.move(cx+31,cy+19,steps=6)
+        during=camera()
+        assert during['b']!=before['b'],'ViewCube drag did not orbit'
+        assert cube.get_attribute('data-orbiting')=='true'
+        page.mouse.move(cx-85,cy+75,steps=8)
+        outside=camera()
+        assert outside['b']!=during['b'],'ViewCube lost pointer outside SVG'
+        page.mouse.up()
+        assert camera()==outside,'ViewCube drag release snapped orientation'
+        assert cube.get_attribute('data-orbiting') is None
+        assert all(outside[k]==before[k] for k in ('zoom','px','py'))
+        assert page.evaluate('project(view.center).slice(0,2)')==pivot
+        assert page.evaluate('JSON.stringify(model)')==original_model
+        # Sub-threshold motion must still activate a discrete face.
+        page.locator('[data-view=front]').click()
+        page.mouse.move(cx,cy);page.mouse.down();page.mouse.move(cx+2,cy+1);page.mouse.up()
+        assert camera()['b'][2][1]<-.999999
         checked=set()
         for preset in ('front','right','back','left','top','bottom'):
             page.locator('[data-view="'+preset+'"]').click()

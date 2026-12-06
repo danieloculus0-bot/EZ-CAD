@@ -2129,9 +2129,11 @@ function moveMixedHandle(loop,handle,p){
   if(!controls)return;
   const style=document.createElement('style');
   style.textContent=`
-    .ez-viewcube{grid-column:span 2;width:112px;height:112px;justify-self:end;overflow:visible;user-select:none}
+    .ez-viewcube{grid-column:span 2;width:112px;height:112px;justify-self:end;overflow:visible;user-select:none;touch-action:none;cursor:grab}
+    .ez-viewcube[data-orbiting=true],.ez-viewcube[data-orbiting=true] polygon{cursor:grabbing}
+    .ez-viewcube[data-orbiting=true] polygon:hover{stroke:#72848e;stroke-width:.65}
     .ez-viewcube[hidden],.ez-viewcube-roll[hidden]{display:none}
-    .ez-viewcube polygon{stroke:#72848e;stroke-width:.65;stroke-linejoin:round;cursor:pointer}
+    .ez-viewcube polygon{stroke:#72848e;stroke-width:.65;stroke-linejoin:round;cursor:grab}
     .ez-viewcube polygon[data-cube-kind=face]{fill:#34434e}
     .ez-viewcube polygon[data-cube-kind=edge]{fill:#26343e}
     .ez-viewcube polygon[data-cube-kind=corner]{fill:#202b34}
@@ -2145,6 +2147,7 @@ function moveMixedHandle(loop,handle,p){
   svg.setAttribute('viewBox','0 0 112 112');
   svg.setAttribute('class','ez-viewcube');svg.id='ez_viewcube';
   svg.setAttribute('role','group');svg.setAttribute('aria-label','ViewCube orientation');
+  const description=document.createElementNS(ns,'desc');description.id='ez_cube_help';description.textContent='Drag to orbit freely. Click a face, edge or corner to snap to its view.';svg.setAttribute('aria-describedby',description.id);
   controls.prepend(svg);
   const rolls=document.createElement('div');rolls.className='ez-viewcube-roll';
   for(const [sign,label,symbol] of [[1,'Roll view left 90 degrees','↶'],[-1,'Roll view right 90 degrees','↷']]){
@@ -2161,11 +2164,49 @@ function moveMixedHandle(loop,handle,p){
   const faceNames=[['Left','Right'],['Front','Back'],['Bottom','Top']];
   const nameFor=d=>d.map((v,i)=>v?faceNames[i][v>0?1:0]:'').filter(Boolean).join(' ');
   const stops=[-1,-.70,.70,1],sides=[-1,1];
-  let previous='';
+  let previous='',cubeGesture=null;
+  function snapCube(direction){
+    if(mode==='sketch')return;
+    view.orientation=cameraDirectionBasis(direction);view.roll=0;lastMiddle=0;draw();
+  }
+  // Capture the stable SVG, not its polygons: those are recreated on every
+  // camera update. A drag must never fall through to a discrete snap.
+  svg.addEventListener('pointerdown',e=>{
+    if(e.button!==0||!e.isPrimary||mode==='sketch'||cubeGesture)return;
+    const target=e.target.closest?.('[data-cube-dir]');
+    if(!target||!svg.contains(target))return;
+    e.preventDefault();e.stopPropagation();
+    cubeGesture={id:e.pointerId,start:[e.clientX,e.clientY],last:[e.clientX,e.clientY],direction:target.dataset.cubeDir.split(',').map(Number),moved:false};
+    svg.setPointerCapture(e.pointerId);lastMiddle=0;
+  });
+  function moveCube(e){
+    const g=cubeGesture;if(!g||g.id!==e.pointerId||mode==='sketch')return;
+    const p=[e.clientX,e.clientY];
+    if(!g.moved){
+      if(Math.hypot(p[0]-g.start[0],p[1]-g.start[1])<4)return;
+      g.moved=true;svg.dataset.orbiting='true';
+    }
+    const dx=p[0]-g.last[0],dy=p[1]-g.last[1];g.last=p;
+    if(dx||dy){orbitCamera(-dx*.008,dy*.008);draw()}
+  }
+  svg.addEventListener('pointermove',e=>{if(cubeGesture?.id!==e.pointerId)return;e.preventDefault();e.stopPropagation();moveCube(e)});
+  function endCube(e,cancel=false){
+    const g=cubeGesture;if(!g||g.id!==e.pointerId)return;
+    if(!cancel)moveCube(e);
+    cubeGesture=null;delete svg.dataset.orbiting;
+    if(svg.hasPointerCapture(g.id))svg.releasePointerCapture(g.id);
+    if(!cancel&&!g.moved&&mode!=='sketch')snapCube(g.direction);
+  }
+  svg.addEventListener('pointerup',e=>{if(cubeGesture?.id!==e.pointerId)return;e.preventDefault();e.stopPropagation();endCube(e)});
+  svg.addEventListener('pointercancel',e=>endCube(e,true));
+  svg.addEventListener('lostpointercapture',e=>endCube(e,true));
+  // Pointer activation is handled once above. Keyboard/assistive activation
+  // still uses the real orientation target.
+  svg.addEventListener('click',e=>{if(e.detail!==0){e.preventDefault();e.stopPropagation()}},true);
   function update(){
     const locked=mode==='sketch';
     svg.style.display=locked?'none':'';rolls.hidden=locked;
-    if(locked){previous='';return}
+    if(locked){if(cubeGesture)endCube({pointerId:cubeGesture.id},true);previous='';return}
     const b=basis(),signature=b.flat().map(v=>v.toFixed(7)).join(',');
     if(signature===previous)return;previous=signature;
     // Orthographically project the visible faces of a unit cube. Each face
@@ -2186,8 +2227,8 @@ function moveMixedHandle(loop,handle,p){
         poly.dataset.cubeDir=d.join(',');poly.dataset.cubeKind=kind;
         poly.setAttribute('role','button');poly.setAttribute('tabindex','0');poly.setAttribute('aria-label','View '+name+' '+kind);
         const title=document.createElementNS(ns,'title');title.textContent='View '+name+' '+kind;poly.append(title);
-        const activate=()=>{if(mode==='sketch')return;view.orientation=cameraDirectionBasis(d);view.roll=0;lastMiddle=0;draw()};
-        poly.addEventListener('click',activate);
+        const activate=()=>snapCube(d);
+        poly.addEventListener('click',e=>{if(e.detail===0)activate()});
         poly.addEventListener('keydown',e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();e.stopPropagation();activate();svg.querySelector('[data-cube-dir="'+d.join(',')+'"]')?.focus()}});
         nodes.push(poly);
         if(kind==='face'){
@@ -2198,7 +2239,7 @@ function moveMixedHandle(loop,handle,p){
         }
       }
     }
-    svg.replaceChildren(...nodes,...labels);
+    svg.replaceChildren(description,...nodes,...labels);
   }
   const baseDraw=draw;draw=function(){baseDraw();update()};update();
 })();
