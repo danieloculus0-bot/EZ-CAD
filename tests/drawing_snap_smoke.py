@@ -843,6 +843,38 @@ try:
         assert moved.value.ok
         f=moved.value.json()['view_frames']
         assert abs(f['TOP']['origin'][0]-f['FRONT']['origin'][0])>.05
+        # Explicitly switch to free placement, remove views, and add a projection
+        # back on the far side of the original fixed TOP drawing region.
+        with vp.expect_response(lambda r:'/api/drawing' in r.url and r.request.method=='POST') as flexible:
+            ve.get_by_role('button',name='Flexible sheet layout',exact=True).click()
+        assert flexible.value.ok
+        for name in ('TOP','RIGHT','ISO'):
+            ve.locator('[data-drawing-node="view:'+name+'"]').click(button='right')
+            with vp.expect_response(lambda r:'/api/drawing' in r.url and r.request.method=='POST') as removed:
+                ve.get_by_role('button',name='Remove drawing view',exact=True).click()
+            assert removed.value.ok
+            expect(ve.locator('[data-view-handle="'+name+'"]')).to_have_count(0)
+        assert removed.value.json()['view_alignment']['visible']==['FRONT']
+        ve.get_by_role('button',name='Place base view',exact=True).click()
+        ve.get_by_label('Base orientation').select_option('FRONT')
+        xy=cursor([7.4,4.2])
+        vp.mouse.move(*xy)
+        with vp.expect_response(lambda r:'/api/drawing' in r.url and r.request.method=='POST') as freely:
+            vp.mouse.click(*xy)
+        assert freely.value.ok
+        assert abs(freely.value.json()['view_frames']['FRONT']['center'][0]-7.4)<.04
+        ve.get_by_role('button',name='Place projected view',exact=True).click()
+        ve.get_by_label('Projection parent').select_option('FRONT')
+        xy=cursor([7.4,1.8])
+        vp.mouse.move(*xy)
+        expect(ve.locator('[data-view-placement-preview] polyline').first).to_be_visible()
+        with vp.expect_response(lambda r:'/api/drawing' in r.url and r.request.method=='POST') as added:
+            vp.mouse.click(*xy)
+        assert added.value.ok
+        frames=added.value.json()['view_frames']
+        assert set(frames)=={'TOP','FRONT'}
+        assert abs(frames['TOP']['origin'][0]-frames['FRONT']['origin'][0])<1e-5
+        assert frames['TOP']['center'][0]>7
         vp.close()
         browser.close()
         print('PASS: real browser rim, point and angular snapping, edit, Escape, physical labels, explicit setup and SVG export')

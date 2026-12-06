@@ -1138,15 +1138,15 @@ async function openEditor(initial=null){
       const [dx,dy]=delta(view);
       return axes?{...d,line_in:d.line_in+(d.axis===axes[0]?dy:dx)}:d;
     });
-    refresh(block,sheet,dimensions,ledger,annotations,scale,displayMode,section,detail,breakView,holes,locations,points,true,nextOffsets,balloonPositions,auxiliaryViews,drawingSketch,nextAlignment);
+    refresh(block,sheet,dimensions,ledger,annotations,nextAlignment?.visible?(scale??last.scale):scale,displayMode,section,detail,breakView,holes,locations,points,true,nextOffsets,balloonPositions,auxiliaryViews,drawingSketch,nextAlignment);
   }
   const orthographic=['FRONT','TOP','RIGHT'];
   function linkParents(layout){
     return [{link:'TOP',axis:0,parent:layout.base==='TOP'?'TOP':'FRONT',child:layout.base==='TOP'?'FRONT':'TOP'},
-            {link:'RIGHT',axis:1,parent:layout.base==='RIGHT'?'RIGHT':'FRONT',child:layout.base==='RIGHT'?'FRONT':'RIGHT'}].filter(l=>!layout.breaks.includes(l.link));
+            {link:'RIGHT',axis:1,parent:layout.base==='RIGHT'?'RIGHT':'FRONT',child:layout.base==='RIGHT'?'FRONT':'RIGHT'}].filter(l=>!layout.breaks.includes(l.link)&&(!layout.visible||layout.visible.includes(l.parent)&&layout.visible.includes(l.child)));
   }
   function alignedOffsets(next,layout){
-    const out=clone(next),frames=last.view_frames;
+    const out=clone(next),frames=last.placement_frames||last.view_frames;
     const offset=v=>out[v]||(out[v]=[0,0]);
     const zero=(v,i)=>frames[v].origin[i]-(viewOffsets[v]||[0,0])[i];
     if(layout)for(const {axis,parent,child} of linkParents(layout)){
@@ -1165,11 +1165,16 @@ async function openEditor(initial=null){
     return alignedOffsets(next,layout);
   }
   function viewMenu(e,view){
-    if(busy||closed||sourceStale||!orthographic.includes(view))return;
+    if(busy||closed||sourceStale||!last.view_frames[view])return;
     const layout=viewAlignment||{base:'FRONT',breaks:[]};
-    const actions=[['Set as base view',()=>moveViews(alignedOffsets(viewOffsets,{...layout,base:view}),{...layout,base:view})]];
+    const actions=orthographic.includes(view)?[['Set as base view',()=>moveViews(alignedOffsets(viewOffsets,{...layout,base:view}),{...layout,base:view})]]:[];
+    if(layout.visible&&view!==layout.base)actions.push(['Remove drawing view',()=>{
+      const next={...layout,visible:layout.visible.filter(v=>v!==view)};
+      moveViews(viewOffsets,next);
+    }]);
+    if(!actions.length)return;
     for(const link of ['TOP','RIGHT']){
-      if(view!=='FRONT'&&view!==link)continue;
+      if((view!=='FRONT'&&view!==link)||(layout.visible&&(!layout.visible.includes('FRONT')||!layout.visible.includes(link))))continue;
       const broken=layout.breaks.includes(link);
       actions.push([broken?'Restore '+link+' / FRONT alignment':'Break '+link+' / FRONT alignment',()=>{
         const next={...layout,breaks:broken?layout.breaks.filter(v=>v!==link):[...layout.breaks,link]};
@@ -1178,23 +1183,31 @@ async function openEditor(initial=null){
     }
     menuAt(e,actions);
   }
+  function enableFlexibleLayout(){
+    if(busy||closed||sourceStale||!last||viewAlignment?.visible)return;
+    if(section||detail||breakView||auxiliaryViews.length||source.features.some(f=>f.type==='component'&&!f.suppressed)){
+      note.textContent='Flexible layout currently supports part drawings without auxiliary views';return;
+    }
+    const next={...(viewAlignment||{base:'FRONT',breaks:[]}),visible:['TOP','FRONT','RIGHT','ISO']};
+    moveViews(alignedOffsets(viewOffsets,next),next);
+  }
   function beginViewPlacement(kind){
     if(busy||closed||dragging||sourceStale||!last)return;
     if(section||detail||breakView){note.textContent='Remove the auxiliary view before placing orthographic views';return;}
     cancelSnap();closeMenu();
-    const svg=paper.querySelector('svg'),frames=last.view_frames;
+    const svg=paper.querySelector('svg'),frames=last.placement_frames||last.view_frames;
     const controls=document.createElement('div');controls.dataset.viewPlacementControls=kind;
     controls.style.cssText='display:flex;gap:8px;flex-wrap:wrap;align-items:center';
     const orientation=document.createElement('select');orientation.setAttribute('aria-label',kind==='base'?'Base orientation':'Projection parent');
-    for(const view of orthographic){const o=document.createElement('option');o.value=view;o.textContent=view;orientation.append(o);}
-    orientation.value=viewAlignment?.base||'FRONT';
-    controls.append(kind==='base'?'Base orientation':'Project from',orientation,btn('Cancel view placement',()=>{cancelSnap();note.textContent='View placement cancelled';}));commandPanel.append(controls);
+    for(const view of (kind==='iso'?['ISO']:orthographic.filter(v=>kind!=='projected'||!viewAlignment?.visible||viewAlignment.visible.includes(v)))){const o=document.createElement('option');o.value=view;o.textContent=view;orientation.append(o);}
+    orientation.value=kind==='iso'?'ISO':viewAlignment?.base||'FRONT';
+    controls.append(kind==='base'?'Base orientation':kind==='iso'?'Isometric orientation':'Project from',orientation,btn('Cancel view placement',()=>{cancelSnap();note.textContent='View placement cancelled';}));commandPanel.append(controls);
     const layer=document.createElementNS(NS,'g');layer.dataset.viewPlacementPreview=kind;layer.setAttribute('pointer-events','none');svg.append(layer);
     const cursor=svg.style.cursor;svg.style.cursor='crosshair';
     const pos=e=>{const p=new DOMPoint(e.clientX,e.clientY).matrixTransform(svg.getScreenCTM().inverse());return [p.x,p.y];};
     function target(p){
       const parent=orientation.value;
-      const layout=kind==='base'?{base:parent,breaks:[]}:(viewAlignment||{base:parent,breaks:[]});
+      let layout=kind==='base'?{...viewAlignment,base:parent,breaks:[]}:(viewAlignment||{base:parent,breaks:[]});
       let view=parent;
       if(kind==='projected'){
         const c=frames[parent].center,dx=p[0]-c[0],dy=p[1]-c[1];
@@ -1203,9 +1216,17 @@ async function openEditor(initial=null){
         else view=dx<0?'FRONT':null;
         if(!view)return null;
       }
+      if(layout.visible&&!layout.visible.includes(view))layout={...layout,visible:[...layout.visible,view]};
       const c=frames[view].center;
       const offsets=movedView(view,p[0]-c[0],p[1]-c[1],layout);
-      const fits=orthographic.every(v=>{
+      let fits;
+      if(layout.visible){
+        const b=last.placement_bounds,boxes=[];
+        fits=layout.visible.every(v=>{const f=frames[v],o=offsets[v]||[0,0],old=viewOffsets[v]||[0,0],x=f.center[0]+o[0]-old[0],y=f.center[1]+o[1]-old[1],hw=(f.max_in[0]-f.min_in[0])*f.scale/2,hh=(f.max_in[1]-f.min_in[1])*f.scale/2;
+          const q=[x-hw-.12,y-hh-.22,x+hw+.12,y+hh+.20];
+          if(q[0]<b[0]||q[1]<b[1]||q[2]>b[2]||q[3]>b[3]||boxes.some(r=>q[0]<r[2]&&q[2]>r[0]&&q[1]<r[3]&&q[3]>r[1]))return false;
+          boxes.push(q);return true;});
+      }else fits=orthographic.every(v=>{
         const f=frames[v],o=offsets[v]||[0,0],w=(f.max_in[0]-f.min_in[0])*f.scale,h=(f.max_in[1]-f.min_in[1])*f.scale;
         return Math.abs(o[0])+w/2<=f.region[2]/2-.2+1e-8&&Math.abs(o[1])+h/2<=f.region[3]/2-.35+1e-8;
       });
@@ -1214,16 +1235,18 @@ async function openEditor(initial=null){
     function redraw(p){
       layer.replaceChildren();const t=target(p);
       if(!t){note.textContent='Choose a supported third-angle direction: TOP above FRONT, RIGHT to its right.';return null;}
-      for(const view of orthographic){
+      for(const view of (t.layout.visible||orthographic)){
         const old=viewOffsets[view]||[0,0],next=t.offsets[view]||[0,0],dx=next[0]-old[0],dy=next[1]-old[1];
         if(view!==t.view&&Math.hypot(dx,dy)<1e-8)continue;
         const group=document.createElementNS(NS,'g');group.setAttribute('transform','translate('+dx+' '+dy+')');
-        for(const edge of svg.querySelectorAll('polyline[data-view="'+view+'"]')){
+        if(last.placement_paths?.[view]){
+          for(const points of last.placement_paths[view]){const edge=document.createElementNS(NS,'polyline');edge.setAttribute('points',points.map(p=>p.join(',')).join(' '));edge.setAttribute('fill','none');edge.setAttribute('stroke',t.fits?'#147fbc':'#c43333');edge.setAttribute('stroke-width','.025');group.append(edge);}
+        }else for(const edge of svg.querySelectorAll('polyline[data-view="'+view+'"]')){
           const copy=edge.cloneNode(true);copy.setAttribute('stroke',t.fits?'#147fbc':'#c43333');copy.setAttribute('stroke-width','.025');group.append(copy);
         }
         layer.append(group);
       }
-      note.textContent=t.fits?'Click to place '+t.view+' at current drawing scale. Esc cancels.':'View exceeds its drawing region; move inward or reduce drawing scale.';
+      note.textContent=t.fits?'Click to place '+t.view+' at current drawing scale. Esc cancels.':'View overlaps another view or exceeds the usable drawing area; reposition or reduce scale.';
       return t;
     }
     const move=e=>redraw(pos(e)),down=e=>e.stopImmediatePropagation(),click=e=>{
@@ -1489,6 +1512,7 @@ async function openEditor(initial=null){
     const field=document.createElement('label');field.className='field';const caption=document.createElement('span');caption.textContent=label;field.append(caption,control);sheetProps.append(field);
   }
   const baseViewBtn=btn('Place base view',()=>beginViewPlacement('base')),projectedViewBtn=btn('Place projected view',()=>beginViewPlacement('projected'));
+  const flexibleBtn=btn('Flexible sheet layout',enableFlexibleLayout),isoViewBtn=btn('Place isometric view',()=>{if(viewAlignment?.visible)beginViewPlacement('iso');else note.textContent='Enable flexible sheet layout first';});
   const resetViews=btn('Reset view positions',()=>moveViews(alignedOffsets({},viewAlignment))),resetBalloons=btn('Reset BOM balloons',()=>moveBalloon(null,null));
   const multiSection=btn('Add section (multi)',()=>beginAuxiliary('section',true)),multiDetail=btn('Add detail (multi)',()=>beginAuxiliary('detail',true)),clearAux=btn('Clear auxiliary views',()=>changeAuxiliary([]));
   const dimensionTools=[btn('Add dimension',()=>dimensionDialog()),btn('Point dimension',()=>pointDialog()),btn('Angular dimension',()=>pointDialog(null,'angular')),btn('Hole diameter',()=>holeDialog()),btn('Grouped hole callout',()=>beginHoleGroup()),btn('Manufacturing hole callout',()=>beginSnap('manufacturing')),btn('Hole radius',()=>beginSnap('radius')),btn('Hole location / spacing',()=>locationDialog())];
@@ -1497,7 +1521,7 @@ async function openEditor(initial=null){
   const editSource=btn('Edit source model',suspend),retrySource=btn('Regenerate drawing',()=>{if(!busy&&!closed)refresh();}),repairSource=btn('Repair dimension references',()=>repairPointReferences()),repairHoles=btn('Repair hole references',()=>repairHoleReferences());
   const outputs=[btn('Export SVG',()=>exportFile('ANSI_'+sheet+'_SVG')),btn('Export PDF',()=>exportFile('ANSI_'+sheet+'_PDF')),btn('Export DXF',()=>exportFile('ANSI_'+sheet+'_DXF')),btn('Export BOM CSV',()=>exportFile('BOM_CSV')),btn('Export inspection CSV',()=>exportFile('INSPECTION_CSV')),btn('Export native FAI',()=>exportFile('FAIR_NATIVE_ZIP'))];
   const fitButton=btn('Fit sheet',fitSheet),zoomIn=btn('Zoom in',()=>{const r=paper.getBoundingClientRect();zoomAt(1.25,r.x+r.width/2,r.y+r.height/2)}),zoomOut=btn('Zoom out',()=>{const r=paper.getBoundingClientRect();zoomAt(.8,r.x+r.width/2,r.y+r.height/2)});
-  workspace.group('Place Views',[baseViewBtn,projectedViewBtn,sectionBtn,detailBtn,breakBtn,multiSection,multiDetail,removeSection,removeDetail,removeBreak,clearAux,resetViews],['◫','◫','◫','◉','≋','◫','◉','×','×','×','×','↺']);
+  workspace.group('Place Views',[baseViewBtn,projectedViewBtn,flexibleBtn,isoViewBtn,sectionBtn,detailBtn,breakBtn,multiSection,multiDetail,removeSection,removeDetail,removeBreak,clearAux,resetViews],['◫','◫','▤','◫','◫','◉','≋','◫','◉','×','×','×','×','↺']);
   workspace.group('Dimension',dimensionTools,['↔','↔','∠','⌀','◎','⌴','R','⊕']);
   workspace.group('Annotate',annotationTools,['⌖','▣','≡','±','⌯']);
   const sketchToolbar=document.createElement('div');sketchToolbar.dataset.drawingSketchToolbar='true';sketchToolbar.setAttribute('role','toolbar');sketchToolbar.setAttribute('aria-label','Drawing sketch');
