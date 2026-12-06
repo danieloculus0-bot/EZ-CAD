@@ -132,7 +132,7 @@ async function readFile(file,name=file.name){
     let next;
     try{next=JSON.parse(await file.text())}catch(e){status(e.message,true);return}
     finally{changing=false;refresh()}
-    await openTab(next,name,file);
+    if(await openTab(next,name,file)&&model.document_kind==='assembly')await refreshOpenSources();
 }
 function closeTab(doc){
     if(blocked())return;
@@ -186,7 +186,7 @@ function sourceTabs(id){
 function currentSource(tab){return tab===active?model:tab.model}
 function linkedOccurrences(){return model.features.filter(f=>f.type==='component'&&f.source_link)}
 function linkSource(next,source,name){
-    if(!validDocumentId(source.document_id)||source.document_kind!=='part')throw Error('Select a saved native Part with a persistent document identity');
+    if(source.version!==1||!Array.isArray(source.features)||!validDocumentId(source.document_id)||source.document_kind!=='part')throw Error('Select a saved native Part with a persistent document identity');
     let changed=false;
     for(const f of next.features){
         if(f.source_link?.document_id!==source.document_id)continue;
@@ -220,6 +220,8 @@ relinkInput.onchange=async()=>{
         if(model!==request.base||blocked())return;
         const f=model.features.find(x=>x.id===request.id);
         if(!f?.source_link||source.document_id!==f.source_link.document_id)throw Error('Wrong source document identity; select the original linked part or its revised copy');
+        const open=sourceTabs(source.document_id);
+        if(open.length>1||open.length===1&&fingerprint(currentSource(open[0]))!==fingerprint(source))throw Error('Close the different open revision of this part before relinking');
         const next=copy(model);
         if(linkSource(next,source,file.name))await commit(next,f.id);
         else status('Linked source matches cached definition');
@@ -232,14 +234,22 @@ $('component_file').onchange=async()=>{
     $('component_file').value='';
     if(!file||blocked())return;
     try{
-        const source=JSON.parse(await file.text());
+        let source=JSON.parse(await file.text());
         if(model!==base||blocked())return;
         if(source.version!==1||!Array.isArray(source.features)||source.document_kind==='assembly'||source.features.some(f=>f.type==='component'))throw Error('Select a native Part; nested assembly placement is not yet supported');
         const linked=source.document_kind==='part'&&validDocumentId(source.document_id);
+        let sourceName=file.name;
+        if(linked){
+            const tabs=sourceTabs(source.document_id);
+            if(tabs.length>1)throw Error('Close duplicate source tabs before placing this part');
+            if(tabs.length===1){source=currentSource(tabs[0]);sourceName=tabs[0].name;}
+            const previous=model.features.find(f=>f.source_link?.document_id===source.document_id);
+            if(previous&&fingerprint(previous.document)!==fingerprint(source))throw Error('Refresh the existing linked occurrences before placing a revised source');
+        }
         if(!linked&&!confirm('This legacy part has no persistent identity. Insert an embedded copy instead?'))return;
         const first=!model.features.some(f=>f.type==='component');
         const occurrence={id:uid(),type:'component',name:file.name,document:source,tx:0,ty:0,tz:0,rx:0,ry:0,rz:0,grounded:first};
-        if(linked)occurrence.source_link={document_id:source.document_id,filename:file.name};
+        if(linked)occurrence.source_link={document_id:source.document_id,filename:sourceName};
         draft=occurrence;mode='model';renderForm();draw();
     }catch(e){status(e.message,true)}
 };
@@ -248,10 +258,15 @@ async function toggleGround(id){
     const next=copy(model),f=next.features.find(x=>x.id===id);
     if(!f||f.type!=='component')return;
     if(f.parent||(f.joint?.kind||'fixed')!=='fixed'){status('Only root rigid components can be grounded',true);return}
-    if(next.assembly_mates?.length||next.closed_loop||next.hardware_mates?.length||next.mechanical_relationships?.simultaneous||next.mechanical_relationships?.placements?.length){
-        status('Edit the existing assembly constraints before changing grounding',true);return
+    if(next.assembly_mates?.length||next.closed_loop||next.hardware_mates?.length||next.mechanical_relationships?.placements?.length){
+        status('Edit the existing directed assembly constraints before changing grounding',true);return
     }
     f.grounded=!f.grounded;
+    const simultaneous=next.mechanical_relationships?.simultaneous;
+    if(simultaneous){
+        simultaneous.grounded=next.features.filter(x=>x.type==='component'&&!x.suppressed&&x.grounded).map(x=>x.id);
+        if(!simultaneous.grounded.length){status('Ground another component before releasing the last anchor of this constraint network',true);return}
+    }
     await commit(next,id);
 }
 // Called by the existing model-browser context menu, retaining its mouse and
