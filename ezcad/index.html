@@ -774,7 +774,7 @@ function expandSketchPatterns(entities,patterns){
           ev.stopImmediatePropagation();
           if(ev.key==="Tab"){ev.preventDefault();const other=e[key==="length"?"angle":"length"];other.focus();other.select()}
           else if(ev.key==="Enter"){ev.preventDefault();commitLineEntry(e,e.cursor)}
-          else if(ev.key==="Escape"){ev.preventDefault();e.dirty={length:false,angle:false};updateLinePreview(e);c.focus();draw()}
+          else if(ev.key==="Escape"){ev.preventDefault();if(e.busy){closeLineEntry();e.s.preview=null;c.focus();status("Exact line entry cancelled");draw();return}e.dirty={length:false,angle:false};updateLinePreview(e);c.focus();draw()}
         });
       }
       document.body.append(host);lineEntry=e;
@@ -1004,7 +1004,7 @@ function expandSketchPatterns(entities,patterns){
         const entities=s.entities,roles=v=>Array.isArray(v)?[["start",v[0]],["end",v[1]]]:v.arc?[["start",v.arc[0]],["end",v.arc[2]]]:[];
         for(let a=0;a<entities.length;a++)for(let b=a+1;b<entities.length;b++)for(const [pa,p] of roles(entities[a]))for(const [pb,q] of roles(entities[b]))if(Math.hypot(p[0]-q[0],p[1]-q[1])<1e-7&&!rows.some(c=>["coincident","tangent"].includes(c.type)&&((c.a===a&&c.b===b&&c.point_a===pa&&c.point_b===pb)||(c.a===b&&c.b===a&&c.point_a===pb&&c.point_b===pa))))rows.push({type:"coincident",a,b,point_a:pa,point_b:pb,parameter_id:uid()});
         const all=[...rows,next];for(const [name,record] of Object.entries(resolved.rows)){const match=all.find(c=>"constraint/"+c.parameter_id+"/value"===record.field);if(match&&Number.isFinite(resolved.result[name]?.mm))match.value=resolved.result[name].mm}
-        const accepted=await solveTransaction(all,null,{rows:resolved.rows,parameterId:next.parameter_id,position});
+        const accepted=await solveTransaction(all,null,{rows:resolved.rows,parameterId:next.parameter_id,position,isCurrent:()=>dimEditor===input});
         if(accepted){closeDimEditor();dimPending=null;draw();if(ev.key==="Tab"){const candidates=s.constraints.filter(c=>dimensionTypes.includes(c.type)),index=candidates.findIndex(c=>c.parameter_id===row.parameter_id);if(candidates.length>1){const next=candidates[(index+(ev.shiftKey?candidates.length-1:1))%candidates.length];editDimension(next,screen)}}}else if(dimEditor===input){input.readOnly=false;input.focus();input.select()}
       }catch(err){status(err.message,true);if(dimEditor===input){input.readOnly=false;input.select()}}
     });input.addEventListener("blur",()=>{if(dimEditor===input&&!input.readOnly){closeDimEditor();draw()}});
@@ -1282,7 +1282,7 @@ function expandSketchPatterns(entities,patterns){
       if(!active()||session!==s||s.revision!==revision)return;
       const response=await fetch("/api/sketch-constraints",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({segments:s.entities,constraints,projected:s.projected,drag})});
       const data=await response.json();if(!response.ok)throw Error(data.error||"Constraint solve failed");
-      if(!active()||session!==s||revision!==s.revision)return;
+      if(!active()||session!==s||revision!==s.revision||dimensionCommit?.isCurrent?.()===false)return;
       saveUndo();s.entities=data.entities;s.constraints=constraints;if(dimensionCommit){draftParameterRows.set(s.feature,dimensionCommit.rows);if(dimensionCommit.position)dimOffsets()[dimensionCommit.parameterId]=dimensionCommit.position}syncEntities();s.report=data.report;clearChain();status(drag?"Point moved with constraints preserved":"Driving dimension solved");return true;
     }catch(e){if(active()&&session===s)status(e.message,true);return false}
     finally{if(active()&&session===s){s.busy=false;s.dragPoint=null;renderForm();draw()}}
