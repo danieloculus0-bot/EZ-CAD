@@ -36,3 +36,41 @@ def loft_solid(sections, profile, ruled=False):
     if len({s['id'] for s in sections}) != len(sections):
         raise ValueError('Loft sections must be distinct')
     return cq.Solid.makeLoft([profile(s).val() for s in sections], ruled=bool(ruled))
+
+
+def loft_to_point(sections, profile, point, ruled=False):
+    """Terminate a closed, single-outer-wire loft at an actual OCCT vertex."""
+    from OCP.BRepOffsetAPI import BRepOffsetAPI_ThruSections
+    from .kernel import sketch_workplane
+    if not 1<=len(sections)<=11 or len({s['id'] for s in sections})!=len(sections):
+        raise ValueError('Point loft requires 1–11 distinct closed sections')
+    apex=cq.Vector(*point)
+    maker=BRepOffsetAPI_ThruSections(True,bool(ruled),1e-7)
+    for section in sections:
+        plane=sketch_workplane(section).plane
+        if section.get('kind')=='regions':
+            from .regions import validate_regions
+            from .region_curves import wire
+            rows=validate_regions(section)
+            if len(rows)!=1:raise ValueError('Point loft requires one closed region per section')
+            outer,holes=next(iter(rows.values()))
+            if holes:raise ValueError('Point loft sections cannot contain inner loops')
+            boundary=wire(outer if isinstance(outer,dict) else [list(p) for p in outer],plane)
+        else:
+            if section.get('holes'):raise ValueError('Point loft sections cannot contain inner loops')
+            boundary=profile(section).val()
+        if not isinstance(boundary,cq.Wire) or not boundary.IsClosed():
+            raise ValueError('Point loft requires closed wire sections')
+        if abs((apex-plane.origin).dot(plane.zDir))<=1e-7:
+            raise ValueError('Loft point must be off the section planes')
+        maker.AddWire(boundary.wrapped)
+    maker.AddVertex(cq.Vertex.makeVertex(*apex.toTuple()).wrapped)
+    try:
+        maker.Build()
+        if not maker.IsDone():raise ValueError('Cannot build loft to point')
+        result=cq.Shape.cast(maker.Shape())
+    except Exception as exc:
+        raise ValueError('Cannot build loft to point; check section and point placement') from exc
+    if not result.isValid() or len(result.Solids())!=1 or result.Volume()<=1e-9:
+        raise ValueError('Point loft did not produce one valid solid')
+    return result
