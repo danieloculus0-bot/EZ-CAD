@@ -10,7 +10,8 @@ def candidate(receipt):
     if not receipt or len(receipt['grounded'])!=1 or len(receipt['solved_components'])!=1:return None
     m=next(m for m in receipt['component_mobility'] if m['component']==receipt['solved_components'][0])
     t,r=m['translation_directions'],m['rotation_axes']
-    if m['local_dof']==1 and len(t)==1 and not r:kind,axis='slider',t[0]
+    if m['local_dof']==0:kind,axis='fixed',[0,0,1]
+    elif m['local_dof']==1 and len(t)==1 and not r:kind,axis='slider',t[0]
     elif m['local_dof']==1 and not t and len(r)==1:kind,axis='revolute',r[0]
     elif m['local_dof']==2 and len(t)==len(r)==1 and abs(np.dot(t[0],r[0]))>1-1e-8:kind,axis='cylindrical',t[0]
     else:return None
@@ -34,7 +35,11 @@ def convert(model, request):
     kind,lo,hi,n=(request[k] for k in ('kind','min','max','samples'))
     def valid_bounds(a,b,limit):
         return all(type(v) in (float,int) and math.isfinite(v) for v in (a,b)) and a<=0<=b and b-a>1e-6 and max(abs(a),abs(b))<=limit
-    if kind=='cylindrical':
+    if kind=='fixed':
+        if type(lo) not in (int,float) or type(hi) not in (int,float) or lo!=0 or hi!=0 or type(n) is not int or n!=1:
+            raise ValueError('Rigid joint has zero travel and one verification pose')
+        zero=0.
+    elif kind=='cylindrical':
         from .cylindrical_joint import coordinates
         lo,hi=coordinates(lo),coordinates(hi)
         if not valid_bounds(lo['translation_mm'],hi['translation_mm'],10000) or not valid_bounds(lo['rotation_deg'],hi['rotation_deg'],360) or type(n) is not int or not 3<=n<=7:
@@ -62,6 +67,7 @@ def convert(model, request):
     result=copy.deepcopy(model);result.pop('mechanical_relationships')
     by_id={f['id']:f for f in result['features']};a,b=by_id[parent],by_id[child]
     write(a,pt,pr);write(b,local_t,local_r)
+    if result.get('document_kind')=='assembly':a['grounded']=True;b['grounded']=False
     b['parent']=parent;b['joint']={'kind':kind,'axis':local_axis.tolist(),'pivot':local_t.tolist(),'value':zero,'min':lo,'max':hi}
     result['features']=[a,b]
     assembly=Assembly(result,rebuild)
