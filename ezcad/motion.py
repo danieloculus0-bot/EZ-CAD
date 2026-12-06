@@ -68,6 +68,20 @@ class Assembly:
                 factor=coupling_factor(coupling,self.parts[source][2],kind)
                 self.couplings[f['id']]=(source,factor,val(coupling.get('offset',0)))
             doc=f['document']
+            link=f.get('source_link')
+            if link is not None:
+                if (not isinstance(link,dict) or set(link)!={'document_id','filename'}
+                        or not isinstance(link['document_id'],str)
+                        or len(link['document_id'])!=32
+                        or any(c not in '0123456789abcdef' for c in link['document_id'])
+                        or not isinstance(link['filename'],str) or not link['filename']
+                        or doc.get('document_id')!=link['document_id']
+                        or doc.get('document_kind')!='part'):
+                    raise ValueError('Linked source identity is missing or mismatched; locate the original part')
+            if 'grounded' in f and type(f['grounded']) is not bool:
+                raise ValueError('Invalid occurrence grounding state')
+            if f.get('grounded') and (parent is not None or kind!='fixed'):
+                raise ValueError('Grounded occurrences must be rigid root components')
             if any(x.get('type')=='component' for x in doc.get('features',[])): raise ValueError('Nested assembly documents not supported')
             s=rebuild(doc)
             if s is None: raise ValueError('Empty component')
