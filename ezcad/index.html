@@ -2028,19 +2028,17 @@ function moveMixedHandle(loop,handle,p){
     if(i<0)next.features.push(copy(f));else next.features[i]=copy(f);
     return next;
   }
-  function syncSegment(s){
+  function syncSegment(s,readoutOnly=false){
     const rows=s.f.path_sources,select=$('spatial_segment'),length=$('spatial_segment_length'),direction=$('spatial_segment_direction');
     const options=rows.slice(1).map((row,i)=>[row.id,'Segment '+(i+1)+(row.segment_constraint?' · driven':'')]);
     if(!options.some(x=>x[0]===s.segmentVertex))s.segmentVertex=options.at(-1)?.[0]||'';
-    select.replaceChildren(...options.map(([value,label])=>new Option(label,value)));
-    select.value=s.segmentVertex;
+    if(!readoutOnly){select.replaceChildren(...options.map(([value,label])=>new Option(label,value)));select.value=s.segmentVertex;}
     const i=rows.findIndex(row=>row.id===s.segmentVertex),row=rows[i],free=i>0&&!!row?.position;
     const c=row?.segment_constraint;
     $('spatial_segment_controls').hidden=!options.length;
     length.disabled=direction.disabled=$('spatial_set_segment').disabled=!free;
     $('spatial_clear_segment').disabled=!c;
-    length.value=c?.length==null?'':displayLength(c.length);
-    direction.value=c?.direction||'free';
+    if(!readoutOnly){length.value=c?.length==null?'':displayLength(c.length);direction.value=c?.direction||'free';}
     const actual=i>0&&s.world[i]&&s.world[i-1]?Math.hypot(...sub(s.world[i],s.world[i-1])):null;
     $('spatial_segment_readout').textContent=actual==null?'':(free?'Current length: ':'Reference length (snapped endpoint): ')+displayLength(actual)+' '+lengthUnit();
   }
@@ -2070,7 +2068,7 @@ function moveMixedHandle(loop,handle,p){
       if(!valid(s)||revision!==serial)return;
       const path=data.spatial_paths?.find(p=>p.id===s.f.id);
       if(!path||path.points.length!==s.f.path_sources.length||path.projected?.length!==s.f.projected_sources.length)throw Error('Missing exact 3D sketch receipt');
-      s.world=path.points;s.projected=path.projected;s.checked=true;syncSegment(s);
+      s.world=path.points;s.projected=path.projected;s.checked=true;syncSegment(s,true);
       const total=s.world.slice(1).reduce((sum,p,i)=>sum+Math.hypot(...sub(p,s.world[i])),0);
       note.textContent='Live 3D sketch · '+Number((total/lengthScale()).toPrecision(8))+' '+lengthUnit()+' total length'+(path.projected.length?' · '+path.projected.length+' projected reference edge(s)':'');
       $('apply').disabled=false;draw();
