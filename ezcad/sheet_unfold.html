@@ -107,7 +107,7 @@ $("open").onclick=()=>$("stepFile").click();
 $("openDoc").onclick=()=>$("docFile").click();
 $("stepFile").onchange=async e=>{
   const f=e.target.files[0];e.target.value=""; if(!f)return;
-  if(!/\.(step|stp)$/i.test(f.name)||f.size>8000000){status("Select a STEP/STP file no larger than 8 MB.",true);return}if(!allowReplace())return;S.name=f.name;$("file").textContent=f.name;S.b64=b64(await f.arrayBuffer());S.fixed=null;S.body=null;S.doc=null;S.overrides={};S.autoFixed=null;S.mesh=null;S.table=null;S.saved=null;$("rips").value="";$("tblInfo").textContent="";
+  if(!/\.(step|stp)$/i.test(f.name)||f.size>8000000){status("Select a STEP/STP file no larger than 8 MB.",true);return}if(!allowReplace())return;$("recognize").disabled=$("develop").disabled=$("all").disabled=true;S.name=f.name;$("file").textContent=f.name;S.b64=b64(await f.arrayBuffer());S.fixed=null;S.body=null;S.doc=null;S.overrides={};S.autoFixed=null;S.mesh=null;S.table=null;S.saved=null;draw();$("rips").value="";$("tblInfo").textContent="";
   $("fixedLbl").textContent="Automatic";clearResult();status("Reading STEP…");
   try{S.mesh=await api({operation:"mesh",source_b64:S.b64}); if(S.mesh.error)throw new Error(S.mesh.error);
     status(`${S.mesh.faces.length} faces · ${S.mesh.bodies} bod${S.mesh.bodies===1?"y":"ies"} · ${S.mesh.units}`);fit();draw();$("recognize").disabled=$("develop").disabled=false;$("all").disabled=S.mesh.bodies<2;
@@ -121,8 +121,8 @@ $("docFile").onchange=async e=>{
     const re=await api({operation:"regenerate",document:doc});if(re.error)throw Object.assign(new Error(re.error),{issues:re.issues});
     S.doc=re;S.saved=fingerprint();S.b64=re.source.step_base64||null;S.name=re.source.filename;$("file").textContent=re.source.filename+" (document)";
     const st=re.settings;$("k").value=st.k_factor;$("forming").value=st.forming||"refuse";$("units").value=st.output_units||"";
-    $("sharp").value=st.sharp_bend_radius??"";S.overrides=st.overrides||{};S.fixed=st.fixed_face.index;S.body=st.body??null;S.table=st.bend_table_csv||null;$("rips").value=(st.rips||[]).join(", ");$("tblInfo").textContent=S.table?"Bend table from document":"";$("fixedLbl").textContent="Face "+S.fixed;
-    if(S.b64){S.mesh=await api({operation:"mesh",source_b64:S.b64});fit();draw()}
+    $("sharp").value=st.sharp_bend_radius??"";S.overrides=st.overrides||{};S.fixed=typeof st.fixed_face==="number"?st.fixed_face:st.fixed_face?.index??null;S.body=st.body??null;S.table=st.bend_table_csv||null;$("rips").value=(st.rips||[]).join(", ");$("tblInfo").textContent=S.table?"Bend table from document":"";$("fixedLbl").textContent="Face "+S.fixed;
+    if(S.b64){S.mesh=await api({operation:"mesh",source_b64:S.b64});if(S.mesh.error)throw Error(S.mesh.error);fit();draw()}else{S.mesh=null;draw()}
     $("recognize").disabled=$("develop").disabled=!S.b64;$("all").disabled=!(S.mesh?.bodies>1);showResult();S.saved=fingerprint();notify();status("Document regenerated from embedded source");
   }catch(err){status(err.message,true)}
 };
@@ -238,7 +238,7 @@ function inside(p,t){const [a,b,c]=t.pts;const s=(p1,p2,p3)=>(p1[0]-p3[0])*(p2[1
 cv.onpointerdown=e=>{if(e.button!==0&&e.button!==1)return;e.preventDefault();S.drag={x:e.clientX,y:e.clientY,moved:false,button:e.button,orbit:e.button===1&&e.shiftKey};cv.setPointerCapture(e.pointerId)};
 cv.onpointermove=e=>{if(!S.drag)return;const dx=e.clientX-S.drag.x,dy=e.clientY-S.drag.y;if(Math.abs(dx)+Math.abs(dy)>3)S.drag.moved=true;
   if(S.drag.moved&&S.drag.button===1){if(S.drag.orbit){S.yaw+=dx*.01;S.pitch+=dy*.01}else{S.px+=dx;S.py+=dy}S.drag.x=e.clientX;S.drag.y=e.clientY;draw()}};
-cv.onpointerup=e=>{const d=S.drag;S.drag=null;if(!d||d.moved||d.button!==0||!S.mesh)return;const r=cv.getBoundingClientRect(),p=[e.clientX-r.left,e.clientY-r.top];
+cv.onpointerup=e=>{const d=S.drag;S.drag=null;if(!d||d.moved||d.button!==0||!S.mesh||S.busy)return;const r=cv.getBoundingClientRect(),p=[e.clientX-r.left,e.clientY-r.top];
   for(let i=tris.length-1;i>=0;i--){if(inside(p,tris[i])){const f=tris[i].f;
     if(f.kind!=="plane"){status("Stationary face must be planar",true);return}
     S.fixed=f.index;S.body=S.mesh.bodies>1?f.body:null;S.overrides={};$("rips").value="";invalidate("Stationary face changed; Flatten again.");
@@ -248,10 +248,21 @@ function fingerprint(){return S.doc?JSON.stringify(S.doc.settings):null}
 function dirty(){return !!S.b64&&(S.saved===null||!S.doc||fingerprint()!==S.saved)}
 function allowReplace(){return !dirty()||confirm("Discard unsaved sheet metal changes?")}
 function notify(){if(window.parent!==window&&window.parent.location.origin===location.origin)window.parent.EZSheetWorkspace?.changed()}
-function invalidate(message){S.doc=null;clearFlat();$("summary").textContent="Settings changed. Flatten to regenerate.";status(message||"Settings changed; Flatten again.");}
+function invalidate(message){S.doc=null;$("svg").innerHTML="";$("dxf").disabled=$("save").disabled=true;$("summary").textContent="Settings changed. Flatten to regenerate.";status(message||"Settings changed; Flatten again.");}
 for(const id of ["k","units","sharp","forming","rips"]){$(id).addEventListener("change",()=>{if(id==="units"||id==="rips")S.overrides={};invalidate()});}
-const originalSave=$("save").onclick;$("save").onclick=()=>{if(!S.doc||$("save").disabled)return;originalSave();S.saved=fingerprint();notify()};
-window.EZSheetPage={state:()=>({busy:S.busy,dirty:dirty(),file:S.name,status:$("status").textContent,canOpen:!S.busy,canFlatten:!$("develop").disabled,canRecognize:!$("recognize").disabled,canSave:!$("save").disabled,canExport:!$("dxf").disabled,canBatch:!$("all").disabled,canFit:!!S.mesh}),command:id=>{if(id==="fit"){if(S.mesh){fit();draw()}return}const b=$(id);if(b&&!b.disabled)b.click()}};
+// Serialize all asynchronous UI commands. Settings and source controls cannot
+// change during a request; the final receipt belongs to the submitted settings.
+function guarded(fn){return async function(e){
+  if(S.busy)return;S.busy=true;const controls=[...document.querySelectorAll("button,input,select")],prior=new Map(controls.map(c=>[c,c.disabled]));
+  for(const c of controls){if(!["recognize","develop","dxf","save","all"].includes(c.id))c.disabled=true}
+  notify();
+  try{await fn.call(this,e)}catch(err){status(err.message||String(err),true)}
+  finally{for(const [c,was] of prior){if(c.isConnected&&!["recognize","develop","dxf","save","all"].includes(c.id))c.disabled=was}S.busy=false;notify()}
+}}
+for(const id of ["stepFile","docFile","tblFile"]){const c=$(id);c.onchange=guarded(c.onchange)}
+for(const id of ["recognize","develop","dxf","all"]){const c=$(id);c.onclick=guarded(c.onclick)}
+const originalSave=$("save").onclick;$("save").onclick=()=>{if(S.busy||!S.doc||$("save").disabled)return;originalSave();S.saved=fingerprint();notify()};
+window.EZSheetPage={state:()=>({busy:S.busy,dirty:dirty(),file:S.name,status:$("status").textContent,canOpen:!S.busy,canFlatten:!$("develop").disabled,canRecognize:!$("recognize").disabled,canSave:!$("save").disabled,canExport:!$("dxf").disabled,canBatch:!$("all").disabled,canFit:!!S.mesh}),command:id=>{if(S.busy)return;if(id==="fit"){if(S.mesh){fit();draw()}return}const b=$(id);if(b&&!b.disabled)b.click()}};
 if(window.parent!==window)document.body.classList.add("embedded");
 addEventListener("resize",draw);draw();notify();
 </script>
