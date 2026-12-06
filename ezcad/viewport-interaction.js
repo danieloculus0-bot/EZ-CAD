@@ -75,17 +75,20 @@
     if((id===1||id===2)&&data.byteLength>=6)return {offset:id===1?0:3,values:Array.from({length:3},(_,i)=>data.getInt16(i*2,true))};
     return null;
   }
-  const defaults={sensitivity:1,deadzone:8,invert:[false,false,false,false,false,false]};
+  const defaults={version:2,sensitivity:0.6,deadzone:8,invert:[false,false,false,false,false,false]};
   let config=defaults;
-  try{const saved=JSON.parse(localStorage.getItem('ezcad-spacemouse')||'null');if(saved&&Array.isArray(saved.invert)&&saved.invert.length===6)config={...defaults,...saved}}catch{}
+  try{const saved=JSON.parse(localStorage.getItem('ezcad-spacemouse')||'null');if(saved&&saved.version===2&&Array.isArray(saved.invert)&&saved.invert.length===6)config={...defaults,...saved}}catch{}
+  // HID +X right, +Y toward operator, +Z down; rotations about those axes.
+  // Convert to screen-relative object motion, not camera fly-through.
+  function mapHidToObject(raw){return [raw[0],raw[2],raw[1],raw[3],raw[5],raw[4]]}
   function applyMotion(raw,dt){
-    const v=raw.map((x,i)=>(Math.abs(x)<config.deadzone?0:Math.max(-1,Math.min(1,x/350)))*(config.invert[i]?-1:1)*config.sensitivity);
+    const v=mapHidToObject(raw).map((x,i)=>(Math.abs(x)<config.deadzone?0:Math.max(-1,Math.min(1,x/350)))*(config.invert[i]?-1:1)*config.sensitivity);
     if(!v.some(Boolean))return;
     // 3Dconnexion raw axes: translate screen X/Y, dolly Z; rotate pitch/yaw/roll.
     view.px+=v[0]*8*dt;view.py+=v[1]*8*dt;
-    view.zoom=Math.max(.02,Math.min(500,view.zoom*Math.exp(-v[2]*.035*dt)));
+    view.zoom=Math.max(.02,Math.min(500,view.zoom*Math.exp(v[2]*.035*dt)));
     if(mode==='model'){
-      orbitCamera(-v[4]*.025*dt,v[3]*.025*dt,v[5]*.025*dt);
+      orbitCamera(v[4]*.025*dt,v[3]*.025*dt,v[5]*.025*dt);
     }
     draw();
   }
@@ -93,14 +96,16 @@
   const control=document.createElement('button');control.id='ez_spacemouse';control.textContent='Connect SpaceMouse';
   const parent=document.querySelector('.viewcontrols');parent.append(control);control.style.gridColumn='span 2';
   const settings=document.createElement('details');settings.style.gridColumn='span 2';
-  settings.innerHTML='<summary>SpaceMouse settings</summary><label>Sensitivity <input type="range" min="0.2" max="3" step="0.1" id="ez_sm_sens"></label><label>Deadzone <input type="number" min="0" max="150" id="ez_sm_dead"></label><div id="ez_sm_axes"></div><small id="ez_sm_readout">X Y Z | Pitch Yaw Roll</small>';
+  settings.innerHTML='<summary>SpaceMouse settings</summary><label>Sensitivity <input type="range" min="0.2" max="3" step="0.1" id="ez_sm_sens"></label><label>Deadzone <input type="number" min="0" max="150" id="ez_sm_dead"></label><div id="ez_sm_axes"></div><small id="ez_sm_readout">Raw HID: X Y Z | Rx Ry Rz</small>';
   parent.append(settings);
+  const resetConfig=document.createElement('button');resetConfig.textContent='Restore standard controls';settings.append(resetConfig);
+  resetConfig.onclick=()=>{config={...defaults,invert:[...defaults.invert]};persist();sens.value=config.sensitivity;dead.value=config.deadzone;settings.querySelectorAll('#ez_sm_axes input').forEach((el,i)=>el.checked=config.invert[i])};
   const persist=()=>localStorage.setItem('ezcad-spacemouse',JSON.stringify(config));
   const sens=settings.querySelector('#ez_sm_sens'),dead=settings.querySelector('#ez_sm_dead');
   sens.value=config.sensitivity;dead.value=config.deadzone;
   sens.oninput=()=>{config.sensitivity=Number(sens.value);persist()};
   dead.onchange=()=>{config.deadzone=Math.max(0,Math.min(150,Number(dead.value)||0));persist()};
-  ['X','Y','Z','Pitch','Yaw','Roll'].forEach((name,i)=>{
+  ['Horizontal pan','Vertical pan','Zoom','Tilt','Twist','Roll'].forEach((name,i)=>{
     const label=document.createElement('label'),input=document.createElement('input');input.type='checkbox';input.checked=config.invert[i];
     input.onchange=()=>{config.invert[i]=input.checked;persist()};
     label.append(input,'Invert '+name);settings.querySelector('#ez_sm_axes').append(label);
@@ -154,5 +159,6 @@
   window.addEventListener('pagehide',()=>{if(connected){reset();fetch('/api/spacemouse',{method:'POST',headers:{'Content-Type':'application/json'},body:'{"operation":"disconnect"}',keepalive:true}).catch(()=>{})}});
   window.ezcadDecodeSpaceMouseReport=decode;
   window.ezcadApplySpaceMouseMotion=applyMotion;
+  window.ezcadMapHidToObject=mapHidToObject;
   renderForm();draw();
 })();

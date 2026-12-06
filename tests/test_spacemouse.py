@@ -6,6 +6,9 @@ class TestSpaceMouse(unittest.TestCase):
     def test_split_legacy_reports(self):
         self.assertEqual(decode_report(bytes([1])+struct.pack("<3h",100,-200,300)),(0,(100,-200,300)))
         self.assertEqual(decode_report(bytes([2])+struct.pack("<3h",-100,200,-300)),(3,(-100,200,-300)))
+    def test_padded_legacy_translation_does_not_overwrite_rotation(self):
+        report=bytes([1])+struct.pack("<3h",11,22,33)+b"\0"*6
+        self.assertEqual(decode_report(report,split_only=True),(0,(11,22,33)))
     def test_combined(self):
         self.assertEqual(decode_report(bytes([1])+struct.pack("<6h",1,2,3,4,5,6)),(0,(1,2,3,4,5,6)))
         self.assertIsNone(decode_report(b"\x03\xff"))

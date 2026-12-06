@@ -80,11 +80,17 @@ with sync_playwright() as p:
         && Math.abs(dot(b[2],b[0]))<eps;
     }"""), 'Camera cannot pass poles or preserve orthonormal frame'
     assert page.evaluate("""() => {
-      setView('front');view.px=0;view.py=0;view.zoom=1;
-      ezcadApplySpaceMouseMotion([100,100,100,100,100,100],1);
-      const b=basis();
-      return view.px>0&&view.py>0&&view.zoom<1&&b[2][2]>0&&b[2][0]<0&&b[0][2]<0;
-    }"""), 'Six-axis simultaneous viewport mapping failed'
+      const reset=()=>{setView('front');view.px=0;view.py=0;view.zoom=1;};
+      const motion=(i)=>{reset();const v=[0,0,0,0,0,0];v[i]=100;ezcadApplySpaceMouseMotion(v,1);return basis()};
+      motion(0);if(!(view.px>0&&view.py===0&&view.zoom===1))return false;
+      motion(1);if(!(view.zoom>1&&view.px===0&&view.py===0))return false;
+      motion(2);if(!(view.py>0&&view.zoom===1&&view.px===0))return false;
+      if(motion(3)[2][2]<=0)return false;
+      if(motion(4)[0][2]>=0)return false;
+      if(motion(5)[2][0]<=0)return false;
+      reset();ezcadApplySpaceMouseMotion([100,100,100,100,100,100],1);
+      return view.px>0&&view.py>0&&view.zoom>1&&basis()[2][2]>0&&basis()[2][0]>0;
+    }"""), 'Independent object-mode HID mapping failed'
     assert page.evaluate("""() => {
       const a=new DataView(new ArrayBuffer(12)),b=new DataView(new ArrayBuffer(6));
       for(let i=0;i<6;i++)a.setInt16(i*2,i-3,true);

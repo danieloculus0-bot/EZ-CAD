@@ -7,10 +7,10 @@ import time
 
 VENDORS=(0x256f,0x046d)
 LEGACY_PRODUCTS={0xc603,0xc605,0xc606,0xc621,0xc623,0xc625,0xc626,0xc627,0xc628,0xc629,0xc62b}
-def decode_report(report):
+def decode_report(report, split_only=False):
     data=bytes(report)
     if not data: return None
-    if data[0]==1 and len(data)>=13:
+    if not split_only and data[0]==1 and len(data)>=13:
         return 0,struct.unpack_from("<6h",data,1)
     if data[0] in (1,2) and len(data)>=7:
         return (0 if data[0]==1 else 3),struct.unpack_from("<3h",data,1)
@@ -65,10 +65,14 @@ class Reader:
             devices=candidates(hid)
             if not devices: raise RuntimeError("No supported 3Dconnexion motion interface found")
             last=None
+            split_only=False
             for item in devices:
                 try:
                     dev=hid.device()
                     dev.open_path(item["path"])
+                    # SpacePilot Pro sends separate reports 1 and 2. Windows
+                    # can pad shorter reports to the maximum report length.
+                    split_only=item.get("vendor_id")==0x046d and item.get("product_id")==0xc629
                     with self.lock:
                         self.name=item.get("product_string") or "3Dconnexion"
                         self.state="connected";self.message=""
@@ -83,7 +87,7 @@ class Reader:
             while not self.stop_event.is_set():
                 with self.lock:
                     if time.monotonic()-self.last_client>5: break
-                report=decode_report(dev.read(64,100))
+                report=decode_report(dev.read(64,100),split_only=split_only)
                 if report:
                     offset,values=report
                     with self.lock:
