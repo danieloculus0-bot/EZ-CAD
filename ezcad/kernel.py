@@ -219,7 +219,7 @@ def rebuild(model, projection_receipts=None, holes=None):
             if t in ('extrude', 'revolve', 'sweep', 'loft'):
                 if t != 'loft':
                     source_sketch=dependency(sketches,f.get('sketch'),'Sketch')
-                    if t!='extrude' or source_sketch.get('kind')!='regions':
+                    if t not in ('extrude','revolve') or source_sketch.get('kind')!='regions':
                         if f.get('region_ids') is not None:raise ValueError('Selected regions require a multi-region sketch; reselect profiles')
                         wp=profile(source_sketch)
                 if t == 'loft':
@@ -255,10 +255,44 @@ def rebuild(model, projection_receipts=None, holes=None):
                     angle = positive(f['angle'])
                     if angle > 360:
                         raise ValueError('Revolution angle cannot exceed 360°')
-                    s = sketches[f['sketch']]
-                    if s['kind'] in ('rectangle', 'circle', 'ellipse', 'slot'):
-                        wp = wp.center(-number(s['x']), -number(s['y']))
-                    solid = wp.revolve(angle, (0, 0), (0, 1), combine=False).val()
+                    s = source_sketch
+                    axis = f.get('axis_ref')
+                    if axis is None:
+                        start,end = (0,0),(0,1)
+                    else:
+                        if not isinstance(axis,dict) or axis.get('kind') not in ('construction','entity','polygon'):
+                            raise ValueError('Invalid revolve axis; reselect a sketch line')
+                        index=axis.get('index')
+                        kind=axis['kind']
+                        lines=s.get('region_construction',[]) if kind=='construction' else s.get('region_entities',[])
+                        if kind=='polygon':
+                            pts=s.get('points',[])
+                            lines=[[p,pts[(j+1)%len(pts)]] for j,p in enumerate(pts)]
+                        if type(index) is not int or not 0<=index<len(lines):
+                            raise ValueError('Revolve axis no longer exists; reselect')
+                        row=lines[index]
+                        if not isinstance(row,list) or len(row)!=2 or any(not isinstance(p,list) or len(p)!=2 for p in row):
+                            raise ValueError('Revolve axis must be a straight sketch line')
+                        start,end=tuple(number(v) for v in row[0]),tuple(number(v) for v in row[1])
+                        if math.dist(start,end)<1e-7:
+                            raise ValueError('Revolve axis is collapsed')
+                    if s['kind']=='regions':
+                        from .regions import selected_regions
+                        from .region_curves import wire
+                        plane=sketch_workplane(s).plane
+                        ids=f.get('region_ids')
+                        if ids is None and len(s.get('regions',[]))==1:ids=[s['regions'][0]['id']]
+                        rows=selected_regions(s,ids)
+                        a=plane.toWorldCoords((*start,0))
+                        b=plane.toWorldCoords((*end,0))
+                        solids=[cq.Solid.revolve(wire(outer,plane),[wire(h,plane) for h in holes],angle,a,b) for outer,holes in rows]
+                        solid=solids[0] if len(solids)==1 else solids[0].fuse(*solids[1:]).clean()
+                    else:
+                        if s['kind'] in ('rectangle', 'circle', 'ellipse', 'slot'):
+                            wp = wp.center(-number(s['x']), -number(s['y']))
+                        solid = wp.revolve(angle, start, end, combine=False).val()
+                    if not solid.isValid() or solid.Volume()<=1e-9:
+                        raise ValueError('Revolution did not create valid solid geometry')
                 op = f.get('operation', 'join')
                 shape = apply_tool(shape, solid, op, f.get('body_target'))
                 tools[fid] = (solid, op)
