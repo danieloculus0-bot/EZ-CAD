@@ -101,6 +101,8 @@ try:
         page.get_by_text('Extrude 1',exact=True).dblclick()
         page.locator('#f_distance').fill('1');apply()
         angle_id=child_id
+        name=page.evaluate('(id)=>model.features.find(f=>f.id===id).name',angle_id)
+        page.locator('#tree').get_by_text(name,exact=True).click()
         # Visibility is a persistent display property, not suppression.
         page.locator('#datum_visibility').click();ready()
         assert page.evaluate("(id)=>model.features.find(f=>f.id===id).datum_visible===false",angle_id)
