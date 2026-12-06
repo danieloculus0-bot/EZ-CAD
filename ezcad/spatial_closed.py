@@ -82,12 +82,18 @@ def solve_spatial_network(rows, seeds, frames, closing_length=None, *, closed=Fa
             d=p[i]-p[j];L=np.linalg.norm(d);u=d/max(L,1e-12)
             if target is not None:out.append((L-target)/scale)
             if axis is not None:
-                out.extend(np.cross(u,axis));out.append(min(0.,float(u@axis)))
+                if target is not None:
+                    out.extend((d-target*axis)/scale)
+                else:
+                    out.extend(np.cross(d,axis)/scale);out.append(min(0.,float(d@axis))/scale)
             if ref is not None:
                 v=p[ref]-p[ref-1];v=v/max(np.linalg.norm(v),1e-12)
                 if angle in (0.,180.):
                     v=v*(1 if angle==0. else -1)
-                    out.extend(np.cross(u,v));out.append(min(0.,float(u@v)))
+                    if target is not None:
+                        out.extend((d-target*v)/scale)
+                    else:
+                        out.extend(np.cross(d,v)/scale);out.append(min(0.,float(d@v))/scale)
                 else:
                     out.append(float(u@v)-math.cos(math.radians(angle)))
         out.extend(min(0.,sgn*turn(p,i,j,k,n)) for i,j,k,n,sgn in guards)
@@ -102,6 +108,8 @@ def solve_spatial_network(rows, seeds, frames, closing_length=None, *, closed=Fa
         raise ValueError('Coupled 3D sketch coordinates exceed valid bounds')
     if any(np.linalg.norm(p[i]-p[j])<=1e-7 for i in range(len(p)) for j in range(i)):
         raise ValueError('Coupled 3D sketch requires distinct vertices')
+    if any(sgn*turn(p,i,j,k,n)<-1e-7 for i,j,k,n,sgn in guards):
+        raise ValueError('Coupled 3D sketch would flip a preserved bend; adjust dimensions or disable Preserve bend side')
     for i,j,target,axis,ref,angle in rules:
         d=p[i]-p[j];L=np.linalg.norm(d);u=d/L
         if target is not None and abs(L-target)>TOL:
@@ -113,8 +121,6 @@ def solve_spatial_network(rows, seeds, frames, closing_length=None, *, closed=Fa
             actual=math.degrees(math.atan2(np.linalg.norm(np.cross(u,v)),float(u@v)))
             if abs(actual-angle)>1e-5:
                 raise ValueError('Coupled 3D sketch angle conflicts or did not converge')
-    if any(sgn*turn(p,i,j,k,n)<-1e-7 for i,j,k,n,sgn in guards):
-        raise ValueError('Coupled 3D sketch would flip a preserved bend; adjust dimensions or disable Preserve bend side')
     rank=0
     if result is not None:
         # Inequality guards are branch selectors, not driving dimensions.
