@@ -355,12 +355,27 @@ def rebuild(model, projection_receipts=None, holes=None):
                 source_ids+=extra
                 if any(not isinstance(key,str) for key in source_ids) or len(set(source_ids))!=len(source_ids):
                     raise ValueError('Select distinct pattern source features')
+                # Resolve selected axes against the exact pre-pattern body.
+                # Never trust a sampled direction or a tessellation index.
+                geometry_axes={}
+                for which in ('axis','second_axis'):
+                    pick=f.get(which+'_geometry')
+                    if pick is None or (which=='second_axis' and not f.get('second_direction')):continue
+                    if shape is None or not isinstance(pick,dict) or pick.get('kind') not in ('edge','face'):
+                        raise ValueError('Invalid pattern geometry axis; reselect it')
+                    prefix=features[:i]
+                    while prefix and (prefix[-1].get('suppressed') or prefix[-1]['type'] in ('sketch','datum_plane','datum_axis','datum_point','path')):
+                        prefix=prefix[:-1]
+                    context=prism_context(prefix,shape)
+                    objects=shape.Edges() if pick['kind']=='edge' else shape.Faces()
+                    from .modeling import pattern_geometry_axis
+                    geometry_axes[which]=pattern_geometry_axis(resolve_persistent(objects,pick.get('ref'),context))
                 # Preserve the original history order at each repeated instance.
                 sources=[]
                 for key in source_ids:
                     tool,op=dependency(tools,key,'Pattern or mirror source')
                     if op=='intersect':raise ValueError('Intersect cannot be repeated as an independent feature')
-                    sources.append((key,op,copies(f,tool,construction_axes)))
+                    sources.append((key,op,copies(f,tool,construction_axes,geometry_axes)))
                 order={row['id']:index for index,row in enumerate(features[:i])}
                 sources.sort(key=lambda item:order[item[0]])
                 for instance in zip(*(row[2] for row in sources)):
@@ -485,7 +500,7 @@ def preview(model, before_feature=None, history_before=None):
         # Resolve the complete parameter graph before slicing feature history:
         # an earlier dimension may depend on a later named dimension.
         ids = [i for i, f in enumerate(model.get('features', []))
-               if f['id'] == before_feature and f['type'] in ('fillet', 'chamfer', 'shell', 'sketch','press_pull','offset_face','extrude')]
+               if f['id'] == before_feature and f['type'] in ('fillet', 'chamfer', 'shell', 'sketch','press_pull','offset_face','extrude','linear_pattern','circular_pattern')]
         if len(ids) != 1:
             raise ValueError('Unknown edge or face treatment feature')
         model = {**model, 'features': model['features'][:ids[0]]}
@@ -554,6 +569,9 @@ def preview(model, before_feature=None, history_before=None):
         if face.geomType()=='PLANE':
             from .datum import face_frame
             record['plane_frame']=frame(face_frame(face))
+        elif face.geomType()=='CYLINDER':
+            from .modeling import pattern_geometry_axis
+            record['pattern_axis']=pattern_geometry_axis(face)
         face_meshes.append(record)
     for e in native_edges:
         edge_refs.append(persistent_reference(e, context))
