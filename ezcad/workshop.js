@@ -2644,7 +2644,7 @@ style.textContent=`
         return (committedGeometry().construction||[]).filter(x=>x.kind==='axis'&&eligible.has(x.id));
     };
     function guides(){
-        if(!active())return [];
+        if(!active()||session.kind!=='datum')return [];
         const data=committedGeometry(),span=Math.max(25.4,...(data.properties?.bounds||[]))*0.75;
         return rows(draft).map(row=>{
             const ends=[-span,span].map(t=>project(row.origin.map((v,i)=>v+t*row.direction[i])));
@@ -2663,8 +2663,21 @@ style.textContent=`
         hits.sort((a,b)=>a.d-b.d);
         return hits.length&&(!hits[1]||hits[1].d-hits[0].d>1)?hits[0].id:null;
     }
+    function solidHit(p){
+        if(!active()||session.kind==='datum')return null;
+        const data=selectionGeometry(),index=window.ezcadNativePickIndex;
+        if(!index||session.data!==data)return null;
+        if(session.kind==='edge'){
+            const hits=index.edges(p,data,{through:false,tolerance:9}).filter(h=>h.ref.kind==='LINE');
+            if(!hits.length||hits[1]&&Math.abs(hits[0].d-hits[1].d)<1)return null;
+            return {kind:'edge',i:hits[0].i,ref:hits[0].ref,path:hits[0].path};
+        }
+        const hit=index.faces(p,data)[0];
+        if(!hit||hit.face.ref.kind!=='CYLINDER'||!hit.face.pattern_axis)return null;
+        return {kind:'face',i:hit.i,ref:hit.face.ref,face:hit.face};
+    }
     const prior=renderForm;renderForm=function(){
-        prior();if(!active())session=hover=press=null;
+        prior();session=hover=press=null;
         if(!pattern())return;
         const f=draft,earlier=earlierFeatures(f).filter(x=>x.type==='datum_axis');
         for(const [key,fieldId] of [['axis','f_axis'],['second_axis','pattern_second_axis']]){
@@ -2677,15 +2690,35 @@ style.textContent=`
             if(f[key+'_ref']&&!earlier.some(row=>row.id===f[key+'_ref']))ref.append(new Option('Missing axis (reselect)',f[key+'_ref']));
             ref.value=f[key+'_ref']||'';
             const button=document.createElement('button');button.type='button';button.id='pattern_pick_'+key;button.textContent='Pick construction axis in viewport';panel.append(button);
+            const edge=document.createElement('button');edge.type='button';edge.id='pattern_pick_'+key+'_edge';edge.textContent='Pick straight solid edge';
+            const cylinder=document.createElement('button');cylinder.type='button';cylinder.id='pattern_pick_'+key+'_cylinder';cylinder.textContent='Pick cylindrical face';
+            const selectedNote=document.createElement('p');selectedNote.id='pattern_'+key+'_geometry_note';
+            const clear=document.createElement('button');clear.type='button';clear.textContent='Clear solid reference';clear.id='pattern_clear_'+key+'_geometry';
+            panel.append(edge,cylinder,selectedNote,clear);
             label.after(panel);
             const sync=()=>{
                 const enabled=key==='axis'||!!$('pattern_second_direction')?.checked;
                 panel.hidden=!enabled;ref.disabled=!enabled;button.disabled=!enabled||!rows(f).length;
-                field.disabled=!enabled||!!ref.value;
-                label.hidden=!enabled||!!ref.value;
+                const geometry=f[key+'_geometry'];
+                edge.disabled=cylinder.disabled=!enabled||!committedGeometry().properties;
+                selectedNote.textContent=geometry?(geometry.kind==='edge'?'Straight edge selected':'Cylindrical face selected'):'';
+                selectedNote.hidden=clear.hidden=!geometry;
+                field.disabled=!enabled||!!ref.value||!!geometry;
+                label.hidden=!enabled||!!ref.value||!!geometry;
             };
-            ref.oninput=()=>{if(ref.value)f[key+'_ref']=ref.value;else delete f[key+'_ref'];sync();draw()};
-            button.onclick=()=>{session={f,base:model,key,ref};hover=null;status('Click a displayed construction axis');draw()};
+            ref.oninput=()=>{delete f[key+'_geometry'];if(ref.value)f[key+'_ref']=ref.value;else delete f[key+'_ref'];sync();draw()};
+            clear.onclick=()=>{delete f[key+'_geometry'];sync();draw()};
+            button.onclick=()=>{session={f,base:model,key,ref,kind:'datum'};hover=null;status('Click a displayed construction axis');draw()};
+            async function beginSolid(kind){
+                const base=model;session=hover=null;
+                if(model.features.some(row=>row.id===f.id)&&!hasSelectionInput()){
+                    if(!await loadSelectionInput(f))return;
+                }
+                if(draft!==f||model!==base||!panel.isConnected||(key==='second_axis'&&!$('pattern_second_direction')?.checked))return;
+                session={f,base,key,ref,kind,data:selectionGeometry(),sync};
+                status(kind==='edge'?'Click a visible straight edge':'Click a visible cylindrical face');draw();
+            }
+            edge.onclick=()=>beginSolid('edge');cylinder.onclick=()=>beginSolid('face');
             if(key==='second_axis')$('pattern_second_direction')?.addEventListener('input',()=>{if(!$('pattern_second_direction').checked&&session?.key===key){session=hover=null}sync();draw()});
             sync();
         }
@@ -2695,7 +2728,8 @@ style.textContent=`
     },true);
     window.addEventListener('pointermove',e=>{
         if(!active()||e.target!==c||e.buttons||keyMode)return;
-        const id=nearest(loc(e));if(id!==hover){hover=id;draw()}
+        const hit=session.kind==='datum'?nearest(loc(e)):solidHit(loc(e));
+        if((typeof hit==='string'?hit:hit?.i)!==(typeof hover==='string'?hover:hover?.i)){hover=hit;draw()}
     },true);
     c.addEventListener('pointerleave',()=>{if(hover){hover=null;draw()}});
     c.addEventListener('pointercancel',()=>press=null);
@@ -2704,12 +2738,27 @@ style.textContent=`
         if(!p||!active()||e.target!==c||e.button!==0||keyMode||e.shiftKey||e.ctrlKey||e.altKey||e.metaKey)return;
         const q=loc(e);if(Math.hypot(q[0]-p[0],q[1]-p[1])>4)return;
         e.preventDefault();e.stopImmediatePropagation();
+        if(session.kind!=='datum'){
+            const hit=solidHit(q);if(!hit){status('Pick an unambiguous visible edge or cylindrical face',true);return}
+            const {f,key,ref,sync}=session;session=hover=null;
+            delete f[key+'_ref'];f[key+'_geometry']={kind:hit.kind,ref:copy(hit.ref)};
+            ref.value='';sync();$('form').dispatchEvent(new Event('input',{bubbles:true}));status('Solid pattern axis selected');draw();return;
+        }
         const id=nearest(q);if(!id){status('Pick an unambiguous construction axis or use the reference list',true);return}
         const ref=session.ref;session=hover=null;ref.value=id;ref.dispatchEvent(new Event('input',{bubbles:true}));status('Pattern axis selected');draw();
     },true);
     const drawBefore=draw;draw=function(){
         drawBefore();if(!active())return;
-        ctx.save();try{for(const g of guides())line(g.a,g.b,g.id===hover?'#ffffff':'#69c4ed',g.id===hover?3:2)}finally{ctx.restore()}
+        ctx.save();try{
+            for(const g of guides())line(g.a,g.b,g.id===hover?'#ffffff':'#69c4ed',g.id===hover?3:2);
+            if(hover?.kind==='edge'){const pts=hover.path.map(p=>project(p));for(let i=1;i<pts.length;i++)line(pts[i-1],pts[i],'#ffffff',3)}
+            if(hover?.kind==='face'){
+                const f=hover.face;ctx.fillStyle='#69c4ed55';
+                for(const t of f.triangles){ctx.beginPath();t.forEach((i,j)=>{const p=project(f.vertices[i]);j?ctx.lineTo(p[0],p[1]):ctx.moveTo(p[0],p[1])});ctx.closePath();ctx.fill()}
+                const {origin,direction}=f.pattern_axis,span=Math.max(25.4,...(selectionGeometry().properties?.bounds||[]));
+                const ends=[-span,span].map(t=>project(origin.map((v,i)=>v+t*direction[i])));line(ends[0],ends[1],'#ffffff',2);
+            }
+        }finally{ctx.restore()}
     };
 })();
 
