@@ -55,7 +55,7 @@ def dimension_target(feature, field):
     matches=[r for r in rows if isinstance(r,dict) and r.get("parameter_id")==identity]
     if len(matches)!=1:raise ValueError("Named sketch dimension is missing or ambiguous; repair parameter binding")
     row=matches[0]
-    if category=="constraint" and row.get("type") in ("length","radius","distance","distance_x","distance_y","angle") and key=="value" and key in row:
+    if category=="constraint" and row.get("type") in ("length","radius","distance","distance_x","distance_y","point_line_distance","angle") and key=="value" and key in row:
         return row,key
     if category=="pattern":
         options=row.get("options",{})
