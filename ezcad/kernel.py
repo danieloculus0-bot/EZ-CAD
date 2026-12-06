@@ -317,7 +317,7 @@ def rebuild(model, projection_receipts=None, holes=None, *, _datum_sources=None,
                         solid=extrusion_solid(wp,f,shape,context)
                 elif t == 'sweep':
                     path = dependency(paths, f['path_id'], 'Sweep path') if f.get('path_id') else {}
-                    solid = sweep_profile(wp, {**f, **{k: path[k] for k in ('path', 'curve', 'path_space') if k in path}})
+                    solid = sweep_profile(wp, {**f, **{k: path[k] for k in ('path', 'curve', 'path_space', 'path_closed') if k in path}})
                 else:
                     angle = positive(f['angle'])
                     if angle > 360:
@@ -528,7 +528,7 @@ def preview(model, before_feature=None, history_before=None):
     from .datum import frame
     datums=[{'id':key,'plane':base,'offset':distance,**frame(p)} for key,(base,distance,p) in planes.items()]
     construction=[{'id':f['id'],**f['_construction']} for f in resolved_features if '_construction' in f]
-    spatial_paths=[{'id':f['id'],'points':f['path'],'vertex_ids':[row['id'] for row in f['path_sources']],'projected':f.get('_spatial_projected',[]),'endpoint_dof':f.get('_spatial_endpoint_dof',[])} for f in resolved_features if f.get('type')=='path' and f.get('path_space')=='world' and not f.get('suppressed')]
+    spatial_paths=[{'id':f['id'],'points':f['path'],'vertex_ids':[row['id'] for row in f['path_sources']],'projected':f.get('_spatial_projected',[]),'endpoint_dof':f.get('_spatial_endpoint_dof',[]),'closed':f.get('path_closed',False),'network_dof':f.get('_spatial_network_dof')} for f in resolved_features if f.get('type')=='path' and f.get('path_space')=='world' and not f.get('suppressed')]
     frames={key:{k:f[k] for k in ('plane','offset','kind','x','y','w','h','r','points') if k in f}
             for key,f in sketch_frames.items()}
     for key,receipt in projections.items():
