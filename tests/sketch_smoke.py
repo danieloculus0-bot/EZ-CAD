@@ -146,6 +146,42 @@ try:
         page.wait_for_function("draft.region_constraints?.some(c=>c.type==='distance_x' && c.value===30) && !document.querySelector('#sketch_inline_dimension')")
         assert page.evaluate("Math.abs(Math.abs(draft.region_entities[1].circle[0]-draft.region_entities[2].circle[0])-30)<1e-6")
         page.locator('#cancel_sketch').click()
+        # Dynamic line input: draw by keyboard after selecting only the start point.
+        page.locator('#new_sketch').click();page.locator('[data-plane=XY]').click()
+        page.locator('#multi_entity_start').click();page.locator('#entity_line').click()
+        click_sketch([0,0])
+        length=page.locator('#live_line_length');angle=page.locator('#live_line_angle')
+        length.wait_for();length.fill('side_length=20');length.press('Tab')
+        assert page.evaluate("document.activeElement.id==='live_line_angle'")
+        angle.fill('45');angle.press('Enter')
+        page.wait_for_function("draft.region_constraints?.some(c=>c.type==='line_angle' && c.value===45)")
+        assert page.evaluate("""()=>{const [a,b]=draft.region_entities[0];
+            return Math.abs(Math.hypot(b[0]-a[0],b[1]-a[1])-20)<1e-6
+                && Math.abs(Math.atan2(b[1]-a[1],b[0]-a[0])*180/Math.PI-45)<1e-6}""")
+        page.wait_for_function("document.querySelector('#sketch_dof').textContent==='2 DOF remaining'")
+        page.locator('#entity_end').click()
+        assert page.locator('#live_line_dimensions').count()==0
+        page.locator('#cancel_sketch').click()
+        # Click an existing dimension into another dimension's equation.
+        page.locator('#new_sketch').click();page.locator('[data-plane=XY]').click()
+        page.locator('#multi_entity_start').click();page.locator('#entity_circle').click()
+        click_sketch([-25,0]);click_sketch([-18,0])
+        click_sketch([25,0]);click_sketch([32,0])
+        page.keyboard.press('d');click_sketch([-18,0]);click_sketch([-35,20])
+        inline=page.locator('#sketch_inline_dimension')
+        inline.wait_for();inline.fill('source_dia=14');inline.press('Enter')
+        page.wait_for_function("draft.region_constraints?.length===1 && !document.querySelector('#sketch_inline_dimension')")
+        second=page.evaluate("draft.region_entities[1].circle")
+        click_sketch([second[0]+second[2],second[1]]);click_sketch([35,20])
+        inline.wait_for()
+        first_label=page.evaluate("sketchProject(draft.region_dimension_positions[draft.region_constraints[0].parameter_id])")
+        page.mouse.click(box['x']+first_label[0],box['y']+first_label[1])
+        assert inline.input_value()=='=source_dia'
+        inline.press('End');inline.press('*');inline.press('2');inline.press('Enter')
+        page.wait_for_function("draft.region_constraints?.length===2 && !document.querySelector('#sketch_inline_dimension')")
+        assert page.evaluate("Math.abs(draft.region_entities[1].circle[2]-14)<1e-6")
+        page.locator('#finish_sketch').click();ready()
+        assert page.evaluate("Object.values(model.parameters||{}).some(r=>r.expression==='=source_dia*2')")
         # All three origin planes must be separately clickable from the same isometric view.
         for expected,world in [('XY',[-.5,-.5,0]),('XZ',[.5,0,.5]),('YZ',[0,.5,.5])]:
             page.locator('#new_sketch').click()
