@@ -2577,8 +2577,9 @@ style.textContent=`
       try{
         const candidate=copy(f),next=copy(base),i=next.features.findIndex(x=>x.id===candidate.id);
         if(i<0)next.features.push(candidate);else next.features[i]=candidate;
-        directEquations(next,candidate);
-        const data=await build(next);
+        const linked=candidate.type==='hole'&&typeof linkedHoleDocument==='function'?linkedHoleDocument(base,candidate):null;
+        if(!linked)directEquations(next,candidate);
+        const data=await build(linked?linked.next:next);
         if(serial!==epoch||draft!==f||model!==base||revision!==requestId)return;
         preview={f,base,data};note.textContent='Exact preview';draw();
       }catch(e){if(serial===epoch&&draft===f&&model===base){note.textContent=e.message;draw()}}
@@ -2840,4 +2841,71 @@ let selectVisibleSketchAt=()=>false;
   if(draft.type==='revolve'){for(const row of axes()){const chosen=draft.axis_ref?.kind===row.kind&&draft.axis_ref?.index===row.index,over=hover?.kind===row.kind&&hover?.index===row.index;if(!chosen&&pick!==draft)continue;ctx.save();if(row.kind==='construction')ctx.setLineDash([7,4]);line(...row.points.map(v=>project(v)),chosen?'#bcf36b':over?'#ffb85c':'#8eb8ce',chosen||over?3:1.5);ctx.restore()}}
   else{const h=pick===draft?hover:mark?.f===draft?mark:null;if(!h)return;const p=project(h.world);ctx.save();ctx.strokeStyle='#bcf36b';ctx.lineWidth=1.5;ctx.beginPath();ctx.arc(p[0],p[1],7,0,2*Math.PI);ctx.stroke();line([p[0]-12,p[1]],[p[0]+12,p[1]],'#bcf36b');line([p[0],p[1]-12],[p[0],p[1]+12],'#bcf36b');ctx.restore()}
  };
+})();
+
+
+// Sketch circle centers create individually editable, linked native hole features
+// in one undoable transaction. No duplicated sketch or inferred world coordinates.
+const linkedHoleBatches=new WeakMap();
+function linkedHoleDocument(base,f){
+ const batch=linkedHoleBatches.get(draft);if(!batch?.selected.length)return null;
+ const next=copy(base),rows=batch.selected.map((index,i)=>({...copy(f),id:i?batch.ids.get(index):f.id,name:i?f.name+' · '+(i+1):f.name,center_ref:{sketch:batch.sketch,index},start:'surface'}));
+ for(const row of rows){const at=next.features.findIndex(x=>x.id===row.id);if(at<0)next.features.push(row);else next.features[at]=row}
+ directEquations(next,rows[0]);
+ // A batch shares the entered dimensional equations, not independently rounded results.
+ const parameters=next.parameters||{};
+ for(const row of rows.slice(1))for(const [name,record] of Object.entries({...parameters})){
+  if(record.feature!==rows[0].id||!['diameter','depth','head_diameter','head_depth','pitch','major_diameter'].includes(record.field))continue;
+  let n=1;while(Object.hasOwn(parameters,'d'+n))n++;parameters['d'+n]={feature:row.id,field:record.field,expression:'='+name,display_factor:1};
+ }
+ next.parameters=parameters;return {next,id:rows[0].id};
+}
+(()=>{
+ let pick=null;
+ const active=()=>mode==='model'&&draft?.type==='hole';
+ const candidates=s=>s?.kind==='circle'?[{index:0,q:[s.x,s.y]}]:(s?.region_entities||[]).flatMap((e,index)=>e.circle?[{index,q:e.circle.slice(0,2)}]:[]);
+ function rows(){
+  const f=draft,batch=linkedHoleBatches.get(f),s=model.features.find(x=>x.id===batch?.sketch);if(!s)return [];
+  const frame=mesh.sketch_frames?.[s.id]||currentConstructionFrame(s);
+  if(!frame?.origin||!frame.x_dir||!frame.y_dir)return [];
+  return candidates(s).map(({index,q})=>({index,world:frame.origin.map((v,i)=>v+q[0]*frame.x_dir[i]+q[1]*frame.y_dir[i])}));
+ }
+ const render=renderForm;renderForm=function(){
+  render();if(!active()){pick=null;return}const f=draft;
+  if(model.features.some(x=>x.id===f.id)){if(f.center_ref){const note=document.createElement('p');note.textContent='Center follows linked sketch '+(model.features.find(x=>x.id===f.center_ref.sketch)?.name||f.center_ref.sketch);$('form').prepend(note);for(const k of ['x','y','offset','plane','start'])if($('f_'+k))$('f_'+k).disabled=true}return}
+  const sketches=model.features.filter(s=>s.type==='sketch'&&!s.suppressed&&candidates(s).length);
+  if(!sketches.length)return;
+  const wrap=document.createElement('div'),sel=document.createElement('select');sel.id='hole_center_sketch';
+  const free=document.createElement('option');free.value='';free.textContent='Free hole position';sel.append(free);
+  for(const sk of sketches){const o=document.createElement('option');o.value=sk.id;o.textContent=sk.name||'Sketch';sel.append(o)}
+  const batch=linkedHoleBatches.get(f);sel.value=batch?.sketch||'';
+  const selectSketch=id=>{pick=null;if(!id){linkedHoleBatches.delete(f);renderForm();draw();return}const sk=sketches.find(x=>x.id===id),selected=candidates(sk).map(x=>x.index);linkedHoleBatches.set(f,{sketch:id,selected,ids:new Map(selected.map(i=>[i,uid()]))});f.start='surface';f.extent='through_all';renderForm();draw()};
+  sel.onchange=()=>selectSketch(sel.value);const label=document.createElement('label');label.textContent='Linked hole centers ';label.append(sel);wrap.append(label);
+  if(batch){
+   const b=document.createElement('button');b.type='button';b.id='hole_pick_sketch_centers';b.textContent='Toggle centers on canvas ('+batch.selected.length+')';b.onclick=()=>{pick=f;status('Click visible sketch center marks to include or exclude holes');draw()};wrap.append(b);
+   for(const k of ['x','y','offset','plane','start'])if($('f_'+k))$('f_'+k).disabled=true;
+   if($('hole_pick_center'))$('hole_pick_center').disabled=true;
+   $('apply').disabled=!batch.selected.length;
+   $('apply').onclick=()=>{try{formValues();const result=linkedHoleDocument(model,f);if(!result)throw Error('Select at least one center');commit(result.next,result.id)}catch(e){status(e.message,true)}};
+  }
+  $('form').prepend(wrap);
+ };
+ window.addEventListener('click',e=>{if(!active()||pick!==draft||e.target!==c||e.button!==0||keyMode)return;e.preventDefault();e.stopImmediatePropagation();const p=loc(e),hits=rows().map(row=>({...row,d:Math.hypot(...project(row.world).slice(0,2).map((v,i)=>v-p[i]))})).filter(x=>x.d<10).sort((a,b)=>a.d-b.d);if(!hits.length||(hits[1]&&Math.abs(hits[0].d-hits[1].d)<1)){status('Select a distinct sketch center',true);return}const batch=linkedHoleBatches.get(draft),i=hits[0].index;batch.selected=batch.selected.includes(i)?batch.selected.filter(x=>x!==i):[...batch.selected,i];renderForm();draw()},true);
+ const base=draw;draw=function(){base();if(!active()||!linkedHoleBatches.has(draft))return;const batch=linkedHoleBatches.get(draft);for(const row of rows()){const [x,y]=project(row.world),selected=batch.selected.includes(row.index),color=selected?'#bcf36b':'#849ba9';ctx.save();ctx.strokeStyle=color;ctx.beginPath();ctx.arc(x,y,7,0,2*Math.PI);ctx.stroke();line([x-10,y],[x+10,y],color);line([x,y-10],[x,y+10],color);ctx.restore()}};
+})();
+
+// Only select a feature from topology when the kernel supplied its provenance.
+(()=>{
+ let pick=null,hover=null;
+ const active=()=>mode==='model'&&['linear_pattern','circular_pattern','mirror'].includes(draft?.type);
+ function sourceAt(e){
+  const h=frontFace(...loc(e),mesh).hit,topology=h?.ref?.topology;
+  if(!['rect-extrusion-v1','circle-extrusion-v1'].includes(topology?.scheme))return null;
+  const id=topology.source?.extrusion;
+  return model.features.some(f=>f.id===id&&!f.suppressed)?{id,face:h}:null;
+ }
+ const render=renderForm;renderForm=function(){render();if(!active()){pick=hover=null;return}const f=draft,b=document.createElement('button');b.type='button';b.id='pattern_pick_source';b.textContent='Pick source feature on model';b.onclick=()=>{pick=f;status('Select a face with verified feature provenance; use browser selection otherwise');draw()};$('form').prepend(b)};
+ window.addEventListener('pointermove',e=>{if(active()&&pick===draft&&e.target===c&&!drag&&!keyMode){hover=sourceAt(e);draw()}},true);
+ window.addEventListener('click',e=>{if(!active()||pick!==draft||e.target!==c||e.button!==0||keyMode)return;e.preventDefault();e.stopImmediatePropagation();const hit=sourceAt(e);if(!hit){status('This face has no unambiguous feature provenance; select the source in the browser',true);return}draft.source=hit.id;pick=hover=null;renderForm();draw();status('Pattern source selected')},true);
+ const base=draw;draw=function(){base();if(!active()||pick!==draft||!hover)return;ctx.save();ctx.fillStyle='#bcf36b44';const vs=hover.face.vertices.map(p=>project(p));for(const t of hover.face.triangles){path(t.map(i=>vs[i]));ctx.fill()}ctx.restore()};
 })();
