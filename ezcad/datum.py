@@ -193,9 +193,21 @@ def solve_spatial_segment(anchor, seed, plane, constraint, reference=None, repor
         raise ValueError('3D segment must have nonzero length')
     return (result,dof) if report else result
 
+def projected_curve_point(curve, fraction):
+    """Evaluate an exact projected reference, not its display tessellation."""
+    if type(fraction) not in (int,float) or not math.isfinite(fraction) or not 0<=fraction<=1:
+        raise ValueError('Projected curve fraction must be between 0 and 1')
+    if curve['kind'] in ('line','point'):
+        a,b=(vector(p) for p in curve['points'])
+        return a+(b-a)*fraction
+    if curve['kind'] not in ('circle','ellipse','collapsed_circle'):
+        raise ValueError('Unsupported projected curve')
+    angle=2*math.pi*fraction
+    return vector(curve['center'])+vector(curve['u'])*math.cos(angle)+vector(curve['v'])*math.sin(angle)
+
 def materialize(features, resolve_face=None, resolve_edge=None, resolve_native_face=None, resolve_native_edge=None, project_native=None):
     planes, sketches, out = {}, {}, []
-    points,axes,spatial_paths={},{},{}
+    points,axes,spatial_paths,spatial_curves={},{},{},{}
     def earlier(mapping,key,label):
         if key not in mapping:raise ValueError(label+' must identify an earlier active construction feature')
         return mapping[key]
@@ -365,8 +377,15 @@ def materialize(features, resolve_face=None, resolve_edge=None, resolve_native_f
                     raise ValueError('3D sketch vertices require unique persistent IDs')
                 vertex_ids.add(row['id'])
                 if row.get('path_ref'):
-                    prior=earlier(spatial_paths,row['path_ref'],'3D sketch point')
-                    p=earlier(prior,row.get('path_vertex'),'3D sketch vertex')
+                    if 'path_curve' in row:
+                        if 'path_vertex' in row or 'position' in row:
+                            raise ValueError('Choose a single projected curve point reference')
+                        curves=earlier(spatial_curves,row['path_ref'],'3D sketch projected curves')
+                        curve=earlier(curves,row['path_curve'],'Projected curve')
+                        p=projected_curve_point(curve,row.get('fraction'))
+                    else:
+                        prior=earlier(spatial_paths,row['path_ref'],'3D sketch point')
+                        p=earlier(prior,row.get('path_vertex'),'3D sketch vertex')
                 elif 'position' in row:
                     local=vector(row['position'])
                     if abs(local.z)>1e-7:
@@ -433,6 +452,7 @@ def materialize(features, resolve_face=None, resolve_edge=None, resolve_native_f
                 projected.append(record)
             f['_spatial_projected']=projected
             spatial_paths[f['id']]=vertices_by_id
+            spatial_curves[f['id']]={row['id']:row for row in projected}
         elif typ=='sketch':
             ref=f.get('datum_ref')
             if ref:
