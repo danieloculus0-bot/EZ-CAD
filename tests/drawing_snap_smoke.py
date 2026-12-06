@@ -947,6 +947,61 @@ try:
         assert abs(fixed.value.json()['section']['offset_in']-.1)<1e-7
         expect(se.get_by_role('button',name='Export PDF',exact=True)).to_be_enabled()
         sp.close()
+        # Construction reference recovery retains the derived circle and its
+        # authored diameter instead of deleting either after a feature change.
+        cp=browser.new_page(viewport={'width':1440,'height':900},accept_downloads=True)
+        cp.goto(URL)
+        cm=copy.deepcopy(model);cm['features']=cm['features'][:2]
+        assert cp.evaluate('(m)=>commit(m,null)',cm)
+        cp.get_by_role('button',name='Drawing sheet editor').click()
+        ce=cp.locator('#ez-drawing-editor')
+        ce.locator('svg[viewBox="0 0 11 8.5"]').wait_for()
+        with cp.expect_response(lambda r:'/api/drawing' in r.url and r.request.method=='POST') as cr:
+            ce.get_by_label('Drawing scale').select_option('1')
+        assert cr.value.ok
+        data=cr.value.json()
+        upper=next(t for t in data['point_targets'] if t['view']=='TOP' and t['kind']=='midpoint'
+                   and t.get('native_edge',{}).get('role')==['mid','max'])
+        origin=data['view_frames']['TOP']['origin']
+        construction=dict(id='linked-circle',view='TOP',kind='construction_circle',
+                          refs=[dict(point_in=[0,0]),dict(native_edge=upper['native_edge'],t=.5)])
+        dimension=dict(id='linked-diameter',view='TOP',direction='circle_diameter',
+                       first=dict(sketch='linked-circle',t=1),second=dict(sketch='linked-circle',t=2),
+                       at=[origin[0],origin[1]+.7],plus=.005,minus=.002)
+        setup=dict(version=1,kind='drawing-setup',sheet='A',scale=1,display_mode='visible',
+                   title_block=data['title_block'],item_ledger=data['item_ledger'],dimensions=[],
+                   drawing_sketch=[construction],point_dimensions=[dimension])
+        cp.on('dialog',lambda d:d.accept())
+        with cp.expect_response(lambda r:'/api/drawing' in r.url and r.request.method=='POST') as loaded:
+            ce.locator('input[accept=".EZdrw,.json,application/json"]').set_input_files(dict(name='construction.json',mimeType='application/json',buffer=json.dumps(setup).encode()))
+        assert loaded.value.ok
+        assert loaded.value.json()['dimensions'][0]['nominal_text']=='0.500'
+        ce.get_by_role('button',name='Edit source model',exact=True).click()
+        cm['features'][0]['h']=19.05;cm['features'][1]['id']='new-construction-body'
+        assert cp.evaluate('(m)=>commit(m,null)',cm)
+        with cp.expect_response(lambda r:'/api/drawing' in r.url and r.request.method=='POST') as stale:
+            cp.get_by_role('button',name='Drawing sheet editor').click()
+        assert not stale.value.ok
+        expect(ce.get_by_role('button',name='Export PDF',exact=True)).to_be_disabled()
+        ce.get_by_role('button',name='Repair all drawing references',exact=True).click()
+        hub=ce.get_by_role('dialog',name='Repair drawing references')
+        with cp.expect_response(lambda r:'/api/drawing' in r.url and r.request.method=='POST') as repair:
+            hub.get_by_role('button',name='Stage construction reference repair').click()
+        assert repair.value.ok
+        target=next(t for t in repair.value.json()['point_targets'] if t['view']=='TOP' and t['kind']=='midpoint'
+                    and t.get('native_edge',{}).get('role')==['mid','max'])
+        rr=ce.get_by_role('dialog',name='Repair construction references')
+        xy=rr.locator('[data-construction-repair-projection]').evaluate('(s,p)=>{const q=new DOMPoint(...p).matrixTransform(s.getScreenCTM());return [q.x,q.y]}',target['point'])
+        cp.mouse.click(*xy)
+        rr.get_by_role('button',name='Stage repaired construction references').click()
+        with cp.expect_response(lambda r:'/api/drawing' in r.url and r.request.method=='POST') as repaired:
+            hub.get_by_role('button',name='Validate and apply all repairs').click()
+        assert repaired.value.ok
+        assert repaired.value.request.post_data_json['drawing']['point_dimensions']==[dimension]
+        assert repaired.value.json()['dimensions'][0]['nominal_text']=='0.750'
+        assert repaired.value.json()['dimensions'][0]['id']=='linked-diameter'
+        expect(ce.get_by_role('button',name='Export PDF',exact=True)).to_be_enabled()
+        cp.close()
         # Cursor placement and independent projected-view alignment.
         vp=browser.new_page(viewport={'width':1440,'height':900},accept_downloads=True)
         vp.goto(URL)
