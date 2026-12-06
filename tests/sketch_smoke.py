@@ -334,6 +334,48 @@ try:
         page.locator('#entity_to_profile').click();click_sketch([0,-15])
         assert page.evaluate("draft.region_entities.length===1 && draft.region_construction.length===0")
         page.locator('#cancel_sketch').click()
+        # Select a native revolve axis from visible sketch geometry.
+        page.evaluate("""async()=>await commit({version:1,units:'mm',features:[
+            {id:'revolve_s',type:'sketch',name:'Revolve profile',kind:'regions',plane:'XY',
+             regions:[{id:'r',outer:[[2,0],[4,0],[4,5],[2,5]],holes:[]}],
+             region_construction:[[[1,-5],[1,10]]]}
+        ]},'revolve_s')""");ready()
+        page.locator('[data-feature=revolve]').click()
+        assert page.evaluate("draft.axis_ref?.kind==='construction' && draft.axis_ref.index===0")
+        page.locator('#revolve_pick_axis').click()
+        page.evaluate("setView('top');draw()")
+        box=page.locator('#canvas').bounding_box()
+        x,y=page.evaluate("project([1,8,0]).slice(0,2)")
+        page.mouse.click(box['x']+x,box['y']+y)
+        assert page.evaluate("draft.axis_ref?.index===0")
+        page.locator('#apply').click();ready();assert abs(volume()-40*math.pi)<.02
+        # Drill directly on the top face of a 40 x 30 x 10 plate.
+        page.evaluate("""async()=>await commit({version:1,units:'mm',features:[
+            {id:'hole_s',type:'sketch',name:'Plate',kind:'rectangle',plane:'XY',x:0,y:0,w:40,h:30,offset:0},
+            {id:'hole_e',type:'extrude',sketch:'hole_s',distance:10,operation:'join'}
+        ]},null)""");ready()
+        page.evaluate("setView('top');fit()")
+        page.locator('[data-work=hole]').click()
+        page.locator('#hole_pick_center').click()
+        box=page.locator('#canvas').bounding_box()
+        x,y=page.evaluate("project([8,4,10]).slice(0,2)")
+        page.mouse.click(box['x']+x,box['y']+y)
+        assert page.evaluate("draft.plane==='XY' && draft.extent==='through_all' && Math.abs(draft.x-8)<.4 && Math.abs(draft.y-4)<.4")
+        page.locator('#native_feature_value').fill('4')
+        page.locator('#apply').click();ready()
+        assert abs(volume()-(12000-40*math.pi))<.05
+        # Delete an unbound profile line through its viewport context menu.
+        page.locator('#new').click();ready();page.evaluate("model.units='mm'")
+        page.locator('#new_sketch').click();page.locator('[data-plane=XY]').click()
+        page.locator('#multi_entity_start').click();page.locator('#entity_line').click()
+        click_sketch([-20,-15]);click_sketch([20,-15]);page.locator('#entity_end').click()
+        x,y=page.evaluate("sketchProject([0,-15])")
+        page.mouse.click(box['x']+x,box['y']+y,button='right')
+        page.get_by_role('menuitem',name='Delete geometry',exact=True).click()
+        assert page.evaluate("draft.region_entities.length===0")
+        page.locator('#entity_undo').click()
+        assert page.evaluate("draft.region_entities.length===1")
+        page.locator('#cancel_sketch').click()
         # All three origin planes must be separately clickable from the same isometric view.
         for expected,world in [('XY',[-.5,-.5,0]),('XZ',[.5,0,.5]),('YZ',[0,.5,.5])]:
             page.locator('#new_sketch').click()
