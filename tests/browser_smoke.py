@@ -124,10 +124,59 @@ try:
         page.mouse.dblclick(x,y,button='middle')
         assert abs(camera()['px'])<.01 and abs(camera()['py'])<.01,'Double middle did not fit'
         assert page.evaluate('JSON.stringify(model)')==original_model
+        # Zoom Window is a temporary camera gesture, not a feature edit.
+        def zoom_window(a,b):
+            page.locator('#nav_zoom_window').click()
+            assert page.locator('#nav_zoom_window').get_attribute('aria-pressed')=='true'
+            page.mouse.move(box['x']+a[0],box['y']+a[1])
+            page.mouse.down()
+            page.mouse.move(box['x']+b[0],box['y']+b[1],steps=6)
+            page.mouse.up()
+            assert page.locator('#nav_zoom_window').get_attribute('aria-pressed')=='false'
+        def check_zoom_window(a,b,sketch=False):
+            before=camera()
+            w,h=box['width'],box['height']
+            mid=[(a[i]+b[i])/2 for i in range(2)]
+            origin=page.evaluate('view.center.slice()')
+            anchor=page.evaluate("""([x,y,sketch])=>{
+                const u=(x-W()/2-view.px)/view.zoom,v=(H()/2+view.py-y)/view.zoom;
+                if(sketch)return [u,v];
+                const b=basis();return view.center.map((c,i)=>c+u*b[0][i]+v*b[1][i])
+            }""",mid+[sketch])
+            zoom_window(a,b)
+            after=camera()
+            expect=min(500,max(.02,before['zoom']*.9*min(w/abs(a[0]-b[0]),h/abs(a[1]-b[1]))))
+            assert abs(after['zoom']-expect)<1e-6,(before,after,expect)
+            q=page.evaluate('([p,s])=>s?sketchProject(p):project(p)',[anchor,sketch])
+            assert math.hypot(q[0]-w/2,q[1]-h/2)<1,(q,w,h)
+            assert before['b']==after['b']
+            assert page.evaluate('view.center.slice()')==origin
+        a=[box['width']*.23,box['height']*.24]
+        b=[box['width']*.61,box['height']*.66]
+        middle_drag(20,-15)
+        check_zoom_window(a,b)
+        check_zoom_window(b,a)
+        before=camera()
+        zoom_window(a,[a[0]+2,a[1]+3])
+        assert camera()==before,'Tiny rectangle changed view'
+        page.locator('#nav_zoom_window').click()
+        page.mouse.move(box['x']+a[0],box['y']+a[1])
+        page.mouse.down()
+        page.mouse.move(box['x']+b[0],box['y']+b[1],steps=4)
+        page.keyboard.press('Escape')
+        page.mouse.up()
+        assert camera()==before,'Canceled rectangle changed view'
+        assert page.locator('#nav_zoom_window').get_attribute('aria-pressed')=='false'
+        assert page.evaluate('JSON.stringify(model)')==original_model
+        page.locator('#fit').click()
         # Explicit navigation picking uses actual native face geometry, including
         # hidden candidates. No injected camera success or synthetic selection.
         page.locator('[data-view=top]').click()
         page.locator('#nav_zoom_selected').click()
+        # Interrupt an armed geometry pick with a zoom window, then resume it.
+        check_zoom_window(a,b)
+        assert page.locator('#nav_zoom_selected').get_attribute('aria-pressed')=='true'
+        page.locator('#fit').click()
         pt=page.evaluate('project([25,0,12]).slice(0,2)')
         assert page.evaluate("p=>frontFace(...p,mesh).hit?.plane_frame?.normal?.[2]>.99",pt)
         page.mouse.click(box['x']+pt[0],box['y']+pt[1])
@@ -177,6 +226,11 @@ try:
         assert abs(camera()['px']-before['px']-20)<.01
         page.mouse.move(x,y);before=camera();page.mouse.wheel(0,-120)
         page.wait_for_function('(z)=>view.zoom>z',arg=before['zoom'])
+        assert page.evaluate('JSON.stringify(draft)')==sketch_before
+        check_zoom_window(a,b,sketch=True)
+        assert page.evaluate('JSON.stringify(draft)')==sketch_before
+        page.locator('#nav_zoom_window').click()
+        page.keyboard.press('Escape')
         assert page.evaluate('JSON.stringify(draft)')==sketch_before
         page.locator('#f_w').fill('100');page.locator('#apply').click();ready()
         assert '100' in page.locator('#bounds').inner_text()
