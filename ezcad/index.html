@@ -826,7 +826,7 @@ function expandSketchPatterns(entities,patterns){
     const first=dimFirst;
     if(first.a===hit.a&&(angle||first.role===hit.role))throw Error("Choose a different "+(angle?"line":"point"));
     const row={type:angle?"angle":dimMode,a:first.a,b:hit.a,parameter_id:uid()};
-    if(angle){const a=session.entities[first.a],b=session.entities[hit.a],u=[a[1][0]-a[0][0],a[1][1]-a[0][1]],v=[b[1][0]-b[0][0],b[1][1]-b[0][1]],theta=Math.atan2(u[0]*v[1]-u[1]*v[0],u[0]*v[0]+u[1]*v[1]);row.value=Math.abs(theta)*180/Math.PI;row.side=theta<0?-1:1;if(row.value<.0001||row.value>179.9999)row.value=90}
+    if(angle){const a=session.entities[first.a],b=session.entities[hit.a],u=[a[1][0]-a[0][0],a[1][1]-a[0][1]],v=[b[1][0]-b[0][0],b[1][1]-b[0][1]],theta=Math.atan2(u[0]*v[1]-u[1]*v[0],u[0]*v[0]+u[1]*v[1]);row.value=Math.abs(theta)*180/Math.PI;row.side=theta<0?-1:1;if(row.value<.0001||row.value>179.9999)throw Error("Parallel lines have no nondegenerate included angle; use Parallel or a positional dimension")}
     else{row.point_a=first.role;row.point_b=hit.role;const dx=hit.q[0]-first.q[0],dy=hit.q[1]-first.q[1];row.value=dimMode==="distance_x"?Math.abs(dx):dimMode==="distance_y"?Math.abs(dy):Math.hypot(dx,dy);row.side=(dimMode==="distance_x"?dx:dy)<0?-1:1;if(row.value<1e-6&&dimMode==="distance")throw Error("Select distinct points, or use horizontal or vertical distance for zero separation")}
     dimFirst=null;dimPending={session,row:existingDimension(row),position:p,placementOnly:true};status("Click to place dimension, then enter a value");draw();
   }
@@ -835,7 +835,7 @@ function expandSketchPatterns(entities,patterns){
   function generalDimension(p){
     const pointHit=pickDimensionPoint(p,true);
     if(dimFirst){
-      if(pointHit){const first=dimFirst;dimMode="distance";try{pairDimension(p);if(dimPending){dimPending.inferPair={a:first.a,b:pointHit.a,point_a:first.role,point_b:pointHit.role,parameter_id:uid()};status("Place above/below for horizontal, beside for vertical, or diagonally for aligned distance")}}finally{dimMode="general"}return}
+      if(pointHit){const first=dimFirst;if(first.a===pointHit.a&&first.role===pointHit.role)throw Error("Choose a different point");const raw={a:first.a,b:pointHit.a,point_a:first.role,point_b:pointHit.role,parameter_id:uid()};dimFirst=null;dimPending={session,row:{...raw,type:"distance_x",value:Math.abs(pointHit.q[0]-first.q[0]),side:pointHit.q[0]<first.q[0]?-1:1},inferPair:raw,position:p,placementOnly:true};inferPointPair(p);status("Place above/below for horizontal, beside for vertical, or diagonally for aligned distance");draw();return}
       const i=pick(p);pointLineDimension(dimFirst,i,p);return;
     }
     if(dimPending?.row.type==="length"&&!dimPending.placementOnly){
@@ -846,7 +846,7 @@ function expandSketchPatterns(entities,patterns){
       }
     }
     if(!dimPending&&pointHit){dimFirst=pointHit;session.selectedEntity=pointHit.a;status("Select second point");draw();return}
-    if(dimPending){inferPointPair(p);const row=dimPending.row,screen=sketchProject(p);dimPending=null;editDimension(row,screen,p);draw();return}
+    if(dimPending){inferPointPair(p);if(dimPending.row.type==="distance"&&dimPending.row.value<1e-6)throw Error("Place a horizontal or vertical dimension for coincident points");const row=dimPending.row,screen=sketchProject(p);dimPending=null;editDimension(row,screen,p);draw();return}
     const i=pick(p),row=dimRow(i);if(!row)throw Error("Select sketch geometry");
     const existing=session.constraints.find(c=>c.parameter_id===row.parameter_id);
     if(existing){editDimension(row,sketchProject(p));return}
