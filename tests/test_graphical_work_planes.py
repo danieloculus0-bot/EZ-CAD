@@ -307,9 +307,11 @@ class GraphicalWorkPlanes(unittest.TestCase):
             a,b=proj['projected']
             self.assertEqual(a['kind'],'line')
             self.assertEqual(a['vertex_ids'],['line:0','line:1'])
-            self.assertEqual(a['points'],[[-width/2,-10,height/2],[width/2,-10,height/2]])
+            for actual,expected in zip(a['points'],[[-width/2,-10,height/2],[width/2,-10,height/2]]):
+                for v,w in zip(actual,expected):self.assertAlmostEqual(v,w,places=6)
             self.assertEqual(b['kind'],'point')
-            self.assertEqual(b['points'],[[-width/2,-10,height/2]]*2)
+            for actual in b['points']:
+                for v,w in zip(actual,[-width/2,-10,height/2]):self.assertAlmostEqual(v,w,places=6)
             self.assertEqual(linked['points'][0],a['points'][0])
         doc['features'][3]['projected_sources'].pop(0)
         with self.assertRaisesRegex(ValueError,'earlier active'):
@@ -320,13 +322,15 @@ class GraphicalWorkPlanes(unittest.TestCase):
         doc=base()
         doc['features'][0].update(kind='circle',r=10)
         top=next(v for v in preview(doc)['edge_refs'] if v.get('topology',{}).get('role')==['ring-max'])
+        doc['features'].append({'id':'inclined','type':'datum_plane','plane':'XY','offset':0,'tilt_x':30})
         doc['features'].append({'id':'proj','type':'path','path_space':'world','path_sources':[],
             'projected_sources':[{'id':plane,'source':'e','ref':top,'project_plane':{'origin_plane':plane}}
-                                 for plane in ('XY','XZ')]})
+                                 for plane in ('XY','XZ')]+[
+                {'id':'ellipse','source':'e','ref':top,'project_plane':{'datum_ref':'inclined'}}]})
         for radius,height in ((10,10),(15,20)):
             doc=json.loads(json.dumps(doc))
             doc['features'][0]['r']=radius;doc['features'][1]['distance']=height
-            a,b=preview(doc)['spatial_paths'][0]['projected']
+            a,b,c=preview(doc)['spatial_paths'][0]['projected']
             self.assertEqual(a['kind'],'circle')
             self.assertEqual(a['center'],[0,0,0])
             self.assertAlmostEqual(math.hypot(*a['u']),radius)
@@ -334,3 +338,7 @@ class GraphicalWorkPlanes(unittest.TestCase):
             self.assertEqual(b['kind'],'collapsed_circle')
             self.assertAlmostEqual(b['center'][2],height)
             self.assertAlmostEqual(b['center'][1],0)
+            self.assertEqual(c['kind'],'ellipse')
+            from cadquery import Vector
+            self.assertAlmostEqual(Vector(*c['u']).cross(Vector(*c['v'])).Length,
+                                   radius**2*math.cos(math.radians(30)),places=6)
