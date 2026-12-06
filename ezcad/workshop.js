@@ -2417,10 +2417,10 @@ style.textContent=`
 
 // Direct-manipulation sketch setup and primitive dimensions.
 (function(){
-  let planes=[],hover=null,hoverFace=null,press=null,labels=[],dimensionEditor=null,labelDrag=null;
+  let planes=[],hover=null,hoverFace=null,press=null,labels=[],dimensionEditor=null,editingKey=null,labelDrag=null,primitivePress=null,creationQueue=[];
   const setup=()=>draft?.type==='sketch_setup'&&mode==='model';
   const primitive=()=>mode==='sketch'&&draft?.type==='sketch'&&['rectangle','circle','ellipse','slot'].includes(draft.kind);
-  const closeEditor=()=>{dimensionEditor?.remove();dimensionEditor=null};
+  const closeEditor=()=>{const old=dimensionEditor;dimensionEditor=null;editingKey=null;old?.remove()};
   function inside(p,poly){let result=false;for(let i=0,j=poly.length-1;i<poly.length;j=i++){const a=poly[i],b=poly[j];if((a[1]>p[1])!==(b[1]>p[1])&&p[0]<(b[0]-a[0])*(p[1]-a[1])/(b[1]-a[1])+a[0])result=!result}return result}
   function hitPlane(p){
     const label=planes.find(o=>Math.abs(p[0]-o.label[0])<=o.width/2&&Math.abs(p[1]-o.label[1])<=11);
@@ -2483,25 +2483,28 @@ style.textContent=`
       const input=$('f_'+key),expr=input?.value.trim().startsWith('=')?input.value:'',text=prefix+Number((f[key]*factor/lengthScale()).toPrecision(7))+' '+lengthUnit()+(expr?' ('+expr+')':'');
       const w=ctx.measureText(text).width+12,h=19,x=Math.max(0,Math.min(W()-w,(aa[0]+bb[0]-w)/2)),y=Math.max(0,Math.min(H()-h,(aa[1]+bb[1]-h)/2));
       ctx.fillStyle='#172021';ctx.fillRect(x,y,w,h);ctx.fillStyle='#b9e6f6';ctx.fillText(text,x+6,y+13);
-      labels.push({key,factor,x,y,w,h});
+      const box={key,factor,x,y,w,h};labels.push(box);if(editingKey===key&&dimensionEditor)positionDimensionInput(dimensionEditor,box);
     }
     ctx.restore();
   }
   function hitLabel(e){const [x,y]=loc(e);return labels.find(o=>x>=o.x&&x<=o.x+o.w&&y>=o.y&&y<=o.y+o.h)}
   function editLabel(o,e){
     closeEditor();const f=draft,field=$('f_'+o.key);if(!field||field.disabled)return;
-    const input=document.createElement('input');input.id='profile_inline_dimension';input.type='text';input.setAttribute('aria-label',o.key==='w'?'Width':o.key==='h'?'Height':'Diameter');input.value=field.value.startsWith('=')&&o.factor===1?field.value:String(Number((f[o.key]*o.factor/lengthScale()).toPrecision(10)));
-    input.style.cssText='position:fixed;z-index:10000;width:115px;padding:6px;background:#172021;color:#e1ffb1;border:1px solid #bcf36b;border-radius:4px';input.style.left=Math.max(0,Math.min(innerWidth-125,e.clientX-56))+'px';input.style.top=Math.max(0,Math.min(innerHeight-35,e.clientY-14))+'px';document.body.append(input);dimensionEditor=input;input.focus();input.select();
-    input.addEventListener('keydown',ev=>{ev.stopImmediatePropagation();if(ev.key==='Escape'){ev.preventDefault();closeEditor();return}if(ev.key!=='Enter')return;ev.preventDefault();if(draft!==f){closeEditor();return}try{
-      const raw=input.value.trim(),n=parseLength(raw);
-      if(raw.startsWith('=')&&o.factor===1)field.value=raw;
-      else{if(!Number.isFinite(n)||n<=1e-6||n>1e6)throw Error('Enter a positive finite dimension');field.value=String(n/o.factor/lengthScale())}
-      closeEditor();field.dispatchEvent(new Event('input',{bubbles:true}));draw();
-    }catch(err){status(err.message,true);input.select()}});
-    input.addEventListener('blur',()=>{if(dimensionEditor===input)closeEditor()});
+    const input=document.createElement('input');input.id='profile_inline_dimension';input.type='text';input.setAttribute('aria-label',o.key==='w'?'Width':o.key==='h'?'Height':'Diameter');input.value=dimensionInputValue(o.key,f[o.key],o.factor);
+    styleDimensionInput(input);document.body.append(input);editingKey=o.key;dimensionEditor=input;positionDimensionInput(input,o);input.focus();input.select();
+    input.addEventListener('keydown',async ev=>{ev.stopImmediatePropagation();if(ev.key==='Escape'){ev.preventDefault();creationQueue=[];closeEditor();return}if(ev.key!=='Enter')return;ev.preventDefault();if(draft!==f){closeEditor();return}try{
+      if(input.readOnly)return;input.readOnly=true;
+      const result=await evaluateSketchDimension(f,o.key,input.value,f[o.key],o.factor);
+      if(draft!==f||dimensionEditor!==input)return;
+      draftParameterRows.set(f,result.rows);
+      for(const [name,row] of Object.entries(result.rows))if(!row.field.includes('/')&&Number.isFinite(result.result[name]?.mm))f[row.field]=result.result[name].mm;
+      closeEditor();renderForm();draw();
+      const next=creationQueue.shift();if(next){const box=labels.find(l=>l.key===next);if(box)editLabel(box)}
+    }catch(err){status(err.message,true);if(dimensionEditor===input){input.readOnly=false;input.select()}}});
+    input.addEventListener('blur',()=>{if(dimensionEditor===input){creationQueue=[];closeEditor()}});
   }
   const baseEdit=edit;edit=function(f){baseEdit(f);if(draft?.type==='sketch'&&draft.region_entities?.length)$('multi_entity_start')?.click()};
-  const baseDraw=draw;draw=function(){baseDraw();if(setup()){if(hoverFace){ctx.save();ctx.fillStyle='#70bfff55';const vs=hoverFace.vertices.map(p=>project(p));for(const tri of hoverFace.triangles){path(tri.map(i=>vs[i]));ctx.fill()}ctx.restore()}drawPlanes()}else{if(planes.length)c.style.cursor='';planes=[];hover=null;hoverFace=null}if(primitive())drawPrimitiveDimensions();else{labels=[];closeEditor();labelDrag=null}};
+  const baseDraw=draw;draw=function(){baseDraw();if(setup()){if(hoverFace){ctx.save();ctx.fillStyle='#70bfff55';const vs=hoverFace.vertices.map(p=>project(p));for(const tri of hoverFace.triangles){path(tri.map(i=>vs[i]));ctx.fill()}ctx.restore()}drawPlanes()}else{if(planes.length)c.style.cursor='';planes=[];hover=null;hoverFace=null}if(primitive())drawPrimitiveDimensions();else{labels=[];closeEditor();labelDrag=null;primitivePress=null;creationQueue=[]}};
   function stop(e){e.preventDefault();e.stopImmediatePropagation()}
   window.addEventListener('pointermove',e=>{
     if(e.target!==c||keyMode||drag)return;
@@ -2511,9 +2514,9 @@ style.textContent=`
   window.addEventListener('pointerdown',e=>{
     if(e.target!==c||e.button!==0||keyMode)return;
     if(setup()){press={p:loc(e),feature:draft};return}
-    if(primitive()){const o=hitLabel(e);if(o){stop(e);labelDrag={feature:draft,key:o.key,start:loc(e)};c.setPointerCapture(e.pointerId)}}
+    if(primitive()){const o=hitLabel(e);if(o){stop(e);labelDrag={feature:draft,key:o.key,start:loc(e)};c.setPointerCapture(e.pointerId);return}primitivePress={feature:draft,hadAnchor:points.length===1,editing:isEditingProfile}}
   },true);
-  window.addEventListener('pointerup',e=>{if(labelDrag&&e.target===c){stop(e);labelDrag=null;draw()}},true);
+  window.addEventListener('pointerup',e=>{if(labelDrag&&e.target===c){stop(e);labelDrag=null;draw();return}const p=primitivePress;primitivePress=null;if(e.target===c&&e.button===0&&p?.feature===draft&&p.hadAnchor&&!p.editing&&!points.length&&primitive()){draw();creationQueue=draft.kind==='circle'?['r']:['w','h'];const first=labels.find(l=>l.key===creationQueue.shift());if(first)editLabel(first)}},true);
   window.addEventListener('pointercancel',()=>{labelDrag=null;press=null},true);
   window.addEventListener('dblclick',e=>{if(e.target!==c||!primitive())return;const o=hitLabel(e);if(o){stop(e);editLabel(o,e)}},true);
   window.addEventListener('click',e=>{
