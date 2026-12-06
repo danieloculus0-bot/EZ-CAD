@@ -8,7 +8,7 @@ on:
         default: false
   push:
     branches: [main]
-    paths: ['installer/**','assets/ezcad.svg','.github/workflows/windows-installer.yml','ezcad/**','requirements.txt','pyproject.toml']
+    paths: ['installer/**','assets/ezcad.svg','.github/workflows/windows-installer.yml','.github/workflows/drawing-snap-browser.yml','ezcad/**','requirements.txt','pyproject.toml']
   pull_request:
     paths: ['installer/**','assets/ezcad.svg','.github/workflows/windows-installer.yml','ezcad/**','requirements.txt','pyproject.toml']
 permissions:
