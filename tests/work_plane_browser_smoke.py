@@ -118,6 +118,39 @@ try:
             assert abs(page.evaluate("(id)=>mesh.datums.find(d=>d.id===id).origin[2]",mid_id)-12.7)<1e-7
             assert page.evaluate("(id)=>model.features.find(f=>f.id===id).datum_visible===true",angle_id)
             assert abs(page.evaluate("(id)=>mesh.datums.find(d=>d.id===id).origin[2]",edges_id)-25.4)<1e-7
+        # Independent cylinder: create both curved work planes by viewport selection.
+        page.once('dialog',lambda dialog:dialog.accept())
+        page.locator('#new').click();ready()
+        page.locator('[data-tool=circle]').click()
+        page.locator('#f_r').fill('1/2');apply()
+        page.locator('[data-feature=extrude]').click()
+        page.locator('#f_distance').fill('1/2');apply()
+        page.locator('[data-view=top]').click()
+        page.locator('#offset_datum').click();page.locator('#datum_graph_normal').click()
+        page.locator('#datum_graph_pick').click();click_world([12.7,0,12.7])
+        page.locator('#datum_graph_curve_value').fill('25');live();apply()
+        normal_id=page.evaluate('selected')
+        page.locator('[data-view=front]').click()
+        page.locator('#offset_datum').click();page.locator('#datum_graph_tangent').click()
+        page.locator('#datum_graph_pick').click();click_world([0,-12.7,6.35])
+        page.locator('[data-view=top]').click()
+        page.locator('#datum_graph_pick').click();click_world([12.7,0,12.7])
+        page.locator('#datum_graph_curve_value').fill('25');live();apply()
+        tangent_id=page.evaluate('selected')
+        def check_curved(radius,height):
+            frames=page.evaluate('(ids)=>ids.map(id=>mesh.datums.find(d=>d.id===id))',[normal_id,tangent_id])
+            for frame in frames:
+                assert abs(math.hypot(*frame['origin'][:2])-radius)<1e-6
+                assert abs(frame['origin'][2]-height)<1e-6
+                assert abs(frame['normal'][2])<1e-6
+            assert abs(sum(a*b for a,b in zip(frames[0]['normal'],frames[1]['normal'])))<1e-6
+        check_curved(12.7,12.7)
+        page.get_by_text('Extrude 1',exact=True).dblclick()
+        page.locator('#f_distance').fill('1');apply();check_curved(12.7,25.4)
+        with tempfile.TemporaryDirectory() as tmp:
+            with page.expect_download() as result:page.locator('#save').click()
+            path=Path(tmp)/'curved-datum.ezcad';result.value.save_as(path)
+            page.locator('#file').set_input_files(str(path));ready();check_curved(12.7,25.4)
         assert not errors,errors
         browser.close()
     print('PASS: graphical face offset and midplane, exact preview, upstream regeneration and native reopen')
