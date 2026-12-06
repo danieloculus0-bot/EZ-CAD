@@ -1,4 +1,4 @@
-"""Coupled closed 3D polylines. Plane-local variables, exact native anchors."""
+"""Coupled native 3D polylines. Plane-local variables, exact native anchors."""
 import math
 import numpy as np
 from scipy.optimize import least_squares
@@ -6,18 +6,20 @@ import cadquery as cq
 
 TOL = 1e-6
 
-def solve_closed_path(rows, seeds, frames, closing_length=None):
+def solve_spatial_network(rows, seeds, frames, closing_length=None, *, closed=False):
     """Solve all free endpoints together, with fixed references held constant.
 
     frames[i] is None for a fixed native reference, otherwise its CQ plane.
     Report numerical Jacobian mobility, not a proof of global rigidity.
     """
-    if not 3 <= len(rows) <= 40 or len(seeds)!=len(rows) or len(frames)!=len(rows):
-        raise ValueError('Closed 3D sketch requires 3–40 vertices')
+    if not (3 if closed else 2) <= len(rows) <= 40 or len(seeds)!=len(rows) or len(frames)!=len(rows):
+        raise ValueError('Coupled 3D sketch requires 2–40 vertices (3 minimum for closure)')
+    if not closed and closing_length is not None:
+        raise ValueError('Closing length requires a closed 3D sketch')
     ids=[row['id'] for row in rows]
     index={key:i for i,key in enumerate(ids)}
     if len(index)!=len(rows):
-        raise ValueError('Closed 3D sketch requires unique vertices')
+        raise ValueError('Coupled 3D sketch requires unique vertices')
     coords=np.array([p.toTuple() for p in seeds],dtype=float)
     free=[i for i,p in enumerate(frames) if p is not None]
     origins={i:np.array(frames[i].origin.toTuple()) for i in free}
@@ -25,14 +27,14 @@ def solve_closed_path(rows, seeds, frames, closing_length=None):
     x0=np.array([v for i in free for v in (bases[i].T@(coords[i]-origins[i]))])
     def positive(v):
         if type(v) not in (int,float) or not math.isfinite(v) or not TOL<v<=1e6:
-            raise ValueError('Closed 3D sketch length must be positive and finite')
+            raise ValueError('Coupled 3D sketch length must be positive and finite')
         return float(v)
     rules=[]
     for i,row in enumerate(rows):
         if 'segment_constraint' not in row:continue
         c=row['segment_constraint']
-        if i==0 or frames[i] is None or not isinstance(c,dict) or c.get('from')!=ids[i-1]:
-            raise ValueError('Closed 3D segment requires a free endpoint and valid start vertex')
+        if i==0 or not isinstance(c,dict) or c.get('from')!=ids[i-1]:
+            raise ValueError('Coupled 3D segment requires a valid start vertex')
         target=positive(c['length']) if 'length' in c else None
         direction=c.get('direction','free')
         axis=None; ref=None; angle=None
@@ -46,6 +48,8 @@ def solve_closed_path(rows, seeds, frames, closing_length=None):
         elif direction!='free':
             if not isinstance(direction,str) or len(direction)!=2 or direction[0] not in '+-' or direction[1] not in 'XYZUV':
                 raise ValueError('Invalid signed 3D segment direction')
+            if direction[1] in 'UV' and i not in bases:
+                raise ValueError('Local direction requires a free endpoint plane')
             axis=(np.eye(3)['XYZ'.index(direction[1])] if direction[1] in 'XYZ' else bases[i][:,'UV'.index(direction[1])])*(1 if direction[0]=='+' else -1)
         if target is not None or axis is not None or ref is not None:
             rules.append((i,i-1,target,axis,ref,angle))
@@ -78,22 +82,27 @@ def solve_closed_path(rows, seeds, frames, closing_length=None):
     else:x=x0
     p=positions(x)
     if not np.all(np.isfinite(p)) or np.max(np.abs(p))>1e6:
-        raise ValueError('Closed 3D sketch coordinates exceed valid bounds')
+        raise ValueError('Coupled 3D sketch coordinates exceed valid bounds')
     if any(np.linalg.norm(p[i]-p[j])<=1e-7 for i in range(len(p)) for j in range(i)):
-        raise ValueError('Closed 3D sketch requires distinct vertices')
+        raise ValueError('Coupled 3D sketch requires distinct vertices')
     for i,j,target,axis,ref,angle in rules:
         d=p[i]-p[j];L=np.linalg.norm(d);u=d/L
         if target is not None and abs(L-target)>TOL:
-            raise ValueError('Closed 3D sketch constraints conflict or did not converge')
+            raise ValueError('Coupled 3D sketch constraints conflict or did not converge')
         if axis is not None and (np.linalg.norm(np.cross(u,axis))>1e-7 or u@axis<0):
-            raise ValueError('Closed 3D sketch direction conflicts or did not converge')
+            raise ValueError('Coupled 3D sketch direction conflicts or did not converge')
         if ref is not None:
             v=p[ref]-p[ref-1];v=v/np.linalg.norm(v)
             actual=math.degrees(math.atan2(np.linalg.norm(np.cross(u,v)),float(u@v)))
             if abs(actual-angle)>1e-5:
-                raise ValueError('Closed 3D sketch angle conflicts or did not converge')
+                raise ValueError('Coupled 3D sketch angle conflicts or did not converge')
     rank=0
     if result is not None:
         singular=np.linalg.svd(result.jac,compute_uv=False)
         if len(singular):rank=int(np.sum(singular>max(1e-9,singular[0]*1e-7)))
     return [cq.Vector(*v) for v in p],int(len(x0)-rank)
+
+
+def solve_closed_path(rows, seeds, frames, closing_length=None):
+    """Compatibility wrapper for the existing closed-path API."""
+    return solve_spatial_network(rows,seeds,frames,closing_length,closed=True)
