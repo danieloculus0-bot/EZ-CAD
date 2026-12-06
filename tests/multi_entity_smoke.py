@@ -318,6 +318,44 @@ try:
         page.locator('#apply').click()
         page.wait_for_function("!draft && model.features.length===3",timeout=20000)
         assert abs(page.evaluate('mesh.properties.volume')-7960)<.02
+        # Edit an existing chamfer against its original input, not the
+        # finished chamfer or any temporary exact-preview mesh.
+        chamfer_name=page.evaluate('model.features.at(-1).name')
+        original_document=page.evaluate('JSON.stringify(model)')
+        page.locator('#tree').get_by_text(chamfer_name,exact=True).dblclick()
+        page.locator('#reselect_input').click()
+        page.wait_for_function('hasSelectionInput()')
+        assert page.locator('#chamfer_adjacent_faces button').count()==2
+        assert page.evaluate("""()=>{
+            const saved=mesh,source=selectionGeometry();
+            const transient={vertices:[],triangles:[],edges:[],edge_refs:[],face_meshes:[],properties:null};
+            try{
+                if(featureDisplayGeometry(saved)!==source)return false;
+                mesh=transient;
+                return featureDisplayGeometry(mesh)===transient&&selectionGeometry()===source
+                    &&window.ezcadNativePickIndex.edges(project([0,-10,0])).some(h=>h.hidden);
+            }finally{mesh=saved}
+        }""")
+        page.locator('#f_second_size').fill('3 mm')
+        page.locator('#cancel').click()
+        assert page.evaluate('JSON.stringify(model)')==original_document
+        assert page.evaluate('!hasSelectionInput()')
+        assert abs(page.evaluate('mesh.properties.volume')-7960)<.02
+        page.locator('#tree').get_by_text(chamfer_name,exact=True).dblclick()
+        page.locator('#reselect_input').click()
+        page.wait_for_function('hasSelectionInput()')
+        faces=page.locator('#chamfer_adjacent_faces button')
+        assert faces.count()==2
+        page.locator('#chamfer_adjacent_faces button[aria-pressed=false]').click()
+        page.locator('#f_size').fill('1 mm')
+        page.locator('#f_second_size').fill('3 mm')
+        page.locator('#apply').click()
+        page.wait_for_function("!draft && Math.abs(mesh.properties.volume-7940)<.02",timeout=20000)
+        assert page.evaluate('!hasSelectionInput()')
+        page.evaluate('async()=>await undo()')
+        assert abs(page.evaluate('mesh.properties.volume')-7960)<.02
+        page.evaluate('async()=>await redo()')
+        assert abs(page.evaluate('mesh.properties.volume')-7940)<.02
         # An invalid per-edge radius must remain invalid after another pick.
         # Actual mouse selection and keyboard input, no direct draft mutation.
         page.evaluate("""async()=>await commit({version:1,units:'in',features:[
