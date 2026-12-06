@@ -95,6 +95,63 @@ def tangent_face_plane(face,edge,fraction):
     n=face.normalAt(p)
     return plane_with_normal(p,n,t)
 
+def solve_spatial_segment(anchor, seed, plane, constraint):
+    """Solve one forward-driving segment ending at a free point on a plane.
+
+    Upstream points and native references never move. Length-only solutions
+    follow the seed's in-plane bearing; signed directions keep their branch.
+    """
+    if not isinstance(constraint,dict):
+        raise ValueError('Invalid 3D segment constraint')
+    target=constraint.get('length')
+    if target is not None:
+        target=length(target)
+        if target<=1e-7:
+            raise ValueError('3D segment length must be positive')
+    direction=constraint.get('direction','free')
+    axes={'X':cq.Vector(1,0,0),'Y':cq.Vector(0,1,0),'Z':cq.Vector(0,0,1),
+          'U':plane.xDir,'V':plane.yDir}
+    n=plane.zDir
+    signed=(plane.origin-anchor).dot(n)
+    tol=1e-6
+    if direction=='free':
+        if target is None:
+            return seed
+        if abs(signed)>target+tol:
+            raise ValueError('3D segment length cannot reach its endpoint plane')
+        foot=anchor+n*signed
+        radius=math.sqrt(max(0.,(target-abs(signed))*(target+abs(signed))))
+        bearing=seed-foot
+        if radius<=1e-7:
+            result=foot
+        elif bearing.Length<=1e-7:
+            raise ValueError('Choose an in-plane endpoint direction for this length')
+        else:
+            result=foot+bearing.normalized()*radius
+    else:
+        if not isinstance(direction,str) or len(direction)!=2 or direction[0] not in '+-' or direction[1] not in axes:
+            raise ValueError('Invalid signed 3D segment direction')
+        axis=axes[direction[1]]*(1 if direction[0]=='+' else -1)
+        slope=axis.dot(n)
+        if target is not None:
+            travel=target
+        elif abs(slope)>1e-9:
+            travel=signed/slope
+        elif abs(signed)<=tol:
+            travel=(seed-anchor).dot(axis)
+        else:
+            raise ValueError('3D segment direction is parallel to a different endpoint plane')
+        if travel<=1e-7:
+            raise ValueError('3D segment direction cannot reach the endpoint in the chosen sign')
+        result=anchor+axis*travel
+    if abs((result-plane.origin).dot(n))>tol:
+        raise ValueError('3D segment length and direction conflict with the endpoint plane')
+    if target is not None and abs((result-anchor).Length-target)>tol:
+        raise ValueError('3D segment length cannot be satisfied on the endpoint plane')
+    if (result-anchor).Length<=1e-7:
+        raise ValueError('3D segment must have nonzero length')
+    return result
+
 def materialize(features, resolve_face=None, resolve_edge=None, resolve_native_face=None, resolve_native_edge=None, project_native=None):
     planes, sketches, out = {}, {}, []
     points,axes,spatial_paths={},{},{}
@@ -271,6 +328,13 @@ def materialize(features, resolve_face=None, resolve_edge=None, resolve_native_f
                     plane=plane_source(row['project_plane'],index)
                     local=plane.toLocalCoords(p)
                     p=plane.toWorldCoords((local.x,local.y,0))
+                if 'segment_constraint' in row:
+                    constraint=row['segment_constraint']
+                    if not world or 'position' not in row or row.get('path_ref') or 'project_plane' in row:
+                        raise ValueError('Driving 3D segment constraints require a free endpoint after an earlier vertex')
+                    if not isinstance(constraint,dict) or constraint.get('from')!=sources[len(world)-1]['id']:
+                        raise ValueError('3D segment start vertex changed; repair its constraint')
+                    p=solve_spatial_segment(world[-1],p,plane_source(row,index),constraint)
                 world.append(p)
             f['path']=[list(p.toTuple()) for p in world]
             from .advanced import path_points
