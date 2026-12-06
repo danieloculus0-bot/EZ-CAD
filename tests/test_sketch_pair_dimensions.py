@@ -93,6 +93,10 @@ class SketchPairDimensionTests(unittest.TestCase):
             self.assertAlmostEqual(b[0]-a[0], 25.4*math.cos(rad), places=5)
             self.assertAlmostEqual(b[1]-a[1], 25.4*math.sin(rad), places=5)
             self.assertEqual(report['degrees_of_freedom'], 0)
+        reversed_line, _ = solve_entities([[[0, 0], [25.4, 0]]],
+                                         [fixed, length, {**angle, 'value': 180}])
+        self.assertAlmostEqual(reversed_line[0][1][0], -25.4, places=5)
+        self.assertAlmostEqual(reversed_line[0][1][1], 0, places=5)
         with self.assertRaises(ValueError):
             solve_entities(e, [{**angle, 'value': 360}])
         doc = {'version': 1, 'units': 'in', 'features': [
