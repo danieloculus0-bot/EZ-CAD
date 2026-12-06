@@ -2777,6 +2777,73 @@ style.textContent=`
     };
 })();
 
+// Graphical section selection uses the existing native sketch IDs and
+// resolved frame receipts. The projected outlines are only hit affordances.
+(()=>{
+    let session=null,hover=null,press=null;
+    const active=()=>session&&session.f===draft&&session.base===model&&mode==='model'&&session.field.isConnected;
+    function outlines(){
+        if(!active())return [];
+        const data=committedGeometry(),eligible=new Set(earlierFeatures(draft).filter(x=>x.type==='sketch').map(x=>x.id));
+        const rows=[];
+        for(const opt of session.field.options){
+            if(!eligible.has(opt.value)||!opt.value)continue;
+            const raw=model.features.find(x=>x.id===opt.value),resolved=data.sketch_frames?.[raw.id],sk={...raw,...(resolved||{})};
+            const frame=resolved?.origin&&resolved.normal?resolved:currentConstructionFrame(raw);
+            if(!frame?.origin||!frame.x_dir||!frame.y_dir)continue;
+            let paths=[];
+            if(['rectangle','slot','ellipse','circle'].includes(sk.kind)){
+                const x=sk.x||0,y=sk.y||0;
+                if(sk.kind==='rectangle'&&sk.w>0&&sk.h>0)paths=[[[x-sk.w/2,y-sk.h/2],[x+sk.w/2,y-sk.h/2],[x+sk.w/2,y+sk.h/2],[x-sk.w/2,y+sk.h/2]]];
+                else if(sk.kind==='circle'&&sk.r>0||sk.kind==='ellipse'&&sk.w>0&&sk.h>0){
+                    const a=sk.kind==='circle'?sk.r:sk.w/2,b=sk.kind==='circle'?sk.r:sk.h/2;
+                    paths=[Array.from({length:64},(_,i)=>[x+a*Math.cos(i*Math.PI/32),y+b*Math.sin(i*Math.PI/32)])];
+                }
+            }else if(sk.kind==='polygon'&&sk.points?.length>=3)paths=[sk.points];
+            else if(sk.kind==='regions')paths=(sk.regions||[]).map(row=>row.points||row.outer).filter(p=>Array.isArray(p)&&p.length>=3&&p.every(q=>Array.isArray(q)&&q.length===2&&q.every(Number.isFinite)));
+            for(const path of paths){const pts=path.concat([path[0]]).map(p=>project(frame.origin.map((v,i)=>v+p[0]*frame.x_dir[i]+p[1]*frame.y_dir[i])));rows.push({id:raw.id,pts})}
+        }
+        return rows;
+    }
+    function nearest(p){
+        const best=new Map();
+        for(const row of outlines())for(let i=1;i<row.pts.length;i++){
+            const a=row.pts[i-1],b=row.pts[i],dx=b[0]-a[0],dy=b[1]-a[1],n=dx*dx+dy*dy;if(n<1e-8)continue;
+            const t=Math.max(0,Math.min(1,((p[0]-a[0])*dx+(p[1]-a[1])*dy)/n));
+            const d=Math.hypot(p[0]-a[0]-t*dx,p[1]-a[1]-t*dy);
+            if(d<=9&&d<(best.get(row.id)??Infinity))best.set(row.id,d);
+        }
+        const hits=[...best].sort((a,b)=>a[1]-b[1]);
+        return hits.length&&(!hits[1]||hits[1][1]-hits[0][1]>1)?hits[0][0]:null;
+    }
+    const prior=renderForm;renderForm=function(){
+        prior();session=hover=press=null;
+        if(!draft||!['sweep','loft'].includes(draft.type))return;
+        const f=draft,ids=f.type==='sweep'?['f_sketch']:['f_section_a','f_section_b','f_section_c'];
+        for(const id of ids){
+            const field=$(id);if(!field)continue;
+            const b=document.createElement('button');b.type='button';b.id='native_pick_'+id;b.textContent=id==='f_sketch'?'Pick sweep profile':'Pick section '+id.at(-1).toUpperCase();
+            b.onclick=()=>{session={f,base:model,field};hover=null;status('Click a displayed sketch outline');draw()};field.closest('.field').after(b);
+        }
+    };
+    window.addEventListener('pointerdown',e=>{press=active()&&e.target===c&&e.button===0&&!keyMode&&!e.shiftKey&&!e.ctrlKey&&!e.altKey&&!e.metaKey?loc(e):null},true);
+    window.addEventListener('pointermove',e=>{if(active()&&e.target===c&&!e.buttons&&!keyMode){const h=nearest(loc(e));if(h!==hover){hover=h;draw()}}},true);
+    c.addEventListener('pointerleave',()=>{if(hover){hover=null;draw()}});
+    c.addEventListener('pointercancel',()=>press=null);
+    window.addEventListener('click',e=>{
+        const start=press;press=null;if(!start||!active()||e.target!==c||e.button!==0||keyMode||e.shiftKey||e.ctrlKey||e.altKey||e.metaKey)return;
+        const p=loc(e);if(Math.hypot(p[0]-start[0],p[1]-start[1])>4)return;
+        e.preventDefault();e.stopImmediatePropagation();
+        const id=nearest(p);if(!id){status('Select an unambiguous sketch outline or use the list',true);return}
+        const field=session.field;
+        if(draft.type==='loft'&&['f_section_a','f_section_b','f_section_c'].some(k=>k!==field.id&&$(k)?.value===id)){status('Loft sections must be distinct',true);return}
+        session=hover=null;field.value=id;field.dispatchEvent(new Event('input',{bubbles:true}));status('Profile selected');draw();
+    },true);
+    const drawBefore=draw;draw=function(){
+        drawBefore();if(!active())return;ctx.save();try{for(const row of outlines())for(let i=1;i<row.pts.length;i++)line(row.pts[i-1],row.pts[i],hover===row.id?'#ffffff':session.field.value===row.id?'#bcf36b':'#69c4ed',hover===row.id?3:2)}finally{ctx.restore()}
+    };
+})();
+
 // Pick the actual construction point rather than entering endpoint coordinates.
 (()=>{
   let pick=null,hover=null,press=null;
