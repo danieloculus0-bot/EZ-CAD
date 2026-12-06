@@ -58,6 +58,8 @@ try:
         assert page.locator('[data-feature=extrude]').get_attribute('aria-disabled')=='true'
         page.locator('#new_sketch').click();page.locator('[data-plane=XY]').click()
         assert page.locator('[data-cad-tab=sketch]').get_attribute('aria-selected')=='true'
+        assert page.locator('.cad-ribbon .tool:not([hidden])').first.get_attribute('id')=='new_sketch'
+        assert page.locator('[data-tool=center_rectangle]').is_visible()
         page.locator('[data-tool=rectangle]').click()
         page.locator('#f_w').fill('80');page.locator('#f_h').fill('40');page.locator('#finish_sketch').click()
         page.wait_for_function("document.querySelector('#status').textContent==='Geometry regenerated'")
@@ -70,7 +72,9 @@ try:
         assert unit=='mm³' and math.isclose(float(value.replace(',','')),32000,rel_tol=1e-7),volume_text
         page.locator('#cad_search').fill('round');assert page.locator('[data-feature=fillet]').is_visible()
         page.locator('#cad_search').fill('nosuchtool');assert page.locator('.cad-noresults').is_visible()
-        page.locator('[data-cad-tab=modify]').click();assert page.locator('[data-work=hole]').is_visible()
+        assert page.locator('[data-cad-tab=modify]').count()==0
+        page.locator('[data-cad-tab=solid]').click();assert page.locator('[data-work=hole]').is_visible()
+        assert page.locator('[data-feature=fillet]').is_visible() and page.locator('[data-feature=chamfer]').is_visible()
         page.set_viewport_size({'width':1024,'height':768})
         page.locator('[data-work=hole]').click()
         page.locator('#ez_props_apply').wait_for(state='visible')

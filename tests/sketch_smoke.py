@@ -149,6 +149,47 @@ try:
         page.locator('#finish_sketch').click();ready()
         assert page.evaluate("model.parameters.bore.display_factor===2 && model.parameters.bore.expression==='=10*2'")
         page.locator('#new').click();ready();page.evaluate("model.units='mm'")
+        # Owner regression: two rectangle modes keep the first click anchored
+        # through mouse motion, width/height entry and subsequent canvas clicks.
+        for tool, center in [('rectangle',False),('center_rectangle',True)]:
+            page.locator('#new_sketch').click()
+            page.locator('[data-plane=XY]').click()
+            page.locator('[data-tool='+tool+']').click()
+            box=page.locator('#canvas').bounding_box()
+            first=[-24,-18] if not center else [12,10]
+            def at(p):
+                x,y=page.evaluate('(p)=>sketchProject(p)',p)
+                return box['x']+x,box['y']+y
+            page.mouse.click(*at(first))
+            anchored=page.evaluate('placementState(draft).anchor')
+            assert max(abs(a-b) for a,b in zip(anchored,first))<.3
+            for target in [[20,8],[-10,-3],[32,25]]:
+                page.mouse.move(*at(target))
+                assert page.evaluate('placementState(draft).anchor')==anchored
+                assert page.evaluate("""()=>{const s=placementState(draft);
+                    const q=s.mode==='center'?[draft.x,draft.y]:
+                        [draft.x-s.sign[0]*draft.w/2,draft.y-s.sign[1]*draft.h/2];
+                    return q.every((v,i)=>Math.abs(v-s.anchor[i])<1e-8)}""")
+            page.mouse.click(*at([32,25]))
+            inline=page.locator('#profile_inline_dimension')
+            inline.wait_for()
+            inline.fill('40');inline.press('Tab')
+            page.wait_for_function("draft.w===40 && document.activeElement?.getAttribute('aria-label')==='Height'")
+            inline.fill('30');inline.press('Enter')
+            page.wait_for_function("draft.h===30 && !document.querySelector('#profile_inline_dimension')")
+            before=page.evaluate('JSON.stringify([draft.x,draft.y,draft.w,draft.h])')
+            page.mouse.move(*at([-35,35]));page.mouse.click(*at([-35,35]))
+            page.mouse.move(*at([0,-30]))
+            assert page.evaluate('JSON.stringify([draft.x,draft.y,draft.w,draft.h])')==before
+            assert page.evaluate("""()=>{const s=placementState(draft);
+                const q=s.mode==='center'?[draft.x,draft.y]:
+                    [draft.x-s.sign[0]*draft.w/2,draft.y-s.sign[1]*draft.h/2];
+                return q.every((v,i)=>Math.abs(v-s.anchor[i])<1e-8)}""")
+            page.keyboard.press('Escape')
+            assert page.evaluate("mode==='sketch' && placementState(draft).phase==='inactive'")
+            page.locator('#finish_sketch').click();ready()
+            assert page.evaluate("model.features[0].kind==='rectangle' && model.features[0].w===40 && model.features[0].h===30")
+            page.locator('#new').click();ready();page.evaluate("model.units='mm'")
         # Multi-entity circle: D, select, place, enter, then finish a solver-backed sketch.
         page.locator('#new_sketch').click();page.locator('[data-plane=XY]').click()
         page.locator('#multi_entity_start').click();page.locator('#entity_circle').click()
