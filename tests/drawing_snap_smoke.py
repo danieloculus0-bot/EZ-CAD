@@ -923,6 +923,29 @@ try:
         assert moved_section.value.ok
         assert abs(moved_section.value.json()['section']['offset_in']-.1)<1e-7
         assert moved_section.value.json()['section']['source_reference']==linked['source_reference']
+        se.get_by_role('button',name='Edit source model',exact=True).click()
+        section_model['features'][-1]['id']='replacement-cut-hole'
+        assert sp.evaluate('(m)=>commit(m,null)',section_model)
+        with sp.expect_response(lambda r:'/api/drawing' in r.url and r.request.method=='POST') as stale:
+            sp.get_by_role('button',name='Drawing sheet editor').click()
+        assert not stale.value.ok
+        expect(se.get_by_role('button',name='Export PDF',exact=True)).to_be_disabled()
+        se.get_by_role('button',name='Repair all drawing references',exact=True).click()
+        hub=se.get_by_role('dialog',name='Repair drawing references')
+        with sp.expect_response(lambda r:'/api/drawing' in r.url and r.request.method=='POST') as repair:
+            hub.get_by_role('button',name='Stage section reference repair').click()
+        assert repair.value.ok
+        target=next(t for t in repair.value.json()['point_targets'] if t.get('feature_id')=='replacement-cut-hole' and t['kind']=='circle_center')
+        sr=se.get_by_role('dialog',name='Repair section references')
+        xy=sr.locator('[data-section-repair-projection]').evaluate('(s,p)=>{const q=new DOMPoint(...p).matrixTransform(s.getScreenCTM());return [q.x,q.y]}',target['point'])
+        sp.mouse.click(*xy)
+        sr.get_by_role('button',name='Stage repaired section reference').click()
+        with sp.expect_response(lambda r:'/api/drawing' in r.url and r.request.method=='POST') as fixed:
+            hub.get_by_role('button',name='Validate and apply all repairs').click()
+        assert fixed.value.ok
+        assert fixed.value.json()['section']['source_reference']['feature_id']=='replacement-cut-hole'
+        assert abs(fixed.value.json()['section']['offset_in']-.1)<1e-7
+        expect(se.get_by_role('button',name='Export PDF',exact=True)).to_be_enabled()
         sp.close()
         # Cursor placement and independent projected-view alignment.
         vp=browser.new_page(viewport={'width':1440,'height':900},accept_downloads=True)
