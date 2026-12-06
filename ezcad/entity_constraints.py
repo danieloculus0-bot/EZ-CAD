@@ -111,7 +111,7 @@ def solve_entities(entities,constraints,drag=None,projected=None):
                     out.extend([_cross(u,w)-math.sin(target),float(np.dot(u,w))-math.cos(target)])
                 else:
                     if i==j and ra==rb:raise ValueError('Select two distinct points')
-                    if not math.isfinite(v) or not TOL<v<=1e6:raise ValueError('Invalid distance')
+                    if not math.isfinite(v) or v>1e6 or (v<=TOL if t=='distance' else v<0):raise ValueError('Invalid distance')
                     d=point(x,j,rb)-point(x,i,ra)
                     if t=='distance':out.append(_norm(d)-v)
                     else:
