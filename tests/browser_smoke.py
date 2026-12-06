@@ -21,6 +21,24 @@ try:
         page.locator('[data-cad-tab=all]').click()
         def ready():
             page.wait_for_function("document.querySelector('#status').textContent==='Geometry regenerated'")
+        # A sketch without a solid must remain visible after Finish Sketch and during Extrude.
+        page.locator('[data-tool="rectangle"]').click()
+        page.locator('#f_w').fill('40');page.locator('#f_h').fill('20')
+        page.locator('#apply').click();ready()
+        assert page.evaluate("Object.values(mesh.sketch_edges)[0].profile.length") == 4
+        original=page.evaluate('JSON.stringify(model)')
+        page.locator('[data-feature="extrude"]').click()
+        page.wait_for_function("document.querySelector('#extrusion_preview_note')?.textContent==='Live geometry preview'")
+        assert page.evaluate('JSON.stringify(model)') == original
+        assert page.evaluate('mesh.triangles.length') == 0
+        page.locator('#f_distance').fill('15')
+        page.wait_for_function("document.querySelector('#extrusion_preview_note')?.textContent==='Live geometry preview'")
+        page.locator('#cancel').click()
+        assert page.evaluate('JSON.stringify(model)') == original
+        assert page.evaluate("Object.values(mesh.sketch_edges)[0].profile.length") == 4
+        assert page.evaluate("""() => {const v=new DataView(new ArrayBuffer(12)); for(let i=0;i<6;i++)v.setInt16(i*2,i-3,true);return JSON.stringify(ezcadDecodeSpaceMouseReport(1,v).values)===JSON.stringify([-3,-2,-1,0,1,2])}""")
+        page.on('dialog',lambda dialog:dialog.accept(dialog.default_value))
+        page.locator('#new').click();ready();page.evaluate("model.units='mm'")
         page.locator('#sample').click();ready()
         assert page.locator('#count').inner_text()=='5'
         assert page.locator('#solids').inner_text()=='1'
@@ -32,7 +50,7 @@ try:
         page.locator('#export').click()
         with page.expect_download() as d:page.locator('[data-out="STEP"]').click()
         assert d.value.suggested_filename=='part.step'
-        page.on('dialog',lambda dialog:dialog.accept(dialog.default_value))  # Enter keeps the suggested name
+        # Dialog handler established in sketch visibility regression above.
         page.locator('#new').click();ready();page.evaluate("model.units='mm'")
         page.locator('[data-tool="circle"]').click()
         page.locator('#f_r').fill('2');page.locator('#apply').click();ready()
