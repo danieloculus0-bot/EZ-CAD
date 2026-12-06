@@ -301,9 +301,55 @@ async function toggleGround(id){
 }
 // Called by the existing model-browser context menu, retaining its mouse and
 // keyboard behaviour. No second context menu or competing tree renderer.
+function componentPatternPanel(seed,record=null){
+    if(blocked())return;
+    const base=model,host=$('form'),id=record?.id||uid();
+    host.innerHTML='<section id="cp_panel"><h3>Component Pattern</h3><label>Type<select id="cp_kind"><option value="rectangular">Rectangular</option><option value="circular">Circular</option></select></label><div id="cp_fields"></div><p id="cp_result" role="status"></p><div class="actions"><button id="cp_apply" class="primary">Apply pattern</button><button id="cp_cancel">Cancel</button></div></section>';
+    const panel=$('cp_panel'),active=()=>model===base&&$('cp_panel')===panel;
+    const report=t=>{if(active())$('cp_result').textContent=t};
+    $('cp_kind').value=record?.kind||'rectangular';
+    function fields(){
+        const root=$('cp_fields');root.replaceChildren();
+        function field(id,label,value,choices=null){
+            const l=document.createElement('label');l.textContent=label;
+            const el=document.createElement(choices?'select':'input');el.id=id;
+            if(choices)for(const v of choices){const o=document.createElement('option');o.value=v;o.textContent=v;el.append(o)}
+            else el.type='text';el.value=String(value);l.append(el);root.append(l);
+        }
+        const unit=lengthUnit();
+        if($('cp_kind').value==='rectangular'){
+            field('cp_plane','Pattern plane',record?.plane||'XY',['XY','XZ','YZ']);
+            field('cp_nx','First direction count',record?.nx||2);field('cp_ny','Second direction count',record?.ny||1);
+            field('cp_dx','First direction spacing ('+unit+')',displayLength(record?.dx??25.4));field('cp_dy','Second direction spacing ('+unit+')',displayLength(record?.dy??25.4));
+        }else{
+            field('cp_axis','Origin axis',record?.axis||'Z',['X','Y','Z']);field('cp_count','Occurrence count',record?.count||4);
+            field('cp_angle','Total angle (degrees)',record?.angle??360);
+        }
+    }
+    $('cp_kind').onchange=fields;fields();
+    $('cp_cancel').onclick=()=>renderForm();
+    $('cp_apply').onclick=async()=>{
+        if(!active()||blocked())return;
+        const kind=$('cp_kind').value;
+        const rec=kind==='rectangular'?{id,seed:seed.id,kind,plane:$('cp_plane').value,nx:Number($('cp_nx').value),ny:Number($('cp_ny').value),dx:parseLength($('cp_dx').value),dy:parseLength($('cp_dy').value)}:{id,seed:seed.id,kind,axis:$('cp_axis').value,count:Number($('cp_count').value),angle:Number($('cp_angle').value),center_mm:[0,0,0]};
+        if(Object.values(rec).some(x=>typeof x==='number'&&!Number.isFinite(x))){report('Enter valid pattern dimensions');return}
+        const next=copy(base);next.component_patterns=(next.component_patterns||[]).filter(p=>p.id!==id);next.component_patterns.push(rec);
+        $('cp_apply').disabled=true;
+        try{if(!await commit(next,seed.id)&&active())report('Pattern regeneration failed; original assembly retained.')}
+        finally{if(active())$('cp_apply').disabled=false}
+    };
+    if(record){
+        const remove=document.createElement('button');remove.textContent='Remove pattern';remove.id='cp_remove';
+        remove.onclick=async()=>{if(!active()||blocked())return;const next=copy(base);next.features=next.features.filter(f=>f.pattern_owner!==id);next.component_patterns=next.component_patterns.filter(p=>p.id!==id);if(!next.component_patterns.length)delete next.component_patterns;await commit(next,seed.id)};
+        panel.append(remove);
+    }
+}
 window.ezAssemblyOccurrenceCommands=(f,command)=>{
     if(f.type!=='component'||model.document_kind!=='assembly')return;
-    command('grounded',f.grounded?'✓ Grounded':'Grounded',()=>toggleGround(f.id));
+    const patterns=(model.component_patterns||[]).filter(p=>p.seed===f.id||p.id===f.pattern_owner);
+    if(!f.pattern_owner)command('component_pattern','Pattern component…',()=>componentPatternPanel(f));
+    for(const [i,p] of patterns.entries())command('edit_pattern_'+i,'Edit '+p.kind+' pattern…',()=>componentPatternPanel(model.features.find(x=>x.id===p.seed),p));
+    if(!f.pattern_owner)command('grounded',f.grounded?'✓ Grounded':'Grounded',()=>toggleGround(f.id));
     if(f.source_link){command('open_definition','Open source definition',()=>openDefinition([f.id]));command('relink','Locate / refresh linked source…',()=>requestRelink(f.id));}
 };
 async function openDefinition(path){
@@ -367,6 +413,14 @@ renderTree=function(){
         const path=[f.id];row.prepend(disclosure(path,f.name||f.id));
         if(isExpanded(path))row.after(occurrenceBranch(f.document,path));
     }
+};
+const baseOccurrenceEdit=edit;
+edit=function(f){
+    if(f?.pattern_owner){
+        const p=(model.component_patterns||[]).find(x=>x.id===f.pattern_owner);
+        if(p){componentPatternPanel(model.features.find(x=>x.id===p.seed),p);return}
+    }
+    return baseOccurrenceEdit(f)
 };
 const previousRenderForm=renderForm;
 renderForm=function(){
