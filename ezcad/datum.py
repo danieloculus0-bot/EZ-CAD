@@ -367,6 +367,9 @@ def materialize(features, resolve_face=None, resolve_edge=None, resolve_native_f
             if solver not in ('sequential','coupled'):
                 raise ValueError('Unknown 3D sketch solver')
             coupled=closed or solver=='coupled'
+            preserve=f.get('preserve_branch',False)
+            if type(preserve) is not bool:
+                raise ValueError('Invalid preserve bend side setting')
             if closed and len(sources)<3:
                 raise ValueError('Closed 3D sketch requires at least three vertices')
             if not closed and 'closing_length' in f:
@@ -417,7 +420,7 @@ def materialize(features, resolve_face=None, resolve_edge=None, resolve_native_f
                 world.append(p);endpoint_dof.append(dof)
             if coupled and world:
                 from .spatial_closed import solve_spatial_network
-                world,network_dof=solve_spatial_network(sources,world,frames,f.get('closing_length'),closed=closed)
+                world,network_dof=solve_spatial_network(sources,world,frames,f.get('closing_length'),closed=closed,preserve_branch=preserve)
                 f['_spatial_network_dof']=network_dof
                 endpoint_dof=[]
             f['_spatial_endpoint_dof']=endpoint_dof
