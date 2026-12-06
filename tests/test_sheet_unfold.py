@@ -1,0 +1,328 @@
+"""Qualification: formed STEP -> recognised sheet -> flat pattern -> DXF (issue #81).
+
+The formed parts come from independent B-rep construction (tests/
+sheet_step_fixtures.py) or from EZ-CAD's native forward sheet-metal feature,
+exported to STEP and re-imported as anonymous geometry: no feature history
+reaches the unfolder.  Expected values are independent arithmetic.
+"""
+import base64
+import copy
+import json
+import math
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+import ezdxf
+
+sys.path.insert(0, str(Path(__file__).parent))
+import sheet_step_fixtures as F  # noqa: E402
+from ezcad import sheet_unfold as U  # noqa: E402
+
+TOL = 1e-6
+
+
+def run(shape, unit='mm', **settings):
+    return U.run(F.step_bytes(shape, unit), settings)
+
+
+class FormedStepDevelopment(unittest.TestCase):
+    def test_single_90_bracket_mm(self):
+        r = run(F.bracket(L1=40, L2=30, R=3, t=2, W=50), k_factor=0.5)
+        self.assertEqual(r['units'], 'mm')
+        self.assertAlmostEqual(r['thickness'], 2, places=6)
+        self.assertEqual(len(r['bends']), 1)
+        b = r['bends'][0]
+        self.assertEqual(b['direction'], 'UP')
+        self.assertAlmostEqual(b['angle_deg'], 90, places=6)
+        self.assertAlmostEqual(b['inside_radius'], 3, places=6)
+        self.assertAlmostEqual(b['allowance'], math.pi / 2 * (3 + 0.5 * 2), places=9)
+        # bend deduction: 2*OSSB - BA
+        self.assertAlmostEqual(b['bend_deduction'], 2 * (3 + 2) - math.pi / 2 * 4, places=9)
+        self.assertAlmostEqual(r['blank']['width'], 40 + 30 + F.ba(90, 3, 2, .5), places=6)
+        self.assertAlmostEqual(r['blank']['height'], 50, places=6)
+        self.assertAlmostEqual(r['blank']['area'], 50 * (70 + F.ba(90, 3, 2, .5)), places=4)
+        # bend centre line sits at L1 + BA/2 from the stationary wall's free edge
+        xs = sorted(p[0] for p in b['centerline'])
+        span = (r['blank']['bounds'][0], r['blank']['bounds'][2])
+        self.assertTrue(any(abs(abs(xs[0] - s) - (40 + b['allowance'] / 2)) < TOL for s in span))
+        self.assertAlmostEqual(b['length'], 50, places=6)
+
+    def test_issue_reference_inch_enclosure_bend(self):
+        """Issue #81 case A arithmetic: t=.0747, R=.125, K=.50 -> BA≈.25502 in."""
+        s = F.bracket(L1=2 * 25.4, L2=1.5 * 25.4, R=.125 * 25.4, t=.0747 * 25.4, W=2 * 25.4)
+        r = run(s, unit='in', k_factor=.5)
+        self.assertEqual(r['units'], 'in')
+        self.assertEqual(r['source_units'], 'in')
+        self.assertAlmostEqual(r['thickness'], .0747, places=9)
+        self.assertAlmostEqual(r['bends'][0]['allowance'], math.pi / 2 * (.125 + .5 * .0747), places=9)
+        self.assertAlmostEqual(r['bends'][0]['allowance'], .25502, places=5)
+        self.assertAlmostEqual(r['blank']['width'], 3.5 + math.pi / 2 * (.125 + .5 * .0747), places=8)
+        # same part, mm STEP, requested inch output -> identical numbers
+        r2 = run(s, unit='mm', k_factor=.5, output_units='in')
+        self.assertEqual(r2['source_units'], 'mm')
+        self.assertAlmostEqual(r2['blank']['width'], r['blank']['width'], places=9)
+
+    def test_u_channel_separate_radii(self):
+        r = run(F.u_channel(L=(25, 40, 25), R=(2, 5), t=1.5, W=60), k_factor=.44)
+        radii = sorted(b['inside_radius'] for b in r['bends'])
+        self.assertAlmostEqual(radii[0], 2, places=6)
+        self.assertAlmostEqual(radii[1], 5, places=6)
+        self.assertTrue(all(b['direction'] == 'UP' for b in r['bends']))
+        self.assertAlmostEqual(r['blank']['width'], 90 + F.ba(90, 2, 1.5, .44) + F.ba(90, 5, 1.5, .44), places=6)
+
+    def test_z_bend_up_and_down(self):
+        r = run(F.z_bend(), k_factor=.5)
+        self.assertEqual(sorted(b['direction'] for b in r['bends']), ['DOWN', 'UP'])
+        self.assertAlmostEqual(r['blank']['width'], 80 + F.ba(90, 3, 2, .5) + F.ba(90, 4, 2, .5), places=6)
+
+    def test_k_factor_variation_changes_blank_exactly(self):
+        raw = F.step_bytes(F.u_channel())
+        widths = {k: U.run(raw, {'k_factor': k})['blank']['width'] for k in (0.3, 0.4, 0.5)}
+        # d(width)/dK = t * sum(theta) = 1.5 * pi
+        self.assertAlmostEqual(widths[0.5] - widths[0.3], 0.2 * 1.5 * math.pi, places=9)
+        self.assertAlmostEqual(widths[0.4] - widths[0.3], 0.1 * 1.5 * math.pi, places=9)
+
+    def test_hem_180(self):
+        r = run(F.hem(L1=40, L2=15, R=1, t=1), k_factor=.5)
+        self.assertAlmostEqual(r['bends'][0]['angle_deg'], 180, places=6)
+        self.assertIsNone(r['bends'][0]['bend_deduction'])
+        self.assertAlmostEqual(r['blank']['width'], 55 + F.ba(180, 1, 1, .5), places=6)
+
+    def test_holes_slots_and_window_across_bend_preserved(self):
+        r = run(F.bracket_with_cutouts(), k_factor=.5)
+        BA = F.ba(90, 3, 2, .5)
+        self.assertEqual(r['blank']['cutouts'], 4)
+        circles = [e for e in r['entities'] if e['type'] == 'circle']
+        self.assertEqual(sorted(round(c['radius'], 9) for c in circles), [2.5, 3.0])
+        # hole in the stationary wall keeps its exact position relative to the
+        # blank edge; hole in the flange is shifted by L1 + BA along the strip
+        x0 = r['blank']['bounds'][0]
+        cx = sorted(c['center'][0] - x0 for c in circles)
+        self.assertTrue(any(abs(v - 15) < TOL or abs(v - (r['blank']['width'] - 15)) < TOL for v in cx))
+        self.assertTrue(any(abs(v - (40 + BA + 20)) < TOL or abs(v - (r['blank']['width'] - 40 - BA - 20)) < TOL for v in cx))
+        slot = (12 - 5) * 5 + math.pi * 2.5 ** 2
+        window = (10 + BA + 13) * 10
+        expected = 50 * (70 + BA) - math.pi * 9 - math.pi * 6.25 - slot - window
+        self.assertAlmostEqual(r['blank']['area'], expected, places=4)
+        # the window splits the bend: two bend line segments on one axis
+        self.assertEqual(len(r['bends']), 2)
+        self.assertAlmostEqual(sum(b['length'] for b in r['bends']), 40, places=6)
+
+    def test_multi_axis_enclosure_with_corner_reliefs(self):
+        W, D, H, R, t, g = 100, 70, 25, 2, 1.5, 3
+        r = run(F.enclosure(W, D, H, R, t, g), k_factor=.5)
+        BA = F.ba(90, R, t, .5)
+        self.assertEqual(len(r['bends']), 4)
+        axes = {tuple(round(abs(a), 6) for a in b['axis']) for b in r['bends']}
+        self.assertEqual(len(axes), 2)                       # two bend axes
+        self.assertAlmostEqual(r['blank']['width'], W + 2 * (BA + H), places=6)
+        self.assertAlmostEqual(r['blank']['height'], D + 2 * (BA + H), places=6)
+        area = W * D + 2 * (D - 2 * g) * (BA + H) + 2 * (W - 2 * g) * (BA + H)
+        self.assertAlmostEqual(r['blank']['area'], area, places=4)
+        for b in r['bends']:
+            self.assertAlmostEqual(b['allowance'], BA, places=9)
+
+    def test_fixed_face_choice_does_not_change_blank(self):
+        raw = F.step_bytes(F.u_channel())
+        base = U.run(raw, {})
+        pre = U.recognize_only(raw, {})
+        for f in pre['planar_faces']:
+            r = U.run(raw, {'fixed_face': f})
+            self.assertAlmostEqual(r['blank']['area'], base['blank']['area'], places=6)
+            self.assertAlmostEqual(max(r['blank']['width'], r['blank']['height']),
+                                   max(base['blank']['width'], base['blank']['height']), places=6)
+
+    def test_per_bend_override_and_bend_table(self):
+        raw = F.step_bytes(F.u_channel(L=(25, 40, 25), R=(2, 5), t=1.5))
+        base = U.run(raw, {'k_factor': .5})
+        b5 = next(b for b in base['bends'] if abs(b['inside_radius'] - 5) < 1e-6)
+        ov = U.run(raw, {'k_factor': .5, 'overrides': {str(b5['id']): {'allowance': 10.0}}})
+        self.assertAlmostEqual(ov['blank']['width'] - base['blank']['width'], 10.0 - b5['allowance'], places=9)
+        self.assertEqual(next(b for b in ov['bends'] if b['id'] == b5['id'])['allowance_source'], 'override')
+        # K-by-(R/t) table: R/t=1.333 -> .40 ; R/t=3.333 -> .45 (linear between)
+        table = [{'r_over_t': 1, 'k_factor': .38}, {'r_over_t': 2, 'k_factor': .42}, {'r_over_t': 4, 'k_factor': .46}]
+        tb = U.run(raw, {'k_factor': .5, 'bend_table': table})
+        k2 = .38 + (.42 - .38) * (2 / 1.5 - 1)
+        k5 = .42 + (.46 - .42) * (5 / 1.5 - 2) / 2
+        self.assertAlmostEqual(tb['blank']['width'], 90 + F.ba(90, 2, 1.5, k2) + F.ba(90, 5, 1.5, k5), places=9)
+        # exact allowance row wins
+        exact = U.run(raw, {'bend_table': [{'radius': 2, 'thickness': 1.5, 'angle': 90, 'allowance': 4.0}]})
+        self.assertEqual(sorted(b['allowance_source'] for b in exact['bends']), ['global', 'table'])
+
+    def test_arbitrary_orientation_and_angles(self):
+        import cadquery as cq
+        s = F.profile_solid([('line', 30), ('bend', 120, 2.5), ('line', 20), ('bend', -45, 1.2), ('line', 18)], 1.2, 35)
+        s = s.rotate(cq.Vector(0, 0, 0), cq.Vector(1, 2, 3), 37).translate(cq.Vector(11, -7, 5))
+        r = run(s, k_factor=.42)
+        self.assertEqual(sorted((b['direction'], round(b['angle_deg'], 6)) for b in r['bends']), [('DOWN', 45.0), ('UP', 120.0)])
+        self.assertAlmostEqual(r['blank']['width'], 68 + F.ba(120, 2.5, 1.2, .42) + F.ba(45, 1.2, 1.2, .42), places=6)
+
+    def test_rolled_270_curl(self):
+        r = run(F.profile_solid([('line', 40), ('bend', 270, 2.0)], 1.0, 30), k_factor=.5)
+        self.assertAlmostEqual(r['bends'][0]['angle_deg'], 270, places=6)
+        self.assertAlmostEqual(r['blank']['width'], 40 + F.ba(270, 2, 1, .5), places=6)
+
+    def test_closed_loop_requires_rip(self):
+        raw = F.step_bytes(F.closed_tube(W=40, D=30, R=4, t=1.5, L=50))
+        with self.assertRaises(U.SheetMetalError) as cm:
+            U.run(raw, {})
+        self.assertIn('closed_loop', [i['code'] for i in cm.exception.issues])
+        rip = U.recognize_only(raw, {})['rip_candidates'][0]['edge']
+        r = U.run(raw, {'rips': [rip], 'k_factor': .5})
+        self.assertAlmostEqual(r['blank']['width'], 2 * (40 + 30) + 4 * F.ba(90, 4, 1.5, .5), places=6)
+
+
+class RefusesInaccurateBlanks(unittest.TestCase):
+    def codes(self, shape):
+        with self.assertRaises(U.SheetMetalError) as cm:
+            run(shape)
+        return {i['code'] for i in cm.exception.issues}
+
+    def test_variable_thickness(self):
+        self.assertIn('variable_thickness', self.codes(F.stepped_plate()))
+
+    def test_sharp_zero_radius_bend(self):
+        self.assertIn('volume_mismatch', self.codes(F.sharp_bracket()))
+
+    def test_nondevelopable_forming(self):
+        self.assertIn('volume_mismatch', self.codes(F.dimpled_plate()))
+
+    def test_multiple_bodies(self):
+        import cadquery as cq
+        two = cq.Compound.makeCompound([F.bracket(), F.bracket().translate(cq.Vector(0, 100, 0))])
+        self.assertIn('body_count', self.codes(two))
+
+    def test_not_step_and_mesh_rejected(self):
+        with self.assertRaises(U.SheetMetalError):
+            U.run(b'solid stl\nendsolid\n', {})
+
+    def test_preview_reports_issues_without_raising(self):
+        pre = U.recognize_only(F.step_bytes(F.stepped_plate()), {})
+        self.assertTrue(pre['issues'])
+
+
+class DxfAndDocument(unittest.TestCase):
+    def test_dxf_cut_bend_layers_units(self):
+        r = run(F.bracket_with_cutouts(), k_factor=.5)
+        with tempfile.TemporaryDirectory() as d:
+            p = U.write_dxf(r, Path(d) / 'flat.dxf', tangent_lines=True)
+            doc = ezdxf.readfile(p)
+            self.assertEqual(doc.units, ezdxf.units.MM)
+            m = list(doc.modelspace())
+            cut = [e for e in m if e.dxf.layer == 'CUT']
+            self.assertEqual(len(cut), len(r['entities']))
+            self.assertEqual(sum(e.dxf.layer == 'BEND_UP' for e in m), 2)
+            self.assertEqual(sum(e.dxf.layer == 'BEND_TANGENT' for e in m), 4)
+            self.assertEqual(sum(e.dxftype() == 'CIRCLE' for e in cut), 2)
+            # no duplicated geometry: every cut LINE is unique
+            keys = [tuple(sorted(((round(e.dxf.start.x, 7), round(e.dxf.start.y, 7)), (round(e.dxf.end.x, 7), round(e.dxf.end.y, 7)))))
+                    for e in cut if e.dxftype() == 'LINE']
+            self.assertEqual(len(keys), len(set(keys)))
+            # cut geometry extents equal the reported blank
+            from ezdxf import bbox
+            ext = bbox.extents(cut)
+            self.assertAlmostEqual(ext.size.x, r['blank']['width'], places=6)
+            self.assertAlmostEqual(ext.size.y, r['blank']['height'], places=6)
+
+    def test_inch_dxf(self):
+        s = F.bracket(L1=2 * 25.4, L2=1.5 * 25.4, R=.125 * 25.4, t=.0747 * 25.4, W=2 * 25.4)
+        r = run(s, unit='in')
+        with tempfile.TemporaryDirectory() as d:
+            doc = ezdxf.readfile(U.write_dxf(r, Path(d) / 'flat.dxf'))
+            self.assertEqual(doc.units, ezdxf.units.IN)
+            notes = [e.dxf.text for e in doc.modelspace() if e.dxf.layer == 'BEND_NOTES']
+            self.assertEqual(notes, ['UP 90.0° R0.125"'])
+
+    def test_native_document_save_reopen_and_edit(self):
+        raw = F.step_bytes(F.u_channel())
+        doc = U.make_document(raw, {'k_factor': .4}, 'channel.step')
+        with tempfile.TemporaryDirectory() as d:
+            p = Path(d) / 'channel.ezflat'
+            U.save_document(doc, p)
+            stored = json.loads(p.read_text())
+            reopened = U.load_document(p)
+        self.assertEqual(base64.b64decode(stored['source']['step_base64']), raw)  # original preserved
+        self.assertAlmostEqual(reopened['result']['blank']['width'], doc['result']['blank']['width'], places=9)
+        self.assertEqual(reopened['settings']['fixed_face']['index'], doc['settings']['fixed_face']['index'])
+        edited = U.regenerate(reopened, settings={'k_factor': .5})
+        self.assertAlmostEqual(edited['result']['blank']['width'] - doc['result']['blank']['width'], .1 * 1.5 * math.pi, places=9)
+        self.assertEqual(edited['source']['sha256'], U.sha256(raw))
+        tampered = copy.deepcopy(doc)
+        tampered['source']['step_base64'] = base64.b64encode(F.step_bytes(F.bracket())).decode()
+        with self.assertRaises(U.SheetMetalError):
+            U.regenerate(tampered)
+
+    def test_api_execute(self):
+        raw = F.step_bytes(F.bracket())
+        b64 = base64.b64encode(raw).decode()
+        pre = U.execute({'operation': 'recognize', 'source_b64': b64})
+        self.assertEqual(pre['faces']['sheet_side'], 3)
+        out = U.execute({'operation': 'dxf', 'source_b64': b64, 'settings': {'k_factor': .5}})
+        self.assertEqual(out['bends'], 1)
+        self.assertTrue(base64.b64decode(out['dxf_b64']).startswith(b'  0'))
+        bad = U.execute({'operation': 'develop', 'source_b64': base64.b64encode(F.step_bytes(F.stepped_plate())).decode()})
+        self.assertIn('error', bad)
+
+
+class NativeRoundTrip(unittest.TestCase):
+    """Fold with EZ-CAD's native feature, export STEP, unfold: must match native flat."""
+
+    def test_native_folded_step_matches_native_flat(self):
+        try:
+            from ezcad.sheetmetal import build, info
+        except ModuleNotFoundError as exc:  # optional runtime deps
+            self.skipTest(str(exc))
+        model = {'version': 1, 'features': [
+            dict(id='a', type='sheet_face', length=50, width=40, thickness=2, k_factor=.4),
+            dict(id='b', type='sheet_flange', length=20, angle=90, radius=3),
+            dict(id='c', type='sheet_flange', length=15, angle=-60, radius=4),
+            dict(id='slot', type='sheet_slot', panel='a', x=25, y=0, length=10, width=4),
+            dict(id='hole', type='sheet_hole', panel='b', x=10, y=8, length=4)]}
+        folded = build(model)
+        native = info(model)
+        r = U.run(F.step_bytes(folded), {'k_factor': .4})
+        self.assertAlmostEqual(max(r['blank']['width'], r['blank']['height']), native['developed_length'], places=6)
+        self.assertAlmostEqual(r['blank']['area'], native['area'], places=4)
+        self.assertEqual(sorted(round(b['allowance'], 9) for b in r['bends']),
+                         sorted(round(b['allowance'], 9) for b in native['bends']))
+        self.assertEqual(sorted(b['direction'] for b in r['bends']), sorted(b['direction'] for b in native['bends']))
+
+
+if __name__ == '__main__':
+    unittest.main()
+
+
+class HttpRoute(unittest.TestCase):
+    """POST /api/sheet-unfold through the real local server."""
+
+    def test_route(self):
+        import http.client
+        import threading
+        from ezcad.__main__ import Handler, ThreadingHTTPServer
+        server = ThreadingHTTPServer(('127.0.0.1', 0), Handler)
+        th = threading.Thread(target=server.serve_forever, daemon=True)
+        th.start()
+        try:
+            b64 = base64.b64encode(F.step_bytes(F.u_channel())).decode()
+
+            def post(payload):
+                c = http.client.HTTPConnection('127.0.0.1', server.server_port, timeout=60)
+                try:
+                    c.request('POST', '/api/sheet-unfold', json.dumps(payload), {'Content-Type': 'application/json'})
+                    r = c.getresponse()
+                    return r.status, json.loads(r.read())
+                finally:
+                    c.close()
+            st, doc = post({'operation': 'develop', 'source_b64': b64, 'settings': {'k_factor': .5}, 'filename': 'u.step'})
+            self.assertEqual(st, 200)
+            self.assertEqual(doc['format'], U.FORMAT)
+            self.assertEqual(len(doc['result']['bends']), 2)
+            st, again = post({'operation': 'regenerate', 'document': doc, 'settings': {'k_factor': .3}})
+            self.assertEqual(st, 200)
+            self.assertAlmostEqual(doc['result']['blank']['width'] - again['result']['blank']['width'], .2 * 1.5 * math.pi, places=9)
+        finally:
+            server.shutdown()
+            server.server_close()
+            th.join()

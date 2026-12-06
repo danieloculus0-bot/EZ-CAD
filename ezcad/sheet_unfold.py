@@ -1,0 +1,1024 @@
+"""Reverse sheet-metal development: formed STEP B-rep -> exact flat pattern.
+
+Workflow (issue #81, owner P0 clarification 2026-12-06):
+
+1. Import a formed constant-thickness solid from STEP (inch or mm) without any
+   feature history.  The source bytes are never modified; everything below is
+   regenerated from (source, settings).
+2. Recognise the sheet: starting at a stationary planar face (explicit or
+   automatic), walk the *A-side skin* - the set of faces connected to the
+   stationary face across tangent-continuous edges.  In a bent sheet the
+   planar walls and cylindrical bends of one side form exactly such a skin,
+   while thickness walls (edges of the blank, holes, slots, reliefs) meet it
+   at sharp edges.  Thickness is measured by ray casting through the material
+   from every skin face; coaxial cylinder faces are grouped into bends.
+3. Prove the recognition before developing: every sampled ray must find the
+   same thickness, the solid volume must equal thickness x mid-surface area,
+   the opposite (B-side) faces hit by the rays must account for the B-side
+   area, and only planes and cylinders may appear in the skin.  Anything else
+   (variable thickness, forming features, sharp R=0 bends, nondevelopable
+   surfaces, multiple bodies, closed loops without a rip) is reported and no
+   blank is produced.
+4. Develop isometrically: planar walls keep their true shape; each bend is
+   developed with the neutral-axis allowance BA = |theta| (R_inside + K t)
+   using a global K, an optional bend table, or per-bend overrides.  Holes,
+   slots, cutouts, reliefs and seams are carried over edge-by-edge (lines,
+   arcs and circles stay exact; general curves are sampled).
+5. Verify the blank (no overlapping material, closed loops) and emit DXF with
+   cut geometry, bend centre lines on BEND_UP / BEND_DOWN layers and bend
+   notes, plus a native associative ``.ezflat`` JSON document.
+
+Internally all lengths are millimetres (OpenCascade's import unit).  Output
+is in the source unit unless another unit is requested.
+"""
+from __future__ import annotations
+
+import base64
+import hashlib
+import json
+import math
+import re
+import tempfile
+from pathlib import Path
+
+import cadquery as cq
+
+MAX_SOURCE = 8_000_000
+FORMAT = 'ezcad-flat-pattern'
+VERSION = 1
+UNIT_MM = {'mm': 1.0, 'in': 25.4}
+ANG_TOL = math.radians(0.5)          # tangency / parallelism tolerance
+
+
+class SheetMetalError(ValueError):
+    """Recognition or development refused; ``issues`` lists every finding."""
+
+    def __init__(self, message, issues=None):
+        super().__init__(message)
+        self.issues = list(issues or [])
+
+
+# --------------------------------------------------------------------------
+# small vector helpers (plain tuples keep the math auditable)
+def _v(a):
+    return (float(a[0]), float(a[1]), float(a[2]))
+
+
+def _sub(a, b):
+    return (a[0] - b[0], a[1] - b[1], a[2] - b[2])
+
+
+def _add(a, b):
+    return (a[0] + b[0], a[1] + b[1], a[2] + b[2])
+
+
+def _mul(a, s):
+    return (a[0] * s, a[1] * s, a[2] * s)
+
+
+def _dot(a, b):
+    return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+
+
+def _cross(a, b):
+    return (a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0])
+
+
+def _norm(a):
+    return math.sqrt(_dot(a, a))
+
+
+def _unit(a):
+    n = _norm(a)
+    if n < 1e-12:
+        raise SheetMetalError('Degenerate direction in sheet geometry')
+    return _mul(a, 1.0 / n)
+
+
+def _reject(a, axis):
+    """Component of ``a`` perpendicular to unit ``axis``."""
+    return _sub(a, _mul(axis, _dot(a, axis)))
+
+
+def _p2(a, b, s=1.0):
+    return (a[0] + b[0] * s, a[1] + b[1] * s)
+
+
+# --------------------------------------------------------------------------
+# source handling
+def sha256(raw: bytes) -> str:
+    return hashlib.sha256(raw).hexdigest()
+
+
+def detect_step_unit(raw: bytes) -> str:
+    """Return 'in' or 'mm' from the STEP length unit declaration."""
+    text = raw[:2_000_000].decode('latin-1', 'replace').upper()
+    if re.search(r"CONVERSION_BASED_UNIT\s*\(\s*'INCH'", text) or "'INCH'" in text:
+        return 'in'
+    if re.search(r"SI_UNIT\s*\(\s*\.MILLI\.\s*,\s*\.METRE\.", text) or 'SI_UNIT(.MILLI.,.METRE.)' in text.replace(' ', ''):
+        return 'mm'
+    if re.search(r"SI_UNIT\s*\(\s*\$\s*,\s*\.METRE\.", text):
+        return 'mm'   # metres: report in mm (OCC converts lengths for us)
+    return 'mm'
+
+
+def load_step(raw: bytes):
+    """Read STEP bytes into one valid solid (millimetres)."""
+    if not isinstance(raw, (bytes, bytearray)) or not 0 < len(raw) <= MAX_SOURCE:
+        raise SheetMetalError('STEP source must be 1 byte to 8 MB')
+    if not bytes(raw).lstrip().startswith(b'ISO-10303-21'):
+        raise SheetMetalError('Not a STEP file (missing ISO-10303-21 header); formed STEP B-rep is required, not mesh')
+    with tempfile.TemporaryDirectory(prefix='ezcad-sheet-') as d:
+        p = Path(d) / 'formed.step'
+        p.write_bytes(bytes(raw))
+        try:
+            shapes = cq.importers.importStep(str(p), unit='MM').vals()
+        except Exception as exc:  # OCC reader failure
+            raise SheetMetalError(f'STEP transfer failed: {exc}') from exc
+    solids = [s for sh in shapes for s in sh.Solids()]
+    if len(solids) != 1:
+        raise SheetMetalError(f'Formed sheet must be exactly one solid body; STEP contains {len(solids)}',
+                              [{'code': 'body_count', 'count': len(solids)}])
+    solid = solids[0]
+    if not solid.isValid() or solid.Volume() <= 1e-9:
+        raise SheetMetalError('Imported solid is invalid or has no volume', [{'code': 'invalid_solid'}])
+    return solid
+
+
+# --------------------------------------------------------------------------
+# OCC topology helpers
+def _topology(solid):
+    from OCP.TopExp import TopExp
+    from OCP.TopTools import TopTools_IndexedDataMapOfShapeListOfShape, TopTools_IndexedMapOfShape
+    from OCP.TopAbs import TopAbs_EDGE, TopAbs_FACE
+    faces = solid.Faces()
+    fmap = TopTools_IndexedMapOfShape()
+    TopExp.MapShapes_s(solid.wrapped, TopAbs_FACE, fmap)
+    # index faces by their position in the deterministic OCC face map
+    ordered = [cq.Face(fmap.FindKey(i)) for i in range(1, fmap.Extent() + 1)]
+    emap = TopTools_IndexedDataMapOfShapeListOfShape()
+    TopExp.MapShapesAndAncestors_s(solid.wrapped, TopAbs_EDGE, TopAbs_FACE, emap)
+    edges = []
+    for i in range(1, emap.Extent() + 1):
+        e = emap.FindKey(i)
+        anc = []
+        for f in emap.FindFromIndex(i):
+            anc.append(fmap.FindIndex(f) - 1)
+        edges.append((cq.Edge(e), anc))
+    if len(ordered) != len(faces):
+        raise SheetMetalError('Inconsistent face topology')
+    return ordered, edges
+
+
+def _adaptor(face):
+    from OCP.BRepAdaptor import BRepAdaptor_Surface
+    return BRepAdaptor_Surface(face.wrapped)
+
+
+def _surface_kind(face):
+    from OCP.GeomAbs import GeomAbs_Plane, GeomAbs_Cylinder
+    t = _adaptor(face).GetType()
+    if t == GeomAbs_Plane:
+        return 'plane'
+    if t == GeomAbs_Cylinder:
+        return 'cylinder'
+    return face.geomType().lower()
+
+
+def _cyl(face):
+    c = _adaptor(face).Cylinder()
+    ax = c.Axis()
+    return (_v(ax.Location().XYZ().Coord()), _unit(_v(ax.Direction().XYZ().Coord())), c.Radius())
+
+
+def _uv(face, p):
+    from OCP.ShapeAnalysis import ShapeAnalysis_Surface
+    from OCP.BRep import BRep_Tool
+    from OCP.gp import gp_Pnt
+    sas = ShapeAnalysis_Surface(BRep_Tool.Surface_s(face.wrapped))
+    uv = sas.ValueOfUV(gp_Pnt(*p), 1e-7)
+    return uv.X(), uv.Y()
+
+
+def _point_normal(face, u, v):
+    """Point and *outward* (orientation-aware) unit normal at (u, v)."""
+    from OCP.BRepGProp import BRepGProp_Face
+    from OCP.gp import gp_Pnt, gp_Vec
+    prop = BRepGProp_Face(face.wrapped)
+    p, n = gp_Pnt(), gp_Vec()
+    prop.Normal(u, v, p, n)
+    return _v(p.Coord()), _unit(_v(n.Coord()))
+
+
+def _value(face, u, v):
+    from OCP.gp import gp_Pnt
+    p = gp_Pnt()
+    _adaptor(face).D0(u, v, p)
+    return _v(p.Coord())
+
+
+def _interior_samples(face, n=4):
+    """Points strictly inside a face (classifier-checked), with normals."""
+    from OCP.BRepClass import BRepClass_FaceClassifier
+    from OCP.TopAbs import TopAbs_IN
+    from OCP.gp import gp_Pnt2d
+    u0, u1, v0, v1 = face._uvBounds()
+    out = []
+    for i in range(n):
+        for j in range(n):
+            u = u0 + (u1 - u0) * (i + 0.5) / n
+            v = v0 + (v1 - v0) * (j + 0.5) / n
+            cl = BRepClass_FaceClassifier(face.wrapped, gp_Pnt2d(u, v), 1e-7)
+            if cl.State() == TopAbs_IN:
+                out.append(_point_normal(face, u, v))
+    if not out:  # tiny or awkward face: fall back to centre of mass
+        c = _v(face.Center().toTuple())
+        u, v = _uv(face, c)
+        out.append(_point_normal(face, u, v))
+    return out
+
+
+def _ray_hits(solid, origin, direction, faces):
+    """Sorted (distance, face_index) for a ray through the solid."""
+    from OCP.BRepIntCurveSurface import BRepIntCurveSurface_Inter
+    from OCP.gp import gp_Lin, gp_Pnt, gp_Dir
+    inter = BRepIntCurveSurface_Inter()
+    inter.Init(solid.wrapped, gp_Lin(gp_Pnt(*origin), gp_Dir(*direction)), 1e-7)
+    hits = []
+    while inter.More():
+        w = inter.W()
+        if w > 1e-6:
+            f = inter.Face()
+            idx = next((i for i, g in enumerate(faces) if g.wrapped.IsSame(f)), -1)
+            hits.append((w, idx))
+        inter.Next()
+    hits.sort()
+    return hits
+
+
+def _tangent_across(edge, fa, fb):
+    """True when faces fa/fb are G1-continuous along ``edge``."""
+    pts = [edge.positionAt(t) for t in (0.2, 0.5, 0.8)]
+    for p in pts:
+        p = _v(p.toTuple())
+        na = _point_normal(fa, *_uv(fa, p))[1]
+        nb = _point_normal(fb, *_uv(fb, p))[1]
+        if _dot(na, nb) < math.cos(ANG_TOL):
+            return False
+    return True
+
+
+def face_signature(face):
+    c = face.Center().toTuple()
+    p, n = _point_normal(face, *_uv(face, _v(c)))
+    return {'kind': _surface_kind(face), 'center': [round(x, 6) for x in c],
+            'normal': [round(x, 6) for x in n], 'area': round(face.Area(), 6)}
+
+
+# --------------------------------------------------------------------------
+# recognition
+def _pick_fixed(faces, fixed):
+    planes = [i for i, f in enumerate(faces) if _surface_kind(f) == 'plane']
+    if not planes:
+        raise SheetMetalError('No planar face to hold stationary', [{'code': 'no_plane'}])
+    if fixed in (None, 'auto'):
+        return max(planes, key=lambda i: faces[i].Area())
+    if isinstance(fixed, dict):
+        idx = fixed.get('index')
+        sig = fixed.get('signature')
+        if isinstance(idx, int) and 0 <= idx < len(faces) and (sig is None or _sig_match(face_signature(faces[idx]), sig)):
+            i = idx
+        elif sig is not None:
+            m = [j for j in planes if _sig_match(face_signature(faces[j]), sig)]
+            if len(m) != 1:
+                raise SheetMetalError('Stationary face reference no longer resolves to one face', [{'code': 'fixed_face_lost'}])
+            i = m[0]
+        else:
+            raise SheetMetalError('Invalid stationary face reference')
+    else:
+        i = int(fixed)
+    if not 0 <= i < len(faces) or _surface_kind(faces[i]) != 'plane':
+        raise SheetMetalError('Stationary face must be a planar face of the formed part', [{'code': 'fixed_not_plane', 'face': i}])
+    return i
+
+
+def _sig_match(a, b, tol=1e-3):
+    return (a['kind'] == b['kind'] and all(abs(x - y) <= tol * max(1, abs(y)) for x, y in zip(a['center'], b['center']))
+            and all(abs(x - y) <= 1e-4 for x, y in zip(a['normal'], b['normal']))
+            and abs(a['area'] - b['area']) <= tol * max(1, b['area']))
+
+
+def recognize(solid, fixed_face=None, rips=(), thickness_tol=None):
+    """Recognise sheet topology.  Returns a dict used by :func:`develop`."""
+    faces, edges = _topology(solid)
+    f0 = _pick_fixed(faces, fixed_face)
+    rips = {int(r) for r in rips}
+    issues = []
+
+    # thickness from the stationary face
+    samples = _interior_samples(faces[f0])
+    p, n = samples[0]
+    hits = _ray_hits(solid, p, _mul(n, -1), faces)
+    if not hits:
+        raise SheetMetalError('Cannot measure thickness at stationary face', [{'code': 'thickness'}])
+    t = hits[0][0]
+    tol = thickness_tol if thickness_tol is not None else max(1e-4, 2e-3 * t)
+
+    # face adjacency through tangent edges
+    adj, tangent_edges = {}, set()
+    for ei, (e, anc) in enumerate(edges):
+        if len(anc) != 2 or anc[0] == anc[1]:
+            continue
+        a, b = anc
+        if _tangent_across(e, faces[a], faces[b]):
+            adj.setdefault(a, []).append((b, ei))
+            adj.setdefault(b, []).append((a, ei))
+            tangent_edges.add(ei)
+
+    # A-side skin by BFS from the stationary face (rips cut the graph)
+    skin, order, parent = {f0}, [f0], {f0: None}
+    queue = [f0]
+    while queue:
+        a = queue.pop(0)
+        for b, ei in adj.get(a, []):
+            if ei in rips or b in skin:
+                continue
+            skin.add(b)
+            order.append(b)
+            parent[b] = (a, ei)
+            queue.append(b)
+
+    kinds = {i: _surface_kind(faces[i]) for i in skin}
+    bad = [i for i in skin if kinds[i] not in ('plane', 'cylinder')]
+    if bad:
+        issues.append({'code': 'nondevelopable', 'faces': bad, 'kinds': sorted({kinds[i] for i in bad}),
+                       'message': 'Skin contains non-planar, non-cylindrical surfaces (forming feature, lofted or doubly-curved); exact development is not qualified'})
+
+    # thickness consistency + B-side faces
+    b_side, measured = set(), []
+    for i in sorted(skin):
+        for q, nq in _interior_samples(faces[i], 3):
+            h = _ray_hits(solid, q, _mul(nq, -1), faces)
+            if not h:
+                issues.append({'code': 'thickness', 'face': i, 'message': 'Ray left the material without an opposite face'})
+                continue
+            measured.append(h[0][0])
+            b_side.add(h[0][1])
+            if abs(h[0][0] - t) > tol:
+                issues.append({'code': 'variable_thickness', 'face': i, 'measured_mm': round(h[0][0], 6), 'expected_mm': round(t, 6)})
+    overlap = b_side & skin
+    if overlap:
+        issues.append({'code': 'ambiguous_side', 'faces': sorted(overlap), 'message': 'A face is on both sides of the sheet'})
+
+    # cylinder groups -> bends
+    cyl = {i: _cyl(faces[i]) for i in skin if kinds[i] == 'cylinder'}
+    group = {}
+    for i in cyl:
+        group[i] = i
+
+    def find(x):
+        while group[x] != x:
+            group[x] = group[group[x]]
+            x = group[x]
+        return x
+    for i in cyl:
+        for j, _ in adj.get(i, []):
+            if j in cyl and _same_cyl(cyl[i], cyl[j]):
+                group[find(i)] = find(j)
+    groups = {}
+    for i in order:
+        if i in cyl:
+            groups.setdefault(find(i), []).append(i)
+
+    # mid-surface area / volume proof
+    mid_area, b_expected = 0.0, 0.0
+    for i in skin:
+        f = faces[i]
+        if kinds[i] == 'plane':
+            mid_area += f.Area()
+            b_expected += f.Area()
+        elif kinds[i] == 'cylinder':
+            ra, ri, concave = _bend_radii(faces[i], cyl[i], t)
+            rb = ra + t if concave else ra - t
+            mid_area += f.Area() * (ri + t / 2) / ra
+            b_expected += f.Area() * rb / ra
+            if ri <= tol:
+                issues.append({'code': 'sharp_bend', 'face': i, 'message': 'Inside bend radius is zero or negative'})
+    vol = solid.Volume()
+    vol_expected = mid_area * t
+    vol_err = abs(vol - vol_expected) / max(vol, 1e-12)
+    b_area = sum(faces[i].Area() for i in b_side)
+    b_err = abs(b_area - b_expected) / max(b_expected, 1e-12)
+    if vol_err > 2e-3:
+        issues.append({'code': 'volume_mismatch', 'relative_error': round(vol_err, 6),
+                       'message': 'Solid volume differs from thickness x recognised sheet area: unrecognised material (forming feature, sharp R=0 bend, variable thickness or detached region)'})
+    if b_err > 5e-3:
+        issues.append({'code': 'opposite_side_mismatch', 'relative_error': round(b_err, 6),
+                       'message': 'Opposite sheet side does not mirror the recognised side'})
+    side = [i for i in range(len(faces)) if i not in skin and i not in b_side]
+    return {'faces': faces, 'edges': edges, 'fixed': f0, 'thickness': t, 'skin': skin, 'order': order,
+            'parent': parent, 'adjacency': adj, 'tangent_edges': tangent_edges, 'kinds': kinds, 'cylinders': cyl, 'groups': list(groups.values()),
+            'b_side': b_side, 'side_faces': side, 'issues': issues, 'rips': rips,
+            'checks': {'volume_mm3': vol, 'expected_volume_mm3': vol_expected, 'volume_relative_error': vol_err,
+                       'opposite_area_relative_error': b_err,
+                       'thickness_samples': len(measured),
+                       'thickness_spread_mm': (max(measured) - min(measured)) if measured else None}}
+
+
+def _same_cyl(a, b):
+    (pa, da, ra), (pb, db, rb) = a, b
+    if abs(abs(_dot(da, db)) - 1) > 1e-7 or abs(ra - rb) > 1e-6 * max(1, ra):
+        return False
+    return _norm(_reject(_sub(pb, pa), da)) < 1e-6 * max(1, ra)
+
+
+def _bend_radii(face, cyl, t):
+    """(R on this face, inside radius, face-is-concave)."""
+    origin, axis, ra = cyl
+    p, n = _interior_samples(face, 1)[0]
+    radial = _reject(_sub(p, origin), axis)
+    concave = _dot(n, radial) < 0    # normal points to axis: inside of bend
+    return ra, (ra if concave else ra - t), concave
+
+
+# --------------------------------------------------------------------------
+# bend allowance rules
+def bend_allowance(theta, r_inside, t, k):
+    return abs(theta) * (r_inside + k * t)
+
+
+def _table_k(table, r, t, angle_deg):
+    """Bend table rows: {'r_over_t': x, 'k_factor': k} (interpolated) or
+    {'radius': r, 'thickness': t, 'angle': deg, 'allowance': BA} (exact)."""
+    exact = [row for row in table if 'allowance' in row]
+    for row in exact:
+        if (abs(float(row['radius']) - r) <= 1e-4 * max(1, r) and abs(float(row['thickness']) - t) <= 1e-4 * max(1, t)
+                and abs(float(row['angle']) - angle_deg) <= 0.05):
+            return None, float(row['allowance'])
+    kr = sorted((float(row['r_over_t']), float(row['k_factor'])) for row in table if 'r_over_t' in row)
+    if not kr:
+        return None, None
+    x = r / t
+    if x <= kr[0][0]:
+        return kr[0][1], None
+    if x >= kr[-1][0]:
+        return kr[-1][1], None
+    for (x0, k0), (x1, k1) in zip(kr, kr[1:]):
+        if x0 <= x <= x1:
+            return k0 + (k1 - k0) * (x - x0) / (x1 - x0), None
+    return None, None
+
+
+# --------------------------------------------------------------------------
+# development
+class _Plane:
+    def __init__(self, origin, e1, e2, o2, d1, d2):
+        self.o, self.e1, self.e2, self.o2, self.d1, self.d2 = origin, e1, e2, o2, d1, d2
+
+    def __call__(self, p):
+        r = _sub(p, self.o)
+        a, b = _dot(r, self.e1), _dot(r, self.e2)
+        return (self.o2[0] + self.d1[0] * a + self.d2[0] * b, self.o2[1] + self.d1[1] * a + self.d2[1] * b)
+
+
+class _Bend:
+    def __init__(self, axis_pt, axis, e1, e2, q, q2, a2, u2, rn):
+        self.c, self.a, self.e1, self.e2, self.q, self.q2, self.a2, self.u2, self.rn = axis_pt, axis, e1, e2, q, q2, a2, u2, rn
+
+    def phi(self, p):
+        r = _reject(_sub(p, self.c), self.a)
+        ang = math.atan2(_dot(r, self.e2), _dot(r, self.e1))
+        if ang < -1e-6:
+            ang += 2 * math.pi
+        return max(ang, 0.0)
+
+    def __call__(self, p):
+        z = _dot(_sub(p, self.q), self.a)
+        s = self.phi(p) * self.rn
+        return (self.q2[0] + self.a2[0] * z + self.u2[0] * s, self.q2[1] + self.a2[1] * z + self.u2[1] * s)
+
+    def tangent(self, phi):
+        return _add(_mul(self.e1, -math.sin(phi)), _mul(self.e2, math.cos(phi)))
+
+
+def _lin2(m):
+    """Linear part of an affine 2D map built by _Plane/_Bend (for directions)."""
+    if isinstance(m, _Plane):
+        return lambda v: (m.d1[0] * _dot(v, m.e1) + m.d2[0] * _dot(v, m.e2), m.d1[1] * _dot(v, m.e1) + m.d2[1] * _dot(v, m.e2))
+    raise TypeError
+
+
+def _edge_line(edge):
+    a = _v(edge.startPoint().toTuple())
+    b = _v(edge.endPoint().toTuple())
+    if _norm(_sub(b, a)) < 1e-9:
+        a = _v(edge.positionAt(0.0).toTuple())
+        b = _v(edge.positionAt(0.5).toTuple())
+    return a, b
+
+
+def develop(rec, k_factor=0.5, bend_table=None, overrides=None):
+    """Develop recognised geometry.  Raises SheetMetalError on any issue."""
+    if rec['issues']:
+        raise SheetMetalError('Formed part is not a qualified constant-thickness sheet: '
+                              + '; '.join(sorted({i['code'] for i in rec['issues']})), rec['issues'])
+    k_factor = float(k_factor)
+    if not 0 <= k_factor <= 1:
+        raise SheetMetalError('K factor must be 0-1')
+    faces, edges, t = rec['faces'], rec['edges'], rec['thickness']
+    overrides = overrides or {}
+    bend_table = bend_table or []
+    maps, bends = {}, []
+    face_group = {i: gi for gi, g in enumerate(rec['groups']) for i in g}
+
+    # stationary plane: right-handed frame with A-normal = +Z of the flat
+    f0 = rec['fixed']
+    pf, nf = _interior_samples(faces[f0], 1)[0]
+    pl = _adaptor(faces[f0]).Plane()
+    e1 = _unit(_v(pl.XAxis().Direction().XYZ().Coord()))
+    e2 = _cross(nf, e1)
+    maps[f0] = _Plane(pf, e1, e2, (0.0, 0.0), (1.0, 0.0), (0.0, 1.0))
+
+    group_map = {}
+    for i in rec['order'][1:]:
+        a, ei = rec['parent'][i]
+        edge = edges[ei][0]
+        q, q_end = _edge_line(edge)
+        pm = maps[a]
+        if rec['kinds'][i] == 'plane' and rec['kinds'][a] == 'plane':
+            maps[i] = pm                      # coplanar split of one wall
+            continue
+        if rec['kinds'][i] == 'cylinder':
+            gi = face_group[i]
+            if gi in group_map:               # split cylinder of an existing bend
+                maps[i] = group_map[gi]
+                continue
+            if rec['kinds'][a] != 'plane':
+                raise SheetMetalError('Bend adjoins another bend of different axis; reverse bends without a flat between them are not yet qualified',
+                                      [{'code': 'bend_to_bend', 'faces': [a, i]}])
+            origin, axis, ra = rec['cylinders'][i]
+            ra, ri, concave = _bend_radii(faces[i], rec['cylinders'][i], t)
+            r0 = _unit(_reject(_sub(q, origin), axis))
+            tdir = _unit(_cross(axis, r0))
+            g_faces = rec['groups'][gi]
+            if _enter_sign(faces[i], edge, axis, r0) < 0:
+                tdir = _mul(tdir, -1)
+            lin = _lin2(pm)
+            a2 = lin(axis)
+            u2 = lin(tdir)
+            # numerical guard: u2 must be a unit vector perpendicular to a2
+            if abs(_norm((*a2, 0)) - 1) > 1e-6 or abs(a2[0] * u2[0] + a2[1] * u2[1]) > 1e-6:
+                raise SheetMetalError('Tangent line is not aligned with the bend axis', [{'code': 'bend_frame'}])
+            bid = len(bends)
+            ov = overrides.get(str(bid), overrides.get(bid, {})) or {}
+            kk = float(ov.get('k_factor', k_factor))
+            ba_fixed = ov.get('allowance')
+            bm = _Bend(origin, axis, r0, tdir, q, pm(q), a2, u2, 1.0)
+            theta = max(bm.phi(_v(v.toTuple())) for f in g_faces for v in faces[f].Vertices())
+            angle_deg = math.degrees(theta)
+            source = 'override' if ('k_factor' in ov or ba_fixed is not None) else 'global'
+            if ba_fixed is None and 'k_factor' not in ov and bend_table:
+                tk, tba = _table_k(bend_table, ri, t, angle_deg)
+                if tba is not None:
+                    ba_fixed, source = tba, 'table'
+                elif tk is not None:
+                    kk, source = tk, 'table'
+            if not 0 <= kk <= 1:
+                raise SheetMetalError(f'Bend {bid}: K factor must be 0-1')
+            ba = float(ba_fixed) if ba_fixed is not None else bend_allowance(theta, ri, t, kk)
+            if ba <= 0 or theta <= 0:
+                raise SheetMetalError(f'Bend {bid}: invalid allowance', [{'code': 'allowance', 'bend': bid}])
+            bm.rn = ba / theta                # developed width scales the arc
+            bm.ra = ra
+            group_map[gi] = bm
+            for f in g_faces:
+                maps[f] = bm
+            zs = [_dot(_sub(_v(v.toTuple()), q), axis) for f in g_faces for v in faces[f].Vertices()]
+            z0, z1 = min(zs), max(zs)
+            outside_setback = (ri + t) * math.tan(theta / 2) if theta < math.pi - 1e-9 else None
+            bends.append({
+                'id': bid, 'faces': sorted(g_faces), 'angle_deg': angle_deg, 'inside_radius_mm': ri,
+                'k_factor': None if source == 'table' and ba_fixed is not None else kk,
+                'allowance_mm': ba, 'allowance_source': source,
+                'bend_deduction_mm': (2 * outside_setback - ba) if outside_setback is not None else None,
+                'direction': 'UP' if concave else 'DOWN',
+                'axis': list(axis), 'axis_point': list(origin), 'length_mm': z1 - z0,
+                'tangent_start': [_p2(bm.q2, a2, z0), _p2(bm.q2, a2, z1)],
+                'tangent_end': [_p2(_p2(bm.q2, u2, ba), a2, z0), _p2(_p2(bm.q2, u2, ba), a2, z1)],
+                'centerline': [_p2(_p2(bm.q2, u2, ba / 2), a2, z0), _p2(_p2(bm.q2, u2, ba / 2), a2, z1)],
+                'signature': {'axis': [round(x, 6) for x in axis], 'radius': round(ri, 6), 'angle': round(angle_deg, 4)},
+            })
+            continue
+        # plane after a bend
+        bm = pm
+        phi_e = bm.phi(q)
+        w = bm.tangent(phi_e)
+        n_i = _interior_samples(faces[i], 1)[0][1]
+        e2i = _cross(n_i, bm.a)
+        # align plane frame (axis, w) with flat (a2, u2); w lies in plane i
+        if abs(_dot(w, n_i)) > 1e-5:
+            raise SheetMetalError('Wall is not tangent to its bend', [{'code': 'tangency', 'face': i}])
+        maps[i] = _Plane(q, bm.a, w, bm(q), bm.a2, bm.u2)
+
+    # consistency on every skin-internal edge (detects closed loops)
+    for ei in sorted(rec['tangent_edges'] - rec['rips']):
+        edge, anc = edges[ei]
+        if not (anc[0] in rec['skin'] and anc[1] in rec['skin']):
+            continue
+        for s in (0.0, 0.5, 1.0):
+            p = _v(edge.positionAt(s).toTuple())
+            pa, pb = maps[anc[0]](p), maps[anc[1]](p)
+            if math.hypot(pa[0] - pb[0], pa[1] - pb[1]) > 1e-5 * max(1, t) + 1e-6:
+                raise SheetMetalError('Closed loop of bends cannot unfold without a rip/seam; select a rip edge',
+                                      [{'code': 'closed_loop', 'edge': ei, 'faces': list(anc)}])
+    return maps, bends
+
+
+def _enter_sign(face, edge, axis, r0):
+    """+1 when the cylinder face continues along +cross(axis, r0) from edge.
+
+    Uses the face's own parametrisation: the entry edge sits at one end of
+    the angular parameter range, and the face extends towards the other end.
+    This is valid for any bend angle below 360 degrees (hems included).
+    """
+    q = _v(edge.positionAt(0.5).toTuple())
+    u, v = _uv(face, q)
+    u0, u1, _, _ = face._uvBounds()
+    period = 2 * math.pi
+
+    def gap(a, b):
+        d = (a - b) % period
+        return min(d, period - d)
+    step = 1e-3 * (u1 - u0)
+    du = step if gap(u, u0) <= gap(u, u1) else -step
+    ahead = _value(face, u + du, v)
+    return 1 if _dot(_sub(ahead, q), _cross(axis, r0)) > 0 else -1
+
+
+# --------------------------------------------------------------------------
+# flat geometry
+def _entity_for(edge, m, kind):
+    """Map one boundary edge into flat 2D entities."""
+    gt = edge.geomType()
+    if isinstance(m, _Plane):
+        if gt == 'LINE':
+            a, b = _v(edge.startPoint().toTuple()), _v(edge.endPoint().toTuple())
+            return {'type': 'line', 'points': [m(a), m(b)]}
+        if gt == 'CIRCLE':
+            c = edge._geomAdaptor().Circle()
+            center = m(_v(c.Location().Coord()))
+            r = c.Radius()
+            if edge.IsClosed():
+                return {'type': 'circle', 'center': center, 'radius': r}
+            a, mid, b = (m(_v(edge.positionAt(s).toTuple())) for s in (0.0, 0.5, 1.0))
+            return {'type': 'arc', 'center': center, 'radius': r, 'points': [a, mid, b]}
+    elif isinstance(m, _Bend):
+        a, b = _v(edge.startPoint().toTuple()), _v(edge.endPoint().toTuple())
+        if gt == 'LINE' and _norm(_reject(_sub(b, a), m.a)) < 1e-7 * max(1, _norm(_sub(b, a))):
+            return {'type': 'line', 'points': [m(a), m(b)]}
+        if gt == 'CIRCLE':
+            c = edge._geomAdaptor().Circle()
+            cn = _v(c.Axis().Direction().XYZ().Coord())
+            if abs(abs(_dot(cn, m.a)) - 1) < 1e-7:   # bend end: straight in flat
+                return {'type': 'line', 'points': [m(a), m(b)]}
+    n = max(16, min(256, int(edge.Length() / 0.25) + 1))
+    pts = [m(_v(edge.positionAt(i / n).toTuple())) for i in range(n + 1)]
+    return {'type': 'polyline', 'points': pts}
+
+
+def _sample(ent, n=48):
+    if ent['type'] == 'line':
+        return list(ent['points'])
+    if ent['type'] == 'polyline':
+        return list(ent['points'])
+    c, r = ent['center'], ent['radius']
+    if ent['type'] == 'circle':
+        return [(c[0] + r * math.cos(2 * math.pi * i / n), c[1] + r * math.sin(2 * math.pi * i / n)) for i in range(n + 1)]
+    a, mid, b = ent['points']
+    sa, sm, sb = (math.atan2(p[1] - c[1], p[0] - c[0]) for p in (a, mid, b))
+    ccw = _arc_ccw(sa, sm, sb)
+    span = (sb - sa) % (2 * math.pi) if ccw else -((sa - sb) % (2 * math.pi))
+    return [(c[0] + r * math.cos(sa + span * i / n), c[1] + r * math.sin(sa + span * i / n)) for i in range(n + 1)]
+
+
+def _extent_points(ent):
+    """Exact extreme points of an entity (arcs include quadrant points)."""
+    if ent['type'] in ('line', 'polyline'):
+        return list(ent['points'])
+    c, r = ent['center'], ent['radius']
+    quads = [(c[0] + r, c[1]), (c[0], c[1] + r), (c[0] - r, c[1]), (c[0], c[1] - r)]
+    if ent['type'] == 'circle':
+        return quads
+    a, mid, b = ent['points']
+    sa, sm, sb = (math.atan2(p[1] - c[1], p[0] - c[0]) for p in (a, mid, b))
+    ccw = _arc_ccw(sa, sm, sb)
+    lo, span = (sa, (sb - sa) % (2 * math.pi)) if ccw else (sb, (sa - sb) % (2 * math.pi))
+    pts = [a, b]
+    for i, q in enumerate(quads):
+        if (i * math.pi / 2 - lo) % (2 * math.pi) <= span:
+            pts.append(q)
+    return pts
+
+
+def _arc_ccw(sa, sm, sb):
+    return (sm - sa) % (2 * math.pi) < (sb - sa) % (2 * math.pi)
+
+
+def flatten(rec, maps):
+    """Boundary entities of the developed skin, and verified loops."""
+    from shapely.geometry import Polygon
+    from shapely.ops import unary_union, polygonize
+    faces, edges, skin = rec['faces'], rec['edges'], rec['skin']
+    ents = []
+    for ei, (edge, anc) in enumerate(edges):
+        in_skin = list(dict.fromkeys(f for f in anc if f in skin))
+        internal = ei in rec['tangent_edges'] and len(in_skin) == 2 and ei not in rec['rips']
+        if len(anc) == 2 and anc[0] == anc[1]:
+            internal = True                 # periodic seam inside one face
+        if not in_skin or internal:
+            continue
+        for f in in_skin:   # rip edges contribute from both sides
+            if edge.Length() < 1e-9:
+                continue
+            ent = _entity_for(edge, maps[f], rec['kinds'][f])
+            ent['edge'] = ei
+            ent['face'] = f
+            ents.append(ent)
+
+    # per-face developed polygons -> overlap proof
+    polys, area_sum = [], 0.0
+    for f in skin:
+        fe = []
+        for ei, (edge, anc) in enumerate(edges):
+            if f in anc and edge.Length() > 1e-9:
+                fe.append(_entity_for(edge, maps[f], rec['kinds'][f]))
+        segs = []
+        for e in fe:
+            pts = _sample(e)
+            segs += [(pts[i], pts[i + 1]) for i in range(len(pts) - 1)]
+        from shapely.geometry import LineString
+        merged = unary_union([LineString([_r(a), _r(b)]) for a, b in segs if math.dist(a, b) > 1e-9])
+        pieces = list(polygonize(merged))
+        if not pieces:
+            raise SheetMetalError('Developed face boundary is not closed', [{'code': 'open_face', 'face': f}])
+        # even-odd: outer minus holes
+        poly = max(pieces, key=lambda g: g.area)
+        polys.append(poly)
+        area_sum += poly.area
+    union = unary_union(polys)
+    exact = 0.0
+    for f in skin:
+        m = maps[f]
+        exact += faces[f].Area() * (m.rn / m.ra if isinstance(m, _Bend) else 1.0)
+    if abs(exact - union.area) > 5e-3 * exact:
+        raise SheetMetalError('Developed outline does not enclose the developed sheet area',
+                              [{'code': 'outline_area', 'exact_mm2': exact, 'outline_mm2': union.area}])
+    if area_sum - union.area > 1e-4 * max(1.0, area_sum):
+        raise SheetMetalError('Developed flat pattern overlaps itself (material collides when flattened); add relief or rip',
+                              [{'code': 'flat_overlap', 'overlap_mm2': area_sum - union.area}])
+    if union.geom_type != 'Polygon':
+        raise SheetMetalError('Developed flat pattern is not one connected blank', [{'code': 'disconnected'}])
+    return ents, union, exact
+
+
+def _r(p, nd=7):
+    return (round(p[0], nd), round(p[1], nd))
+
+
+# --------------------------------------------------------------------------
+# public pipeline
+DEFAULTS = {'fixed_face': 'auto', 'k_factor': 0.5, 'bend_table': [], 'overrides': {}, 'rips': [], 'output_units': None}
+
+
+def run(raw: bytes, settings=None):
+    """Recognise + develop formed STEP bytes.  Returns a JSON-safe result."""
+    s = {**DEFAULTS, **(settings or {})}
+    unit = detect_step_unit(raw)
+    out_unit = s['output_units'] or unit
+    if out_unit not in UNIT_MM:
+        raise SheetMetalError('Output units must be "in" or "mm"')
+    solid = load_step(raw)
+    rec = recognize(solid, s['fixed_face'], s['rips'])
+    maps, bends = develop(rec, s['k_factor'], s['bend_table'], s['overrides'])
+    ents, blank, exact = flatten(rec, maps)
+    return _report(raw, unit, out_unit, s, rec, bends, ents, blank, exact)
+
+
+def recognize_only(raw: bytes, settings=None):
+    """Preview: recognition without development (issues are returned, not raised)."""
+    s = {**DEFAULTS, **(settings or {})}
+    solid = load_step(raw)
+    rec = recognize(solid, s['fixed_face'], s['rips'])
+    unit = detect_step_unit(raw)
+    sc = 1 / UNIT_MM[unit]
+    return {'source_units': unit, 'thickness': rec['thickness'] * sc,
+            'fixed_face': {'index': rec['fixed'], 'signature': face_signature(rec['faces'][rec['fixed']])},
+            'faces': {'total': len(rec['faces']), 'sheet_side': len(rec['skin']), 'opposite_side': len(rec['b_side']),
+                      'thickness_walls': len(rec['side_faces'])},
+            'planar_faces': [i for i in sorted(rec['skin']) if rec['kinds'][i] == 'plane'],
+            'bend_faces': [sorted(g) for g in rec['groups']],
+            'rip_candidates': [{'edge': ei, 'faces': list(rec['edges'][ei][1]),
+                                'midpoint': [x * sc for x in rec['edges'][ei][0].positionAt(0.5).toTuple()]}
+                               for ei in sorted(rec['tangent_edges']) if all(f in rec['skin'] for f in rec['edges'][ei][1])],
+            'issues': rec['issues'], 'checks': rec['checks']}
+
+
+def _report(raw, unit, out_unit, s, rec, bends, ents, blank, exact):
+    sc = 1 / UNIT_MM[out_unit]
+
+    def p2(p):
+        return [p[0] * sc, p[1] * sc]
+
+    def scale_ent(e):
+        o = {'type': e['type'], 'edge': e['edge'], 'face': e['face']}
+        if 'points' in e:
+            o['points'] = [p2(p) for p in e['points']]
+        if 'center' in e:
+            o['center'] = p2(e['center'])
+            o['radius'] = e['radius'] * sc
+        return o
+    ext = [p for e in ents for p in _extent_points(e)]
+    minx, miny = min(p[0] for p in ext), min(p[1] for p in ext)
+    maxx, maxy = max(p[0] for p in ext), max(p[1] for p in ext)
+    interiors = list(blank.interiors)
+    bl = []
+    for b in bends:
+        bl.append({**b, 'inside_radius': b['inside_radius_mm'] * sc, 'allowance': b['allowance_mm'] * sc,
+                   'bend_deduction': None if b['bend_deduction_mm'] is None else b['bend_deduction_mm'] * sc,
+                   'length': b['length_mm'] * sc,
+                   'tangent_start': [p2(p) for p in b['tangent_start']], 'tangent_end': [p2(p) for p in b['tangent_end']],
+                   'centerline': [p2(p) for p in b['centerline']]})
+    return {
+        'format': FORMAT, 'version': VERSION, 'units': out_unit, 'source_units': unit, 'source_sha256': sha256(raw),
+        'settings': {k: s[k] for k in DEFAULTS},
+        'fixed_face': {'index': rec['fixed'], 'signature': face_signature(rec['faces'][rec['fixed']])},
+        'thickness': rec['thickness'] * sc,
+        'blank': {'bounds': [minx * sc, miny * sc, maxx * sc, maxy * sc], 'width': (maxx - minx) * sc,
+                  'height': (maxy - miny) * sc, 'area': exact * sc * sc, 'cutouts': len(interiors),
+                  'outer_perimeter': blank.exterior.length * sc},
+        'bends': bl, 'entities': [scale_ent(e) for e in ents],
+        'checks': {k: v for k, v in rec['checks'].items()},
+        'recognition': {'faces': len(rec['faces']), 'sheet_side': len(rec['skin']), 'opposite_side': len(rec['b_side']),
+                        'thickness_walls': len(rec['side_faces'])},
+    }
+
+
+# --------------------------------------------------------------------------
+# DXF
+def write_dxf(result, path, bend_notes=True, tangent_lines=False):
+    """Manufacturing DXF: CUT profile, BEND_UP/BEND_DOWN centre lines, notes."""
+    import ezdxf
+    import os
+    target = Path(path)
+    doc = ezdxf.new('R2010', setup=True)
+    doc.units = ezdxf.units.IN if result['units'] == 'in' else ezdxf.units.MM
+    doc.header['$MEASUREMENT'] = 0 if result['units'] == 'in' else 1
+    doc.layers.add('CUT', color=7)
+    doc.layers.add('BEND_UP', color=3, linetype='DASHED')
+    doc.layers.add('BEND_DOWN', color=1, linetype='DASHED')
+    doc.layers.add('BEND_TANGENT', color=8, linetype='DOTTED')
+    doc.layers.add('BEND_NOTES', color=4)
+    m = doc.modelspace()
+    for e in result['entities']:
+        if e['type'] == 'line':
+            m.add_line(e['points'][0], e['points'][1], dxfattribs={'layer': 'CUT'})
+        elif e['type'] == 'circle':
+            m.add_circle(e['center'], e['radius'], dxfattribs={'layer': 'CUT'})
+        elif e['type'] == 'arc':
+            c = e['center']
+            a, mid, b = e['points']
+            sa, sm, sb = (math.degrees(math.atan2(p[1] - c[1], p[0] - c[0])) for p in (a, mid, b))
+            if _arc_ccw(math.radians(sa), math.radians(sm), math.radians(sb)):
+                m.add_arc(c, e['radius'], sa, sb, dxfattribs={'layer': 'CUT'})
+            else:
+                m.add_arc(c, e['radius'], sb, sa, dxfattribs={'layer': 'CUT'})
+        else:
+            m.add_lwpolyline(e['points'], dxfattribs={'layer': 'CUT'})
+    u = '"' if result['units'] == 'in' else ' mm'
+    h = max(result['thickness'] * 1.5, 0.06 if result['units'] == 'in' else 1.5)
+    for b in result['bends']:
+        layer = 'BEND_' + b['direction']
+        m.add_line(*b['centerline'], dxfattribs={'layer': layer})
+        if tangent_lines:
+            m.add_line(*b['tangent_start'], dxfattribs={'layer': 'BEND_TANGENT'})
+            m.add_line(*b['tangent_end'], dxfattribs={'layer': 'BEND_TANGENT'})
+        if bend_notes:
+            (x0, y0), (x1, y1) = b['centerline']
+            ang = math.degrees(math.atan2(y1 - y0, x1 - x0))
+            txt = f"{b['direction']} {b['angle_deg']:.1f}° R{b['inside_radius']:.4g}{u}"
+            m.add_text(txt, height=h, rotation=ang, dxfattribs={'layer': 'BEND_NOTES'}).set_placement(((x0 + x1) / 2, (y0 + y1) / 2))
+    with tempfile.TemporaryDirectory(dir=target.parent) as tmp:
+        staged = Path(tmp) / 'flat.dxf'
+        doc.saveas(staged)
+        chk = ezdxf.readfile(staged)
+        cut = [x for x in chk.modelspace() if x.dxf.layer == 'CUT']
+        if len(cut) != len(result['entities']):
+            raise SheetMetalError('DXF verification failed: cut geometry count mismatch')
+        if sum(x.dxf.layer in ('BEND_UP', 'BEND_DOWN') for x in chk.modelspace()) != len(result['bends']):
+            raise SheetMetalError('DXF verification failed: bend line count mismatch')
+        os.replace(staged, target)
+    return target
+
+
+# --------------------------------------------------------------------------
+# native associative flat-pattern document (.ezflat)
+def make_document(raw: bytes, settings=None, filename='formed.step', embed_source=True):
+    result = run(raw, settings)
+    doc = {'format': FORMAT, 'version': VERSION,
+           'source': {'filename': Path(filename).name, 'sha256': sha256(raw), 'units': result['source_units'],
+                      'bytes': len(raw)},
+           'settings': {**result['settings'], 'fixed_face': result['fixed_face']},
+           'result': result}
+    if embed_source:
+        doc['source']['step_base64'] = base64.b64encode(raw).decode('ascii')
+    return doc
+
+
+def regenerate(doc, raw: bytes | None = None, settings=None):
+    """Re-develop a saved document (optionally with edited settings).
+
+    The source STEP is verified against the stored hash and is never
+    altered; only the derived flat result is replaced.
+    """
+    if doc.get('format') != FORMAT or doc.get('version') != VERSION:
+        raise SheetMetalError('Not an EZ-CAD flat-pattern document')
+    if raw is None:
+        b64 = doc['source'].get('step_base64')
+        if not b64:
+            raise SheetMetalError('Document does not embed its source STEP; supply the original file')
+        raw = base64.b64decode(b64, validate=True)
+    if sha256(raw) != doc['source']['sha256']:
+        raise SheetMetalError('Source STEP changed since the flat pattern was created; re-import to update',
+                              [{'code': 'source_changed'}])
+    s = {**doc['settings'], **(settings or {})}
+    new = dict(doc)
+    new['settings'] = s
+    new['result'] = run(raw, s)
+    new['settings']['fixed_face'] = new['result']['fixed_face']
+    return new
+
+
+def save_document(doc, path):
+    Path(path).write_text(json.dumps(doc, indent=1, allow_nan=False), encoding='utf-8')
+
+
+def load_document(path):
+    return regenerate(json.loads(Path(path).read_text(encoding='utf-8')))
+
+
+# --------------------------------------------------------------------------
+# API entry point (POST /api/sheet-unfold)
+def execute(data):
+    op = data.get('operation')
+    raw = base64.b64decode(data.get('source_b64', ''), validate=True) if data.get('source_b64') else None
+    settings = data.get('settings') or {}
+    try:
+        if op == 'recognize':
+            return recognize_only(raw, settings)
+        if op == 'develop':
+            return make_document(raw, settings, data.get('filename', 'formed.step'), embed_source=bool(data.get('embed_source', True)))
+        if op == 'regenerate':
+            return regenerate(data['document'], raw, settings)
+        if op == 'dxf':
+            res = run(raw, settings) if raw is not None else regenerate(data['document'], None, settings)['result']
+            with tempfile.TemporaryDirectory() as d:
+                p = write_dxf(res, Path(d) / 'flat.dxf', tangent_lines=bool(data.get('tangent_lines')))
+                return {'dxf_b64': base64.b64encode(p.read_bytes()).decode('ascii'), 'filename': 'flat-pattern.dxf',
+                        'units': res['units'], 'bends': len(res['bends'])}
+    except SheetMetalError as exc:
+        return {'error': str(exc), 'issues': exc.issues}
+    raise ValueError('Unsupported sheet-unfold operation')
+
+
+def main(argv=None):
+    import argparse
+    ap = argparse.ArgumentParser(description='Develop a formed sheet-metal STEP into a flat-pattern DXF')
+    ap.add_argument('step')
+    ap.add_argument('-o', '--output', default=None)
+    ap.add_argument('-k', '--k-factor', type=float, default=0.5)
+    ap.add_argument('--fixed-face', default='auto')
+    ap.add_argument('--units', choices=['in', 'mm'], default=None)
+    ap.add_argument('--rip', type=int, action='append', default=[])
+    ap.add_argument('--tangent-lines', action='store_true')
+    ap.add_argument('--document', default=None, help='also write native .ezflat document')
+    a = ap.parse_args(argv)
+    raw = Path(a.step).read_bytes()
+    st = {'k_factor': a.k_factor, 'fixed_face': a.fixed_face if a.fixed_face == 'auto' else int(a.fixed_face),
+          'output_units': a.units, 'rips': a.rip}
+    try:
+        res = run(raw, st)
+    except SheetMetalError as exc:
+        print(json.dumps({'error': str(exc), 'issues': exc.issues}, indent=1, default=str))
+        return 2
+    out = a.output or str(Path(a.step).with_suffix('.flat.dxf'))
+    write_dxf(res, out, tangent_lines=a.tangent_lines)
+    if a.document:
+        save_document(make_document(raw, st, a.step), a.document)
+    print(json.dumps({'dxf': out, 'units': res['units'], 'thickness': res['thickness'], 'blank': res['blank'],
+                      'bends': [{k: b[k] for k in ('id', 'direction', 'angle_deg', 'inside_radius', 'allowance', 'allowance_source')} for b in res['bends']]},
+                     indent=1))
+    return 0
+
+
+if __name__ == '__main__':
+    raise SystemExit(main())

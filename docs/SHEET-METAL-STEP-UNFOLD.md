@@ -1,0 +1,88 @@
+# Sheet metal: formed STEP → flat pattern (issue #81, P0)
+
+Branch: `claude/sheet-metal-step-unfold` · Module: `ezcad/sheet_unfold.py` ·
+Tests: `tests/test_sheet_unfold.py` (+ independent fixtures in
+`tests/sheet_step_fixtures.py`).
+
+This is reverse development: a formed, constant-thickness part arrives as an
+anonymous STEP B-rep (inch or mm, no feature history) and leaves as an exact
+blank with bend lines in DXF and in a native associative `.ezflat` document.
+Nothing is projected, sliced or meshed. This is the same job SolidWorks
+handles with *Insert Bends / Convert to Sheet Metal → Flatten → Export DXF*,
+and Inventor with *Convert to Sheet Metal → Unfold*.
+
+## What is implemented and qualified
+
+| Capability | State | Evidence |
+|---|---|---|
+| STEP import (inch / mm), unit detection, single-solid guard, STL/mesh rejected | Done | `test_issue_reference_inch_enclosure_bend`, `test_multiple_bodies`, `test_not_step_and_mesh_rejected` |
+| Stationary face: automatic (largest plane), by index, or by persistent signature (centre/normal/area) | Done | `test_fixed_face_choice_does_not_change_blank`, document reopen |
+| Sheet-side skin by G1 (tangent) traversal; thickness walls, holes and reliefs separated automatically | Done | all development tests |
+| Thickness by ray casting through material from every skin face (3×3 samples each) | Done | `test_variable_thickness` |
+| Cylindrical bends: axis, inside radius (concave/convex side), angle 0–<360° (hems, 270° curls), UP/DOWN | Done | bracket, U, Z, hem, curl, arbitrary orientation |
+| Split cylinder faces merged into one bend; interrupted bend lines reported per segment | Done | `test_holes_slots_and_window_across_bend_preserved` |
+| BA = θ(R + K t); global K, K-by-R/t table (interpolated), exact BA table rows, per-bend K or BA override | Done | `test_per_bend_override_and_bend_table`, `test_k_factor_variation_changes_blank_exactly` |
+| Bend deduction and outside setback reported (θ < 180°) | Done | bracket test |
+| Holes, slots, cut-outs, reliefs and windows crossing bends preserved; lines/arcs/circles exact, general curves sampled | Done | cut-out test (exact area) |
+| Multi-axis parts (4-flange enclosure with corner reliefs) | Done | `test_multi_axis_enclosure_with_corner_reliefs` |
+| Closed loops detected; rip/seam by edge index; rip candidates listed in preview | Done | `test_closed_loop_requires_rip` |
+| Refusals: variable thickness, R=0 sharp bends, forming or nondevelopable features, extra bodies, flat overlap, disconnected blank, bend-to-bend without a flat | Done (first four tested) | `RefusesInaccurateBlanks` |
+| Proofs before output: volume = t × mid-surface area (0.2 %), opposite-side area (0.5 %), developed outline area = exact developed area (0.5 %), no overlapping material | Done | built into `recognize` / `flatten` |
+| DXF: `CUT`, `BEND_UP`/`BEND_DOWN` centre lines, optional `BEND_TANGENT`, `BEND_NOTES` ("UP 90.0° R0.125""); $INSUNITS in/mm; staged, re-read and verified before replacing the target | Done | `DxfAndDocument` |
+| Native `.ezflat` document: embedded original STEP (SHA-256 guarded, never modified), settings, result; reopen, change K and regenerate | Done | `test_native_document_save_reopen_and_edit` |
+| Native round trip: fold with EZ-CAD `sheetmetal.build`, STEP, unfold → same developed length, area, BA, directions as the native flat pattern | Done | `NativeRoundTrip` |
+| HTTP API `POST /api/sheet-unfold` (`recognize`, `develop`, `regenerate`, `dxf`) | Done | `HttpRoute` |
+| CLI `python -m ezcad.sheet_unfold part.step -k .44 --units in --document part.ezflat` | Done | manual |
+
+Every expected value in the tests is independent arithmetic (for example the
+issue's case-A bend: BA = π/2·(.125 + .5·.0747) = .25502 in). The results match
+to about 1e-9 in.
+
+## Not done yet (honest scope)
+
+- **GUI.** Issue #81 forbids new parallel edits to the shared `index.html` /
+  `workshop.js`, so nothing is wired into the window yet. The API is complete,
+  and a GUI owner can wire it as: *Import → Sheet Metal → Develop formed
+  STEP…* → pick a face in the viewport (send `fixed_face: {index}`) → preview
+  table (`recognize`) with K / table / per-bend overrides → *Develop* → DXF
+  download. Face indices are OCC face-map indices, the same order the kernel
+  uses for `face_meshes`. Coordinate with #79 (shared selection).
+- **Model-tree integration.** `.ezflat` is a standalone native document. Next
+  step: a `sheet_import` feature in the parametric model (#80) that stores the
+  source and settings so drawings (#77) can reference the flat view.
+- **Bend-to-bend without a flat** (an S-curve of two tangent cylinders on
+  different axes) is refused. Fix: let `_Bend` chain from a bend exit frame
+  instead of a plane.
+- **Cones** (developable conical bends, lofted transitions) are refused as
+  nondevelopable. Planned: exact cone development (`ezcad/sheet_unfold.py`
+  `_Cone` map). Report general doubly-curved surfaces as approximations only.
+- **Forming tools / louvers** are refused (volume proof). Planned: recognise a
+  forming feature as an island, remove it, develop the base sheet, and put its
+  footprint plus a centre mark on a `FORM` DXF layer.
+- **Sharp (R=0) bends** are refused. Planned: let the user supply a bend
+  radius and K to treat sharp edges between two sheet-side walls as bends.
+- **Mixed-unit STEP assemblies** and multi-body sheet assemblies.
+- **Selective unfold / refold** of formed STEP (keep some bends formed).
+  Planned: the forward-feature graph (P0 list in #81) will reuse `_Plane` /
+  `_Bend` maps.
+- **Forward feature set** from #81 (flanges on any edge, miter/contour, jog,
+  closed corner, hem variants, lofted bend, forming library). These belong to
+  the forward modeler. Target architecture: a persistent face/edge/bend graph
+  whose flatten step *is* this module, so forward and reverse share one
+  development kernel.
+
+## Algorithm notes (for review)
+
+1. Faces are indexed by `TopExp.MapShapes` order, which is deterministic for
+   a given file. Edge→face ancestry comes from `MapShapesAndAncestors`.
+2. Tangency is tested at 3 points per edge with orientation-aware normals
+   (`BRepGProp_Face`), within 0.5°.
+3. Development is a breadth-first spanning tree from the stationary plane.
+   Planes map rigidly. A bend maps (z along the axis, φ from the entry tangent
+   line) to (z, φ·BA/θ). Orientation into the bend comes from the cylinder
+   face's own UV range, so bends over 180° work. Exit planes continue the
+   frame. Every non-tree tangent edge is re-mapped from both sides to detect
+   loops.
+4. Flat outline = sheet-side edges not shared with another sheet-side face
+   (rip edges count from both sides). The overlap proof compares the sum of
+   the developed face areas with the area of their union.
