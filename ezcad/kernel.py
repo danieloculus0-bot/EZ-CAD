@@ -116,7 +116,7 @@ def validate_document_kind(model):
         raise ValueError('Assembly documents accept component occurrences only; create or edit a separate Part')
 
 
-def rebuild(model, projection_receipts=None, holes=None):
+def rebuild(model, projection_receipts=None, holes=None, occurrence_shapes=None):
     """Regenerate the model. ``holes``, if a dict, receives each hole
     feature resolved to the concrete entry offset and depth actually cut."""
     validate_document_kind(model)
@@ -142,7 +142,12 @@ def rebuild(model, projection_receipts=None, holes=None):
         raise ValueError('Maximum 200 features in this prototype')
     if any(f.get("type")=="component" and not f.get("suppressed") for f in features):
         from .motion import Assembly
-        return Assembly(model, rebuild).compound()
+        assembly = Assembly(model, rebuild)
+        if occurrence_shapes is not None:
+            poses = assembly.pose()
+            occurrence_shapes.update(poses)
+            return cq.Compound.makeCompound(list(poses.values()))
+        return assembly.compound()
     from .datum import materialize
     features, datum_planes, _ = materialize(features)
     sketches = {}
@@ -463,7 +468,9 @@ def preview(model, before_feature=None, history_before=None):
     sheet=sheet_active(model)
     projections={}
     holes = {}
-    shape = rebuild(model, projection_receipts=projections, holes=holes)
+    occurrence_shapes = {} if model.get('document_kind') == 'assembly' else None
+    shape = rebuild(model, projection_receipts=projections, holes=holes,
+                    occurrence_shapes=occurrence_shapes)
     if model.get('sheet_flat_view'):
         if sheet:shape=sheet_build(model,True)
         elif len([f for f in model['features'] if not f.get('suppressed')])==1 and any(f['type']=='sheet_metal' and not f.get('suppressed') for f in model['features']):
@@ -513,6 +520,19 @@ def preview(model, before_feature=None, history_before=None):
         edge_refs.append(persistent_reference(e, context))
         pts, _ = e.sample(2 if e.geomType() == 'LINE' else 36)
         edges.append([list(p.toTuple()) for p in pts])
+    # These meshes use the exact already-solved occurrence transforms. They
+    # are display-only, not independent solids or additional feature rebuilds.
+    occurrence_meshes = []
+    triangle_count = 0
+    for fid, occurrence in (occurrence_shapes or {}).items():
+        ov, ot = occurrence.tessellate(.12, .15)
+        triangle_count += len(ot)
+        if triangle_count > 200000:
+            occurrence_meshes = []
+            break
+        occurrence_meshes.append({'component': fid,
+                                  'vertices': [list(v.toTuple()) for v in ov],
+                                  'triangles': [list(t) for t in ot]})
     callouts = []
     if holes and not model.get('sheet_flat_view') and not surface:
         try:
@@ -520,7 +540,7 @@ def preview(model, before_feature=None, history_before=None):
             callouts = model_callouts(model, shape, holes)
         except Exception:
             callouts = []
-    return {'hole_callouts':callouts,'surface_document':surface,'projected_geometry':projected,'projection_source':source_id,'construction':construction,'datums':datums,'sketch_frames':frames,'conversions':conversions,'sheet':sheet_info(model) if sheet else None,'sheet_flat_view':bool(model.get('sheet_flat_view')), 'vertices': [list(v.toTuple()) for v in verts], 'triangles': [list(t) for t in faces], 'edges': edges, 'edge_refs': edge_refs, 'face_meshes': face_meshes,
+    return {'hole_callouts':callouts,'surface_document':surface,'projected_geometry':projected,'projection_source':source_id,'construction':construction,'datums':datums,'sketch_frames':frames,'conversions':conversions,'sheet':sheet_info(model) if sheet else None,'sheet_flat_view':bool(model.get('sheet_flat_view')), 'vertices': [list(v.toTuple()) for v in verts], 'triangles': [list(t) for t in faces], 'edges': edges, 'edge_refs': edge_refs, 'face_meshes': face_meshes, 'occurrence_meshes': occurrence_meshes,
             'properties': {'volume': sum(s.Volume() for s in shape.Solids()) if surface else shape.Volume(), 'area': shape.Area(), 'solids': len(shape.Solids()),
                            'bounds': [bb.xlen, bb.ylen, bb.zlen], 'center': list(bb.center.toTuple())}}
 
