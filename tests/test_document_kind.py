@@ -35,5 +35,46 @@ class NativeDocumentKindTests(unittest.TestCase):
         self.assertAlmostEqual(legacy.Volume(), 25.4**3, places=5)
         self.assertAlmostEqual(typed.Volume(), legacy.Volume(), places=5)
 
+class LinkedOccurrenceTests(unittest.TestCase):
+    def source(self, depth=12.7):
+        source = document('part', [
+            {'id': 's', 'type': 'sketch', 'kind': 'rectangle', 'x': 0, 'y': 0, 'w': 50.8, 'h': 25.4},
+            {'id': 'e', 'type': 'extrude', 'sketch': 's', 'distance': depth},
+        ])
+        source['document_id'] = 'a' * 32
+        return source
+
+    def assembly(self, source):
+        return document('assembly', [
+            {'id': 'a', 'type': 'component', 'document': source,
+             'source_link': {'document_id': 'a' * 32, 'filename': 'plate.EZpt'},
+             'grounded': True, 'tx': 0},
+            {'id': 'b', 'type': 'component', 'document': source,
+             'source_link': {'document_id': 'a' * 32, 'filename': 'plate.EZpt'},
+             'grounded': False, 'tx': 101.6},
+        ])
+
+    def test_occurrences_keep_distinct_placements_after_source_change(self):
+        from ezcad.motion import Assembly
+        original = self.assembly(self.source())
+        revised = self.assembly(self.source(25.4))
+        a, b = Assembly(original, rebuild), Assembly(revised, rebuild)
+        self.assertEqual(list(a.parts), list(b.parts))
+        self.assertAlmostEqual(b.compound().Volume(), 2 * a.compound().Volume(), places=5)
+        self.assertAlmostEqual(b.pose()['b'].Center().x - b.pose()['a'].Center().x, 101.6, places=5)
+
+    def test_wrong_cached_source_identity_is_rejected(self):
+        source = self.source()
+        source['document_id'] = 'b' * 32
+        with self.assertRaisesRegex(ValueError, 'Linked source identity'):
+            rebuild(self.assembly(source))
+
+    def test_grounded_child_cannot_be_a_moving_joint(self):
+        model = self.assembly(self.source())
+        child = model['features'][1]
+        child.update(grounded=True, parent='a', joint={'kind':'slider'})
+        with self.assertRaisesRegex(ValueError, 'Grounded occurrences'):
+            rebuild(model)
+
 if __name__ == '__main__':
     unittest.main()
