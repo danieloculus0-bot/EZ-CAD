@@ -1909,7 +1909,7 @@ renderForm=function(){
             html+=select('Origin plane','reinforce_plane',[['XY','XY'],['XZ','XZ'],['YZ','YZ']],f.plane)+
                 select('Construction plane','reinforce_datum',[['','Origin plane'],...earlier.filter(x=>x.type==='datum_plane').map(x=>[x.id,x.name])],f.datum_ref||'')+
                 field('Normal offset','f_offset',f.offset)+field('Width','f_thickness',f.thickness)+field('Signed depth','f_distance',f.distance)+
-                field('Segments: [[[x1,y1],[x2,y2]],…] ('+lengthUnit()+')','reinforce_segments',JSON.stringify(f.segments.map(s=>s.map(p=>p.map(displayLength)))),'text')+
+                field('Segments: [[[x1,y1],[x2,y2]],…] ('+lengthUnit()+')','reinforce_segments',JSON.stringify((f.segments||[]).map(s=>s.map(p=>p.map(displayLength)))),'text')+
                 '<p>Finite straight strips; the result must join the existing solid. Automatic extension to other faces is not implemented.</p>';
         }else if(f.type==='emboss'){
             html+=select('Face-linked sketch','emboss_sketch',[['','Select a sketch'],...earlier.filter(x=>x.type==='sketch'&&x.face_source).map(x=>[x.id,x.name])],f.sketch)+select('Operation','emboss_mode',[['raise','Raise'],['recess','Recess']],f.emboss_mode)+field('Depth','f_distance',f.distance)+'<p>Planar emboss or engraving only; complete profile must contact the target body.</p>';
@@ -1921,7 +1921,7 @@ renderForm=function(){
         $('apply').onclick=()=>{try{
             if(['rib','web'].includes(f.type)){
                 f.plane=$('reinforce_plane').value;f.datum_ref=$('reinforce_datum').value;
-                for(const key of ['offset','thickness','distance']){f[key]=readNumeric('f_'+key);if(!Number.isFinite(f[key]))throw Error('Invalid '+key)}
+                for(const key of ($('reinforce_sketch')?.value?['thickness','distance']:['offset','thickness','distance'])){f[key]=readNumeric('f_'+key);if(!Number.isFinite(f[key]))throw Error('Invalid '+key)}
                 if($('reinforce_sketch')?.value){
                     f.sketch=$('reinforce_sketch').value;delete f.datum_ref;f.offset=0;
                 }else{
@@ -2565,11 +2565,12 @@ style.textContent=`
             const f=draft,host=$('form'),earlier=earlierFeatures(f).filter(x=>x.type==='sketch'&&x.kind==='open_line');
             const options=[['','Manual legacy endpoints'],...earlier.map(x=>[x.id,x.name])];
             if(f.sketch&&!earlier.some(x=>x.id===f.sketch))options.push([f.sketch,'Missing open sketch (reselect)']);
-            const initial=f.sketch??earlier.find(x=>x.id===selected)?.id??earlier.at(-1)?.id??'';
+            const existing=model.features.some(row=>row.id===f.id);
+            const initial=f.sketch??(existing?'':earlier.find(x=>x.id===selected)?.id??earlier.at(-1)?.id??'');
             host.insertAdjacentHTML('afterbegin',select('Open sketch','reinforce_sketch',options,initial));
             function sync(){
                 const id=$('reinforce_sketch').value;
-                if(id)f.sketch=id;else delete f.sketch;
+                f.sketch=id;
                 for(const key of ['reinforce_plane','reinforce_datum','f_offset','reinforce_segments']){
                     const el=$(key);if(el){el.disabled=!!id;el.closest('.field').hidden=!!id}
                 }
