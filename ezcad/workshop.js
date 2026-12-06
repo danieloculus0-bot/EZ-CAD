@@ -38,6 +38,11 @@ function hasSelectionInput(){
 function selectionGeometry(){
     return hasSelectionInput()?selectionInput.data:committedGeometry();
 }
+function featureDisplayGeometry(displayMesh){
+    // The preview renderer temporarily swaps mesh. That explicit display
+    // choice must win, while native picks continue using the input body.
+    return hasSelectionInput()&&displayMesh===committedGeometry()?selectionInput.data:displayMesh;
+}
 const selectionShowMesh=showMesh;
 showMesh=function(data,doFit=false){
     committedSelection={model,data};
@@ -54,8 +59,12 @@ async function loadSelectionInput(f){
         if(!response.ok)throw Error(data.error||'Cannot rebuild feature input');
         if(!data.properties||!data.edge_refs?.length||data.hybrid)throw Error('No native solid input available');
         selectionInput={draft:f,model:base,data};
+        // The shared preview controller can invalidate its previous receipt
+        // before the input body is displayed. This is not a document edit.
+        document.dispatchEvent(new CustomEvent('ezcad:feature-input-ready',{detail:{featureId:f.id}}));
         draw();status('Feature input displayed; select edges or face');
-        if($('reselect_note'))$('reselect_note').textContent='Showing input body only. Apply or Cancel returns to the finished model.';
+        if($('reselect_note'))$('reselect_note').textContent='Picking from the input body. Feature changes may display a live preview.';
+        return true;
     }catch(e){if(draft===f&&model===base&&requestId===revision)status(e.message,true)}
     finally{if(draft===f&&button)button.disabled=false}
 }
@@ -65,7 +74,7 @@ draw=function(){
     const displayMesh=mesh,source=selectionGeometry();
     // A transient preview may set mesh for the duration of draw(). Preserve
     // that render while using the committed/input body for selection overlays.
-    mesh=hasSelectionInput()?source:displayMesh;
+    mesh=featureDisplayGeometry(displayMesh);
     try{
         oldDraw();
         if(!draft||mode!=='model')return;
@@ -2891,8 +2900,9 @@ style.textContent=`
     refresh();
   };
   const priorLoadSelection=loadSelectionInput;loadSelectionInput=async function(f){
-    await priorLoadSelection(f);
-    if(active()&&draft===f){hover=null;refresh();draw()}
+    const loaded=await priorLoadSelection(f);
+    if(loaded&&active()&&draft===f){closeMenu();hover=null;refresh();draw()}
+    return loaded;
   };
   window.addEventListener('pointerdown',e=>{
     if(menu&&!menu.contains(e.target)){closeMenu();hover=null;draw()}
