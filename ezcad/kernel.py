@@ -302,7 +302,7 @@ def rebuild(model, projection_receipts=None, holes=None, *, _datum_sources=None,
                         solid=extrusion_solid(wp,f,shape,context)
                 elif t == 'sweep':
                     path = dependency(paths, f['path_id'], 'Sweep path') if f.get('path_id') else {}
-                    solid = sweep_profile(wp, {**f, **{k: path[k] for k in ('path', 'curve') if k in path}})
+                    solid = sweep_profile(wp, {**f, **{k: path[k] for k in ('path', 'curve', 'path_space') if k in path}})
                 else:
                     angle = positive(f['angle'])
                     if angle > 360:
@@ -513,6 +513,7 @@ def preview(model, before_feature=None, history_before=None):
     from .datum import frame
     datums=[{'id':key,'plane':base,'offset':distance,**frame(p)} for key,(base,distance,p) in planes.items()]
     construction=[{'id':f['id'],**f['_construction']} for f in resolved_features if '_construction' in f]
+    spatial_paths=[{'id':f['id'],'points':f['path']} for f in resolved_features if f.get('type')=='path' and f.get('path_space')=='world' and not f.get('suppressed')]
     frames={key:{k:f[k] for k in ('plane','offset','kind','x','y','w','h','r','points') if k in f}
             for key,f in sketch_frames.items()}
     for key,receipt in projections.items():
@@ -523,7 +524,7 @@ def preview(model, before_feature=None, history_before=None):
     source_features=[f for f in model.get('features',[]) if not f.get('suppressed') and f.get('type') not in ('sketch','datum_plane','datum_point','datum_axis','path')]
     source_id=source_features[-1]['id'] if source_features and not sheet and not surface else None
     if shape is None:
-        return {'vertices': [], 'triangles': [], 'edges': [], 'properties': None,'construction':construction,'datums':datums,'sketch_frames':frames}
+        return {'vertices': [], 'triangles': [], 'edges': [], 'properties': None,'construction':construction,'datums':datums,'sketch_frames':frames,'spatial_paths':spatial_paths}
     conversions = []
     for f in model.get('features', []):
         if f.get('type') == 'faceted_brep' and not f.get('suppressed'):
@@ -564,7 +565,7 @@ def preview(model, before_feature=None, history_before=None):
             callouts = model_callouts(model, shape, holes)
         except Exception:
             callouts = []
-    return {'hole_callouts':callouts,'surface_document':surface,'projected_geometry':projected,'projection_source':source_id,'construction':construction,'datums':datums,'sketch_frames':frames,'conversions':conversions,'sheet':sheet_info(model) if sheet else None,'sheet_flat_view':bool(model.get('sheet_flat_view')), 'vertices': [list(v.toTuple()) for v in verts], 'triangles': [list(t) for t in faces], 'edges': edges, 'edge_refs': edge_refs, 'edge_endpoints': edge_endpoints, 'edge_curve_samples': edge_curve_samples, 'face_meshes': face_meshes,
+    return {'hole_callouts':callouts,'surface_document':surface,'projected_geometry':projected,'projection_source':source_id,'construction':construction,'datums':datums,'sketch_frames':frames,'spatial_paths':spatial_paths,'conversions':conversions,'sheet':sheet_info(model) if sheet else None,'sheet_flat_view':bool(model.get('sheet_flat_view')), 'vertices': [list(v.toTuple()) for v in verts], 'triangles': [list(t) for t in faces], 'edges': edges, 'edge_refs': edge_refs, 'edge_endpoints': edge_endpoints, 'edge_curve_samples': edge_curve_samples, 'face_meshes': face_meshes,
             'properties': {'volume': sum(s.Volume() for s in shape.Solids()) if surface else shape.Volume(), 'area': shape.Area(), 'solids': len(shape.Solids()),
                            'bounds': [bb.xlen, bb.ylen, bb.zlen], 'center': list(bb.center.toTuple())}}
 
