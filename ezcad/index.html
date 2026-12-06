@@ -2000,8 +2000,81 @@ function moveMixedHandle(loop,handle,p){
   window.ezcadIntersectSketchPlane=intersectPlaneRay;
   let session=null,revision=0;
   const relativeDirections=['parallel','antiparallel','perpendicular','angle'];
+  const dimensionLayer=document.createElement('div');
+  dimensionLayer.id='spatial_dimension_layer';
+  dimensionLayer.style.cssText='position:absolute;inset:0;pointer-events:none;z-index:3;overflow:hidden';
+  c.parentElement.append(dimensionLayer);
+  let dimensionEditor=null;
+  function closeDimensionEditor(){
+    const editor=dimensionEditor;dimensionEditor=null;
+    editor?.input.remove();
+  }
+  function dimensionLabel(s,i){
+    const row=s.f.path_sources[i],constraint=row.segment_constraint,named=binding(s,row.id);
+    const actual=Math.hypot(...sub(s.world[i],s.world[i-1]));
+    const glyph={parallel:'∥',antiparallel:'∥ reverse',perpendicular:'⊥',angle:'∠ '+constraint?.angle+'°'}[constraint?.direction]|| (constraint?.direction&&constraint.direction!=='free'?constraint.direction:'');
+    return (named?named[0]+' = ':'')+Number(displayLength(actual).toPrecision(8))+' '+lengthUnit()+(glyph?' · '+glyph:'');
+  }
+  function openDimensionEditor(s,id,button){
+    if(!valid(s))return;
+    const i=s.f.path_sources.findIndex(row=>row.id===id),row=s.f.path_sources[i];
+    if(i<1||!row?.position)return;
+    closeDimensionEditor();
+    s.segmentVertex=id;syncSegment(s);
+    window.ezcadCancelGeometryPick(s.pick);
+    const input=document.createElement('input');
+    input.id='spatial_inline_dimension';
+    input.type='text';input.setAttribute('aria-label','Edit 3D segment length');
+    input.value=$('spatial_segment_length').value||String(displayLength(Math.hypot(...sub(s.world[i],s.world[i-1]))));
+    input.style.cssText='position:absolute;pointer-events:auto;width:112px;background:#17232c;color:#eaf2f6;border:1px solid #bcf36b;padding:4px;z-index:1';
+    input.style.left=button.style.left;input.style.top=button.style.top;
+    dimensionLayer.append(input);dimensionEditor={s,id,input};
+    input.addEventListener('keydown',e=>{
+      if(e.key!=='Enter'&&e.key!=='Escape')return;
+      e.preventDefault();e.stopPropagation();
+      if(e.key==='Enter'&&valid(s)){
+        $('spatial_segment_length').value=input.value;
+        $('spatial_set_segment').click();
+      }
+      closeDimensionEditor();draw();
+    });
+    input.addEventListener('blur',()=>{if(dimensionEditor?.input===input){closeDimensionEditor();draw()}});
+    input.focus();input.select();
+  }
+  function renderDimensions(s){
+    if(!valid(s)){
+      closeDimensionEditor();dimensionLayer.replaceChildren();return;
+    }
+    const seen=new Set();
+    for(let i=1;i<s.world.length;i++){
+      const row=s.f.path_sources[i];if(!row)continue;
+      const id=row.id;
+      const a=project(s.world[i-1]),b=project(s.world[i]);
+      const x=(a[0]+b[0])/2+8,y=(a[1]+b[1])/2-24;
+      if(x<0||x>W()-20||y<0||y>H()-20)continue;
+      seen.add(id);
+      let button=Array.from(dimensionLayer.querySelectorAll('button')).find(el=>el.dataset.spatialDimension===id);
+      if(!button){
+        button=document.createElement('button');button.type='button';button.dataset.spatialDimension=id;
+        button.style.cssText='position:absolute;pointer-events:auto;padding:2px 5px;font-size:11px;background:#17232ce8;border:1px solid #50636e;border-radius:3px;white-space:nowrap';
+        button.onclick=()=>{if(valid(s)){s.segmentVertex=id;syncSegment(s);draw()}};
+        button.ondblclick=e=>{e.preventDefault();e.stopPropagation();openDimensionEditor(s,id,button)};
+        dimensionLayer.append(button);
+      }
+      button.textContent=dimensionLabel(s,i);
+      button.title=row.position?'Double-click to edit driving length':'Fixed reference length';
+      button.style.left=x+'px';button.style.top=y+'px';
+      button.style.color=row.segment_constraint?'#bcf36b':'#c5d2d9';
+      button.style.borderColor=id===s.segmentVertex?'#ffcf70':'#50636e';
+      button.style.visibility=dimensionEditor?.id===id?'hidden':'visible';
+      if(dimensionEditor?.id===id){dimensionEditor.input.style.left=button.style.left;dimensionEditor.input.style.top=button.style.top}
+    }
+    for(const button of dimensionLayer.querySelectorAll('button'))if(!seen.has(button.dataset.spatialDimension))button.remove();
+    if(dimensionEditor&&!seen.has(dimensionEditor.id))closeDimensionEditor();
+  }
   function clear(){
     const s=session;session=null;revision++;
+    closeDimensionEditor();dimensionLayer.replaceChildren();
     if(s)window.ezcadCancelGeometryPick(s.pick);
   }
   const valid=s=>s&&session===s&&draft===s.f&&model===s.base&&mode==='model'&&s.panel?.isConnected;
@@ -2235,7 +2308,7 @@ function moveMixedHandle(loop,handle,p){
   const oldDraw=draw;
   draw=function(){
     oldDraw();
-    if(mode!=='model')return;
+    if(mode!=='model'){renderDimensions(null);return}
     const s=session;
     const renderPath=(pts,color)=>{
       const q=pts.map(p=>project(p));
@@ -2269,11 +2342,10 @@ function moveMixedHandle(loop,handle,p){
         if(!row||(!constraint&&row.id!==s.segmentVertex))continue;
         const a=project(s.world[i-1]),b=project(s.world[i]),active=row.id===s.segmentVertex;
         if(active)line(a,b,'#ffcf70',2.5);
-        const label=displayLength(Math.hypot(...sub(s.world[i],s.world[i-1])))+' '+lengthUnit()+(constraint?.direction&&constraint.direction!=='free'?' · '+constraint.direction:'');
-        ctx.font='12px Segoe UI';ctx.fillStyle=active?'#ffcf70':'#bcf36b';ctx.fillText(label,(a[0]+b[0])/2+7,(a[1]+b[1])/2-8);
+        // Dimension labels are accessible DOM controls, not canvas hit boxes.
       }
     }
-    ctx.restore();
+    ctx.restore();renderDimensions(s);
   };
 })();
 </script>
