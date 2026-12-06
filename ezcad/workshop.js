@@ -102,7 +102,7 @@ renderForm();draw();
 
 // Explicit sketch session and soft inference. Inferred geometry never adds permanent constraints.
 const sketchGroup=document.createElement('div');sketchGroup.className='group';sketchGroup.innerHTML='<button class="tool" id="new_sketch" title="Start 2D Sketch (S)"><span class="glyph">▧</span>Start 2D Sketch</button><button class="tool" id="finish_sketch" disabled><span class="glyph">✓</span>Finish Sketch</button><button class="tool" id="cancel_sketch" disabled><span class="glyph">×</span>Cancel</button><small>Sketch session</small>';document.querySelector('.ribbon').prepend(sketchGroup);
-const dimensionCommand=document.createElement('button');dimensionCommand.id='ribbon_sketch_dimension';dimensionCommand.className='tool';dimensionCommand.textContent='Dimension';sketchGroup.append(dimensionCommand);dimensionCommand.onclick=()=>{if(draft?.type!=='sketch'||!draft.kind){status('Start a sketch and draw geometry first',true);return}if(draft.region_entities&&!$('entity_dimension'))$('multi_entity_start')?.click();if($('entity_dimension'))$('entity_dimension').click();else status('Double-click a dimension displayed on the sketch')};
+const dimensionCommand=document.createElement('button');dimensionCommand.id='ribbon_sketch_dimension';dimensionCommand.className='tool';dimensionCommand.textContent='Dimension';sketchGroup.append(dimensionCommand);dimensionCommand.onclick=()=>{if(draft?.type!=='sketch'||!draft.kind){status('Start a sketch and draw geometry first',true);return}if(draft.region_entities&&!$('entity_dimension'))$('multi_entity_start')?.click();if($('entity_dimension'))$('entity_dimension').click();else if(!window.ezcadStartPrimitiveDimension?.())status('Select supported sketch geometry',true)};
 const sketchCSS=document.createElement('style');sketchCSS.textContent='#new_sketch{min-width:105px;color:var(--accent);background:#263429;border:1px solid #4c6740;font-weight:650}#finish_sketch:not(:disabled){background:var(--accent);color:#182113;border-color:var(--accent);font-weight:650}#finish_sketch:not(:disabled) .glyph{color:#182113}.plane-choice{display:flex;flex-direction:column;gap:7px;margin:12px 0}.plane-choice button{text-align:left;padding:12px 10px}.plane-choice button b{color:var(--accent);display:inline-block;min-width:30px}.sketch-tool-grid{display:grid;grid-template-columns:1fr 1fr;gap:6px;margin:12px 0}';document.head.append(sketchCSS);
 const sessionRender=renderForm,sessionStart=startSketch,sessionFeature=startFeature,sessionDraw=drawSketch,sessionEdit=edit,sessionUnproject=sketchUnproject;
 let inferSketch=true,editDrag=null,snapHint='',isEditingProfile=false;
@@ -2637,7 +2637,7 @@ style.textContent=`
 
 // Direct-manipulation sketch setup and primitive dimensions.
 (function(){
-  let planes=[],hover=null,hoverFace=null,press=null,labels=[],dimensionEditor=null,editingKey=null,labelDrag=null,primitivePress=null,creationQueue=[],referencePick=null;
+  let planes=[],hover=null,hoverFace=null,press=null,labels=[],dimensionEditor=null,editingKey=null,labelDrag=null,primitivePress=null,creationQueue=[],referencePick=null,dimensionPick=null;
   const setup=()=>draft?.type==='sketch_setup'&&mode==='model';
   const primitive=()=>mode==='sketch'&&draft?.type==='sketch'&&['rectangle','circle','ellipse','slot'].includes(draft.kind);
   const referenceActive=()=>referencePick&&referencePick.draft===draft&&referencePick.model===model;
@@ -2725,6 +2725,23 @@ style.textContent=`
     }
     ctx.restore();
   }
+  window.ezcadStartPrimitiveDimension=()=>{
+    if(!primitive()||placementState(draft).phase==='anchored')return false;
+    closeEditor();creationQueue=[];dimensionPick={feature:draft,key:null};c.focus();status('Dimension: select a sketch edge or circle');draw();return true;
+  };
+  function primitiveDimensionHit(e){
+    const f=draft,xy=loc(e),q=sketchUnproject(...xy),tol=9/view.zoom;
+    const angle=(f.kind==='rectangle'?0:f.rotation||0)*Math.PI/180,dx=q[0]-f.x,dy=q[1]-f.y;
+    const x=dx*Math.cos(angle)+dy*Math.sin(angle),y=-dx*Math.sin(angle)+dy*Math.cos(angle);
+    if(f.kind==='circle')return Math.abs(Math.hypot(x,y)-f.r)<=tol?'r':null;
+    if(f.kind==='rectangle'){
+      const w=f.w/2,h=f.h/2,candidates=[];
+      if(Math.abs(x)<=w+tol)candidates.push(['w',Math.abs(Math.abs(y)-h)]);
+      if(Math.abs(y)<=h+tol)candidates.push(['h',Math.abs(Math.abs(x)-w)]);
+      candidates.sort((a,b)=>a[1]-b[1]);return candidates[0]?.[1]<=tol?candidates[0][0]:null;
+    }
+    return null;
+  }
   function hitLabel(e){const [x,y]=loc(e);return labels.find(o=>x>=o.x&&x<=o.x+o.w&&y>=o.y&&y<=o.y+o.h)}
   function editLabel(o,e){
     closeEditor();const f=draft,field=$('f_'+o.key);if(!field||field.disabled)return;
@@ -2749,7 +2766,7 @@ style.textContent=`
   const browserRender=renderForm;let browserKey="";
   renderForm=function(){browserRender();const key=[draft?.id||"",draft?.type||"",model.features.length].join("|");if(key!==browserKey){browserKey=key;renderTree()}};
   const baseEdit=edit;edit=function(f){baseEdit(f);if(draft?.type==='sketch'&&draft.region_entities?.length)$('multi_entity_start')?.click()};
-  const baseDraw=draw;draw=function(){baseDraw();if(referencePick&&!referenceActive())referencePick=null;if(setup()||referenceActive()){if(hoverFace){ctx.save();ctx.fillStyle='#70bfff55';const vs=hoverFace.vertices.map(p=>project(p));for(const tri of hoverFace.triangles){path(tri.map(i=>vs[i]));ctx.fill()}ctx.restore()}drawPlanes()}else{if(planes.length)c.style.cursor='';planes=[];hover=null;hoverFace=null}if(primitive()){if(placementState(draft).phase!=='anchored')drawPrimitiveDimensions();else labels=[];}else{labels=[];closeEditor();labelDrag=null;primitivePress=null;creationQueue=[]}};
+  const baseDraw=draw;draw=function(){baseDraw();if(referencePick&&!referenceActive())referencePick=null;if(setup()||referenceActive()){if(hoverFace){ctx.save();ctx.fillStyle='#70bfff55';const vs=hoverFace.vertices.map(p=>project(p));for(const tri of hoverFace.triangles){path(tri.map(i=>vs[i]));ctx.fill()}ctx.restore()}drawPlanes()}else{if(planes.length)c.style.cursor='';planes=[];hover=null;hoverFace=null}if(primitive()){if(dimensionPick&&dimensionPick.feature!==draft)dimensionPick=null;if(placementState(draft).phase!=='anchored')drawPrimitiveDimensions();else labels=[];}else{dimensionPick=null;labels=[];closeEditor();labelDrag=null;primitivePress=null;creationQueue=[]}};
   function stop(e){e.preventDefault();e.stopImmediatePropagation()}
   window.addEventListener('pointermove',e=>{
     if(e.target!==c||keyMode||drag)return;
@@ -2760,7 +2777,11 @@ style.textContent=`
     if(e.target!==c||e.button!==0||keyMode)return;
     if(referenceActive()){stop(e);press={p:loc(e),feature:draft};return}
     if(setup()){press={p:loc(e),feature:draft};return}
-    if(primitive()){const p=placementState(draft);const o=p.phase==='anchored'?null:hitLabel(e);if(o){stop(e);labelDrag={feature:draft,key:o.key,start:loc(e)};c.setPointerCapture(e.pointerId);return}primitivePress={feature:draft,hadAnchor:points.length===1,editing:isEditingProfile}}
+    if(primitive()){if(dimensionPick?.feature===draft){
+      stop(e);primitivePress=null;c.focus();
+      if(!dimensionPick.key){const key=primitiveDimensionHit(e)||hitLabel(e)?.key;if(!key){status('Select a rectangle edge or circle perimeter',true);return}dimensionPick.key=key;status('Click to place the dimension');draw();return}
+      const key=dimensionPick.key;dimensionPick=null;draft.profile_dimension_positions??={};draft.profile_dimension_positions[key]=sketchUnproject(...loc(e));draw();const box=labels.find(l=>l.key===key);if(box)editLabel(box,e);return
+    }const p=placementState(draft);const o=p.phase==='anchored'?null:hitLabel(e);if(o){stop(e);labelDrag={feature:draft,key:o.key,start:loc(e)};c.setPointerCapture(e.pointerId);return}primitivePress={feature:draft,hadAnchor:points.length===1,editing:isEditingProfile}}
   },true);
   window.addEventListener('pointerup',e=>{if(labelDrag&&e.target===c){stop(e);labelDrag=null;draw();return}const p=primitivePress;primitivePress=null;if(e.target===c&&e.button===0&&p?.feature===draft&&p.hadAnchor&&!p.editing&&!points.length&&primitive()){draw();creationQueue=draft.kind==='circle'?['r']:['w','h'];const first=labels.find(l=>l.key===creationQueue.shift());if(first)editLabel(first)}},true);
   window.addEventListener('pointercancel',()=>{labelDrag=null;press=null},true);
@@ -2773,7 +2794,7 @@ style.textContent=`
     if(plane){stop(e);const before=draft;chooseSketchPlane(plane.datum?.plane||plane.id);if(draft===before)return;if(plane.datum)draft.datum_ref=plane.datum.id;c.style.cursor='';renderForm();draw();return}
     if(face){stop(e);const source=mesh.projection_source,before=draft;chooseSketchPlane('XY');if(draft===before)return;draft.face_source=source;draft.sketch_face=copy(face.ref);c.style.cursor='';renderForm();draw()}
   },true);
-  window.addEventListener('keydown',e=>{if(e.key==='Escape'&&referenceActive()){stop(e);referencePick=null;hover=hoverFace=null;press=null;draw();status('Reference selection cancelled')}},true);
+  window.addEventListener('keydown',e=>{if(e.key==='Escape'&&dimensionPick?.feature===draft){stop(e);dimensionPick=null;draw();status('Dimension command ended');return}if(e.key.toLowerCase()==='d'&&!e.ctrlKey&&!e.altKey&&!e.metaKey&&!/^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName)&&primitive()&&window.ezcadStartPrimitiveDimension()){stop(e);return}if(e.key==='Escape'&&referenceActive()){stop(e);referencePick=null;hover=hoverFace=null;press=null;draw();status('Reference selection cancelled')}},true);
   draw();
 })();
 
