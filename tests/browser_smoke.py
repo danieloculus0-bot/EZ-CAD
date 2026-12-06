@@ -124,6 +124,60 @@ try:
         page.mouse.dblclick(x,y,button='middle')
         assert abs(camera()['px'])<.01 and abs(camera()['py'])<.01,'Double middle did not fit'
         assert page.evaluate('JSON.stringify(model)')==original_model
+        # Explicit navigation picking uses actual native face geometry, including
+        # hidden candidates. No injected camera success or synthetic selection.
+        page.locator('[data-view=top]').click()
+        page.locator('#nav_zoom_selected').click()
+        pt=page.evaluate("""()=>{
+            for(const f of mesh.face_meshes){
+                if(f.plane_frame?.normal?.[2]<.999)continue;
+                for(const tri of f.triangles){
+                    const vs=tri.map(i=>f.vertices[i]),p=vs[0].map((_,j)=>vs.reduce((s,v)=>s+v[j]/3,0));
+                    const q=project(p);
+                    if(frontFace(q[0],q[1],mesh).hit===f)return q.slice(0,2);
+                }
+            }return null;
+        }""")
+        assert pt is not None
+        page.mouse.click(box['x']+pt[0],box['y']+pt[1])
+        assert page.locator('#status').inner_text()=='Selected geometry fitted'
+        assert abs(camera()['px'])<1e-9 and abs(camera()['py'])<1e-9
+        page.locator('[data-view=iso]').click()
+        page.locator('#nav_view_face').click()
+        hit=page.evaluate("""()=>{
+            for(const f of mesh.face_meshes){
+                if(!f.plane_frame||dot(f.plane_frame.normal,basis()[2])<.2)continue;
+                for(const tri of f.triangles){
+                    const vs=tri.map(i=>f.vertices[i]),p=vs[0].map((_,j)=>vs.reduce((s,v)=>s+v[j]/3,0));
+                    const q=project(p);if(q[0]<20||q[0]>W()-130||q[1]<20||q[1]>H()-20)continue;
+                    if(frontFace(q[0],q[1],mesh).hit===f)return {point:q.slice(0,2),normal:f.plane_frame.normal,vertices:f.vertices};
+                }
+            }return null;
+        }""")
+        assert hit is not None
+        page.mouse.click(box['x']+hit['point'][0],box['y']+hit['point'][1])
+        assert page.locator('#status').inner_text()=='View normal to face'
+        assert all(abs(a-b)<1e-9 for a,b in zip(camera()['b'][2],hit['normal']))
+        # Every selected face vertex fits the viewport after centering.
+        assert page.evaluate("""pts=>pts.every(p=>{const q=project(p);return q[0]>=W()*.13&&q[0]<=W()*.87&&q[1]>=H()*.13&&q[1]<=H()*.87})""",hit['vertices'])
+        page.locator('[data-view=top]').click()
+        page.locator('#fit').click()
+        page.locator('#nav_select_through').click()
+        page.locator('#nav_view_face').click()
+        pt=page.evaluate('project([25,0,12]).slice(0,2)')
+        page.mouse.click(box['x']+pt[0],box['y']+pt[1])
+        choices=page.locator('#nav_candidates [data-nav-candidate]')
+        assert choices.count()>=2,'Overlapping front/back faces missing'
+        back=choices.last.get_attribute('data-nav-candidate')
+        expected=page.evaluate("(key)=>mesh.face_meshes[Number(key.split(':')[1])].plane_frame.normal",back)
+        choices.last.click()
+        assert all(abs(a-b)<1e-9 for a,b in zip(camera()['b'][2],expected))
+        page.locator('#nav_select_through').click()
+        page.locator('#nav_view_face').click()
+        page.keyboard.press('Escape')
+        assert page.locator('#nav_view_face').get_attribute('aria-pressed')=='false'
+        assert page.evaluate('JSON.stringify(model)')==original_model
+        page.locator('[data-view=iso]').click()
         page.get_by_text('Sketch 1 · Plate',exact=True).dblclick()
         # Navigation remains available during an active 2D sketch edit.
         assert not page.locator('#ez_viewcube').is_visible(),'2D sketch must remain plane-locked'
