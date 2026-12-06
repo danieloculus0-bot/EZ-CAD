@@ -4,6 +4,9 @@ on:
     workflows: ["Windows installer"]
     types: [completed]
   workflow_dispatch:
+  push:
+    branches: [main]
+    paths: [".github/workflows/publish-beta-hotfix.yml"]
 permissions:
   contents: read
   actions: read
@@ -12,7 +15,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   publish:
-    if: ${{ github.event_name == 'workflow_dispatch' || (github.event.workflow_run.id == 47608006422 && github.event.workflow_run.conclusion == 'success') }}
+    if: ${{ github.event_name == 'workflow_dispatch' || github.event_name == 'push' || (github.event.workflow_run.id == 47608006422 && github.event.workflow_run.conclusion == 'success') }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     env:
@@ -37,7 +40,7 @@ jobs:
           cmp "/tmp/tree-$SOURCE.json" "/tmp/tree-$BUILT.json"
           jobs=$(gh api "repos/$GH_REPO/actions/runs/$RUN_ID/jobs")
           job=$(jq -er '[.jobs[] | select(.name=="build" and .conclusion=="success") | select(any(.steps[]; .name=="Install and exercise packaged CAD runtime" and .conclusion=="success"))] | if length==1 then .[0].id else error("qualified job missing") end' <<< "$jobs")
-          gh api "repos/$GH_REPO/actions/jobs/$job/logs" > /tmp/windows-job.log
+          gh api --allow-escape-sequences "repos/$GH_REPO/actions/jobs/$job/logs" > /tmp/windows-job.log
           grep -F "$BUILT" /tmp/windows-job.log >/dev/null
           grep -F 'Launcher smoke passed.' /tmp/windows-job.log >/dev/null
           grep -F 'PASS: installed sketch visibility, transient preview, exact extrusion, drag orbit, HID packet decoding' /tmp/windows-job.log >/dev/null
