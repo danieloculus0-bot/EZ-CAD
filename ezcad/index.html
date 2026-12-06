@@ -1285,7 +1285,7 @@ function moveMixedHandle(loop,handle,p){
   if(!controls)return;
   const style=document.createElement('style');
   style.textContent=`
-    .ez-viewcube{grid-column:span 2;width:112px;justify-self:end;overflow:visible;user-select:none}
+    .ez-viewcube{grid-column:span 2;width:112px;height:112px;justify-self:end;overflow:visible;user-select:none}
     .ez-viewcube[hidden],.ez-viewcube-roll[hidden]{display:none}
     .ez-viewcube polygon{stroke:#72848e;stroke-width:.65;stroke-linejoin:round;cursor:pointer}
     .ez-viewcube polygon[data-cube-kind=face]{fill:#34434e}
@@ -1303,7 +1303,7 @@ function moveMixedHandle(loop,handle,p){
   svg.setAttribute('role','group');svg.setAttribute('aria-label','ViewCube orientation');
   controls.prepend(svg);
   const rolls=document.createElement('div');rolls.className='ez-viewcube-roll';
-  for(const [sign,label,symbol] of [[-1,'Roll view left 90 degrees','↶'],[1,'Roll view right 90 degrees','↷']]){
+  for(const [sign,label,symbol] of [[1,'Roll view left 90 degrees','↶'],[-1,'Roll view right 90 degrees','↷']]){
     const button=document.createElement('button');button.type='button';button.dataset.cubeRoll=String(sign);
     button.textContent=symbol;button.title=label;button.setAttribute('aria-label',label);
     button.onclick=()=>{if(mode==='sketch')return;orbitCamera(0,0,sign*Math.PI/2);draw()};

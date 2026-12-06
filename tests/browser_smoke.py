@@ -106,11 +106,12 @@ try:
         assert len(checked)==26,checked
         page.locator('[data-view=front]').click()
         before=camera()
-        page.locator('[data-cube-roll="1"]').click()
+        page.get_by_role('button',name='Roll view right 90 degrees').click()
         rolled=camera()
         assert all(abs(a-b)<1e-9 for a,b in zip(rolled['b'][2],before['b'][2]))
         assert abs(sum(a*b for a,b in zip(rolled['b'][0],before['b'][0])))<1e-9
-        page.locator('[data-cube-roll="-1"]').click()
+        assert abs(sum(a*b for a,b in zip(rolled['b'][1],before['b'][0]))+1)<1e-9
+        page.get_by_role('button',name='Roll view left 90 degrees').click()
         assert all(abs(a-b)<1e-9 for u,v in zip(camera()['b'],before['b']) for a,b in zip(u,v))
         assert page.evaluate('project(view.center).slice(0,2)')==pivot
         assert page.evaluate('JSON.stringify(model)')==original_model
