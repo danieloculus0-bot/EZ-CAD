@@ -57,6 +57,9 @@ class Handler(BaseHTTPRequestHandler):
             from .component_library import status
             from .hardware import available_catalog
             self.send(200,json.dumps({**status(),'catalog':available_catalog()},allow_nan=False).encode(),'application/json')
+        elif self.path == '/api/capabilities':
+            from .capabilities import manifest
+            self.send(200, json.dumps(manifest(), allow_nan=False).encode(), 'application/json')
         elif self.path == '/api/workbenches':
             from .workbenches import status
             self.send(200, json.dumps(status()).encode(), 'application/json')
