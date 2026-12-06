@@ -1825,23 +1825,37 @@ function readFaceDraft(f){
     }
     return copy(f);
 }
+// Bind preview receipts to the current command, revision, and exact form state.
+// The same predicate is available to the shared extrusion/revolution controller.
+function featurePreviewReceiptIsCurrent(f,base,revision,snapshot){
+    return draft===f&&model===base&&requestId===revision&&!pendingDocumentCommit&&
+        featureEditSnapshot(f)===snapshot;
+}
 function requestNativePreview(){
     clearTimeout(previewTimer);nativePreview=null;const serial=++previewEpoch;
-    const f=draft,base=model,rev=requestId;
-    if(!f||!faceOps.includes(f.type)||!$('live_native_preview')?.checked){draw();return}
+    const f=draft,base=model,rev=requestId,note=$('native_preview_note');
+    if(!f||!faceOps.includes(f.type)||!$('live_native_preview')?.checked||pendingDocumentCommit){
+        if(note)note.textContent='';draw();return;
+    }
+    note.textContent='Preview pending';draw();
     previewTimer=setTimeout(async()=>{
-        if(draft!==f||model!==base||requestId!==rev||serial!==previewEpoch)return;
+        if(draft!==f||model!==base||requestId!==rev||serial!==previewEpoch||pendingDocumentCommit)return;
+        let snapshot=null;
+        const current=()=>serial===previewEpoch&&$('native_preview_note')===note&&
+            featurePreviewReceiptIsCurrent(f,base,rev,snapshot);
         try{
             const candidate=readFaceDraft(f),next=copy(base),i=next.features.findIndex(x=>x.id===f.id);
             if(i<0)next.features.push(candidate);else next.features[i]=candidate;
             directEquations(next,candidate);
+            snapshot=featureEditSnapshot(f);
             const data=await build(next);
-            if(draft!==f||model!==base||requestId!==rev||serial!==previewEpoch)return;
-            nativePreview={draft:f,model:base,data};
-            $('native_preview_note').textContent='Preview: '+data.properties.solids+' solid(s), '+Number((data.properties.volume/lengthScale()**3).toPrecision(7))+' '+lengthUnit()+'³';
+            if(!current())return;
+            nativePreview={draft:f,model:base,data,revision:rev,snapshot};
+            note.textContent='Preview: '+data.properties.solids+' solid(s), '+Number((data.properties.volume/lengthScale()**3).toPrecision(7))+' '+lengthUnit()+'³';
             draw();
         }catch(e){
-            if(draft===f&&model===base&&serial===previewEpoch&&$('native_preview_note'))$('native_preview_note').textContent=e.message;
+            if(snapshot===null)snapshot=featureEditSnapshot(f);
+            if(current()){note.textContent=e.message;draw()}
         }
     },350);
 }
@@ -1867,9 +1881,9 @@ renderForm=function(){
         html+=field('Signed normal distance','f_distance',f.distance)+'<p id="selection_hint">'+(f.face_ref?'Planar face selected':'Click a visible planar face')+'</p><button id="reselect_input">Reselect on input body</button><p id="reselect_note">Planar prismatic faces only. Positive moves outward.</p>';
     }
     host.innerHTML=html+'<label><input id="live_native_preview" type="checkbox" checked> Live preview</label><p id="native_preview_note"></p><div class="actions"><button class="primary" id="apply">Apply</button><button id="cancel">Cancel</button></div>';
-    $('apply').onclick=()=>{try{const candidate=readFaceDraft(f);++previewEpoch;nativePreview=null;apply(candidate)}catch(e){status(e.message,true)}};
+    $('apply').onclick=()=>{try{const candidate=readFaceDraft(f);clearTimeout(previewTimer);++previewEpoch;nativePreview=null;$('native_preview_note').textContent='';draw();apply(candidate)}catch(e){status(e.message,true)}};
     $('cancel').onclick=cancel;
-    if($('reselect_input'))$('reselect_input').onclick=()=>{++previewEpoch;nativePreview=null;loadSelectionInput(f)};
+    if($('reselect_input'))$('reselect_input').onclick=()=>{clearTimeout(previewTimer);++previewEpoch;nativePreview=null;$('native_preview_note').textContent='Pick input geometry';draw();loadSelectionInput(f)};
     host.querySelectorAll('input,select').forEach(el=>el.addEventListener('input',requestNativePreview));
     requestNativePreview();
 };
@@ -1884,7 +1898,7 @@ window.addEventListener('click',e=>{
 const facePreviewDraw=draw;
 draw=function(){
     facePreviewDraw();
-    if(mode!=='model'||nativePreview?.draft!==draft||nativePreview.model!==model)return;
+    if(mode!=='model'||!nativePreview||!featurePreviewReceiptIsCurrent(nativePreview.draft,nativePreview.model,nativePreview.revision,nativePreview.snapshot))return;
     ctx.save();
     for(const path of nativePreview.data.edges||[]){
         const ps=path.map(v=>project(v));
@@ -3045,7 +3059,7 @@ style.textContent=`
 // transaction. Do not intercept sketch commands, popup menus, or the separate
 // in-canvas dimension editor supplied by the shared preview controller.
 (()=>{
-    const commands=new Set(['extrude','revolve','hole','fillet','chamfer','shell','loft','sweep','rib','linear_pattern','circular_pattern']);
+    const commands=new Set(['extrude','revolve','hole','fillet','chamfer','shell','loft','sweep','rib','linear_pattern','circular_pattern','split_body','press_pull','offset_face']);
     window.addEventListener('keydown',e=>{
         if(e.defaultPrevented||e.isComposing||e.repeat||e.ctrlKey||e.altKey||e.metaKey||e.shiftKey||mode!=='model'||!commands.has(draft?.type))return;
         const target=e.target,field=$('form').contains(target)&&target.tagName==='INPUT'&&['text','number','search'].includes(target.type);
