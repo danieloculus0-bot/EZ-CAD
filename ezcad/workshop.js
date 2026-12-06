@@ -3582,9 +3582,14 @@ function nativeStationPosition(start,delta,axis,flip,lower,upper){
     if(!Number.isFinite(u)||upper-lower<=.0002)return null;
     return Math.max(lower+.0001,Math.min(upper-.0001,u));
 }
+function nativeStationRadius(start,delta,normal,zoom){
+    if(!Number.isFinite(start)||!Number.isFinite(zoom)||zoom<=0||!delta.every(Number.isFinite)||!normal.every(Number.isFinite))return null;
+    const r=start+(delta[0]*normal[0]+delta[1]*normal[1])/zoom;
+    return Number.isFinite(r)?Math.max(.0001,Math.min(1e6,r)):null;
+}
 (()=>{
     const host=c.closest('.viewport');if(!host)return;
-    let command=null,nodes=[],gesture=null;
+    let command=null,nodes=[],radiusNodes=[],gesture=null;
     const active=()=>mode==='model'&&draft?.type==='fillet'&&draft.fillet_mode==='variable'&&draft.edge_refs?.length===1;
     function axis(){
         if(!active()||pendingDocumentCommit)return null;
@@ -3598,7 +3603,8 @@ function nativeStationPosition(start,delta,axis,flip,lower,upper){
         const input=$('fillet_station_position_'+i);if(!input)return;
         input.value=String(Number((u*100).toPrecision(12)));input.dispatchEvent(new Event('input',{bubbles:true}));draw();
     }
-    function reset(){gesture=null;nodes.forEach(n=>n.remove());nodes=[];command=null}
+    function writeRadius(i,r){const input=$('fillet_station_radius_'+i);if(!input)return;input.value=String(Number((r/lengthScale()).toPrecision(12)));input.dispatchEvent(new Event('input',{bubbles:true}));draw()}
+    function reset(){gesture=null;[...nodes,...radiusNodes].forEach(n=>n.remove());nodes=[];radiusNodes=[];command=null}
     function sync(){
         const rows=active()?draft.radius_stations||[]:[];
         if(!rows.length){reset();return}
@@ -3608,6 +3614,15 @@ function nativeStationPosition(start,delta,axis,flip,lower,upper){
                 const n=document.createElement('button');n.type='button';n.id='native_fillet_station_'+i;
                 n.setAttribute('aria-label','Drag radius station '+(i+1));n.style.cssText='position:absolute;z-index:14;transform:translate(-50%,-50%);padding:3px 6px;border-radius:9px;background:#bcf36b;color:#172021;border:1px solid #e3ffbd;font-size:11px;cursor:grab;touch-action:none;white-space:nowrap';
                 host.append(n);nodes.push(n);
+                const radius=document.createElement('button');radius.type='button';radius.id='native_fillet_radius_'+i;radius.setAttribute('aria-label','Drag radius magnitude '+(i+1));radius.style.cssText=n.style.cssText+';background:#69c4ed';host.append(radius);radiusNodes.push(radius);
+                radius.addEventListener('pointerdown',e=>{
+                    const a=axis(),row=draft?.radius_stations?.[i];if(e.button!==0||!a||a.n<4||!Number.isFinite(row?.radius)||row.radius<=0)return;
+                    const len=Math.sqrt(a.n);e.preventDefault();e.stopPropagation();radius.focus({preventScroll:true});
+                    gesture={f:draft,id:e.pointerId,i,a,x:e.clientX,y:e.clientY,start:row.radius,normal:[-a.dy/len,a.dx/len],zoom:view.zoom,radius:true};radius.setPointerCapture(e.pointerId);
+                });
+                radius.addEventListener('pointermove',e=>{const g=gesture;if(!g?.radius||g.id!==e.pointerId||g.f!==draft||g.a.data!==selectionGeometry())return;e.preventDefault();e.stopPropagation();const v=nativeStationRadius(g.start,[e.clientX-g.x,e.clientY-g.y],g.normal,g.zoom);if(v!==null)writeRadius(i,v)});
+                const endRadius=(e,restore=false)=>{const g=gesture;if(!g?.radius||g.id!==e.pointerId)return;gesture=null;if(restore&&draft===g.f)writeRadius(i,g.start);draw()};
+                radius.addEventListener('pointerup',e=>endRadius(e));radius.addEventListener('pointercancel',e=>endRadius(e,true));radius.addEventListener('lostpointercapture',e=>endRadius(e,true));radius.addEventListener('keydown',e=>{if(e.key==='Escape'&&gesture?.radius){e.preventDefault();e.stopPropagation();endRadius({pointerId:gesture.id},true)}else if(e.key==='Enter'||e.key==='Escape'){e.preventDefault();e.stopPropagation();$(e.key==='Enter'?'apply':'cancel')?.click()}});
                 n.addEventListener('pointerdown',e=>{
                     const a=axis(),r=draft?.radius_stations?.[i];if(e.button!==0||!a||a.n<4||!Number.isFinite(r?.position))return;
                     e.preventDefault();e.stopPropagation();n.focus({preventScroll:true});
@@ -3615,7 +3630,7 @@ function nativeStationPosition(start,delta,axis,flip,lower,upper){
                     n.setPointerCapture(e.pointerId);
                 });
                 n.addEventListener('pointermove',e=>{
-                    const g=gesture;if(!g||g.id!==e.pointerId||g.f!==draft||g.a.data!==selectionGeometry())return;
+                    const g=gesture;if(!g||g.radius||g.id!==e.pointerId||g.f!==draft||g.a.data!==selectionGeometry())return;
                     e.preventDefault();e.stopPropagation();
                     const u=nativeStationPosition(g.start,[e.clientX-g.x,e.clientY-g.y],g.a,g.flip,g.lower,g.upper);if(u!==null)write(i,u);
                 });
@@ -3628,11 +3643,12 @@ function nativeStationPosition(start,delta,axis,flip,lower,upper){
         nodes.forEach((n,i)=>{
             const r=rows[i],u=draft.flip_radius?1-r.position:r.position;
             const valid=a&&a.n>=4&&Number.isFinite(r.position)&&r.position>0&&r.position<1;
-            n.hidden=!valid;n.style.display=valid?'block':'none';if(!valid)return;
+            n.hidden=!valid;n.style.display=valid?'block':'none';const rn=radiusNodes[i],rv=valid&&Number.isFinite(r.radius)&&r.radius>0;rn.hidden=!rv;rn.style.display=rv?'block':'none';if(!valid)return;
             const x=a.a[0]+a.dx*u,y=a.a[1]+a.dy*u;
             n.style.left=x+'px';n.style.top=y+'px';
             n.textContent=Number((r.position*100).toPrecision(5))+'% · '+(Number.isFinite(r.radius)?Number((r.radius/lengthScale()).toPrecision(6))+' '+lengthUnit():'Invalid radius');
-            n.title='Drag position along the edge; edit radius in Properties';
+            n.title='Drag position along the edge';
+            if(rv){const len=Math.sqrt(a.n),d=26+r.radius*view.zoom,q=[x-a.dy/len*d,y+a.dx/len*d];rn.style.left=q[0]+'px';rn.style.top=q[1]+'px';rn.textContent='R '+Number((r.radius/lengthScale()).toPrecision(7))+' '+lengthUnit();rn.title='Drag radius magnitude on screen-normal gauge; exact radius in Properties';line([x,y],q,'#69c4ed',1.5)}
         });
     }
     const previous=draw;draw=function(){previous();sync()};
