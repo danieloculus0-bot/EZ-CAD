@@ -241,6 +241,29 @@ try:
             assert page.evaluate("model.features[0].kind==='rectangle' && model.features[0].w===40 && model.features[0].h===30")
             page.locator('#new').click();ready();page.evaluate("model.units='mm'")
         page.locator('[data-cad-tab=all]').click()
+        # Inventor-style 3-point arc: start, end, then through-point. The
+        # kernel's persistent entity order must remain start, through, end.
+        page.locator('#new_sketch').click();page.locator('[data-plane=XY]').click()
+        page.locator('#multi_entity_start').click();page.locator('#entity_arc').click()
+        box=page.locator('#canvas').bounding_box()
+        arc_model=page.evaluate("JSON.stringify(model)")
+        def arc_click(pt):
+            x,y=page.evaluate('(p)=>sketchProject(p)',pt)
+            page.mouse.click(box['x']+x,box['y']+y)
+        arc_click([-20,0])
+        arc_click([20,0])
+        assert page.evaluate("draft.region_entities.length===0")
+        # Moving over the chord must remain drawable without creating an arc.
+        x,y=page.evaluate("sketchProject([0,0])")
+        page.mouse.move(box['x']+x,box['y']+y)
+        arc_click([0,15])
+        arc=page.evaluate("draft.region_entities[0].arc")
+        assert len(arc)==3,arc
+        for actual,expected in zip(arc,[[-20,0],[0,15],[20,0]]):
+            assert math.dist(actual,expected)<1,arc
+        assert page.evaluate("JSON.stringify(model)")==arc_model
+        page.locator('#cancel_sketch').click()
+        assert page.evaluate("mode==='model' && JSON.stringify(model)")==arc_model
         # Multi-entity circle: D, select, place, enter, then finish a solver-backed sketch.
         page.locator('#new_sketch').click();page.locator('[data-plane=XY]').click()
         page.locator('#multi_entity_start').click();page.locator('#entity_circle').click()
