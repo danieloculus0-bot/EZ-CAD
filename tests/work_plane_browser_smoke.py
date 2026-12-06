@@ -248,6 +248,56 @@ try:
             with page.expect_download() as result:page.locator('#save').click()
             path=Path(tmp)/'projected-sketch.ezcad';result.value.save_as(path)
             page.locator('#file').set_input_files(str(path));ready();check_projected(203.2)
+        # Reselect a work plane's source face after a later extrusion covers it.
+        page.once('dialog',lambda dialog:dialog.accept())
+        page.locator('#new').click();ready()
+        page.locator('[data-tool=rectangle]').click()
+        page.locator('#f_w').fill('2');page.locator('#f_h').fill('1');apply()
+        page.locator('[data-feature=extrude]').click()
+        page.locator('#f_distance').fill('1');apply()
+        base_id=page.evaluate('selected')
+        page.locator('[data-view=bottom]').click()
+        page.locator('#offset_datum').click();page.locator('#datum_graph_face').click()
+        page.locator('#f_offset').fill('1/4')
+        page.locator('#datum_graph_pick').click();click_world([0,0,0]);live();apply()
+        edited_id=page.evaluate('selected')
+        name=page.evaluate('(id)=>model.features.find(f=>f.id===id).name',edited_id)
+        assert abs(page.evaluate('(id)=>mesh.datums.find(d=>d.id===id).origin[2]',edited_id)+6.35)<1e-6
+        page.locator('[data-tool=rectangle]').click()
+        page.locator('#f_w').fill('1');page.locator('#f_h').fill('1/2')
+        page.locator('#f_offset').fill('1');apply()
+        page.locator('[data-feature=extrude]').click()
+        page.locator('#f_distance').fill('1');apply()
+        committed=page.evaluate('JSON.stringify(model)')
+        volume=page.evaluate('mesh.properties.volume')
+        # Show history explicitly, then cancel with no document or mesh change.
+        page.get_by_text(name,exact=True).dblclick()
+        page.locator('#datum_history_input').click()
+        page.wait_for_function("document.querySelector('#datum_history_note')?.textContent.startsWith('Showing geometry before')")
+        assert page.evaluate('selectionGeometry()!==mesh')
+        assert page.evaluate('selectionGeometry().projection_source')==base_id
+        assert abs(page.evaluate('selectionGeometry().properties.bounds[2]')-25.4)<1e-6
+        assert abs(page.evaluate('mesh.properties.bounds[2]')-50.8)<1e-6
+        page.locator('#cancel').click()
+        assert page.evaluate('selectionGeometry()===mesh')
+        assert page.evaluate('JSON.stringify(model)')==committed
+        # The pick button itself loads history, including the buried top face.
+        page.get_by_text(name,exact=True).dblclick()
+        page.locator('[data-view=top]').click()
+        page.locator('#datum_graph_pick').click()
+        page.wait_for_function("document.querySelector('#datum_history_note')?.textContent.startsWith('Showing geometry before')")
+        click_world([0,0,25.4]);live()
+        assert page.evaluate('draft.face_sources[0].source')==base_id
+        assert page.evaluate('JSON.stringify(model)')==committed
+        apply()
+        assert page.evaluate('selectionGeometry()===mesh')
+        assert abs(page.evaluate('mesh.properties.volume')-volume)<1e-6
+        assert abs(page.evaluate('(id)=>mesh.datums.find(d=>d.id===id).origin[2]',edited_id)-31.75)<1e-6
+        with tempfile.TemporaryDirectory() as tmp:
+            with page.expect_download() as result:page.locator('#save').click()
+            path=Path(tmp)/'reselected-datum.ezcad';result.value.save_as(path)
+            page.locator('#file').set_input_files(str(path));ready()
+            assert abs(page.evaluate('(id)=>mesh.datums.find(d=>d.id===id).origin[2]',edited_id)-31.75)<1e-6
         assert not errors,errors
         browser.close()
     print('PASS: graphical face offset and midplane, exact preview, upstream regeneration and native reopen')
