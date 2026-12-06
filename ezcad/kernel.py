@@ -154,7 +154,14 @@ def materialize_part_datums(model, source_cache=None):
     def project_native(row,index,plane):
         from .projection import project_edges
         shape,context=source_shape(row,index)
-        return project_edges(shape,context,[row['ref']],plane)[0]
+        result=project_edges(shape,context,[row['ref']],plane)[0]
+        if result['kind'] in ('line','point'):
+            # The same native endpoint order used for datum and 3D sketch
+            # picks, not the incidental orientation of a regenerated edge.
+            vertices=resolve_edge(row,index)
+            local=[plane.toLocalCoords(p) for p in vertices]
+            result['points']=[[p.x,p.y] for p in local]
+        return result
 
     return materialize(features, resolve_face, resolve_edge, resolve_native_face, resolve_native_edge, project_native)
 
