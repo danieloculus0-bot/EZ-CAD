@@ -114,3 +114,35 @@ class GraphicalWorkPlanes(unittest.TestCase):
         doc['features'][3]['plane_source']={'datum_ref':'missing'}
         with self.assertRaisesRegex(ValueError,'earlier active'):
             preview(doc)
+
+    def test_coplanar_edges_regenerate_and_reject_skew(self):
+        doc=base();data=preview(doc)
+        def edge(role):
+            ref=next(v for v in data['edge_refs'] if v['topology']['role']==list(role))
+            return {'source':'e','ref':ref}
+        a=edge(('mid','min','max'))
+        b=edge(('mid','max','max'))
+        c=edge(('min','mid','max'))
+        skew=edge(('min','mid','min'))
+        for second in (b,c):
+            candidate=json.loads(json.dumps(doc))
+            candidate['features'].append(dict(datum('edges','coplanar_edges',[]),edge_sources=[a,second]))
+            for height in (10,20):
+                candidate['features'][1]['distance']=height
+                frame=next(x for x in preview(candidate)['datums'] if x['id']=='edges')
+                self.assertAlmostEqual(frame['origin'][2],height)
+                self.assertAlmostEqual(abs(frame['normal'][2]),1)
+        for second,message in ((a,'distinct'),(skew,'skew')):
+            candidate={**doc,'features':doc['features']+[dict(datum('edges','coplanar_edges',[]),edge_sources=[a,second])]}
+            with self.assertRaisesRegex(ValueError,message):
+                preview(candidate)
+
+    def test_coplanar_supporting_lines(self):
+        import cadquery as cq
+        from ezcad.datum import coplanar_edge_plane
+        v=cq.Vector
+        with self.assertRaisesRegex(ValueError,'Collinear'):
+            coplanar_edge_plane(v(0,0,0),v(1,0,0),v(2,0,0),v(3,0,0))
+        p=coplanar_edge_plane(v(0,0,0),v(1,0,0),v(2,2,2),v(3,2,2))
+        self.assertAlmostEqual(abs(p.zDir.y),2**-.5)
+        self.assertAlmostEqual(abs(p.zDir.z),2**-.5)
