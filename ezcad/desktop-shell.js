@@ -304,7 +304,7 @@ async function toggleGround(id){
 function componentPatternPanel(seed,record=null){
     if(blocked())return;
     const base=model,host=$('form'),id=record?.id||uid();
-    host.innerHTML='<section id="cp_panel"><h3>Component Pattern</h3><label>Type<select id="cp_kind"><option value="rectangular">Rectangular</option><option value="circular">Circular</option></select></label><div id="cp_fields"></div><p id="cp_result" role="status"></p><div class="actions"><button id="cp_apply" class="primary">Apply pattern</button><button id="cp_cancel">Cancel</button></div></section>';
+    host.innerHTML='<section id="cp_panel"><h3>Component Pattern</h3><label>Type<select id="cp_kind"><option value="rectangular">Rectangular</option><option value="circular">Circular</option><option value="hole">Follow hole pattern</option></select></label><div id="cp_fields"></div><p id="cp_result" role="status"></p><div class="actions"><button id="cp_apply" class="primary">Apply pattern</button><button id="cp_cancel">Cancel</button></div></section>';
     const panel=$('cp_panel'),active=()=>model===base&&$('cp_panel')===panel;
     const report=t=>{if(active())$('cp_result').textContent=t};
     $('cp_kind').value=record?.kind||'rectangular';
@@ -321,6 +321,19 @@ function componentPatternPanel(seed,record=null){
             field('cp_plane','Pattern plane',record?.plane||'XY',['XY','XZ','YZ']);
             field('cp_nx','First direction count',record?.nx||2);field('cp_ny','Second direction count',record?.ny||1);
             field('cp_dx','First direction spacing ('+unit+')',displayLength(record?.dx??25.4));field('cp_dy','Second direction spacing ('+unit+')',displayLength(record?.dy??25.4));
+        }else if($('cp_kind').value==='hole'){
+            const drivers=base.features.filter(f=>f.id!==seed.id&&f.type==='component'&&!f.suppressed&&!f.pattern_owner&&!f.parent&&(f.document?.features||[]).some(p=>['linear_pattern','circular_pattern'].includes(p.type)&&!p.suppressed));
+            field('cp_driver','Hole-pattern component',record?.driver||drivers[0]?.id||'',drivers.map(f=>f.id));
+            const driver=$('cp_driver');
+            for(const o of driver.options)o.textContent=drivers.find(f=>f.id===o.value)?.name||o.value;
+            field('cp_feature','Native hole pattern','',[]);
+            const feature=$('cp_feature');
+            function choices(){feature.replaceChildren();const doc=drivers.find(f=>f.id===driver.value)?.document;
+                for(const p of doc?.features||[]){if(p.suppressed||!['linear_pattern','circular_pattern'].includes(p.type)||!doc.features.some(h=>h.id===p.source&&h.type==='hole'&&!h.suppressed))continue;
+                    const o=document.createElement('option');o.value=p.id;o.textContent=p.name||p.id;feature.append(o)}
+                if([...feature.options].some(o=>o.value===record?.feature))feature.value=record.feature;
+            }
+            driver.onchange=choices;choices();
         }else{
             field('cp_axis','Origin axis',record?.axis||'Z',['X','Y','Z']);field('cp_count','Occurrence count',record?.count||4);
             field('cp_angle','Total angle (degrees)',record?.angle??360);
@@ -331,7 +344,7 @@ function componentPatternPanel(seed,record=null){
     $('cp_apply').onclick=async()=>{
         if(!active()||blocked())return;
         const kind=$('cp_kind').value;
-        const rec=kind==='rectangular'?{id,seed:seed.id,kind,plane:$('cp_plane').value,nx:Number($('cp_nx').value),ny:Number($('cp_ny').value),dx:parseLength($('cp_dx').value),dy:parseLength($('cp_dy').value)}:{id,seed:seed.id,kind,axis:$('cp_axis').value,count:Number($('cp_count').value),angle:Number($('cp_angle').value),center_mm:[0,0,0]};
+        const rec=kind==='rectangular'?{id,seed:seed.id,kind,plane:$('cp_plane').value,nx:Number($('cp_nx').value),ny:Number($('cp_ny').value),dx:parseLength($('cp_dx').value),dy:parseLength($('cp_dy').value)}:kind==='hole'?{id,seed:seed.id,kind,driver:$('cp_driver').value,feature:$('cp_feature').value}:{id,seed:seed.id,kind,axis:$('cp_axis').value,count:Number($('cp_count').value),angle:Number($('cp_angle').value),center_mm:[0,0,0]};
         if(Object.values(rec).some(x=>typeof x==='number'&&!Number.isFinite(x))){report('Enter valid pattern dimensions');return}
         const next=copy(base);next.component_patterns=(next.component_patterns||[]).filter(p=>p.id!==id);next.component_patterns.push(rec);
         $('cp_apply').disabled=true;
