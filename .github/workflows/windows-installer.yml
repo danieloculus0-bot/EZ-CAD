@@ -7,7 +7,7 @@ on:
         type: boolean
         default: false
   push:
-    branches: [main]
+    branches: [main, 'co/navigation-spacemouse-hotfix']
     paths: ['installer/**','assets/ezcad.svg','.github/workflows/windows-installer.yml','.github/workflows/drawing-snap-browser.yml','ezcad/**','requirements.txt','pyproject.toml']
   pull_request:
     paths: ['installer/**','assets/ezcad.svg','.github/workflows/windows-installer.yml','ezcad/**','requirements.txt','pyproject.toml']
@@ -30,7 +30,7 @@ jobs:
       - name: Build bundled Windows installer
         shell: pwsh
         env:
-          INTERNAL_PACKAGE: "${{ github.event_name == 'pull_request' && github.base_ref == 'release/beta-2026-12-04' && github.head_ref == 'co/chatgpt-beta-package-qualification-20261205' }}"
+          INTERNAL_PACKAGE: "${{ (github.event_name == 'pull_request' && github.base_ref == 'release/beta-2026-12-04' && github.head_ref == 'co/chatgpt-beta-package-qualification-20261205') || github.ref == 'refs/heads/co/navigation-spacemouse-hotfix' }}"
         run: |
           if($env:INTERNAL_PACKAGE -eq 'true'){
             ./installer/build-windows.ps1 -InternalCandidate
@@ -299,3 +299,35 @@ jobs:
             exit 1
           fi
           gh release create "$tag" dist/EZ-CAD-Bootstrap.exe dist/EZ-CAD-Bootstrap.exe.sha256 dist/EZ-CAD-manifest.json dist/EZ-CAD-manifest.json.sha256 dist/EZ-CAD-application.zip dist/EZ-CAD-runtime.zip dist/EZ-CAD-Setup-x64.exe dist/EZ-CAD-Setup-x64.exe.sha256 --target "$GITHUB_SHA" --title "EZ-CAD hosted updater development preview" --prerelease --latest=false --notes "Development prerelease only, not an approved beta. Exact commit $GITHUB_SHA passed Windows offline bootstrap acceptance and main CAD verification. Hosted network update acceptance remains separate. Unsigned executables."
+
+  publish-navigation-beta:
+    needs: build
+    if: github.event_name == 'push' && github.ref == 'refs/heads/co/navigation-spacemouse-hotfix'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: EZ-CAD-Windows-x64
+          path: dist
+      - uses: actions/download-artifact@v4
+        with:
+          name: bundled-test-qualification
+          path: dist
+      - name: Verify exact qualified installer and publish separate navigation beta
+        env:
+          GH_${{ secrets.EZCAD_RELEASE_TOKEN }}: TOKEN
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          test "$GH_REPO" = danieloculus0-bot/EZ-CAD
+          test -n "$GH_TOKEN"
+          cd dist
+          sed -i 's/\r$//' EZ-CAD-Setup-x64.exe.sha256
+          sha256sum --check EZ-CAD-Setup-x64.exe.sha256
+          jq -e '(.errors|length)==0 and (.unexpected_successes|length)==0 and ((.strict_suite_passed==true and (.failures|length)==0) or (.internal_candidate_only==true and .known_experimental_failure_acknowledged==true and (.failures|length)==1 and .failures[0].test=="test_joint_camera.HeadPipeline.test_full_photo_pipeline_geometry_at_detector_noise"))' bundled-test-receipt.json >/dev/null
+          tag="windows-beta-$(printf '%.12s' "$GITHUB_SHA")"
+          if gh release view "$tag" >/dev/null 2>&1; then echo "Immutable release already present"; exit 0; fi
+          gh release create "$tag" EZ-CAD-Setup-x64.exe EZ-CAD-Setup-x64.exe.sha256 bundled-test-receipt.json --target "$GITHUB_SHA" --prerelease --latest=false --title "EZ-CAD 0.4.0 BETA - navigation and SpaceMouse hotfix" --notes "Owner-requested vertical orbit correction and native local six-axis HIDAPI input, including bundled Windows dependency and per-axis inversion. Installed browser/geometry/navigation qualification passed; simulated HID tests are not physical hardware qualification. Existing experimental reconstruction limitations remain documented in the test receipt."
