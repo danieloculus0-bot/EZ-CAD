@@ -1,4 +1,5 @@
 """Real-browser smoke for native snap dimensions; synthetic geometry only."""
+import copy
 import json
 import subprocess
 import sys
@@ -790,6 +791,60 @@ try:
         for field in ('hole_dimensions','hole_locations'):
             assert repaired.value.request.post_data_json['drawing'][field]==[dict(setup[field][0],feature_id='replacement-hole')]
         expect(he.locator('[data-broken-hole-reference]')).to_have_count(0)
+        expect(he.get_by_role('button',name='Export PDF',exact=True)).to_be_enabled()
+        # Second revision breaks both an authored hole and its point dimension.
+        data=repaired.value.json()
+        refs=[t for t in data['point_targets'] if t.get('feature_id')=='replacement-hole']
+        left=next(t for t in refs if t['kind']=='tangent_left')
+        right=next(t for t in refs if t['kind']=='tangent_right')
+        setup['hole_dimensions']=[dict(setup['hole_dimensions'][0],feature_id='replacement-hole')]
+        setup['hole_locations']=[dict(setup['hole_locations'][0],feature_id='replacement-hole')]
+        setup['point_dimensions']=[dict(id='rim-width',view=left['view'],direction='horizontal',
+            first=dict(feature_id=left['feature_id'],role=left['role'],t=left['t']),
+            second=dict(feature_id=right['feature_id'],role=right['role'],t=right['t']),
+            at=[left['point'][0],left['point'][1]+.4],precision=3,plus=.002,minus=.001)]
+        with hp.expect_response(lambda r:'/api/drawing' in r.url and r.request.method=='POST') as loaded:
+            he.locator('input[accept=".EZdrw,.json,application/json"]').set_input_files(dict(name='mixed.json',mimeType='application/json',buffer=json.dumps(setup).encode()))
+        assert loaded.value.ok
+        he.get_by_role('button',name='Edit source model',exact=True).click()
+        plate['features'][-1]['id']='replacement-two'
+        assert hp.evaluate('(m)=>commit(m,null)',plate)
+        with hp.expect_response(lambda r:'/api/drawing' in r.url and r.request.method=='POST') as stale:
+            hp.get_by_role('button',name='Drawing sheet editor').click()
+        assert not stale.value.ok
+        he.get_by_role('button',name='Repair all drawing references',exact=True).click()
+        hub=he.get_by_role('dialog',name='Repair drawing references')
+        with hp.expect_response(lambda r:'/api/drawing' in r.url and r.request.method=='POST') as holes:
+            hub.get_by_role('button',name='Stage hole reference repair').click()
+        assert holes.value.ok
+        hr=he.get_by_role('dialog',name='Repair hole references')
+        rim=next(t for t in holes.value.json()['snap_targets'] if t['feature_id']=='replacement-two')
+        xy=hr.locator('[data-hole-repair-projection]').evaluate('(s,p)=>{const q=new DOMPoint(...p).matrixTransform(s.getScreenCTM());return [q.x,q.y]}',rim['center'])
+        for ident in ('diameter','baseline'):
+            hr.get_by_label('Hole dimension to repair').select_option(ident)
+            hr.get_by_label('Hole reference to replace').select_option('feature_id')
+            hp.mouse.click(*xy)
+        hr.get_by_role('button',name='Stage repaired hole references').click()
+        expect(he.get_by_role('button',name='Export PDF',exact=True)).to_be_disabled()
+        with hp.expect_response(lambda r:'/api/drawing' in r.url and r.request.method=='POST') as points:
+            hub.get_by_role('button',name='Stage point reference repair').click()
+        assert points.value.ok
+        pr=he.get_by_role('dialog',name='Repair dimension references')
+        for field,kind in (('first','tangent_left'),('second','tangent_right')):
+            target=next(t for t in points.value.json()['point_targets'] if t.get('feature_id')=='replacement-two' and t['kind']==kind)
+            pr.get_by_label('Reference to replace').select_option(field)
+            xy=pr.locator('[data-repair-projection]').evaluate('(s,p)=>{const q=new DOMPoint(...p).matrixTransform(s.getScreenCTM());return [q.x,q.y]}',target['point'])
+            hp.mouse.click(*xy)
+        pr.get_by_role('button',name='Stage repaired point references').click()
+        with hp.expect_response(lambda r:'/api/drawing' in r.url and r.request.method=='POST') as all_fixed:
+            hub.get_by_role('button',name='Validate and apply all repairs').click()
+        assert all_fixed.value.ok
+        submitted=all_fixed.value.request.post_data_json['drawing']
+        for field in ('hole_dimensions','hole_locations'):
+            assert submitted[field]==[dict(setup[field][0],feature_id='replacement-two')]
+        expected=copy.deepcopy(setup['point_dimensions'][0])
+        for key in ('first','second'):expected[key]['feature_id']='replacement-two'
+        assert submitted['point_dimensions']==[expected]
         expect(he.get_by_role('button',name='Export PDF',exact=True)).to_be_enabled()
         hp.close()
         # Cursor placement and independent projected-view alignment.
