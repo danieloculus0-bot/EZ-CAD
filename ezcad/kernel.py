@@ -1,5 +1,9 @@
 """EZ-CAD geometry engine. All model dimensions are in millimetres."""
 import math
+import hashlib
+import json
+from collections import OrderedDict
+from threading import RLock
 import cadquery as cq
 from cadquery import exporters
 from .advanced import path_points, path_wire, loft_solid
@@ -102,6 +106,62 @@ def materialize_constrained_regions(sketch):
     rows=retain_line_region_ids(sketch.get('region_materialized_entities',sketch['region_entities']),sketch['regions'],expanded,rows)
     return {**sketch,'region_entities':entities,'region_materialized_entities':expanded,'regions':rows,'region_partition':True}
 
+# Keep the first cache deliberately conservative. Assembly/surface/sheet/hybrid
+# engines and imported geometry have their own dependencies and are not cached.
+_CACHE_NATIVE_TYPES = frozenset({
+    'sketch', 'path', 'datum_plane', 'datum_point', 'datum_axis',
+    'extrude', 'revolve', 'sweep', 'loft', 'rib', 'web', 'emboss',
+    'boundary_fill', 'split_body', 'press_pull', 'offset_face', 'body_boolean',
+    'hole', 'linear_pattern', 'circular_pattern', 'mirror', 'move_copy',
+    'scale', 'draft', 'fillet', 'chamfer', 'shell',
+})
+_REBUILD_CACHE_MAX = 32
+_REBUILD_CACHE = OrderedDict()
+_REBUILD_CACHE_LOCK = RLock()
+
+
+def _rebuild_cache_key(model):
+    """Return a content key only for self-contained, ordinary native parts."""
+    if model.get('version') != 1 or any(model.get(k) for k in (
+            'closed_loop', 'assembly_mates', 'hardware_mates', 'sheet_flat_view')):
+        return None
+    features = model.get('features', [])
+    if not isinstance(features, list) or any(
+            not isinstance(f, dict) or f.get('type') not in _CACHE_NATIVE_TYPES
+            for f in features):
+        return None
+    try:
+        payload = json.dumps(model, sort_keys=True, separators=(',', ':'),
+                             allow_nan=False).encode('utf-8')
+    except (ValueError, TypeError):
+        return None
+    return hashlib.sha256(payload).digest()
+
+
+def clear_rebuild_cache():
+    """Clear cached BREP snapshots (also used by cold benchmark tests)."""
+    with _REBUILD_CACHE_LOCK:
+        _REBUILD_CACHE.clear()
+
+
+def _cached_rebuild(model, key):
+    # Never return the cached OCCT object itself. Tessellation, placement and
+    # other downstream consumers can mutate a Shape's wrapped geometry.
+    with _REBUILD_CACHE_LOCK:
+        if key in _REBUILD_CACHE:
+            snapshot = _REBUILD_CACHE[key]
+            _REBUILD_CACHE.move_to_end(key)
+            return None if snapshot is None else snapshot.copy()
+    shape = _rebuild_resolved(model)
+    snapshot = None if shape is None else shape.copy()
+    with _REBUILD_CACHE_LOCK:
+        _REBUILD_CACHE[key] = snapshot
+        _REBUILD_CACHE.move_to_end(key)
+        while len(_REBUILD_CACHE) > _REBUILD_CACHE_MAX:
+            _REBUILD_CACHE.popitem(last=False)
+    return shape
+
+
 def rebuild(model, projection_receipts=None, holes=None):
     """Regenerate the model. ``holes``, if a dict, receives each hole
     feature resolved to the concrete entry offset and depth actually cut."""
@@ -116,6 +176,16 @@ def rebuild(model, projection_receipts=None, holes=None):
         from .hardware import refresh_hardware
         model=refresh_hardware(model)
     model, _ = resolve_parameters(model)
+    # Only receipt-free, deterministic native documents are eligible. Resolve
+    # parameters before keying so linked dimensions cannot return stale shapes.
+    if projection_receipts is None and holes is None:
+        key = _rebuild_cache_key(model)
+        if key is not None:
+            return _cached_rebuild(model, key)
+    return _rebuild_resolved(model, projection_receipts, holes)
+
+
+def _rebuild_resolved(model, projection_receipts=None, holes=None):
     from .surfaces import active as surface_active, rebuild as surface_rebuild
     if surface_active(model):return surface_rebuild(model)
     from .sheetmetal import active as sheet_active, build as sheet_build
