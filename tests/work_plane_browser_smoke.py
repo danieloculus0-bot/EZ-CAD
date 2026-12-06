@@ -179,6 +179,36 @@ try:
         page.wait_for_function("document.querySelector('#spatial_result')?.textContent==='Angle: 90°'")
         page.locator('#spatial_back').click()
         assert page.locator('#native_inspection_result').count()==1
+        # Native 3D sketch: snap opposite block corners, then draw on Front.
+        page.locator('#back').click()
+        page.locator('[data-feature=path]').click()
+        page.locator('[data-view=top]').click()
+        click_world([38.1,50.8,304.8])
+        page.locator('[data-view=bottom]').click()
+        click_world([-38.1,-50.8,0])
+        page.wait_for_function("document.querySelector('#spatial_sketch_note')?.textContent.includes('13 in total length')")
+        page.locator('#spatial_sketch_plane').select_option('origin:XZ')
+        page.locator('#spatial_sketch_normal').click()
+        click_world([76.2,0,0])
+        page.wait_for_function("document.querySelector('#spatial_sketch_count')?.textContent==='3 vertices' && !document.querySelector('#apply')?.disabled")
+        apply()
+        path_id=page.evaluate('selected')
+        def check_path(height):
+            receipt=page.evaluate('(id)=>mesh.spatial_paths.find(p=>p.id===id)',path_id)
+            a,b,c=receipt['points']
+            assert abs(a[2]-height)<1e-6 and abs(b[2])<1e-6
+            assert abs(c[1])<1e-7 and abs(c[0]-76.2)<2
+            refs=page.evaluate('(id)=>model.features.find(f=>f.id===id).path_sources',path_id)
+            assert refs[0]['source']==refs[1]['source']
+            assert refs[2]['origin_plane']=='XZ'
+            assert [r['id'] for r in refs]==receipt['vertex_ids']
+        check_path(304.8)
+        page.get_by_text('Extrude 1',exact=True).dblclick()
+        page.locator('#f_distance').fill('6');apply();check_path(152.4)
+        with tempfile.TemporaryDirectory() as tmp:
+            with page.expect_download() as result:page.locator('#save').click()
+            path=Path(tmp)/'spatial-sketch.ezcad';result.value.save_as(path)
+            page.locator('#file').set_input_files(str(path));ready();check_path(152.4)
         assert not errors,errors
         browser.close()
     print('PASS: graphical face offset and midplane, exact preview, upstream regeneration and native reopen')
