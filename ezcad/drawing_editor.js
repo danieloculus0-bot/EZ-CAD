@@ -158,7 +158,7 @@ async function openEditor(initial=null){
   let dragging=false;
   const undoBtn=btn('Undo drawing',()=>restoreHistory(undoHistory,redoHistory));
   const redoBtn=btn('Redo drawing',()=>restoreHistory(redoHistory,undoHistory));
-  function syncHistory(){undoBtn.disabled=busy||dragging||!undoHistory.length;redoBtn.disabled=busy||dragging||!redoHistory.length;repairSource.disabled=busy||dragging||!pointDimensions.length;repairHoles.disabled=busy||dragging||!(holeDimensions.length||holeLocations.length);if(window.EZWorkspace.active===workspace)workspace.changed();}
+  function syncHistory(){undoBtn.disabled=busy||dragging||!undoHistory.length;redoBtn.disabled=busy||dragging||!redoHistory.length;repairSource.disabled=busy||dragging||!pointDimensions.length;repairHoles.disabled=busy||dragging||!(holeDimensions.length||holeLocations.length);repairAux.disabled=busy||dragging||!auxiliaryViews.some(a=>a.kind==='inclined');if(window.EZWorkspace.active===workspace)workspace.changed();}
   function remember(stack,state){stack.push(state);while(stack.length>24)stack.shift();}
   function resetHistory(){undoHistory.length=redoHistory.length=0;syncHistory();}
   async function restoreHistory(from,to){
@@ -812,7 +812,83 @@ async function openEditor(initial=null){
     dim.onchange=fields;field.onchange=redraw;svg.addEventListener('click',click);
     fields();dialog.showModal();
   }
-  async function repairPointReferences(preferredId=null){
+  async function repairAuxiliarySource(){
+    if(busy||closed||dragging||!last||overlay.querySelector('[data-reference-repair]'))return;
+    const inclined=auxiliaryViews.filter(a=>a.kind==='inclined');
+    if(!inclined.length)return;
+    cancelSnap();closeMenu();busy=true;syncHistory();
+    let data;
+    try{
+      // A stale auxiliary cannot itself be rendered. Use only the fresh
+      // orthographic projection to select a replacement parent edge.
+      data=await (await call('DRAWING_PREVIEW',{...options(),auxiliary_views:[],point_dimensions:[],hole_dimensions:[],hole_locations:[],drawing_sketch:[],dimensions:[]})).json();
+      if(closed)return;
+    }catch(err){note.textContent='Cannot prepare auxiliary source repair: '+err.message;return;}
+    finally{busy=false;syncHistory();}
+    const parsed=new DOMParser().parseFromString(data.svg,'image/svg+xml');
+    if(parsed.querySelector('parsererror')){note.textContent='Invalid repair projection';return;}
+    const dialog=document.createElement('dialog');dialog.dataset.referenceRepair='true';dialog.setAttribute('aria-label','Repair auxiliary source');
+    dialog.style.cssText='width:min(95vw,1100px);max-height:95vh;background:#20282c;color:#eee;border:1px solid #617568;border-radius:6px;padding:12px;overflow:auto';
+    const heading=document.createElement('h3');heading.textContent='Repair auxiliary source';
+    const help=document.createElement('p');help.textContent='Choose an auxiliary view, then select its replacement straight parent edge. Dependent dimensions must be explicitly reselected.';
+    const select=document.createElement('select');select.setAttribute('aria-label','Auxiliary view to repair');
+    for(const a of inclined){const o=document.createElement('option');o.value=a.label;o.textContent='AUXILIARY '+a.label;select.append(o);}
+    const message=document.createElement('p');message.setAttribute('role','status');
+    const svg=document.importNode(parsed.documentElement,true);svg.dataset.auxiliaryRepairProjection='true';
+    svg.style.cssText='display:block;width:100%;height:auto;background:white;cursor:crosshair';
+    const layer=document.createElementNS(NS,'g');layer.setAttribute('pointer-events','none');svg.append(layer);
+    const candidates=(data.point_targets||[]).filter(t=>t.kind==='midpoint'&&Array.isArray(t.edge)&&data.view_frames[t.view]).map(t=>{
+      const f=data.view_frames[t.view];return {view:t.view,edge:t.edge,points:t.edge.map(([x,y])=>[f.origin[0]+x*f.scale/25.4,f.origin[1]-y*f.scale/25.4])};
+    });
+    let selected=null;
+    function redraw(){
+      layer.replaceChildren();apply.disabled=!selected||busy;
+      if(!selected)return;
+      const [a,b]=selected.points,e=document.createElementNS(NS,'line');
+      for(const [k,v] of Object.entries({x1:a[0],y1:a[1],x2:b[0],y2:b[1],stroke:'#e09b12','stroke-width':'.035'}))e.setAttribute(k,v);
+      layer.append(e);
+    }
+    svg.addEventListener('click',e=>{
+      if(busy||e.button!==0)return;
+      const m=svg.getScreenCTM();if(!m)return;
+      const q=new DOMPoint(e.clientX,e.clientY).matrixTransform(m.inverse());
+      const hits=candidates.map(c=>{const [a,b]=c.points,dx=b[0]-a[0],dy=b[1]-a[1],t=Math.max(0,Math.min(1,((q.x-a[0])*dx+(q.y-a[1])*dy)/(dx*dx+dy*dy)));return {c,d:Math.hypot(q.x-a[0]-t*dx,q.y-a[1]-t*dy)};}).sort((a,b)=>a.d-b.d);
+      selected=hits.length&&hits[0].d<=10/Math.max(.001,Math.hypot(m.a,m.b))&&!(hits.length>1&&Math.abs(hits[0].d-hits[1].d)<1e-7)?hits[0].c:null;
+      message.textContent=selected?'Selected '+selected.view+' edge. Continue to validate.':'Select an unambiguous visible straight edge.';
+      redraw();
+    });
+    const apply=btn('Continue auxiliary repair',async()=>{
+      if(!selected||busy)return;
+      const old=inclined.find(a=>a.label===select.value),view='AUXILIARY '+old.label;
+      const spec={view:selected.view,edge:clone(selected.edge),reverse:old.spec.reverse};
+      const next=auxiliaryViews.map(a=>a.label===old.label?{...a,spec}:a);
+      const dependent=pointDimensions.filter(d=>d.view===view);
+      if(!dependent.length){
+        apply.disabled=cancel.disabled=select.disabled=true;
+        const ok=await refresh(block,sheet,dimensions,ledger,annotations,scale,displayMode,section,detail,breakView,holeDimensions,holeLocations,pointDimensions,!sourceStale,viewOffsets,balloonPositions,next);
+        if(ok){dialog.close();note.textContent='Auxiliary source repaired; review and save.';}
+        else{message.textContent=note.textContent;apply.disabled=cancel.disabled=select.disabled=false;}
+        return;
+      }
+      busy=true;syncHistory();apply.disabled=cancel.disabled=select.disabled=true;
+      let preview;
+      try{
+        preview=await (await call('DRAWING_PREVIEW',{...options(),auxiliary_views:next,point_dimensions:[]},pointDimensions)).json();
+        if(closed)return;
+      }catch(err){message.textContent=err.message;apply.disabled=cancel.disabled=select.disabled=false;return;}
+      finally{busy=false;syncHistory();}
+      dialog.close();dialog.remove();
+      await repairPointReferences(dependent[0].id,{preview,next,view,spec});
+    });
+    const cancel=btn('Cancel auxiliary repair',()=>dialog.close());
+    apply.disabled=true;
+    select.onchange=()=>{selected=null;redraw();};
+    dialog.addEventListener('cancel',e=>{if(busy)e.preventDefault();});
+    dialog.addEventListener('close',()=>dialog.remove(),{once:true});
+    const controls=document.createElement('div');controls.style.cssText='display:flex;gap:8px;align-items:center';controls.append(select,apply,cancel);
+    dialog.append(heading,help,controls,message,svg);overlay.append(dialog);dialog.showModal();
+  }
+  async function repairPointReferences(preferredId=null,auxRepair=null){
     if(busy||closed||dragging||!last||!pointDimensions.length||overlay.querySelector('[data-reference-repair]'))return;
     const eligible=pointDimensions.filter(d=>d.direction!=='circle_diameter');
     if(!eligible.length){note.textContent='No supported point or angular dimensions to repair';return;}
@@ -821,14 +897,21 @@ async function openEditor(initial=null){
     try{
       // Omit only projected point dimensions. Never replace the real drawing
       // with this incomplete preview or allow it into manufacturing exports.
-      data=await (await call('DRAWING_PREVIEW',{...options(),point_dimensions:[]},pointDimensions)).json();
+      data=auxRepair?auxRepair.preview:await (await call('DRAWING_PREVIEW',{...options(),point_dimensions:[]},pointDimensions)).json();
       if(closed)return;
     }catch(err){note.textContent='Cannot prepare repair geometry: '+err.message;return;}
     finally{busy=false;syncHistory();}
     const parsed=new DOMParser().parseFromString(data.svg,'image/svg+xml');
     if(parsed.querySelector('parsererror')){note.textContent='Invalid repair projection';return;}
     referenceIssues=data.point_reference_issues||[];updateSourceState();renderBrowser(last);
-    const staged=clone(pointDimensions),changedFields=new Set();
+    const staged=clone(pointDimensions),changedFields=new Set(),required=new Set();
+    if(auxRepair){for(const d of staged.filter(d=>d.view===auxRepair.view)){
+      d.auxiliary_ref=clone(auxRepair.spec);
+      for(const field of (d.direction==='angular'?['vertex','first','second']:['first','second'])){
+        required.add(JSON.stringify([d.id,field]));
+        if(!referenceIssues.some(i=>i.id===d.id&&i.field===field))referenceIssues.push({id:d.id,field,message:'Reselect witness after changing auxiliary source'});
+      }
+    }}
     const dialog=document.createElement('dialog');dialog.dataset.referenceRepair='true';
     dialog.setAttribute('aria-label','Repair dimension references');
     dialog.style.cssText='width:min(95vw,1100px);max-height:95vh;background:#20282c;color:#eee;border:1px solid #617568;border-radius:6px;padding:12px;overflow:auto';
@@ -861,7 +944,7 @@ async function openEditor(initial=null){
         marker.setAttribute('fill',canonical(pointReference(r))===canonical(ref)?'#e09b12':'#e6f5ff');
         marker.setAttribute('pointer-events','none');layer.append(marker);
       }
-      apply.disabled=!pending.size;
+      apply.disabled=!pending.size||[...required].some(k=>!changedFields.has(k));
       diagnostics.replaceChildren();
       for(const issue of referenceIssues){const li=document.createElement('li');li.dataset.issueField=issue.field;li.dataset.issueId=issue.id;const stagedField=changedFields.has(fieldKey(issue.id,issue.field));li.textContent=(stagedField?'STAGED · ':'BROKEN · ')+issue.id+' / '+issue.field+': '+issue.message;li.style.color=stagedField?'#a7cfa3':'#ffd27a';diagnostics.append(li);}
       for(const o of field.options){const key=o.value;o.textContent=(unresolved(current.id,key)?'BROKEN · ':changedFields.has(fieldKey(current.id,key))?'STAGED · ':'')+(key==='vertex'?'Angle vertex':key==='first'?'First witness point':'Second witness point');}
@@ -887,10 +970,10 @@ async function openEditor(initial=null){
       const d=active();d[field.value]=pointReference(r);pending.add(d.id);changedFields.add(fieldKey(d.id,field.value));const next=keys(d).find(k=>unresolved(d.id,k));if(next)field.value=next;drawTargets();
     }
     const apply=btn('Apply repaired references',async()=>{
-      if(busy||!pending.size)return;
+      if(busy||!pending.size||[...required].some(k=>!changedFields.has(k)))return;
       apply.disabled=cancel.disabled=dim.disabled=field.disabled=true;
       const ok=await refresh(block,sheet,dimensions,ledger,annotations,scale,displayMode,section,detail,breakView,
-        holeDimensions,holeLocations,staged,!sourceStale);
+        holeDimensions,holeLocations,staged,!sourceStale,viewOffsets,balloonPositions,auxRepair?.next||auxiliaryViews);
       if(ok){dialog.close();note.textContent='Drawing references repaired; review and save.';}
       else{message.textContent='Repair not accepted: '+note.textContent+'. Repair remaining references and retry.';apply.disabled=cancel.disabled=dim.disabled=field.disabled=false;}
     });
@@ -1584,7 +1667,7 @@ async function openEditor(initial=null){
   const dimensionTools=[btn('Add dimension',()=>dimensionDialog()),btn('Point dimension',()=>pointDialog()),btn('Angular dimension',()=>pointDialog(null,'angular')),btn('Hole diameter',()=>holeDialog()),btn('Grouped hole callout',()=>beginHoleGroup()),btn('Manufacturing hole callout',()=>beginSnap('manufacturing')),btn('Hole radius',()=>beginSnap('radius')),btn('Hole location / spacing',()=>locationDialog())];
   const annotationTools=[btn('GD&T frame',()=>gdtDialog('frame')),btn('Datum',()=>gdtDialog('datum')),btn('Manufacturing note',()=>gdtDialog('note')),btn('General tolerances',()=>gdtDialog('general_tolerance')),btn('Surface finish',()=>gdtDialog('surface_finish'))];
   const template=btn('Save template',saveTemplate),save=btn('Save drawing setup',()=>saveSetup()),nativeSave=btn('Save native drawing',()=>saveSetup(true)),load=btn('Load template / setup',()=>loadInput.click()),closeButton=btn('Close',close);
-  const editSource=btn('Edit source model',suspend),retrySource=btn('Regenerate drawing',()=>{if(!busy&&!closed)refresh();}),repairSource=btn('Repair dimension references',()=>repairPointReferences()),repairHoles=btn('Repair hole references',()=>repairHoleReferences());
+  const editSource=btn('Edit source model',suspend),retrySource=btn('Regenerate drawing',()=>{if(!busy&&!closed)refresh();}),repairSource=btn('Repair dimension references',()=>repairPointReferences()),repairHoles=btn('Repair hole references',()=>repairHoleReferences()),repairAux=btn('Repair auxiliary source',repairAuxiliarySource);
   const outputs=[btn('Export SVG',()=>exportFile('ANSI_'+sheet+'_SVG')),btn('Export PDF',()=>exportFile('ANSI_'+sheet+'_PDF')),btn('Export DXF',()=>exportFile('ANSI_'+sheet+'_DXF')),btn('Export BOM CSV',()=>exportFile('BOM_CSV')),btn('Export inspection CSV',()=>exportFile('INSPECTION_CSV')),btn('Export native FAI',()=>exportFile('FAIR_NATIVE_ZIP'))];
   const fitButton=btn('Fit sheet',fitSheet),zoomIn=btn('Zoom in',()=>{const r=paper.getBoundingClientRect();zoomAt(1.25,r.x+r.width/2,r.y+r.height/2)}),zoomOut=btn('Zoom out',()=>{const r=paper.getBoundingClientRect();zoomAt(.8,r.x+r.width/2,r.y+r.height/2)});
   workspace.group('Place Views',[baseViewBtn,projectedViewBtn,flexibleBtn,isoViewBtn,sectionBtn,detailBtn,breakBtn,multiSection,multiDetail,inclinedView,removeSection,removeDetail,removeBreak,clearAux,resetViews],['◫','◫','▤','◫','◫','◉','≋','◫','◉','◫','×','×','×','×','↺']);
@@ -1592,13 +1675,13 @@ async function openEditor(initial=null){
   workspace.group('Annotate',annotationTools,['⌖','▣','≡','±','⌯']);
   const sketchToolbar=document.createElement('div');sketchToolbar.dataset.drawingSketchToolbar='true';sketchToolbar.setAttribute('role','toolbar');sketchToolbar.setAttribute('aria-label','Drawing sketch');
   workspace.group('Sketch',[btn('Sketch point',()=>beginDrawingSketch('point')),btn('Construction line',()=>beginDrawingSketch('line')),btn('Virtual sharp',()=>beginDrawingSketch('virtual_sharp')),btn('Centerline',()=>beginDrawingSketch('centerline')),btn('Bolt circle',()=>beginDrawingSketch('bolt_circle')),btn('Construction circle',()=>beginDrawingSketch('construction_circle')),btn('Circle diameter',()=>pointDialog(null,'circle_diameter')),constructionButton],['·','╱','∠','┄','◎','◌','⌀','◉'],sketchToolbar);
-  workspace.group('Sheet & View',[toggle,resetBalloons,fitButton,zoomIn,zoomOut,undoBtn,redoBtn,editSource,retrySource,repairSource,repairHoles],['▤','↺','⛶','⊕','⊖','↶','↷','▱','↺','⌖','⌖']);
+  workspace.group('Sheet & View',[toggle,resetBalloons,fitButton,zoomIn,zoomOut,undoBtn,redoBtn,editSource,retrySource,repairSource,repairHoles,repairAux],['▤','↺','⛶','⊕','⊖','↶','↷','▱','↺','⌖','⌖','⌖']);
   workspace.group('File & Export',[nativeSave,save,load,template,...outputs,closeButton],['▣','▣','▱','▤','⇩','⇩','⇩','⇩','⇩','⇩','×']);
   const item=(b,key='')=>[b.textContent,key,()=>b.click(),b.disabled];
   workspace.menus={
     File:()=>[item(load,'Ctrl+O'),item(nativeSave,'Ctrl+S'),item(save),item(template),null,...outputs.map(b=>item(b)),null,item(closeButton,'Ctrl+W')],
     Edit:()=>[item(undoBtn,'Ctrl+Z'),item(redoBtn,'Ctrl+Y')],
-    View:()=>[item(fitButton),item(zoomIn),item(zoomOut),item(resetViews),item(toggle),item(editSource),item(retrySource),item(repairSource),item(repairHoles)],
+    View:()=>[item(fitButton),item(zoomIn),item(zoomOut),item(resetViews),item(toggle),item(editSource),item(retrySource),item(repairSource),item(repairHoles),item(repairAux)],
     Tools:()=>[...dimensionTools,...annotationTools].map(b=>item(b)),
     Help:()=>[['Drawing controls','',()=>alert('Wheel: zoom. Middle mouse: pan. Double-click a dimension or browser annotation to edit. Save drawing setup explicitly.')]]
   };

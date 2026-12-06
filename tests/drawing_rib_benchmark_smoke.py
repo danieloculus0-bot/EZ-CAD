@@ -124,6 +124,44 @@ try:
         dim=measured.value.json()['dimensions'][-1]
         assert dim['view']=='AUXILIARY A'
         assert abs(dim['nominal_in']-math.dist(*a['edge'])/25.4)<1e-6
+        # Revise the inclined parent edge; the old view and its dimensions
+        # must stay locked until the complete replacement is validated.
+        editor.get_by_role('button',name='Edit source model',exact=True).click()
+        part['features'][2]['points'][-1][1]=34.29
+        assert page.evaluate('(m)=>commit(m,null)',part)
+        with page.expect_response(lambda r:'/api/drawing' in r.url and r.request.method=='POST') as stale:
+            page.get_by_role('button',name='Drawing sheet editor').click()
+        assert not stale.value.ok
+        expect(editor.get_by_role('button',name='Export PDF',exact=True)).to_be_disabled()
+        with page.expect_response(lambda r:'/api/drawing' in r.url and r.request.method=='POST') as parent:
+            editor.get_by_role('button',name='Repair auxiliary source',exact=True).click()
+        assert parent.value.ok
+        locator=editor.get_by_role('dialog',name='Repair auxiliary source')
+        replacement=next(t for t in parent.value.json()['point_targets'] if t['view']=='FRONT' and t['kind']=='midpoint'
+                         and abs(math.dist(*t['edge'])-math.hypot(38.1,34.29-6.35))<1e-5)
+        xy=locator.locator('[data-auxiliary-repair-projection]').evaluate('(s,p)=>{const q=new DOMPoint(...p).matrixTransform(s.getScreenCTM());return [q.x,q.y]}',replacement['point'])
+        page.mouse.click(*xy)
+        with page.expect_response(lambda r:'/api/drawing' in r.url and r.request.method=='POST') as repair:
+            locator.get_by_role('button',name='Continue auxiliary repair').click()
+        assert repair.value.ok
+        dialog=editor.get_by_role('dialog',name='Repair dimension references')
+        expect(dialog.get_by_role('button',name='Apply repaired references')).to_be_disabled()
+        targets=[t for t in repair.value.json()['point_targets'] if t['view']=='AUXILIARY A' and t['kind']=='endpoint']
+        a=next(t for t in targets if math.dist(*t['edge'])>12.7)
+        b=next(t for t in targets if t['edge']==a['edge'] and t['t']!=a['t'])
+        for idx,(key,point) in enumerate((('first',a['point']),('second',b['point']))):
+            dialog.get_by_label('Reference to replace').select_option(key)
+            xy=dialog.locator('[data-repair-projection]').evaluate('(s,p)=>{const q=new DOMPoint(...p).matrixTransform(s.getScreenCTM());return [q.x,q.y]}',point)
+            page.mouse.click(*xy)
+            if idx==0:expect(dialog.get_by_role('button',name='Apply repaired references')).to_be_disabled()
+        with page.expect_response(lambda r:'/api/drawing' in r.url and r.request.method=='POST') as fixed:
+            dialog.get_by_role('button',name='Apply repaired references').click()
+        assert fixed.value.ok
+        repaired=fixed.value.json()['dimensions'][-1]
+        assert repaired['id']==dim['id']
+        assert repaired['plus_in']==dim['plus_in'] and repaired['minus_in']==dim['minus_in']
+        assert fixed.value.json()['auxiliary_views'][0]['spec']['edge']==replacement['edge']
+        expect(editor.get_by_role('button',name='Export PDF',exact=True)).to_be_enabled()
         assert not errors,errors
         browser.close()
         print('PASS: original rib bracket, graphical section, dimensional revision, native save and vector exports')
