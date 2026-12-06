@@ -351,6 +351,10 @@ def materialize(features, resolve_face=None, resolve_edge=None, resolve_native_f
             closed=f.get('path_closed',False)
             if type(closed) is not bool:
                 raise ValueError('Invalid 3D sketch closure state')
+            solver=f.get('path_solver','sequential')
+            if solver not in ('sequential','coupled'):
+                raise ValueError('Unknown 3D sketch solver')
+            coupled=closed or solver=='coupled'
             if not closed and 'closing_length' in f:
                 raise ValueError('Closing length requires a closed 3D sketch')
             world=[];vertex_ids=set();endpoint_dof=[];frames=[]
@@ -376,7 +380,7 @@ def materialize(features, resolve_face=None, resolve_edge=None, resolve_native_f
                     p=plane.toWorldCoords((local.x,local.y,0))
                 dof=2 if 'position' in row else 0
                 frames.append(plane_source(row,index) if 'position' in row else None)
-                if 'segment_constraint' in row and not closed:
+                if 'segment_constraint' in row and not coupled:
                     constraint=row['segment_constraint']
                     if not world or 'position' not in row or row.get('path_ref') or 'project_plane' in row:
                         raise ValueError('Driving 3D segment constraints require a free endpoint after an earlier vertex')
@@ -390,12 +394,13 @@ def materialize(features, resolve_face=None, resolve_edge=None, resolve_native_f
                         j=matches[0];reference=world[j]-world[j-1]
                     p,dof=solve_spatial_segment(world[-1],p,plane_source(row,index),constraint,reference,True)
                 world.append(p);endpoint_dof.append(dof)
-            if closed:
-                from .spatial_closed import solve_closed_path
-                world,network_dof=solve_closed_path(sources,world,frames,f.get('closing_length'))
+            if coupled and world:
+                from .spatial_closed import solve_spatial_network
+                world,network_dof=solve_spatial_network(sources,world,frames,f.get('closing_length'),closed=closed)
                 f['_spatial_network_dof']=network_dof
                 endpoint_dof=[]
             f['_spatial_endpoint_dof']=endpoint_dof
+            f['_spatial_seed_positions']={row['id']:[local.x,local.y,0.] for row,p,plane in zip(sources,world,frames) if plane is not None for local in [plane.toLocalCoords(p)]}
             f['path']=[list(p.toTuple()) for p in world]
             from .advanced import path_points
             if world:
