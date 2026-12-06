@@ -2430,6 +2430,22 @@ style.textContent=`
   const setup=()=>draft?.type==='sketch_setup'&&mode==='model';
   const primitive=()=>mode==='sketch'&&draft?.type==='sketch'&&['rectangle','circle','ellipse','slot'].includes(draft.kind);
   const closeEditor=()=>{const old=dimensionEditor;dimensionEditor=null;editingKey=null;old?.remove()};
+  const dimensionHistory=new WeakMap();
+  function dimensionSnapshot(f){return {values:Object.fromEntries(['x','y','w','h','r'].filter(k=>Object.hasOwn(f,k)).map(k=>[k,f[k]])),rows:copy(draftParameterRows.get(f)||{})}}
+  function dimensionStack(f){let h=dimensionHistory.get(f);if(!h){h={undo:[],redo:[]};dimensionHistory.set(f,h)}return h}
+  function undoDimension(redo=false){
+    if(!primitive())return false;
+    const f=draft,h=dimensionStack(f),from=redo?h.redo:h.undo,to=redo?h.undo:h.redo;
+    creationQueue=[];closeEditor();
+    if(!from.length){status('No inline dimension '+(redo?'redo':'undo')+' available');draw();return true}
+    to.push(dimensionSnapshot(f));const old=from.pop();Object.assign(f,old.values);draftParameterRows.set(f,old.rows);
+    renderForm();draw();c.focus();status(redo?'Dimension redone':'Dimension undone');return true;
+  }
+  window.addEventListener('keydown',e=>{
+    if(!primitive()||!e.ctrlKey||e.altKey||e.metaKey||/^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName))return;
+    if(e.key.toLowerCase()==='z'||e.key.toLowerCase()==='y'){e.preventDefault();e.stopImmediatePropagation();undoDimension(e.shiftKey||e.key.toLowerCase()==='y')}
+  },true);
+  for(const [id,redo] of [['undo',false],['redo',true]])$(id)?.addEventListener('click',e=>{if(primitive()){e.preventDefault();e.stopImmediatePropagation();undoDimension(redo)}},true);
   function inside(p,poly){let result=false;for(let i=0,j=poly.length-1;i<poly.length;j=i++){const a=poly[i],b=poly[j];if((a[1]>p[1])!==(b[1]>p[1])&&p[0]<(b[0]-a[0])*(p[1]-a[1])/(b[1]-a[1])+a[0])result=!result}return result}
   function hitPlane(p){
     const label=planes.find(o=>Math.abs(p[0]-o.label[0])<=o.width/2&&Math.abs(p[1]-o.label[1])<=11);
@@ -2505,6 +2521,7 @@ style.textContent=`
       if(input.readOnly)return;input.readOnly=true;
       const result=await evaluateSketchDimension(f,o.key,input.value,f[o.key],o.factor);
       if(draft!==f||dimensionEditor!==input)return;
+      const h=dimensionStack(f);h.undo.push(dimensionSnapshot(f));h.redo=[];
       draftParameterRows.set(f,result.rows);
       for(const [name,row] of Object.entries(result.rows))if(!row.field.includes('/')&&Number.isFinite(result.result[name]?.mm))f[row.field]=result.result[name].mm;
       closeEditor();renderForm();draw();
