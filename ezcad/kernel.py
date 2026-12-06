@@ -463,7 +463,7 @@ def preview(model, before_feature=None, history_before=None):
     frames={key:{k:f[k] for k in ('plane','offset','kind','x','y','w','h','r','points') if k in f}
             for key,f in sketch_frames.items()}
     for key,receipt in projections.items():
-        frames[key].update({k:receipt['profile'][k] for k in ('x','y','w','h','r','points') if k in receipt['profile']})
+        frames[key].update({k:receipt['profile'][k] for k in ('x','y','w','h','r','points','regions') if k in receipt['profile']})
     for key,receipt in projections.items():
         frames[key].update(frame(sketch_workplane(receipt['profile']).plane))
     projected={key:r['curves'] for key,r in projections.items() if r['curves']}
