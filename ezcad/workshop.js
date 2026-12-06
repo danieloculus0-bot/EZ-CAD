@@ -3095,7 +3095,10 @@ style.textContent=`
   function toggleEdge(hit){
     const f=draft,data=selectionGeometry();if(hit.data!==data){closeMenu();hover=null;draw();return}const r=data.edge_refs[hit.i];if(!r)return;
     const refs=f.edge_refs||[],radii=refs.map((_,i)=>radiusAt(f,i)),i=refs.findIndex(x=>same(x,r));
-    if(i>=0){refs.splice(i,1);radii.splice(i,1)}else{refs.push(copy(r));radii.push(f.size)}
+    const chain=f.select_tangent_chain&&f.fillet_mode!=='variable'&&f.chamfer_mode!=='two_distance'?(data.tangent_edge_groups||[]).find(g=>g.includes(hit.i))||[hit.i]:[hit.i];
+    const members=chain.map(k=>data.edge_refs[k]).filter(Boolean);
+    if(i>=0){for(const ref of members){const k=refs.findIndex(x=>same(x,ref));if(k>=0){refs.splice(k,1);radii.splice(k,1)}}}
+    else for(const ref of members){if(!refs.some(x=>same(x,ref))){refs.push(copy(ref));radii.push(f.size)}}
     f.edge_refs=refs;f.edge_radii=radii;
     if(f.type==='chamfer')delete f.chamfer_face;
     closeMenu();refresh();notify();draw();return true;
@@ -3139,8 +3142,24 @@ style.textContent=`
       host.insertBefore(label,$('selection_hint')||host.firstChild);
       $('edge_select_through').checked=f.select_through!==false;
       $('edge_select_through').oninput=()=>{f.select_through=$('edge_select_through').checked;hover=null;draw()};
+      const tangent=document.createElement('label');tangent.innerHTML='<input type="checkbox" id="edge_tangent_chain"> Select tangent chain';label.after(tangent);
+      const toggle=$('edge_tangent_chain');toggle.checked=!!f.select_tangent_chain;
+      const syncTangent=()=>{toggle.disabled=f.fillet_mode==='variable'||f.chamfer_mode==='two_distance';tangent.title=toggle.disabled?'Single-edge mode requires one edge':'Expand a picked edge to its native tangent contour'};
+      toggle.oninput=()=>{f.select_tangent_chain=toggle.checked;draw()};
+      $('fillet_mode')?.addEventListener('change',syncTangent);$('chamfer_mode')?.addEventListener('change',syncTangent);syncTangent();
       if(f.type==='fillet'){
         const box=document.createElement('div');box.id='individual_radii';$('fillet_mode').closest('.field').after(box);
+        const stations=document.createElement('div');stations.id='fillet_stations';$('f_end_radius').closest('.field').after(stations);
+        function renderStations(){
+          stations.replaceChildren();stations.hidden=f.fillet_mode!=='variable';if(stations.hidden)return;
+          const title=document.createElement('small');title.textContent='Intermediate radius stations · % along contour';stations.append(title);
+          const rows=f.radius_stations||[];
+          rows.forEach((row,i)=>{const div=document.createElement('div'),id='fillet_station_radius_'+i;lengthFieldIds.add(id);div.innerHTML=field('Position (%)','fillet_station_position_'+i,row.position==null?'':row.position*100)+field('Radius',id,row.radius);const a=div.querySelector('input'),b=div.querySelectorAll('input')[1];
+            a.oninput=()=>{const n=a.value.trim()?Number(a.value)/100:NaN;row.position=Number.isFinite(n)?n:null};b.oninput=()=>{const n=parseLength(b.value);row.radius=Number.isFinite(n)?n:null};
+            const remove=document.createElement('button');remove.type='button';remove.textContent='Remove station';remove.onclick=()=>{rows.splice(i,1);renderStations();notify();draw()};div.append(remove);stations.append(div)});
+          const add=document.createElement('button');add.type='button';add.id='fillet_add_station';add.textContent='Add radius station';add.disabled=rows.length>=16;add.onclick=()=>{const last=rows.at(-1)?.position??0;f.radius_stations=rows;rows.push({position:(1+last)/2,radius:f.size});renderStations();notify();draw()};stations.append(add);
+        }
+        $('fillet_mode').addEventListener('change',renderStations);renderStations();
         $('fillet_mode').addEventListener('change',()=>{refresh();notify()});
       }else{
         const box=document.createElement('div');box.id='chamfer_adjacent_faces';$('chamfer_face_note').after(box);
@@ -3152,6 +3171,7 @@ style.textContent=`
       if(f.type!=='shell'&&Array.isArray(f.edge_refs)&&!f.edge_refs.length){status('Select an edge or Clear picked geometry to restore the default selector',true);return}
       if(f.type==='shell'&&Array.isArray(f.face_refs)&&!f.face_refs.length){status('Select an opening face or Clear picked geometry to use default',true);return}
       if(f.type==='fillet'&&f.fillet_mode==='individual'&&(!f.edge_refs?.length||f.edge_radii?.length!==f.edge_refs.length||f.edge_radii.some(v=>!Number.isFinite(v)||v<=0))){status('Select edges and enter positive individual radii',true);return}
+      if(f.type==='fillet'&&f.fillet_mode==='variable'&&(f.radius_stations||[]).some((r,i,a)=>!Number.isFinite(r.position)||r.position<=0||r.position>=1||(i&&r.position<=a[i-1].position)||!Number.isFinite(r.radius)||r.radius<=0)){status('Enter increasing station positions between 0 and 100 percent and positive radii',true);return}
       oldApply();
     };
     refresh();
