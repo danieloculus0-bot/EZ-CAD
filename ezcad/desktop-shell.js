@@ -59,7 +59,7 @@ function dirty(doc=active){
 function blocked(){
     if(changing||pending){status('Finish the current regeneration first',true);return true}
     if(draft){status('Apply or cancel the active CAD command first',true);return true}
-    if($('ez-drawing-editor')){status('Close the drawing editor first',true);return true}
+    if(window.EZWorkspace?.active){status('Close the active workbench first',true);return true}
     return false;
 }
 function snapshot(){
@@ -207,7 +207,8 @@ function menu(label,items){
     const entry={button,pop};
     function populate(){
         pop.replaceChildren();
-        for(const item of items()){
+        const workspace=window.EZWorkspace?.active;
+        for(const item of (workspace?(workspace.menus[label]?.()||[]):items())){
             if(item===null){pop.append(document.createElement('hr'));continue}
             const [label,shortcut,action,disabled,id]=item,b=document.createElement('button');
             if(id)b.id=id;b.setAttribute('role','menuitem');b.disabled=!!disabled;
@@ -248,29 +249,40 @@ menu('Help',()=>[
     ['Command Help','',()=>$('cad_help')?.click()],['Keyboard Shortcuts','',()=>alert('Ctrl+N: New\nCtrl+O: Open\nCtrl+S: Save\nCtrl+Shift+S: Save As\nCtrl+W: Close document\nCtrl+Z: Undo\nCtrl+Y or Ctrl+Shift+Z: Redo\nCtrl+K: Find command\nF2/F3/F4: Pan/Zoom/Orbit')],['About EZ-CAD','',()=>alert('EZ-CAD · Local parametric CAD\nOCCT / CadQuery\nNative .ezpt / .ezasm documents; legacy .ezcad supported')]
 ]);
 document.addEventListener('pointerdown',e=>{if(menuOpen&&!bar.contains(e.target))closeMenu()},true);
+quick.addEventListener('click',e=>{
+    const workspace=window.EZWorkspace?.active,b=e.target.closest('button');if(!workspace||!b)return;
+    e.preventDefault();e.stopImmediatePropagation();const target=workspace.quick[b.id.replace(/^qa_/,'')];if(target&&!target.disabled)target.click();
+},true);
+window.ezWorkspaceChanged=()=>{closeMenu();refresh()};
 window.addEventListener('keydown',e=>{
     if(e.key==='Escape'&&menuOpen){e.preventDefault();e.stopImmediatePropagation();closeMenu();return}
-    if(!(e.ctrlKey||e.metaKey)||e.altKey||e.repeat||$('ez-drawing-editor'))return;
+    if(!(e.ctrlKey||e.metaKey)||e.altKey||e.repeat)return;
+    const workspace=window.EZWorkspace?.active;
+    if(workspace){const k=e.key.toLowerCase(),typing=e.target.matches?.('input,textarea,select,[contenteditable=true]');const target=workspace.shortcuts[k==='z'&&e.shiftKey?'y':k];if(target&&!(typing&&(k==='z'||k==='y'))){e.preventDefault();e.stopImmediatePropagation();if(!target.disabled)target.click()}return;}
     const k=e.key.toLowerCase(),typing=e.target.matches?.('input,textarea,select,[contenteditable=true]');
     const action=k==='n'?newTab:k==='o'?openFile:k==='s'?()=>saveDocument(e.shiftKey):k==='w'?()=>closeTab(active):k==='k'?()=>$('cad_search')?.focus():!typing&&!draft&&k==='z'?(e.shiftKey?redo:undo):!typing&&!draft&&k==='y'?redo:null;
     if(action){e.preventDefault();e.stopImmediatePropagation();closeMenu();action()}
 },true);
 function refresh(){
-    dirtyMark.hidden=!dirty();const busy=changing||pending>0;
+    const workspace=window.EZWorkspace?.active;
+    $('docname').textContent=workspace?workspace.title:documentName;
+    dirtyMark.hidden=workspace?!workspace.dirty:!dirty();const busy=changing||pending>0;
     $('qa_undo').disabled=busy||!history.length||!!draft;
     $('qa_redo').disabled=busy||!future.length||!!draft;
-    $('new').disabled=busy;$('open').disabled=busy;$('save').disabled=busy;
+    $('new').disabled=busy;$('open').disabled=busy;$('save').disabled=busy;$('qa_fit').disabled=false;
+    if(workspace)for(const id of ['new','open','save','qa_undo','qa_redo','qa_fit']){const target=workspace.quick[id.replace(/^qa_/,'')];$(id).disabled=!target||target.disabled;}
     tabs.replaceChildren();
     for(const doc of documents){
         const current=doc===active,name=current?documentName:doc.name,isDirty=dirty(doc);
-        const wrap=document.createElement('div');wrap.className='ez-doc-tab';wrap.dataset.active=String(current);
+        const wrap=document.createElement('div');wrap.className='ez-doc-tab';wrap.dataset.active=String(current&&!workspace);
         const tab=document.createElement('button');tab.className='ez-tab-name';tab.id='ez_tab_'+doc.id;
-        tab.setAttribute('role','tab');tab.setAttribute('aria-selected',String(current));
-        tab.title=name+(isDirty?' (unsaved changes)':'');tab.textContent=name+(isDirty?' *':'');tab.onclick=()=>switchTo(doc);tab.disabled=busy;
-        const close=document.createElement('button');close.className='ez-tab-close';close.textContent='×';close.title='Close '+name;close.setAttribute('aria-label','Close '+name);close.onclick=()=>closeTab(doc);close.disabled=busy;
+        tab.setAttribute('role','tab');tab.setAttribute('aria-selected',String(current&&!workspace));
+        tab.title=name+(isDirty?' (unsaved changes)':'');tab.textContent=name+(isDirty?' *':'');tab.onclick=()=>switchTo(doc);tab.disabled=busy||!!workspace;
+        const close=document.createElement('button');close.className='ez-tab-close';close.textContent='×';close.title='Close '+name;close.setAttribute('aria-label','Close '+name);close.onclick=()=>closeTab(doc);close.disabled=busy||!!workspace;
         wrap.append(tab,close);tabs.append(wrap);
     }
-    const add=document.createElement('button');add.id='ez_tab_new';add.textContent='+';add.title='New document';add.setAttribute('aria-label','New document tab');add.disabled=busy;add.onclick=newTab;tabs.append(add);
+    if(workspace){const wrap=document.createElement('div');wrap.className='ez-doc-tab';wrap.dataset.active='true';const tab=document.createElement('button');tab.className='ez-tab-name';tab.setAttribute('role','tab');tab.setAttribute('aria-selected','true');tab.textContent=workspace.title+(workspace.dirty?' *':'');tab.title=workspace.title;tab.onclick=()=>workspace.root.focus();const close=document.createElement('button');close.className='ez-tab-close';close.textContent='×';close.setAttribute('aria-label','Close '+workspace.title);close.onclick=()=>workspace.close?.();wrap.append(tab,close);tabs.append(wrap);}
+    const add=document.createElement('button');add.id='ez_tab_new';add.textContent='+';add.title='New document';add.setAttribute('aria-label','New document tab');add.disabled=busy||!!workspace;add.onclick=newTab;tabs.append(add);
 }
 new MutationObserver(refresh).observe($('form'),{childList:true});
 window.addEventListener('beforeunload',e=>{

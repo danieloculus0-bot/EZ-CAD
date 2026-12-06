@@ -2460,3 +2460,99 @@ $('add_component').parentElement.append(componentPatternButton);
   };
   renderForm();
 })();
+/* Shared workspace chrome. Keep native model DOM and handlers intact. */
+(function(){
+ const make=(tag,cls,text)=>{const n=document.createElement(tag);if(cls)n.className=cls;if(text!==undefined)n.textContent=text;return n};
+ const css=make('style');css.textContent=`
+ body.ez-workspace-open>.cad-nav,body.ez-workspace-open>.cad-ribbon,body.ez-workspace-open>.cad-guidance,body.ez-workspace-open>.main,body.ez-workspace-open>footer.status{display:none!important}
+ .ez-workspace{position:relative;flex:1 1 0;min-height:0;display:flex;flex-direction:column;overflow:hidden;background:var(--bg)}
+ .ez-workspace>.main{flex:1;min-height:0;grid-template-columns:minmax(155px,22%) minmax(0,1fr) minmax(185px,24%)}
+ .ez-workspace .cad-ribbon .tool::before{content:'';display:block;width:22px;height:22px;flex:none;background:var(--accent);mask:var(--workspace-icon) center/contain no-repeat;-webkit-mask:var(--workspace-icon) center/contain no-repeat}
+ .ez-workspace .cad-ribbon .tool{font-weight:600;min-width:64px;white-space:nowrap}
+ .ez-workspace .cad-ribbon .group{position:relative}
+ .ez-workspace .panelhead{min-height:30px;padding:8px 10px}
+ .ez-workspace .panel .form{padding:10px;overflow-wrap:anywhere}
+ .ez-workspace .panel .field{margin-bottom:9px}
+ .ez-workspace .panel .node{font-size:12px;width:100%;text-align:left;min-height:28px;padding:5px 7px;background:transparent}
+ .ez-workspace .panel .node.selected{background:#2b3c2f;border-color:#4e6745}
+ .ez-workspace .workspace-tree-heading{font-size:11px;color:var(--muted);margin:12px 7px 4px;text-transform:uppercase;letter-spacing:.6px}
+ .ez-workspace .workspace-paper{position:absolute;inset:0;overflow:auto;background:#293238;scrollbar-width:thin;overscroll-behavior:contain}
+ .ez-workspace .workspace-stage{width:max-content;min-width:100%;min-height:100%;display:flex;align-items:center;justify-content:center;padding:14px}
+ .ez-workspace .workspace-stage>svg{display:block;flex:none;background:white;box-shadow:0 3px 18px #0008;touch-action:none}
+ .ez-workspace .workspace-command{display:grid;gap:6px;margin-bottom:8px}
+ .ez-workspace .workspace-command>div{display:flex!important;flex-wrap:wrap;gap:6px;align-items:center}
+ .ez-workspace .workspace-command select{max-width:100%}
+ .ez-workspace .status{flex:none;min-height:27px;height:27px;padding:0 10px}
+ .ez-workspace .status>span:not(.dot){overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+ .ez-workspace .workspace-result{height:100%;overflow:auto;padding:12px}
+ .ez-workspace .workspace-result table{font-size:11px}
+ .ez-workspace .workspace-result canvas{max-width:100%;height:auto}
+ .ez-workspace .workspace-props input,.ez-workspace .workspace-props select{max-width:100%;min-width:0}
+ .ez-workspace .workspace-props .wb-grid{grid-template-columns:1fr!important}
+ .ez-workspace .workspace-props .wb-row{display:grid!important;gap:8px}
+ .ez-workspace .workspace-props .wb-row button{width:100%}
+ .ez-workspace .workspace-props label{display:grid;gap:5px;min-width:0}
+ @media(max-width:1100px){.ez-workspace>.main{grid-template-columns:150px minmax(0,1fr) 185px}}
+ @media(max-width:760px){.ez-workspace>.main{grid-template-columns:110px minmax(0,1fr) 150px}.ez-workspace .panel .form{padding:6px}}
+ `;document.head.append(css);
+
+ const paths={
+ '◇':'M12 2 22 12 12 22 2 12Z M7 12h10',
+ '◫':'M3 4h18v16H3Z M12 4v16 M3 8h9 M3 12h9 M3 16h9',
+ '◉':'M12 3a9 9 0 1 0 0 18 9 9 0 1 0 0-18 M12 8a4 4 0 1 0 0 8 4 4 0 1 0 0-8',
+ '≋':'M3 5h18v14H3Z M10 5l3 4-3 3 3 4-3 3',
+ '×':'M5 5l14 14 M19 5 5 19',
+ '↺':'M4 11a8 8 0 1 1 2 7 M4 11V4 M4 11h7',
+ '↔':'M4 6v12 M20 6v12 M4 12h16 M9 9l-5 3 5 3 M15 9l5 3-5 3',
+ '∠':'M3 21 20 21 M3 21 17 4 M10 21a7 7 0 0 0-3-5',
+ '⌀':'M12 4a8 8 0 1 0 0 16 8 8 0 1 0 0-16 M3 21 21 3',
+ '◎':'M12 3a9 9 0 1 0 0 18 9 9 0 1 0 0-18 M12 8a4 4 0 1 0 0 8 4 4 0 1 0 0-8 M12 1v22 M1 12h22',
+ '⌴':'M4 4v16h16V4 M8 4v7h8V4',
+ 'R':'M3 19a16 16 0 0 1 16-16 M3 19 14 8 M10 8h4v4',
+ '⊕':'M12 3a9 9 0 1 0 0 18 9 9 0 1 0 0-18 M12 7v10 M7 12h10',
+ '⊖':'M12 3a9 9 0 1 0 0 18 9 9 0 1 0 0-18 M7 12h10',
+ '⌖':'M12 4a8 8 0 1 0 0 16 8 8 0 1 0 0-16 M12 1v22 M1 12h22',
+ '▣':'M3 4h18v16H3Z M3 10h18 M9 10v10',
+ '≡':'M4 5h16 M4 10h16 M4 15h12 M4 20h14',
+ '±':'M12 3v12 M6 9h12 M6 19h12',
+ '⌯':'M2 10l6 10 8-16 M13 10h9',
+ '·':'M12 9a3 3 0 1 0 0 6 3 3 0 1 0 0-6 M12 2v4 M12 18v4 M2 12h4 M18 12h4',
+ '╱':'M4 20 20 4 M3 17v4h4 M17 3h4v4',
+ '┄':'M2 12h7 M11 12h2 M15 12h7',
+ '◌':'M12 3a9 9 0 1 0 0 18 9 9 0 1 0 0-18 M12 2v20 M2 12h20',
+ '▤':'M4 3h16v18H4Z M4 15h16 M12 15v6 M7 7h10 M7 10h8',
+ '⛶':'M3 9V3h6 M15 3h6v6 M21 15v6h-6 M9 21H3v-6',
+ '↶':'M9 5 3 11l6 6 M3 11h12a5 5 0 0 1 0 10',
+ '↷':'M15 5l6 6-6 6 M21 11H9a5 5 0 0 0 0 10',
+ '▱':'M3 7h8l2 3h8l-2 10H3Z M3 7V4h8l3 3h7',
+ '⇩':'M12 2v14 M6 10l6 6 6-6 M4 18v4h16v-4',
+ '⌁':'M2 6h20 M2 18h20 M4 12h4l2-4 4 8 2-4h4'
+ };
+ const icon=g=>'url("data:image/svg+xml,'+encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path fill="none" stroke="black" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" d="'+(paths[g]||paths['◇'])+'"/></svg>')+'")';
+ const api={active:null};
+ api.create=(id,title,browserTitle='Document browser')=>{
+  const root=make('section','ez-workspace');root.id=id;root.tabIndex=-1;root.setAttribute('aria-label',title+' workspace');
+  const nav=make('nav','cad-nav');nav.setAttribute('aria-label',title+' tool categories');
+  const ribbon=make('div','cad-ribbon');ribbon.setAttribute('aria-label',title+' commands');
+  const main=make('div','main'),left=make('aside','panel'),right=make('aside','panel right'),center=make('main','viewport');
+  const browser=make('div','tree'),properties=make('div','form workspace-props');
+  left.append(make('div','panelhead',browserTitle),browser);right.append(make('div','panelhead','Properties'),properties);main.append(left,center,right);
+  const footer=make('footer','status'),note=make('span','', 'Ready'),meta=make('span','',title.toUpperCase());note.setAttribute('role','status');footer.append(make('span','dot'),note,make('div','spacer'),meta);
+  root.append(nav,ribbon,main,footer);
+  const w={root,nav,ribbon,main,browser,properties,center,footer,note,title,menus:{},quick:{},shortcuts:{}};
+  w.group=(name,commands,glyphs=[],existing=null)=>{
+   const group=existing||make('div','group');group.classList.add('group');
+   const tab=make('button','',name);tab.type='button';tab.setAttribute('aria-selected',String(!nav.children.length));
+   for(let i=0;i<commands.length;i++){const b=commands[i];b.classList.add('tool');b.style.setProperty('--workspace-icon',icon(glyphs[i]||'◇'));if(!b.title)b.title=b.textContent;group.append(b)}
+   group.append(make('small','',name));ribbon.append(group);nav.append(tab);
+   tab.onclick=()=>{for(const t of nav.querySelectorAll('button'))t.setAttribute('aria-selected',String(t===tab));ribbon.scrollLeft=group.offsetLeft-ribbon.offsetLeft;};
+   return group;
+  };
+  ribbon.addEventListener('wheel',e=>{if(e.ctrlKey||e.shiftKey||Math.abs(e.deltaX)>Math.abs(e.deltaY)||ribbon.scrollWidth<=ribbon.clientWidth)return;const next=Math.max(0,Math.min(ribbon.scrollWidth-ribbon.clientWidth,ribbon.scrollLeft+e.deltaY));if(next!==ribbon.scrollLeft){e.preventDefault();ribbon.scrollLeft=next}}, {passive:false});
+  w.mount=()=>{if(api.active)return false;api.active=w;document.body.classList.add('ez-workspace-open');document.querySelector('body>footer.status').before(root);window.ezWorkspaceChanged?.();root.focus();return true};
+  w.unmount=()=>{if(api.active!==w)return;api.active=null;root.remove();document.body.classList.remove('ez-workspace-open');window.ezWorkspaceChanged?.();document.getElementById('canvas')?.focus();};
+  w.changed=()=>window.ezWorkspaceChanged?.();
+  return w;
+ };
+ window.EZWorkspace=api;
+})();

@@ -4,15 +4,48 @@ const el=(tag,txt,attrs={})=>{const n=document.createElement(tag);if(txt!==undef
 const add=(p,...c)=>{p.append(...c);return p};
 const button=(label,fn)=>{const b=el('button',label,{type:'button'});b.onclick=fn;return b};
 const input=(value,type='text')=>{const n=el('input',undefined,{type});n.value=value??'';return n};
-const dialog=el('dialog',undefined,{id:'ez_workbench_dialog'});
-document.head.append(el('style','#ez_workbench_dialog{color:var(--text);background:var(--panel);border:1px solid var(--border);border-radius:8px;width:min(1120px,94vw);max-height:88vh;overflow:auto;padding:22px}#ez_workbench_dialog::backdrop{background:#000a}#ez_workbench_dialog h2{color:var(--accent);margin:0}#ez_workbench_dialog table{width:100%;border-collapse:collapse}#ez_workbench_dialog td,#ez_workbench_dialog th{padding:6px;border-bottom:1px solid var(--border);text-align:left}#ez_workbench_dialog td input:not([type=checkbox]){width:100%;min-width:65px}#ez_workbench_dialog .wb-row{display:flex;flex-wrap:wrap;align-items:center;gap:12px;margin:12px 0}#ez_workbench_dialog .wb-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(145px,1fr));gap:12px}#ez_workbench_dialog label{display:grid;gap:5px}#ez_workbench_dialog canvas{width:100%;max-height:380px;background:var(--bg);border:1px solid var(--border)}#ez_workbench_dialog .wb-status{color:var(--accent);white-space:pre-wrap}'));
-document.body.append(dialog);
+const parameterDialog=el('dialog',undefined,{id:'ez_workbench_dialog',class:'wb-content'});let dialog=parameterDialog,workspace=null;
+document.head.append(el('style','#ez_workbench_dialog{color:var(--text);background:var(--panel);border:1px solid var(--border);border-radius:8px;width:min(1120px,94vw);max-height:88vh;overflow:auto;padding:22px}#ez_workbench_dialog::backdrop{background:#000a}.wb-content h2{color:var(--accent);margin:0}.wb-content table{width:100%;border-collapse:collapse}.wb-content td,.wb-content th{padding:6px;border-bottom:1px solid var(--border);text-align:left}.wb-content td input:not([type=checkbox]){width:100%;min-width:65px}.wb-content .wb-row{display:flex;flex-wrap:wrap;align-items:center;gap:12px;margin:12px 0}.wb-content .wb-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(145px,1fr));gap:12px}.wb-content label{display:grid;gap:5px}.wb-content canvas{width:100%;max-height:380px;background:var(--bg);border:1px solid var(--border)}.wb-content .wb-status{color:var(--accent);white-space:pre-wrap}'));
+document.body.append(parameterDialog);
 function panel(title,desc){
-    if(dialog.open)dialog.close();dialog.replaceChildren();
-    const head=el('div',undefined,{class:'wb-row'}),close=button('Close',()=>dialog.close());
-    close.style.marginLeft='auto';add(head,el('h2',title),close);
+    if(window.EZWorkspace.active){status('Close the active workbench first',true);return null}
+    if(draft){status('Finish or cancel the active CAD command first',true);return null}
+    if(parameterDialog.open)parameterDialog.close();
+    workspace=null;
+    if(title==='Parameters'){
+        dialog=parameterDialog;dialog.replaceChildren();
+        const head=el('div',undefined,{class:'wb-row'}),close=button('Close',()=>parameterDialog.close());
+        close.style.marginLeft='auto';add(head,el('h2',title),close);
+        const message=el('p','',{class:'wb-status'});
+        add(dialog,head,el('p',desc),message);dialog.showModal();return message;
+    }
+    const w=window.EZWorkspace.create('ez-integrated-workbench',title,'Workflow browser');
+    workspace=w;
+    dialog=el('div',undefined,{class:'workspace-result wb-content'});w.center.append(dialog);
+    w.properties.classList.add('wb-content');w.properties.style.cssText='overflow:auto;flex:1;min-height:0';
     const message=el('p','',{class:'wb-status'});
-    add(dialog,head,el('p',desc),message);dialog.showModal();return message;
+    const close=button('Close workspace',()=>{w.unmount();if(workspace===w)workspace=null});
+    w.close=()=>close.click();w.closeButton=close;w.shortcuts={w:close};
+    const root=el('div',title,{class:'root'});w.browser.append(root,el('div',documentName,{class:'origin'}));
+    add(dialog,el('h2',title),el('p',desc));
+    w.properties.append(message);
+    w.note.textContent='Ready · Local workspace';
+    const obs=new MutationObserver(()=>{w.note.textContent=message.textContent||'Ready · Local workspace'});
+    obs.observe(message,{childList:true,characterData:true,subtree:true});
+    const originalClose=w.close;w.close=()=>{obs.disconnect();originalClose()};
+    close.onclick=()=>{obs.disconnect();w.unmount();if(workspace===w)workspace=null};
+    w.menus={File:()=>[['Close workspace','Ctrl+W',w.close]],Help:()=>[[title,'',()=>alert(desc)]]};
+    if(!w.mount()){obs.disconnect();workspace=null;return null}
+    return message;
+}
+function arrange(steps,groups,exportButtons=[]){
+    const w=workspace;if(!w)return;
+    for(const step of steps)w.browser.append(el('div','◇  '+step,{class:'node'}));
+    for(const [name,commands,glyphs] of groups)w.group(name,commands,glyphs);
+    w.group('Workspace',[w.closeButton],['×']);
+    const item=b=>[b.textContent,'',()=>b.click(),b.disabled];
+    w.menus.File=()=>[...exportButtons.map(item),null,item(w.closeButton)];
+    w.menus.Tools=()=>groups.flatMap(g=>g[1].map(item));
 }
 async function request(path,data){
     const response=await fetch(path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)});
@@ -24,6 +57,7 @@ async function encode(file){if(!file||file.size>12000000)throw Error('Select a l
 function download(blob,name){const url=URL.createObjectURL(blob),a=el('a',undefined,{href:url,download:name});document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),3000)}
 function fair(){
     const message=panel('EZ FAIR','Extract and review drawing characteristics, then export a ballooned PDF and FAI Excel workbook.');
+    if(!message)return;
     const pdf=el('input',undefined,{type:'file',accept:'.pdf'}),template=el('input',undefined,{type:'file',accept:'.xlsx'}),ocr=input('','checkbox');
     ocr.checked=true;
     const area=el('div'),row=el('div',undefined,{class:'wb-row'});let session=null;
@@ -56,11 +90,13 @@ function fair(){
         }catch(e){message.textContent=e.message}finally{exportButton.disabled=false}
     });exportButton.disabled=true;
     pdf.onchange=()=>{session=null;exportButton.disabled=true;area.replaceChildren()};
-    add(row,add(el('label','Drawing PDF'),pdf),add(el('label','Excel template (built-in by default)'),template),add(el('label','Parallel offline OCR (if installed)'),ocr),inspect,exportButton);
-    add(dialog,row,area);
+    add(row,add(el('label','Drawing PDF'),pdf),add(el('label','Excel template (built-in by default)'),template),add(el('label','Parallel offline OCR (if installed)'),ocr));
+    workspace.properties.prepend(row);dialog.append(area);
+    arrange(['Source drawing','Characteristic review','FAI package'],[['Inspection',[inspect],['⌖']],['Output',[exportButton],['⇩']]],[exportButton]);
 }
 function cam(){
     const message=panel('EZ CAM (Experimental)','Generate a local facing preview from the active CAD solid. Values shown in inches; the engine uses millimetres internally.');
+    if(!message)return;
     const bounds=mesh?.properties?.bounds||[0,0,0],grid=el('div',undefined,{class:'wb-grid'}),fields={};
     for(const [k,label,v] of [['w','Stock X (in)',(bounds[0]+6)/25.4],['h','Stock Y (in)',(bounds[1]+6)/25.4],['a','Facing allowance (in)',0.04],['d','Cutter diameter (in)',0.5],['s','Stepover (%)',60],['z','Stepdown (in)',0.02],['f','Feed (in/min)',18],['p','Plunge (in/min)',4],['c','Clearance (in)',0.2]]){
         const i=input(Number(v.toFixed(5)),'number');i.step='any';i.min='0';fields[k]=i;grid.append(add(el('label',label),i));
@@ -95,7 +131,8 @@ function cam(){
             json.disabled=txt.disabled=csv.disabled=false;draw();
         }catch(e){message.textContent=e.message}finally{build.disabled=false}
     });
-    add(dialog,grid,add(el('div',undefined,{class:'wb-row'}),build,json,txt,csv),canvas,add(el('label','Toolpath playback'),slider));
+    workspace.properties.prepend(grid);add(dialog,canvas,add(el('label','Toolpath playback'),slider));
+    arrange(['Stock setup','Facing operation','Toolpath preview','Review exports'],[['Machining',[build],['▱']],['Output',[json,txt,csv],['⇩','⇩','⇩']]],[json,txt,csv]);
 }
 
 function sketchDimensionTargets(feature){
@@ -126,6 +163,7 @@ function parameters(){
     if(draft){status('Finish or cancel the current feature first.',true);return}
     const unit=model.units||'in',scale=unit==='in'?25.4:1;
     const message=panel('Parameters','Named dimensions in '+unit+'. Use =d9, =d9/2 or 25.4 mm. Geometry is always stored in millimetres.');
+    if(!message)return;
     const available={rib:['thickness','distance','offset'],web:['thickness','distance','offset'],emboss:['distance'],datum_plane:['offset'],split_body:['offset'],press_pull:['distance'],offset_face:['distance'],sketch:['x','y','w','h','r','offset'],extrude:['distance','back_distance'],fillet:['size','end_radius'],chamfer:['size','second_size'],shell:['size'],hole:['x','y','diameter','depth','head_diameter','head_depth','offset','pitch','major_diameter'],sheet_metal:['thickness','radius','width','base','flange'],sheet_face:['thickness','width','length'],sheet_flange:['length','radius'],component:['tx','ty','tz'],move_copy:['tx','ty','tz'],linear_pattern:['spacing'],mirror:['offset']};
     const existing=model.parameters||{},names=new Set(Object.keys(existing));let counter=0;
     const table=el('table'),header=el('tr'),rows=[];
@@ -178,6 +216,7 @@ function parameters(){
 
 function fea(){
     const message=panel('EZ FEA (Experimental)','Analyze a snapshot of one native CAD solid in the existing local EZ-FEA desktop application. Select supports, loads and material there. This does not change or save the CAD document.');
+    if(!message)return;
     const instructions=el('p','The external solver uses Gmsh and CalculiX. Export a STEP manually, or configure the separately installed solver for one-click launch.');
     const link=el('a','EZ-FEA installation instructions',{href:'https://github.com/danieloculus0-bot/EZ-FEA',target:'_blank',rel:'noopener noreferrer'});
     let launchReady=false;
@@ -199,8 +238,9 @@ function fea(){
         }catch(e){message.textContent=e.message}finally{send.disabled=false;launch.disabled=!launchReady}
     });
     launch.disabled=true;
-    add(dialog,instructions,link,add(el('div',undefined,{class:'wb-row'}),send,launch));
-    quickBeam(dialog,snapshot);
+    add(dialog,instructions,link);
+    const beam=quickBeam(dialog,snapshot);
+    arrange(['Native CAD solid','Beam setup','Analysis results','External solver handoff'],[['Analysis',[beam.solve],['⌁']],['Solver',[send,launch],['⇩','◇']],['Output',[beam.save],['⇩']]],[beam.save,send]);
     request('/api/fea',{operation:'status'}).then(r=>r.json()).then(d=>{
         launchReady=d.launch_available===true;launch.disabled=!launchReady;
         message.textContent=launchReady?'Local solver launcher configured.':'STEP handoff available. '+d.reason;
@@ -231,7 +271,7 @@ function quickBeam(parent,snapshot){
             output.textContent='Tip deflection: '+(d.tip_displacement_mm/25.4).toFixed(6)+' in\nRoot bending stress: '+(d.root_bending_stress_mpa/0.006894757293168).toFixed(1)+' psi\nNominal yield ratio: '+d.nominal_yield_ratio.toFixed(3)+'\nRoot reaction: '+(d.root_reaction_n/4.4482216152605).toFixed(2)+' lbf\n'+d.scope+'\n'+d.flags.join('\n');
         }catch(e){output.textContent=e.message}finally{solve.disabled=false}
     });
-    add(section,grid,add(el('div',undefined,{class:'wb-row'}),solve,save),output);parent.append(section);
+    workspace.properties.prepend(grid);add(section,output);parent.append(section);return {solve,save};
 }
 window.EZWorkbenches={fair,cam,fea,parameters};
 })();
