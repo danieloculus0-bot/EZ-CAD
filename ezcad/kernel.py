@@ -488,10 +488,30 @@ def preview(model, before_feature=None, history_before=None):
     for key,receipt in projections.items():
         frames[key].update(frame(sketch_workplane(receipt['profile']).plane))
     projected={key:r['curves'] for key,r in projections.items() if r['curves']}
+    # Preserve committed, resolved sketch geometry independently of solids.
+    # These display polylines are sampled from the same OCCT wires used by
+    # the modeling operations, including projected and constrained sketches.
+    sketch_edges = {}
+    from .region_curves import wire as region_wire
+    for key, receipt in projections.items():
+        sketch = receipt['profile']
+        groups = {}
+        if sketch.get('kind') == 'regions':
+            plane = sketch_workplane(sketch).plane
+            for region in sketch['regions']:
+                groups[region['id']] = [region_wire(loop, plane) for loop in [region['outer'], *region.get('holes', [])]]
+        else:
+            wp = profile(sketch)
+            groups['profile'] = list(wp.ctx.pendingWires) or [w for w in wp.vals() if isinstance(w, cq.Wire)]
+        sketch_edges[key] = {
+            group: [[list(p.toTuple()) for p in edge.sample(2 if edge.geomType() == 'LINE' else 64)[0]]
+                    for wire in wires for edge in wire.Edges()]
+            for group, wires in groups.items()
+        }
     source_features=[f for f in model.get('features',[]) if not f.get('suppressed') and f.get('type') not in ('sketch','datum_plane','datum_point','datum_axis','path')]
     source_id=source_features[-1]['id'] if source_features and not sheet and not surface else None
     if shape is None:
-        return {'vertices': [], 'triangles': [], 'edges': [], 'properties': None,'construction':construction,'datums':datums,'sketch_frames':frames}
+        return {'vertices': [], 'triangles': [], 'edges': [], 'properties': None,'construction':construction,'datums':datums,'sketch_frames':frames,'sketch_edges':sketch_edges}
     conversions = []
     for f in model.get('features', []):
         if f.get('type') == 'faceted_brep' and not f.get('suppressed'):
@@ -526,7 +546,7 @@ def preview(model, before_feature=None, history_before=None):
             callouts = model_callouts(model, shape, holes)
         except Exception:
             callouts = []
-    return {'hole_callouts':callouts,'surface_document':surface,'projected_geometry':projected,'projection_source':source_id,'construction':construction,'datums':datums,'sketch_frames':frames,'conversions':conversions,'sheet':sheet_info(model) if sheet else None,'sheet_flat_view':bool(model.get('sheet_flat_view')), 'vertices': [list(v.toTuple()) for v in verts], 'triangles': [list(t) for t in faces], 'edges': edges, 'edge_refs': edge_refs, 'face_meshes': face_meshes,
+    return {'hole_callouts':callouts,'surface_document':surface,'projected_geometry':projected,'projection_source':source_id,'construction':construction,'datums':datums,'sketch_frames':frames,'sketch_edges':sketch_edges,'conversions':conversions,'sheet':sheet_info(model) if sheet else None,'sheet_flat_view':bool(model.get('sheet_flat_view')), 'vertices': [list(v.toTuple()) for v in verts], 'triangles': [list(t) for t in faces], 'edges': edges, 'edge_refs': edge_refs, 'face_meshes': face_meshes,
             'properties': {'volume': sum(s.Volume() for s in shape.Solids()) if surface else shape.Volume(), 'area': shape.Area(), 'solids': len(shape.Solids()),
                            'bounds': [bb.xlen, bb.ylen, bb.zlen], 'center': list(bb.center.toTuple())}}
 

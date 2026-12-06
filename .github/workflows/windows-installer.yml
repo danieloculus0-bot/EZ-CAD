@@ -8,7 +8,7 @@ on:
         default: false
   push:
     branches: [main]
-    paths: ['installer/**','assets/ezcad.svg','.github/workflows/windows-installer.yml','ezcad/**','requirements.txt','pyproject.toml']
+    paths: ['installer/**','assets/ezcad.svg','.github/workflows/windows-installer.yml','.github/workflows/drawing-snap-browser.yml','ezcad/**','requirements.txt','pyproject.toml']
   pull_request:
     paths: ['installer/**','assets/ezcad.svg','.github/workflows/windows-installer.yml','ezcad/**','requirements.txt','pyproject.toml']
 permissions:
@@ -27,8 +27,39 @@ jobs:
           python-version: '3.12.10'
           architecture: x64
       - run: choco install innosetup --no-progress -y
-      - shell: pwsh
-        run: ./installer/build-windows.ps1
+      - name: Build bundled Windows installer
+        shell: pwsh
+        env:
+          INTERNAL_PACKAGE: "${{ github.event_name == 'pull_request' && github.base_ref == 'release/beta-2026-12-04' && github.head_ref == 'co/chatgpt-beta-package-qualification-20261205' }}"
+        run: |
+          if($env:INTERNAL_PACKAGE -eq 'true'){
+            ./installer/build-windows.ps1 -InternalCandidate
+          }else{
+            ./installer/build-windows.ps1
+          }
+      - name: Preserve bundled test receipt
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: bundled-test-qualification
+          path: build/bundled-test-receipt.json
+          if-no-files-found: warn
+      - name: Hash internal test installer before installed acceptance
+        if: ${{ github.event_name == 'pull_request' && github.base_ref == 'release/beta-2026-12-04' && github.head_ref == 'co/chatgpt-beta-package-qualification-20261205' }}
+        shell: pwsh
+        run: |
+          $hash=(Get-FileHash 'dist/EZ-CAD-Setup-x64.exe' -Algorithm SHA256).Hash.ToLowerInvariant()
+          "$hash  EZ-CAD-Setup-x64.exe" | Set-Content -Encoding ascii 'dist/EZ-CAD-Setup-x64.exe.sha256'
+      - name: Archive internal test installer before installed acceptance
+        if: ${{ github.event_name == 'pull_request' && github.base_ref == 'release/beta-2026-12-04' && github.head_ref == 'co/chatgpt-beta-package-qualification-20261205' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: EZ-CAD-INTERNAL-UNQUALIFIED-Windows-x64
+          path: |
+            dist/EZ-CAD-Setup-x64.exe
+            dist/EZ-CAD-Setup-x64.exe.sha256
+            build/bundled-test-receipt.json
+          if-no-files-found: error
       - name: Build standalone Windows bootstrap
         shell: pwsh
         run: |
@@ -74,6 +105,14 @@ jobs:
           foreach($name in @('EZ-CAD.exe','runtime\python.exe','runtime\pythonw.exe','unins000.exe','ezcad.ico')){
             if(!(Test-Path (Join-Path $dest $name))){throw "Missing installed file: $name"}
           }
+          # Test the shipped executable itself, including redirected Python
+          # output, ephemeral port discovery and HTTP readiness, not just Python.
+          $launcher=Start-Process -FilePath (Join-Path $dest 'EZ-CAD.exe') -ArgumentList '--smoke' -WorkingDirectory $env:RUNNER_TEMP -Wait -PassThru
+          $logDir=Join-Path $env:LOCALAPPDATA 'EZ-CAD/logs'
+          $latest=Get-ChildItem $logDir -Filter 'startup-*.log' -ErrorAction SilentlyContinue | Sort-Object LastWriteTimeUtc -Descending | Select-Object -First 1
+          if($latest){Get-Content $latest.FullName}
+          if($launcher.ExitCode -ne 0){throw "Installed executable startup failed: $($launcher.ExitCode)"}
+          if(!$latest -or !(Select-String -Path $latest.FullName -SimpleMatch 'Launcher smoke passed.' -Quiet)){throw 'Missing launcher readiness receipt'}
           $port=18765
           $worker=Start-Process -FilePath (Join-Path $dest 'runtime\python.exe') -ArgumentList @('-m','ezcad','--no-browser','--port',$port) -WorkingDirectory $dest -PassThru -WindowStyle Hidden
           try {
@@ -91,6 +130,13 @@ jobs:
             $doc='{"model":{"version":1,"features":[{"id":"s","type":"sketch","kind":"rectangle","x":0,"y":0,"w":20,"h":30},{"id":"e","type":"extrude","sketch":"s","distance":10}]}}'
             $result=Invoke-RestMethod -Uri "http://127.0.0.1:$port/api/rebuild" -Method Post -ContentType 'application/json' -Body $doc
             if([Math]::Abs($result.properties.volume-6000) -gt .0001 -or $result.properties.solids -ne 1){throw 'Installed geometry verification failed'}
+            # Exercise the actual shipped interface with a real browser.
+            python -m pip install playwright
+            if($LASTEXITCODE){throw 'Playwright installation failed'}
+            python -m playwright install chromium
+            if($LASTEXITCODE){throw 'Chromium installation failed'}
+            python tests/viewport_beta_smoke.py "http://127.0.0.1:$port/"
+            if($LASTEXITCODE){throw 'Installed sketch/extrusion/navigation regression failed'}
             # Exercise first-run setup through the installed local server, then
             # use the installed interpreter for real detector/segmenter and
             # native synthetic human geometry acceptance.
@@ -128,7 +174,7 @@ jobs:
           "$hash  EZ-CAD-manifest.json" | Set-Content -Encoding ascii 'dist/bootstrap/EZ-CAD-manifest.json.sha256'
       - uses: actions/upload-artifact@v4
         with:
-          name: EZ-CAD-Bootstrap-candidate
+          name: ${{ github.event_name == 'pull_request' && github.head_ref == 'co/chatgpt-beta-package-qualification-20261205' && 'EZ-CAD-INTERNAL-Bootstrap-candidate' || 'EZ-CAD-Bootstrap-candidate' }}
           path: |
             dist/bootstrap/EZ-CAD-Bootstrap.exe
             dist/bootstrap/EZ-CAD-Bootstrap.exe.sha256
@@ -139,7 +185,7 @@ jobs:
           if-no-files-found: error
       - uses: actions/upload-artifact@v4
         with:
-          name: EZ-CAD-Windows-x64
+          name: ${{ github.event_name == 'pull_request' && github.head_ref == 'co/chatgpt-beta-package-qualification-20261205' && 'EZ-CAD-INTERNAL-TESTED-Windows-x64' || 'EZ-CAD-Windows-x64' }}
           path: |
             dist/EZ-CAD-Setup-x64.exe
             dist/EZ-CAD-Setup-x64.exe.sha256
