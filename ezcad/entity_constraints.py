@@ -285,3 +285,52 @@ def solve_entities(entities,constraints,drag=None,projected=None):
     else:
         rank=0;fixed=[False]*len(slices)
     return solved,{'rank':rank,'degrees_of_freedom':len(x)-rank,'max_residual':float(np.max(np.abs(f),initial=0)),'fixed_entities':fixed}
+
+
+def solve_sketch_entities(entities, constraints, construction=None, drag=None, projected=None):
+    """Resolve dimensioned reference lines before solving material geometry.
+
+    A construction line is an anchored reference: its first endpoint stays
+    fixed, and its undimensioned length/direction is preserved. Indexed
+    centerline constraints follow the resulting reference, not a stale copy.
+    Construction lines never participate in material-region detection.
+    """
+    axes=copy.deepcopy(construction or [])
+    if not isinstance(axes,list) or len(axes)>100:
+        raise ValueError('Invalid construction geometry')
+    if not isinstance(constraints,list) or len(constraints)>200:
+        raise ValueError('Invalid constraint count')
+    material=[]
+    settings={}
+    for c in constraints:
+        if not isinstance(c,dict):raise ValueError('Invalid constraint')
+        kind=c.get('type')
+        if kind not in ('construction_length','construction_angle'):
+            material.append(copy.deepcopy(c));continue
+        i=c.get('axis_index')
+        if type(i) is not int or not 0<=i<len(axes):
+            raise ValueError('Construction reference missing; reselect')
+        values=settings.setdefault(i,{})
+        if kind in values:raise ValueError('Duplicate construction dimension')
+        value=float(c.get('value'))
+        if not math.isfinite(value) or not (TOL<value<=1e6 if kind=='construction_length' else 0<=value<360):
+            raise ValueError('Invalid construction dimension')
+        values[kind]=value
+    for i,values in settings.items():
+        axis=axes[i]
+        if not isinstance(axis,list) or len(axis)!=2:raise ValueError('Invalid construction line')
+        a,b=map(_vec,axis);v=b-a
+        if _norm(v)<=TOL:raise ValueError('Collapsed construction line')
+        length=values.get('construction_length',_norm(v))
+        theta=math.radians(values['construction_angle']) if 'construction_angle' in values else math.atan2(v[1],v[0])
+        end=a+length*np.array([math.cos(theta),math.sin(theta)])
+        axes[i]=[a.tolist(),_vec(end).tolist()]
+    for c in material:
+        if c.get('type')=='centerline_diameter' and 'axis_index' in c:
+            i=c['axis_index']
+            if type(i) is not int or not 0<=i<len(axes):raise ValueError('Centerline reference missing; reselect')
+            c['axis']=copy.deepcopy(axes[i])
+    if not entities and not material and drag is None:
+        return [],axes,{'rank':0,'degrees_of_freedom':0,'max_residual':0.0,'fixed_entities':[]}
+    solved,report=solve_entities(entities,material,drag=drag,projected=projected)
+    return solved,axes,report
