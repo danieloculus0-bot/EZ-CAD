@@ -122,8 +122,8 @@ def detect_step_unit(raw: bytes) -> str:
     return 'mm'
 
 
-def load_step(raw: bytes):
-    """Read STEP bytes into one valid solid (millimetres)."""
+def load_bodies(raw: bytes):
+    """All solids in a STEP file (millimetres), in file order."""
     if not isinstance(raw, (bytes, bytearray)) or not 0 < len(raw) <= MAX_SOURCE:
         raise SheetMetalError('STEP source must be 1 byte to 8 MB')
     if not bytes(raw).lstrip().startswith(b'ISO-10303-21'):
@@ -133,12 +133,33 @@ def load_step(raw: bytes):
         p.write_bytes(bytes(raw))
         try:
             shapes = cq.importers.importStep(str(p), unit='MM').vals()
-        except Exception as exc:  # OCC reader failure
+        except Exception as exc:
             raise SheetMetalError(f'STEP transfer failed: {exc}') from exc
-    solids = [s for sh in shapes for s in sh.Solids()]
+    return [s for sh in shapes for s in sh.Solids()]
+
+
+def load_step(raw: bytes, body=None):
+    """One valid solid from STEP bytes; ``body`` selects it in multi-body files."""
+    solids = load_bodies(raw)
+    if body is not None:
+        if not isinstance(body, int) or not 0 <= body < len(solids):
+            raise SheetMetalError(f'Body {body} does not exist; the STEP contains {len(solids)}', [{'code': 'body_index'}])
+        solid = solids[body]
+        if not solid.isValid() or solid.Volume() <= 1e-9:
+            raise SheetMetalError('Selected body is invalid or has no volume', [{'code': 'invalid_solid'}])
+        return solid
+    return _load_single(raw, solids)
+
+
+def _load_single(raw, solids):
+    """Read STEP bytes into one valid solid (millimetres)."""
     if len(solids) != 1:
-        raise SheetMetalError(f'Formed sheet must be exactly one solid body; STEP contains {len(solids)}',
-                              [{'code': 'body_count', 'count': len(solids)}])
+        bodies = []
+        for i, b in enumerate(solids):
+            bb = b.BoundingBox()
+            bodies.append({'body': i, 'volume_mm3': b.Volume(), 'bounds_mm': [bb.xlen, bb.ylen, bb.zlen]})
+        raise SheetMetalError(f'STEP contains {len(solids)} bodies; choose one with the "body" setting',
+                              [{'code': 'body_count', 'count': len(solids), 'bodies': bodies}])
     solid = solids[0]
     if not solid.isValid() or solid.Volume() <= 1e-9:
         raise SheetMetalError('Imported solid is invalid or has no volume', [{'code': 'invalid_solid'}])
@@ -1807,7 +1828,7 @@ def _r(p, nd=7):
 
 # --------------------------------------------------------------------------
 # public pipeline
-DEFAULTS = {'fixed_face': 'auto', 'k_factor': 0.5, 'bend_table': [], 'overrides': {}, 'rips': [], 'output_units': None,
+DEFAULTS = {'body': None, 'fixed_face': 'auto', 'k_factor': 0.5, 'bend_table': [], 'overrides': {}, 'rips': [], 'output_units': None,
             'sharp_bend_radius': None, 'forming': 'refuse'}
 
 
@@ -1856,7 +1877,7 @@ def _run(raw: bytes, settings=None):
     out_unit = s['output_units'] or unit
     if out_unit not in UNIT_MM:
         raise SheetMetalError('Output units must be "in" or "mm"')
-    solid = load_step(raw)
+    solid = load_step(raw, s.get('body'))
     table, ov, sharp_r = _settings_mm(s, out_unit)
     if s.get('forming') not in ('refuse', 'footprint'):
         raise SheetMetalError('forming must be "refuse" or "footprint"')
@@ -1876,7 +1897,7 @@ def recognize_only(raw: bytes, settings=None):
 
 def _recognize_only(raw: bytes, settings=None):
     s = {**DEFAULTS, **(settings or {})}
-    solid = load_step(raw)
+    solid = load_step(raw, s.get('body'))
     rec = recognize(solid, s['fixed_face'], s['rips'], sharp=s.get('sharp_bend_radius') is not None,
                     forming=s.get('forming') == 'footprint')
     unit = detect_step_unit(raw)
@@ -2158,24 +2179,28 @@ def mesh(raw: bytes, max_triangles=400_000):
     try:
         unit = detect_step_unit(raw)
         sc = 1 / UNIT_MM[unit]
-        solid = load_step(raw)
-        faces, _ = _topology(solid)
-        bb = solid.BoundingBox()
+        solids = load_bodies(raw)
+        if not solids:
+            raise SheetMetalError('STEP contains no solid body')
+        comp = cq.Compound.makeCompound(solids)
+        bb = comp.BoundingBox()
         tol = max(bb.DiagonalLength / 800, 1e-3)
         out, total = [], 0
-        for i, f in enumerate(faces):
-            verts, tris = f.tessellate(tol, 0.3)
-            total += len(tris)
-            if total > max_triangles:
-                raise SheetMetalError('Part is too large to preview')
-            kind = _surface_kind(f)
-            item = {'index': i, 'kind': kind, 'area': _area(f) * sc * sc,
-                    'verts': [round(c * sc, 6) for v in verts for c in v.toTuple()],
-                    'tris': [k for tr in tris for k in tr]}
-            if kind == 'plane':
-                item['normal'] = list(_interior_samples(f, 1)[0][1])
-            out.append(item)
-        return {'units': unit, 'faces': out,
+        for bi, solid in enumerate(solids):
+            faces, _ = _topology(solid)
+            for i, f in enumerate(faces):
+                verts, tris = f.tessellate(tol, 0.3)
+                total += len(tris)
+                if total > max_triangles:
+                    raise SheetMetalError('Part is too large to preview')
+                kind = _surface_kind(f)
+                item = {'body': bi, 'index': i, 'kind': kind, 'area': _area(f) * sc * sc,
+                        'verts': [round(c * sc, 6) for v in verts for c in v.toTuple()],
+                        'tris': [k for tr in tris for k in tr]}
+                if kind == 'plane':
+                    item['normal'] = list(_interior_samples(f, 1)[0][1])
+                out.append(item)
+        return {'units': unit, 'faces': out, 'bodies': len(solids),
                 'bounds': [bb.xmin * sc, bb.ymin * sc, bb.zmin * sc, bb.xmax * sc, bb.ymax * sc, bb.zmax * sc]}
     finally:
         _release_caches()

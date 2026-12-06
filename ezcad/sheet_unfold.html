@@ -77,7 +77,7 @@ td input{width:64px}
 <script>
 "use strict";
 const $=id=>document.getElementById(id);
-const S={b64:null,name:"",mesh:null,fixed:null,doc:null,overrides:{},yaw:-.7,pitch:.55,zoom:1,drag:null};
+const S={b64:null,name:"",mesh:null,fixed:null,body:null,doc:null,overrides:{},yaw:-.7,pitch:.55,zoom:1,drag:null};
 function status(t,bad){$("status").textContent=t;$("status").style.color=bad?"var(--bad)":"var(--dim)"}
 async function api(body){
   const r=await fetch("/api/sheet-unfold",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)});
@@ -91,6 +91,7 @@ function settings(){
   const rips=$("rips").value.split(/[ ,]+/).filter(Boolean).map(Number).filter(Number.isInteger);
   if(rips.length)st.rips=rips;
   st.fixed_face=S.fixed===null?"auto":S.fixed;
+  if(S.body!==null)st.body=S.body;
   return st;
 }
 function download(name,blob){const a=document.createElement("a");a.href=URL.createObjectURL(blob);a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),2000)}
@@ -102,11 +103,12 @@ $("open").onclick=()=>$("stepFile").click();
 $("openDoc").onclick=()=>$("docFile").click();
 $("stepFile").onchange=async e=>{
   const f=e.target.files[0]; if(!f)return;
-  S.name=f.name;$("file").textContent=f.name;S.b64=b64(await f.arrayBuffer());S.fixed=null;S.doc=null;S.overrides={};
+  S.name=f.name;$("file").textContent=f.name;S.b64=b64(await f.arrayBuffer());S.fixed=null;S.body=null;S.doc=null;S.overrides={};
   $("fixedLbl").textContent="Automatic";clearResult();status("Reading STEP…");
   try{S.mesh=await api({operation:"mesh",source_b64:S.b64}); if(S.mesh.error)throw new Error(S.mesh.error);
-    status(`${S.mesh.faces.length} faces · ${S.mesh.units}`);fit();draw();$("recognize").disabled=$("develop").disabled=false;
-    if(S.mesh.units==="in"&&!$("units").value){} await recognize();
+    status(`${S.mesh.faces.length} faces · ${S.mesh.bodies} bod${S.mesh.bodies===1?"y":"ies"} · ${S.mesh.units}`);fit();draw();$("recognize").disabled=$("develop").disabled=false;
+    if(S.mesh.bodies>1){$("summary").innerHTML=`<div class="hint">${S.mesh.bodies} bodies: click a planar face of the part to develop.</div>`;status("Multiple bodies: click a face of the sheet part");return}
+    await recognize();
   }catch(err){status(err.message,true)}
 };
 $("docFile").onchange=async e=>{
@@ -115,12 +117,12 @@ $("docFile").onchange=async e=>{
     const re=await api({operation:"regenerate",document:doc});if(re.error)throw Object.assign(new Error(re.error),{issues:re.issues});
     S.doc=re;S.b64=re.source.step_base64||null;S.name=re.source.filename;$("file").textContent=re.source.filename+" (document)";
     const st=re.settings;$("k").value=st.k_factor;$("forming").value=st.forming||"refuse";$("units").value=st.output_units||"";
-    $("sharp").value=st.sharp_bend_radius??"";S.overrides=st.overrides||{};S.fixed=st.fixed_face.index;$("fixedLbl").textContent="Face "+S.fixed;
+    $("sharp").value=st.sharp_bend_radius??"";S.overrides=st.overrides||{};S.fixed=st.fixed_face.index;S.body=st.body??null;$("fixedLbl").textContent="Face "+S.fixed;
     if(S.b64){S.mesh=await api({operation:"mesh",source_b64:S.b64});fit();draw()}
     $("recognize").disabled=$("develop").disabled=!S.b64;showResult();status("Document regenerated from embedded source");
   }catch(err){status(err.message,true)}
 };
-$("autoFace").onclick=()=>{S.fixed=null;$("fixedLbl").textContent="Automatic";draw()};
+$("autoFace").onclick=()=>{S.fixed=null;if(S.mesh&&S.mesh.bodies>1){status("Multiple bodies: click a face of the part to develop",true)}$("fixedLbl").textContent="Automatic";draw()};
 $("recognize").onclick=recognize;
 $("develop").onclick=develop;
 async function recognize(){
@@ -208,7 +210,7 @@ function draw(){
     const sh=Math.abs((nn[0]*light[0]+nn[1]*light[1]+nn[2]*light[2])/L);
     tris.push({f,z:(P[0][2]+P[1][2]+P[2][2])/3,pts:P.map(q=>[W/2+q[0]*k,H/2-q[1]*k]),sh})}}
   tris.sort((p,q)=>p.z-q.z);
-  for(const t of tris){const base=t.f.index===fixed?[63,167,255]:t.f.kind==="plane"?[150,160,172]:t.f.kind==="cylinder"?[95,190,170]:t.f.kind==="cone"?[170,130,220]:[230,160,80];
+  for(const t of tris){const sel=t.f.index===fixed&&(S.mesh.bodies===1||t.f.body===S.body);const base=sel?[63,167,255]:t.f.kind==="plane"?[150,160,172]:t.f.kind==="cylinder"?[95,190,170]:t.f.kind==="cone"?[170,130,220]:[230,160,80];
     const l=.35+.65*t.sh;ctx.fillStyle=`rgb(${base.map(c=>Math.round(c*l)).join(",")})`;ctx.strokeStyle=ctx.fillStyle;
     ctx.beginPath();ctx.moveTo(...t.pts[0]);ctx.lineTo(...t.pts[1]);ctx.lineTo(...t.pts[2]);ctx.closePath();ctx.fill();ctx.stroke()}
 }
@@ -220,7 +222,8 @@ cv.onpointermove=e=>{if(!S.drag)return;const dx=e.clientX-S.drag.x,dy=e.clientY-
 cv.onpointerup=e=>{const d=S.drag;S.drag=null;if(!d||d.moved||!S.mesh)return;const r=cv.getBoundingClientRect(),p=[e.clientX-r.left,e.clientY-r.top];
   for(let i=tris.length-1;i>=0;i--){if(inside(p,tris[i])){const f=tris[i].f;
     if(f.kind!=="plane"){status("Stationary face must be planar",true);return}
-    S.fixed=f.index;$("fixedLbl").textContent=`Face ${f.index} (${f.area.toFixed(3)} ${S.mesh.units}²)`;draw();status("Stationary face set; Develop to update");return}}};
+    S.fixed=f.index;S.body=S.mesh.bodies>1?f.body:null;
+    $("fixedLbl").textContent=(S.mesh.bodies>1?`Body ${f.body}, `:"")+`Face ${f.index} (${f.area.toFixed(3)} ${S.mesh.units}²)`;draw();status("Stationary face set; Develop to update");return}}};
 cv.onwheel=e=>{e.preventDefault();S.zoom*=Math.exp(-e.deltaY*.001);draw()};
 addEventListener("resize",draw);draw();
 </script>

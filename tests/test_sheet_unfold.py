@@ -392,10 +392,21 @@ class RefusesInaccurateBlanks(unittest.TestCase):
     def test_forming_feature_refused_by_default(self):
         self.assertIn('forming_feature', self.codes(F.dimpled_plate()))
 
-    def test_multiple_bodies(self):
+    def test_multiple_bodies_require_choice_then_develop(self):
         import cadquery as cq
-        two = cq.Compound.makeCompound([F.bracket(), F.bracket().translate(cq.Vector(0, 100, 0))])
-        self.assertIn('body_count', self.codes(two))
+        two = cq.Compound.makeCompound([F.bracket(), F.u_channel().translate(cq.Vector(0, 100, 0))])
+        with self.assertRaises(U.SheetMetalError) as cm:
+            run(two)
+        (issue,) = cm.exception.issues
+        self.assertEqual((issue['code'], issue['count'], len(issue['bodies'])), ('body_count', 2, 2))
+        raw = F.step_bytes(two)
+        widths = sorted(U.run(raw, {'body': b, 'k_factor': .5})['blank']['width'] for b in (0, 1))
+        self.assertAlmostEqual(widths[0], 70 + F.ba(90, 3, 2, .5), places=6)
+        self.assertAlmostEqual(widths[1], 90 + F.ba(90, 2, 1.5, .5) + F.ba(90, 5, 1.5, .5), places=6)
+        mesh = U.mesh(raw)
+        self.assertEqual((mesh['bodies'], {f['body'] for f in mesh['faces']}), (2, {0, 1}))
+        with self.assertRaises(U.SheetMetalError):
+            U.run(raw, {'body': 2})
 
     def test_not_step_and_mesh_rejected(self):
         with self.assertRaises(U.SheetMetalError):

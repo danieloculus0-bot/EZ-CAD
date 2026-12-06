@@ -15,7 +15,7 @@ and Inventor with *Convert to Sheet Metal → Unfold*.
 
 | Capability | State | Evidence |
 |---|---|---|
-| STEP import (inch / mm), unit detection, single-solid guard, STL/mesh rejected | Done | `test_issue_reference_inch_enclosure_bend`, `test_multiple_bodies`, `test_not_step_and_mesh_rejected` |
+| STEP import (inch / mm), unit detection, STL/mesh rejected; multi-body files list their bodies and develop the one chosen (`body` setting, or click a face in the GUI) | Done | `test_issue_reference_inch_enclosure_bend`, `test_multiple_bodies_require_choice_then_develop`, `test_not_step_and_mesh_rejected` |
 | Stationary face: automatic (largest plane), by index, or by persistent signature (centre/normal/area) | Done | `test_fixed_face_choice_does_not_change_blank`, document reopen |
 | Sheet-side skin by G1 (tangent) traversal; thickness walls, holes and reliefs separated automatically | Done | all development tests |
 | Thickness by ray casting through material from every skin face (3×3 samples each) | Done | `test_variable_thickness` |
@@ -85,7 +85,7 @@ shell) and drawing-view integration (#77).
   (which wall owns the t×t corner: butt, overlap or gap) plus vertex-cube
   accounting. The same corner-treatment model is needed for #81's Closed
   Corner feature, so build it once in the shared kernel.
-- **Mixed-unit STEP assemblies** and multi-body sheet assemblies.
+- **Batch development** of every sheet body in an assembly STEP (one body at a time works now).
 - **Selective unfold / refold** of formed STEP (keep some bends formed).
   Planned: the forward-feature graph (P0 list in #81) will reuse `_Plane` /
   `_Bend` maps.
