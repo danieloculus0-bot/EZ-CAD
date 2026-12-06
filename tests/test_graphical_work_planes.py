@@ -253,3 +253,34 @@ class GraphicalWorkPlanes(unittest.TestCase):
         doc['features'][-1]['path_sources'][0]['project_plane']={'datum_ref':'missing'}
         with self.assertRaisesRegex(ValueError,'earlier active'):
             preview(doc)
+
+    def test_history_preview_reselects_pre_datum_geometry(self):
+        doc=base();r=refs(doc)
+        doc['features'] += [
+            datum('off','face_offset',[r['mid','mid','min']],6.35),
+            {'id':'s2','type':'sketch','kind':'rectangle','plane':'XY','offset':10,
+             'x':0,'y':0,'w':20,'h':10},
+            {'id':'e2','type':'extrude','sketch':'s2','distance':10,'operation':'join'}]
+        before=json.dumps(doc,sort_keys=True)
+        prefix=preview(doc,history_before='off')
+        self.assertEqual(prefix['projection_source'],'e')
+        self.assertAlmostEqual(prefix['properties']['volume'],8000)
+        self.assertEqual(prefix['datums'],[])
+        self.assertAlmostEqual(preview(doc)['properties']['volume'],10000)
+        self.assertEqual(json.dumps(doc,sort_keys=True),before)
+        face=next(f['ref'] for f in prefix['face_meshes']
+                  if f['ref']['topology']['role']==['mid','mid','max'])
+        doc['features'][2]['face_sources']=[{'source':'e','ref':face}]
+        full=preview(doc)
+        self.assertAlmostEqual(full['properties']['volume'],10000)
+        self.assertAlmostEqual(full['datums'][0]['origin'][2],16.35)
+
+    def test_history_preview_with_construction_only(self):
+        doc={'version':1,'units':'in','features':[
+            {'id':'p','type':'datum_point','position':[1,2,3]},
+            {'id':'d','type':'datum_plane','plane':'XY','offset':5},
+            {'id':'later','type':'datum_point','position':[9,9,9]}]}
+        prefix=preview(doc,history_before='d')
+        self.assertIsNone(prefix['properties'])
+        self.assertEqual(prefix['datums'],[])
+        self.assertEqual([p['id'] for p in prefix['construction']],['p'])
