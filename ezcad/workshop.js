@@ -635,17 +635,18 @@ for(const [name,selectors] of order){const g=ensureGroup(name);for(const sel of 
 // Creation precedes modification in 3D Model; the sketch session always leads.
 const groupOrder=['Sketch Session','Create','Draw','Constrain','Reference','Modify','Pattern','Construct','Inspect','Convert','Assemble','Flat Pattern','Insert','Mesh','Generation','Drawings & files','Inspection','Machining','Analysis','View & history'];
 for(const name of groupOrder)if(groups[name])ribbon.append(groups[name]);
-const families=[],menu=document.createElement('div');menu.className='cad-split-menu';menu.setAttribute('role','menu');menu.hidden=true;document.body.append(menu);
+const families=[],menu=document.createElement('div');menu.id='ez_ribbon_choices';menu.className='cad-split-menu';menu.setAttribute('role','menu');menu.hidden=true;document.body.append(menu);
 let openFamily=null;
 function closeMenu(restore=false){if(!openFamily)return;const old=openFamily;openFamily=null;menu.hidden=true;menu.replaceChildren();old.toggle.setAttribute('aria-expanded','false');if(restore)old.toggle.focus()}
 function positionMenu(){if(!openFamily)return;const r=openFamily.toggle.getBoundingClientRect(),w=menu.offsetWidth,h=menu.offsetHeight;menu.style.left=Math.max(4,Math.min(r.left,window.innerWidth-w-4))+'px';menu.style.top=Math.max(4,Math.min(r.bottom+3,window.innerHeight-h-4))+'px'}
 function selectFamily(f,c){f.selected=c;closeMenu();refresh()}
+window.ezcadSelectRectangleRibbon=kind=>{const f=families.find(f=>f.key==='rectangle'),cmd=f?.members.find(x=>x.b.dataset.tool===kind);if(cmd){f.selected=cmd;refresh()}};
 function showMenu(f){if(openFamily===f){closeMenu(true);return}closeMenu();openFamily=f;menu.replaceChildren();
- for(const c of f.members){if(!allowedCommand(c))continue;const b=document.createElement('button');b.type='button';b.setAttribute('role','menuitemradio');b.setAttribute('aria-checked',String(c===f.selected));b.dataset.ribbonOption=c.sel;b.innerHTML=c.b.querySelector('svg').outerHTML+'<span></span>';b.lastElementChild.textContent=c.title;b.title=c.b.title;b.disabled=c.b.disabled||!!prerequisite(c,getState());b.onclick=()=>{selectFamily(f,c);c.b.click();if(document.activeElement===document.body&&!c.b.hidden)c.b.focus()};menu.append(b)}
- f.toggle.setAttribute('aria-expanded','true');menu.hidden=false;positionMenu();(menu.querySelector('button:not(:disabled)')||f.toggle).focus()}
+ for(const c of f.members){if(!allowedCommand(c))continue;const b=document.createElement('button');b.type='button';b.setAttribute('role','menuitemradio');b.setAttribute('aria-checked',String(c===f.selected));b.dataset.ribbonOption=c.sel;b.innerHTML=c.b.querySelector('svg').outerHTML+'<span></span>';b.lastElementChild.textContent=c.title;b.title=c.b.title;b.disabled=c.b.disabled||!!prerequisite(c,getState());b.onclick=()=>{selectFamily(f,c);c.b.click();refresh();if(c.cat==='sketch')document.getElementById('canvas').focus({preventScroll:true});else if(!c.b.hidden)c.b.focus({preventScroll:true})};menu.append(b)}
+ f.toggle.setAttribute('aria-expanded','true');menu.hidden=false;positionMenu();(menu.querySelector('button:not(:disabled)')||f.toggle).focus({preventScroll:true})}
 for(const [key,label,selectors] of familySpecs){const members=selectors.map(sel=>bySel.get(sel)).filter(Boolean);if(members.length<2)continue;
  const root=members[0].g,wrap=document.createElement('div');wrap.className='cad-split';wrap.dataset.ribbonFamily=key;root.insertBefore(wrap,members[0].b);
- const toggle=document.createElement('button');toggle.type='button';toggle.className='cad-split-toggle';toggle.setAttribute('aria-label',label+' alternatives');toggle.setAttribute('aria-haspopup','menu');toggle.setAttribute('aria-expanded','false');toggle.title=label+' alternatives';toggle.textContent='▾';
+ const toggle=document.createElement('button');toggle.type='button';toggle.className='cad-split-toggle';toggle.setAttribute('aria-label',label+' alternatives');toggle.setAttribute('aria-haspopup','menu');toggle.setAttribute('aria-expanded','false');toggle.title=label+' alternatives';toggle.textContent='▾';toggle.setAttribute('aria-controls','ez_ribbon_choices');
  const f={key,label,members,selected:members[0],wrap,toggle,g:root};families.push(f);for(const c of members){c.family=f;c.g=root;wrap.append(c.b)}wrap.append(toggle);toggle.onclick=()=>showMenu(f);
 }
 const splitCSS=document.createElement('style');splitCSS.textContent=`
@@ -664,7 +665,7 @@ const splitCSS=document.createElement('style');splitCSS.textContent=`
 .cad-split-menu button:not(:disabled):hover,.cad-split-menu button:focus-visible{background:#304039;border-color:#567449;outline:0;color:var(--accent)}
 `;document.head.append(splitCSS);
 document.addEventListener('pointerdown',e=>{if(openFamily&&!menu.contains(e.target)&&!openFamily.wrap.contains(e.target))closeMenu()},true);
-window.addEventListener('resize',()=>closeMenu());ribbon.addEventListener('scroll',()=>closeMenu());
+window.addEventListener('resize',()=>closeMenu());ribbon.addEventListener('scroll',()=>{if(openFamily)positionMenu()});
 window.addEventListener('keydown',e=>{if(!openFamily)return;if(e.key==='Escape'){e.preventDefault();e.stopImmediatePropagation();closeMenu(true);return}
  if(['ArrowDown','ArrowUp','Home','End'].includes(e.key)){e.preventDefault();e.stopImmediatePropagation();const opts=[...menu.querySelectorAll('button:not(:disabled)')];if(!opts.length)return;let i=opts.indexOf(document.activeElement);i=e.key==='Home'?0:e.key==='End'?opts.length-1:(i+(e.key==='ArrowDown'?1:-1)+opts.length)%opts.length;opts[i].focus()}
  else if(e.key==='Tab')closeMenu();
@@ -2847,9 +2848,20 @@ style.textContent=`
   const origin=document.querySelector('.tree>.origin');
   if(origin){const details=document.createElement('details');details.className='origin';const summary=document.createElement('summary');summary.textContent='Origin';details.append(summary);for(const [plane,name] of [['XY','XY · Top'],['XZ','XZ · Front'],['YZ','YZ · Right']]){const b=document.createElement('button');b.type='button';b.dataset.browserPlane=plane;b.textContent=name;b.style.cssText='display:block;width:100%;text-align:left;margin:3px 0;background:transparent;border:1px solid transparent';b.onclick=()=>{if(!draft)newSketchCommand();if(setup())chooseSketchPlane(plane);else status('Finish or cancel the active command first',true)};details.append(b)}origin.replaceWith(details)}
   const browserRender=renderForm;let browserKey="";
-  renderForm=function(){browserRender();const key=[draft?.id||"",draft?.type||"",model.features.length].join("|");if(key!==browserKey){browserKey=key;renderTree()}};
+  renderForm=function(){browserRender();if(primitive()&&draft.kind==='rectangle'&&!isEditingProfile){const p=placementState(draft);const row=document.createElement('div');row.className='sketch-tool-grid';row.setAttribute('aria-label','Rectangle placement mode');for(const [kind,label] of [['rectangle','Corner Rectangle'],['center_rectangle','Center Rectangle']]){const b=document.createElement('button');b.type='button';b.dataset.rectangleMode=kind;b.textContent=label;b.classList.toggle('active',p.mode===(kind==='rectangle'?'corner':'center'));b.disabled=p.phase==='anchored'||p.phase==='placed';b.onclick=()=>{startSketch(kind);window.ezcadSelectRectangleRibbon?.(kind)};row.append(b)}$('form').insertBefore(row,$('form').firstChild);window.ezcadSelectRectangleRibbon?.(p.mode==='center'?'center_rectangle':'rectangle')}const key=[draft?.id||"",draft?.type||"",model.features.length].join("|");if(key!==browserKey){browserKey=key;renderTree()}};
   const baseEdit=edit;edit=function(f){baseEdit(f);if(draft?.type==='sketch'&&draft.region_entities?.length)$('multi_entity_start')?.click()};
-  const baseDraw=draw;draw=function(){baseDraw();if(referencePick&&!referenceActive())referencePick=null;if(setup()||referenceActive()){if(hoverFace){ctx.save();ctx.fillStyle='#70bfff55';const vs=hoverFace.vertices.map(p=>project(p));for(const tri of hoverFace.triangles){path(tri.map(i=>vs[i]));ctx.fill()}ctx.restore()}drawPlanes()}else{if(planes.length)c.style.cursor='';planes=[];hover=null;hoverFace=null}if(primitive()){if(dimensionPick&&dimensionPick.feature!==draft)dimensionPick=null;if(placementState(draft).phase!=='anchored')drawPrimitiveDimensions();else labels=[];}else{dimensionPick=null;labels=[];closeEditor();labelDrag=null;primitivePress=null;creationQueue=[]}};
+  let pendingPlacement=null;
+  window.ezcadPrimitivePlaced=f=>{pendingPlacement=f};
+  function beginEntry(f,initial=null){
+    if(!primitive()||draft!==f)return false;
+    const state=placementState(f);if(state.phase==='anchored'){
+      // Entering exact dimensions ends rubber-band motion, not the sketch.
+      if(f.kind==='circle'){if(!(f.r>1e-6))f.r=state.before?.r||15;}else{if(!(f.w>1e-6))f.w=state.before?.w||60;if(!(f.h>1e-6))f.h=state.before?.h||40;}
+      anchorPrimitive(f);state.phase='placed';points=[];cursor=null;renderForm();
+    }
+    draw();creationQueue=f.kind==='circle'?['r']:['w','h'];const first=labels.find(l=>l.key===creationQueue.shift());if(!first)return false;editLabel(first);if(dimensionEditor&&initial!==null){dimensionEditor.value=initial;dimensionEditor.setSelectionRange(initial.length,initial.length)}return !!dimensionEditor;
+  }
+  const baseDraw=draw;draw=function(){baseDraw();if(referencePick&&!referenceActive())referencePick=null;if(setup()||referenceActive()){if(hoverFace){ctx.save();ctx.fillStyle='#70bfff55';const vs=hoverFace.vertices.map(p=>project(p));for(const tri of hoverFace.triangles){path(tri.map(i=>vs[i]));ctx.fill()}ctx.restore()}drawPlanes()}else{if(planes.length)c.style.cursor='';planes=[];hover=null;hoverFace=null}if(primitive()){if(dimensionPick&&dimensionPick.feature!==draft)dimensionPick=null;drawPrimitiveDimensions();}else{pendingPlacement=null;dimensionPick=null;labels=[];closeEditor();labelDrag=null;primitivePress=null;creationQueue=[]}};
   function stop(e){e.preventDefault();e.stopImmediatePropagation()}
   window.addEventListener('pointermove',e=>{
     if(e.target!==c||keyMode||drag)return;
@@ -2864,9 +2876,9 @@ style.textContent=`
       stop(e);primitivePress=null;c.focus();
       if(!dimensionPick.key){const key=primitiveDimensionHit(e)||hitLabel(e)?.key;if(!key){status('Select a rectangle edge or circle perimeter',true);return}dimensionPick.key=key;status('Click to place the dimension');draw();return}
       const key=dimensionPick.key;dimensionPick=null;draft.profile_dimension_positions??={};draft.profile_dimension_positions[key]=sketchUnproject(...loc(e));draw();const box=labels.find(l=>l.key===key);if(box)editLabel(box,e);return
-    }const p=placementState(draft);const o=p.phase==='anchored'?null:hitLabel(e);if(o){stop(e);labelDrag={feature:draft,key:o.key,start:loc(e)};c.setPointerCapture(e.pointerId);return}primitivePress={feature:draft,hadAnchor:points.length===1,editing:isEditingProfile}}
+    }const p=placementState(draft);const o=p.phase==='anchored'||p.phase==='idle'&&!isEditingProfile?null:hitLabel(e);if(o){stop(e);labelDrag={feature:draft,key:o.key,start:loc(e)};c.setPointerCapture(e.pointerId);return}primitivePress={feature:draft,hadAnchor:points.length===1,editing:isEditingProfile}}
   },true);
-  window.addEventListener('pointerup',e=>{if(labelDrag&&e.target===c){stop(e);labelDrag=null;draw();return}const p=primitivePress;primitivePress=null;if(e.target===c&&e.button===0&&p?.feature===draft&&p.hadAnchor&&!p.editing&&!points.length&&primitive()){draw();creationQueue=draft.kind==='circle'?['r']:['w','h'];const first=labels.find(l=>l.key===creationQueue.shift());if(first)editLabel(first)}},true);
+  window.addEventListener('pointerup',e=>{if(labelDrag&&e.target===c){stop(e);labelDrag=null;draw();return}const p=primitivePress;primitivePress=null;if(e.target===c&&e.button===0&&primitive()&&placementState(draft).phase==='placed'&&(pendingPlacement===draft||(p?.feature===draft&&p.hadAnchor&&!p.editing))){const f=draft;pendingPlacement=null;setTimeout(()=>{if(draft===f&&primitive()&&!dimensionEditor)beginEntry(f)},0)}},true);
   window.addEventListener('pointercancel',()=>{labelDrag=null;press=null},true);
   window.addEventListener('dblclick',e=>{if(e.target!==c)return;if(primitive()){const o=hitLabel(e);if(o){stop(e);editLabel(o,e)}return}if(draft||mode!=='model'||keyMode||drag)return;if(selectVisibleSketchAt(e,true))return;if(!mesh.projection_source)return;const face=frontFace(...loc(e),mesh).hit;if(face?.ref.kind!=='PLANE')return;stop(e);const source=mesh.projection_source,ref=copy(face.ref);newSketchCommand();chooseSketchPlane('XY');if(draft?.type==='sketch'){draft.face_source=source;draft.sketch_face=ref;renderForm();draw()}},true);
   window.addEventListener('click',e=>{
@@ -2877,7 +2889,7 @@ style.textContent=`
     if(plane){stop(e);const before=draft;chooseSketchPlane(plane.datum?.plane||plane.id);if(draft===before)return;if(plane.datum)draft.datum_ref=plane.datum.id;c.style.cursor='';renderForm();draw();return}
     if(face){stop(e);const source=mesh.projection_source,before=draft;chooseSketchPlane('XY');if(draft===before)return;draft.face_source=source;draft.sketch_face=copy(face.ref);c.style.cursor='';renderForm();draw()}
   },true);
-  window.addEventListener('keydown',e=>{if(e.key==='Escape'&&dimensionPick?.feature===draft){stop(e);dimensionPick=null;draw();status('Dimension command ended');return}if(e.key.toLowerCase()==='d'&&!e.ctrlKey&&!e.altKey&&!e.metaKey&&!/^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName)&&primitive()&&window.ezcadStartPrimitiveDimension()){stop(e);return}if(e.key==='Escape'&&referenceActive()){stop(e);referencePick=null;hover=hoverFace=null;press=null;draw();status('Reference selection cancelled')}},true);
+  window.addEventListener('keydown',e=>{if(primitive()&&placementState(draft).phase==='anchored'&&!dimensionEditor&&!e.ctrlKey&&!e.altKey&&!e.metaKey&&!e.isComposing&&!/^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName)&&(e.key==='Tab'||e.key==='Enter'||/^[0-9.=+-]$/.test(e.key))){stop(e);beginEntry(draft,e.key==='Tab'||e.key==='Enter'?null:e.key);return}if(e.key==='Escape'&&dimensionPick?.feature===draft){stop(e);dimensionPick=null;draw();status('Dimension command ended');return}if(e.key.toLowerCase()==='d'&&!e.ctrlKey&&!e.altKey&&!e.metaKey&&!/^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName)&&primitive()&&window.ezcadStartPrimitiveDimension()){stop(e);return}if(e.key==='Escape'&&referenceActive()){stop(e);referencePick=null;hover=hoverFace=null;press=null;draw();status('Reference selection cancelled')}},true);
   draw();
 })();
 
