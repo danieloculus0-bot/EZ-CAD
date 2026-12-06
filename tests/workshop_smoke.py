@@ -61,7 +61,8 @@ try:
         if os.environ.get('EZCAD_SCREENSHOT'):page.screenshot(path=os.environ['EZCAD_SCREENSHOT'])
         with page.expect_download() as d:page.locator('#sheet_export').click()
         assert d.value.suggested_filename=='drawing-a3.svg'
-        page.on('dialog',lambda d:d.accept());page.locator('#new').click();ready();page.evaluate("model.units='mm'")
+        accept_all=lambda d:d.accept()
+        page.on('dialog',accept_all);page.locator('#new').click();ready();page.evaluate("model.units='mm'")
         tool('sheet_metal');apply();assert abs(volume()-40*(140+4*math.pi))<.02
         with page.expect_download() as d:page.locator('#flat_export').click()
         assert d.value.suggested_filename=='flat-pattern.dxf'
@@ -110,6 +111,7 @@ try:
         page.locator('#cancel').click()
         previous_name=page.evaluate("model.features[0].name")
         sketch.click(button='right')
+        page.remove_listener('dialog',accept_all)
         page.once('dialog',lambda d:d.accept('Context sketch'))
         page.locator('#ez_model_context [data-command="rename"]').click()
         ready()

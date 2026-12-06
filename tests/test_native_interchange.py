@@ -20,7 +20,7 @@ class NativeInterchange(unittest.TestCase):
             w=IGESControl_Writer('MM',0)
             self.assertTrue(w.AddShape(shape.wrapped))
             self.assertTrue(w.Write(str(path)))
-        result=execute({'format':fmt,'source':base64.b64encode(path.read_bytes()).decode()})
+        result=execute({'format':fmt,'mode':'solid' if len(shape.Solids())>1 else 'auto','source':base64.b64encode(path.read_bytes()).decode()})
         self.assertTrue(result['receipt']['step_roundtrip_verified'])
         self.assertFalse(result['receipt']['original_feature_history_recovered'])
         return dict(result['feature'],id='imported',name='Imported solid')

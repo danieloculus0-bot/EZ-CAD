@@ -205,6 +205,12 @@ def build_surface(rows,report,neutral_indices,resolution=128,detail=True,coheren
                                        'rejected_photo_indices':rejected}
         # An inconsistent silhouette must not re-enter through dense stereo.
         ids=[i for i in candidates if i not in rejected]
+        stage['hull_view_selection']={'method':selection_report['method'],'selected':list(selected),
+            'rejected_incoherent':rejected,'candidates':list(candidates)}
+    else:
+        stage['hull_view_selection']={'method':'direction_spread','selected':list(selected),
+            'rejected_incoherent':[],'candidates':list(candidates),
+            'reason':'silhouette coherence selection disabled'}
     # Preserve the original hull as a valid, explicitly labeled lower-detail
     # result if the supplied capture cannot support dense stereo.
     if detail:

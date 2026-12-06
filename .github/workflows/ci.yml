@@ -35,6 +35,20 @@ jobs:
 
       - run: node tests/history_edit_test.cjs
 
+      - run: node tests/length_expression_test.cjs
+
+      - run: python tests/benchmark_bracket_smoke.py
+
+      - run: python tests/benchmark_recovery_smoke.py
+
+      - run: python tests/benchmark_machined_smoke.py
+
+      - run: python tests/benchmark_assembly_smoke.py
+
+      - run: python tests/benchmark_desktop_smoke.py
+
+      - run: python tests/benchmark_enclosure_smoke.py
+
       - run: python tests/multi_entity_smoke.py
 
       - run: python tests/polish_smoke.py

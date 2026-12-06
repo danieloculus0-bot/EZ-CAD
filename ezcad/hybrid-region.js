@@ -63,7 +63,11 @@
     let session=null;
     const originalRender=renderForm, originalDraw=draw;
     const nativeFrontFace=frontFace;
-    frontFace=function(x,y){
+    frontFace=function(x,y,data){
+        // Callers with their own pick geometry (assembly mates) must keep it;
+        // dropping it hit-tested the plain viewport mesh, which has no
+        // component identities, so mate face picking always failed.
+        if(data!==undefined)return nativeFrontFace(x,y,data);
         const hit=nativeFrontFace(x,y);
         if(!mesh.hybrid?.bodies?.length || (mesh.hybrid.combined && !mesh.hybrid.targeted))return hit;
         const b=basis(),depth=meshOcclusion(mesh.vertices.map(v=>project(v,b)),
