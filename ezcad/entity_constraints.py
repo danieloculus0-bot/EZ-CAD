@@ -97,6 +97,27 @@ def solve_entities(entities,constraints,drag=None,projected=None):
                     v=float(c.get('value'))
                     if not math.isfinite(v) or not TOL<v<=1e6:raise ValueError('Invalid dimension')
                     out.append(size(x,i)-v)
+            elif t in ('distance','distance_x','distance_y','angle'):
+                j=idx(c,'b')
+                v=float(c.get('value'))
+                if t=='angle':
+                    if i==j or kinds[i]!='line' or kinds[j]!='line':raise ValueError('Angle requires two distinct lines')
+                    if not math.isfinite(v) or not 0<v<180:raise ValueError('Angle must be between 0 and 180 degrees')
+                    u,w=direction(x,i,ra),direction(x,j,rb)
+                    # Oriented angle, preserving the chosen side of the initial geometry.
+                    side=c.get('side',1)
+                    if side not in (-1,1):raise ValueError('Invalid angle side')
+                    target=math.radians(v)*side
+                    out.extend([_cross(u,w)-math.sin(target),float(np.dot(u,w))-math.cos(target)])
+                else:
+                    if i==j and ra==rb:raise ValueError('Select two distinct points')
+                    if not math.isfinite(v) or not TOL<v<=1e6:raise ValueError('Invalid distance')
+                    d=point(x,j,rb)-point(x,i,ra)
+                    if t=='distance':out.append(_norm(d)-v)
+                    else:
+                        side=c.get('side',1)
+                        if side not in (-1,1):raise ValueError('Invalid distance side')
+                        out.append(d[0 if t=='distance_x' else 1]-side*v)
             else:
                 j=idx(c,'b')
                 if i==j:raise ValueError('Constraint requires two distinct entities')
