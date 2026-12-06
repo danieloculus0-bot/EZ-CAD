@@ -2119,6 +2119,11 @@ function open(row,x,y){
  command('rename','Rename',()=>rename(f.id));
  command('suppress',f.suppressed?'Unsuppress':'Suppress',()=>$('suppress')?.click());
  if(f.type==='sketch'&&!f.suppressed){
+  command('sketch_visibility',f.browser_visible===true?'Hide sketch':'Show sketch',async()=>{
+   const next=copy(model),sk=next.features.find(x=>x.id===f.id);
+   sk.browser_visible=sk.browser_visible!==true;
+   await commit(next,f.id);
+  });
   const uses=model.features.filter(x=>sketchReferences(x).includes(f.id)).length;
   if(uses<2)command('share_sketch',f.browser_shared?'Stop sharing sketch':'Share sketch',async()=>{const next=copy(model),sk=next.features.find(x=>x.id===f.id);if(sk.browser_shared)delete sk.browser_shared;else sk.browser_shared=true;await commit(next,f.id)});
   command('extrude','Extrude this sketch',()=>startFeature('extrude'));
@@ -2661,4 +2666,49 @@ style.textContent=`
     if(handle&&!handle.hidden&&canDrag()){const a=extrusionAxis(),d=gesture?.current??parseLength($(fieldId()).value);if(a&&a.n>=.0025){const p=[a.a[0]+d*a.dx,a.a[1]+d*a.dy];line(a.a,p,'#bcf36b',1.5)}}
     position();
   };
+})();
+
+
+// Explicit sketch visibility is presentation-only; the same native sketch identity
+// drives all consumers. Render resolved profiles, never mutate the solid mesh.
+(function(){
+  const previous=draw;
+  function profilePaths(f){
+    const paths=[];
+    const add=(p,closed=false,construction=false)=>{if(Array.isArray(p)&&p.length>1&&p.every(v=>Array.isArray(v)&&v.length===2&&v.every(Number.isFinite)))paths.push({p,closed,construction})};
+    if(f.kind==='regions'&&Array.isArray(f.regions)){
+      for(const r of f.regions)for(const loop of [r.outer,...(r.holes||[])])add(sampledRegionLoop(loop),true);
+    }else if(f.kind==='polygon'){
+      add(f.curve_loops?.[0]?.preview||f.points,true);
+      (f.holes||[]).forEach((h,i)=>add(f.curve_loops?.[i+1]?.preview||h,true));
+    }else if(f.kind==='rectangle'||f.kind==='slot'||f.kind==='ellipse'||f.kind==='circle'){
+      const x=f.x||0,y=f.y||0,angle=(f.rotation||0)*Math.PI/180,co=Math.cos(angle),si=Math.sin(angle),local=(u,v)=>[x+co*u-si*v,y+si*u+co*v];
+      if(f.kind==='circle')add(Array.from({length:96},(_,i)=>local(f.r*Math.cos(i*Math.PI/48),f.r*Math.sin(i*Math.PI/48))),true);
+      else if(f.kind==='rectangle')add([[-1,-1],[1,-1],[1,1],[-1,1]].map(([u,v])=>local(u*f.w/2,v*f.h/2)),true);
+      else if(f.kind==='ellipse')add(Array.from({length:96},(_,i)=>local(f.w/2*Math.cos(i*Math.PI/48),f.h/2*Math.sin(i*Math.PI/48))),true);
+      else if(f.w>f.h&&f.h>0){const r=f.h/2,d=f.w/2-r,p=[];for(const side of [1,-1])for(let i=0;i<=48;i++){const a=(side===1?-Math.PI/2:Math.PI/2)+i*Math.PI/48;p.push(local(side*d+r*Math.cos(a),r*Math.sin(a)))}add(p,true)}
+    }
+    for(const segment of f.region_construction||[])add(segment,false,true);
+    return paths;
+  }
+  draw=function(){
+    previous();
+    if(mode!=='model')return;
+    ctx.save();
+    try{
+      for(const sketch of model.features){
+        if(sketch.type!=='sketch'||sketch.suppressed||sketch.browser_visible!==true)continue;
+        const resolved=mesh.sketch_frames?.[sketch.id];
+        const frame=resolved?.origin&&resolved?.x_dir&&resolved?.y_dir?resolved:currentConstructionFrame(sketch);
+        if(!frame?.origin||!frame.x_dir||!frame.y_dir)continue;
+        const f={...sketch,...(resolved||{})};
+        for(const path of profilePaths(f)){
+          const pts=path.p.map(([x,y])=>project(frame.origin.map((v,i)=>v+x*frame.x_dir[i]+y*frame.y_dir[i])));
+          ctx.strokeStyle=selected===sketch.id?'#bcf36b':'#69c4ed';ctx.lineWidth=1.5;ctx.setLineDash(path.construction?[5,4]:[]);
+          ctx.beginPath();pts.forEach((p,i)=>i?ctx.lineTo(p[0],p[1]):ctx.moveTo(p[0],p[1]));if(path.closed)ctx.closePath();ctx.stroke();
+        }
+      }
+    }finally{ctx.restore()}
+  };
+  draw();
 })();
