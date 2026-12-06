@@ -188,7 +188,7 @@ async function openEditor(initial=null){
   for(const n of [null,10,5,2,1,.5,.25,.2,.1,.05,.02,.01,.005]){const o=document.createElement('option');o.value=n===null?'auto':String(n);o.textContent=n===null?'Auto scale':n>=1?'Scale '+n+':1':'Scale 1:'+(1/n);scaleSelect.append(o);}
   const modeSelect=document.createElement('select');modeSelect.setAttribute('aria-label','Drawing display mode');
   for(const [key,label] of [['visible','Visible edges'],['hidden','Hidden edges (dashed)'],['wireframe','Wireframe reference']]){const o=document.createElement('option');o.value=key;o.textContent=label;modeSelect.append(o);}
-  const sectionBtn=btn('Section A-A',()=>beginAuxiliary('section'));
+  const sectionBtn=btn('Section View',()=>beginAuxiliary('section'));
   function numericSection(){
     if(!last||busy)return;
     if(detail||breakView){note.textContent='Remove the detail or break view before adding a section';return;}
@@ -202,7 +202,7 @@ async function openEditor(initial=null){
     refresh(block,sheet,dimensions,ledger,annotations,scale,displayMode,{view:dir,offset_in:Number(offset)});
   }
   const removeSection=btn('Remove section',()=>{if(last&&!busy)refresh(block,sheet,dimensions,ledger,annotations,scale,displayMode,null);});removeSection.disabled=true;
-  const detailBtn=btn('Detail B',()=>beginAuxiliary('detail'));
+  const detailBtn=btn('Detail View',()=>beginAuxiliary('detail'));
   function numericDetail(){
     if(!last||busy)return;
     if(section||breakView){note.textContent='Remove the section or break view before adding a detail';return;}
@@ -259,9 +259,9 @@ async function openEditor(initial=null){
       const parsed=new DOMParser().parseFromString(data.svg,'image/svg+xml');
       if(parsed.querySelector('parsererror'))throw Error('Invalid SVG preview');
       const svg=document.importNode(parsed.documentElement,true);
-      section=data.section??null;detail=data.detail??null;breakView=data.break_view??null;removeBreak.disabled=!breakView;breakBtn.textContent=breakView?'Edit break view':'Break view';removeDetail.disabled=!detail;detailBtn.textContent=detail?'Edit detail B':'Detail B';removeSection.disabled=!section;sectionBtn.textContent=section?'Edit section A-A':'Section A-A';displayMode=data.display_mode;modeSelect.value=displayMode;scale=nextScale;scaleSelect.value=scale===null?'auto':String(scale);block=data.title_block;sheet=data.sheet;ledger=data.item_ledger;dimensions=clone(nextDimensions);holeDimensions=clone(nextHoles);holeLocations=clone(nextLocations);pointDimensions=clone(nextPoints);viewOffsets=clone(data.view_offsets||{});viewAlignment=clone(data.view_alignment??null);balloonPositions=clone(data.balloon_positions||{});auxiliaryViews=clone(data.auxiliary_views||[]);drawingSketch=clone(data.drawing_sketch||[]);annotations=clone(data.annotations||nextAnnotations);last=data;
+      section=data.section??null;detail=data.detail??null;breakView=data.break_view??null;removeBreak.disabled=!breakView;breakBtn.textContent=breakView?'Edit break view':'Break view';removeDetail.disabled=!detail;detailBtn.textContent='Detail View';removeSection.disabled=!section;sectionBtn.textContent='Section View';displayMode=data.display_mode;modeSelect.value=displayMode;scale=nextScale;scaleSelect.value=scale===null?'auto':String(scale);block=data.title_block;sheet=data.sheet;ledger=data.item_ledger;dimensions=clone(nextDimensions);holeDimensions=clone(nextHoles);holeLocations=clone(nextLocations);pointDimensions=clone(nextPoints);viewOffsets=clone(data.view_offsets||{});viewAlignment=clone(data.view_alignment??null);balloonPositions=clone(data.balloon_positions||{});auxiliaryViews=clone(data.auxiliary_views||[]);drawingSketch=clone(data.drawing_sketch||[]);annotations=clone(data.annotations||nextAnnotations);last=data;
       select.value=sheet;toggle.textContent=block.visible?'Suppress title block':'Show title block';
-      projectionBtn.textContent=data.projection_angle==='first'?'Third-angle projection':'First-angle projection';
+      projectionBtn.title='Projection standard: '+(data.projection_angle==='first'?'First angle':'Third angle (ANSI default)')+'; click to change';
       referenceIssues=[];holeIssues=[];recoveryOnly=false;
       const stage=document.createElement('div');stage.className='workspace-stage';stage.append(svg);paper.replaceChildren(stage);sizeSheet();attach(svg);renderBrowser(data);
       if(recordHistory&&previous&&canonical(previous)!==canonical(setup())){remember(undoHistory,previous);redoHistory.length=0;}
@@ -410,7 +410,7 @@ async function openEditor(initial=null){
     const point=e=>{const p=new DOMPoint(e.clientX,e.clientY).matrixTransform(svg.getScreenCTM().inverse());return [p.x,p.y];};
     const round=n=>Math.round(n*1e6)/1e6;
     const world=(v,p)=>{const f=frames[v];return [(p[0]-f.origin[0])/f.scale,(f.origin[1]-p[1])/f.scale].map(round);};
-    const contains=(v,p)=>{const [x,y,w,h]=frames[v].region;return x<=p[0]&&p[0]<=x+w&&y<=p[1]&&p[1]<=y+h;};
+    const contains=(v,p)=>{if(!frames[v])return false;const [x,y,w,h]=frames[v].region;return x<=p[0]&&p[0]<=x+w&&y<=p[1]&&p[1]<=y+h;};
     const candidate=p=>kind==='section'?(contains(cut[direction.value][0],p)?cut[direction.value][0]:null):view?(contains(view,p)?view:null):Object.keys(frames).find(v=>contains(v,p));
     function sectionPoint(p){
       if(kind!=='section'||!snap.checked)return null;
@@ -1293,7 +1293,7 @@ async function openEditor(initial=null){
       redraw(p);
     }
     const move=e=>redraw(point(e)),key=e=>{if(e.key==='Escape'){e.preventDefault();e.stopImmediatePropagation();cancelSnap();note.textContent='Dimension command cancelled';}};
-    const done=e=>{e.preventDefault();e.stopImmediatePropagation();cancelSnap();note.textContent='Dimension command finished'};
+    const done=e=>{e.preventDefault();e.stopImmediatePropagation();menuAt(e,[['Done',()=>{cancelSnap();note.textContent='Dimension command finished'}],['Cancel',()=>cancelSnap()]])};
     svg.addEventListener('pointermove',move);svg.addEventListener('click',click,true);if(automatic)svg.addEventListener('contextmenu',done,true);document.addEventListener('keydown',key,true);
     snapSession={cleanup(){svg.removeEventListener('pointermove',move);svg.removeEventListener('click',click,true);svg.removeEventListener('contextmenu',done,true);document.removeEventListener('keydown',key,true);layer.remove();svg.style.cursor=cursor;}};
     note.textContent=automatic?'Select an edge or two points, then click to place the dimension. Esc ends command.':diameter?'Select opposite points on the same construction or bolt circle. Esc cancels.':angular?'Snap to the angle vertex. Esc cancels.':'Snap: endpoint □, midpoint △, arc center ○, arc apex ◇. Esc cancels.';redraw();
@@ -1509,7 +1509,7 @@ async function openEditor(initial=null){
   }
   // Keep placement changes transactional. Only paper coordinates move; IDs,
   // witness references, measured values, and the assembly item ledger do not.
-  function moveViews(nextOffsets,nextAlignment=viewAlignment){
+  async function moveViews(nextOffsets,nextAlignment=viewAlignment){
     if(busy||closed||!last||dragging)return;
     if(section||detail||breakView){note.textContent='Remove the auxiliary view before repositioning base views';return;}
     const delta=view=>{const a=viewOffsets[view]||[0,0],b=nextOffsets[view]||[0,0];return [b[0]-a[0],b[1]-a[1]];};
@@ -1522,7 +1522,7 @@ async function openEditor(initial=null){
       const [dx,dy]=delta(view);
       return axes?{...d,line_in:d.line_in+(d.axis===axes[0]?dy:dx)}:d;
     });
-    refresh(block,sheet,dimensions,ledger,annotations,nextAlignment?.visible?(scale??last.scale):scale,displayMode,section,detail,breakView,holes,locations,points,true,nextOffsets,balloonPositions,auxiliaryViews,drawingSketch,nextAlignment);
+    return refresh(block,sheet,dimensions,ledger,annotations,nextAlignment?.visible?(scale??last.scale):scale,displayMode,section,detail,breakView,holes,locations,points,true,nextOffsets,balloonPositions,auxiliaryViews,drawingSketch,nextAlignment);
   }
   const orthographic=['FRONT','TOP','RIGHT'];
   function linkParents(layout){
@@ -1586,7 +1586,7 @@ async function openEditor(initial=null){
     const layout={base:viewAlignment?.base||'FRONT',breaks:[],angle,...(viewAlignment?.visible?{visible:clone(viewAlignment.visible)}:{})};
     refresh(block,sheet,dimensions,ledger,annotations,scale,displayMode,section,detail,breakView,holeDimensions,holeLocations,pointDimensions,true,{},balloonPositions,auxiliaryViews,drawingSketch,layout);
   }
-  function beginViewPlacement(kind){
+  function beginViewPlacement(kind,preferred=null){
     if(busy||closed||dragging||sourceStale||!last)return;
     if(kind!=='base'&&viewAlignment?.visible?.length===0){note.textContent='Place a Base view first';return;}
     if(section||detail||breakView){note.textContent='Remove the auxiliary view before placing orthographic views';return;}
@@ -1596,8 +1596,23 @@ async function openEditor(initial=null){
     controls.style.cssText='display:flex;gap:8px;flex-wrap:wrap;align-items:center';
     const orientation=document.createElement('select');orientation.setAttribute('aria-label',kind==='base'?'Base orientation':'Projection parent');
     for(const view of (kind==='iso'?['ISO']:orthographic.filter(v=>kind!=='projected'||!viewAlignment?.visible||viewAlignment.visible.includes(v)))){const o=document.createElement('option');o.value=view;o.textContent=view;orientation.append(o);}
-    orientation.value=kind==='iso'?'ISO':viewAlignment?.base||'FRONT';
-    controls.append(kind==='base'?'Orientation':kind==='iso'?'Isometric orientation':'Project from',orientation,btn('Done',()=>{cancelSnap();note.textContent='View placement finished';}));commandPanel.append(controls);
+    orientation.value=kind==='iso'?'ISO':preferred||viewAlignment?.base||'FRONT';
+    if(!orientation.value)orientation.selectedIndex=0;
+    const field=(label,control)=>{const row=document.createElement('label');row.className='field';const caption=document.createElement('span');caption.textContent=label;row.append(caption,control);controls.append(row);return control};
+    if(kind==='base'){
+      const heading=document.createElement('strong');heading.textContent='Drawing View';controls.append(heading);
+      const sourceName=document.createElement('input');sourceName.readOnly=true;sourceName.value=sourceTitle;sourceName.setAttribute('aria-label','Source model');field('Model',sourceName);
+    }
+    field(kind==='projected'?'Parent view':'Orientation',orientation);
+    if(kind==='base'){
+      const k=scaleSelect.cloneNode(true),style=modeSelect.cloneNode(true);k.value=scale===null?'auto':String(scale);style.value=displayMode;
+      k.setAttribute('aria-label','Base view scale');style.setAttribute('aria-label','Base view style');
+      field('Scale',k);field('Style',style);
+      const change=async()=>{const selected=orientation.value;const ok=await refresh(block,sheet,dimensions,ledger,annotations,k.value==='auto'?null:Number(k.value),style.value);if(ok&&!closed&&!suspended)beginViewPlacement('base',selected)};
+      k.onchange=change;style.onchange=change;
+    }
+    controls.append(btn('Done',()=>{cancelSnap();note.textContent='View placement finished';}));
+    controls.style.display='grid';controls.style.gridTemplateColumns='minmax(0,1fr)';commandPanel.append(controls);
     const layer=document.createElementNS(NS,'g');layer.dataset.viewPlacementPreview=kind;layer.setAttribute('pointer-events','none');svg.append(layer);
     const cursor=svg.style.cursor;svg.style.cursor='crosshair';
     const pos=e=>{const p=new DOMPoint(e.clientX,e.clientY).matrixTransform(svg.getScreenCTM().inverse());return [p.x,p.y];};
@@ -1606,6 +1621,7 @@ async function openEditor(initial=null){
       let layout=kind==='base'?{...viewAlignment,base:parent,breaks:[]}:(viewAlignment||{base:parent,breaks:[]});
       let view=parent;
       if(kind==='projected'){
+        if(!frames[parent])return null;
         const c=frames[parent].center,sign=layout.angle==='first'?-1:1,dx=(p[0]-c[0])*sign,dy=(p[1]-c[1])*sign;
         if(parent==='FRONT')view=Math.abs(dx)>Math.abs(dy)?(dx>0?'RIGHT':null):(dy<0?'TOP':null);
         else if(parent==='TOP')view=dy>0?'FRONT':null;
@@ -1649,7 +1665,7 @@ async function openEditor(initial=null){
     const move=e=>redraw(pos(e)),down=e=>e.stopImmediatePropagation(),click=e=>{
       if(e.button!==0)return;e.preventDefault();e.stopImmediatePropagation();
       const t=redraw(pos(e));if(!t?.fits)return;
-      cancelSnap();moveViews(t.offsets,t.layout);
+      cancelSnap();moveViews(t.offsets,t.layout).then(ok=>{if(ok&&kind==='projected'&&!closed&&!suspended)beginViewPlacement('projected',orientation.value)});
     },key=e=>{if(e.key==='Escape'){e.preventDefault();e.stopImmediatePropagation();cancelSnap();note.textContent='View placement cancelled';}};
     orientation.onchange=()=>{layer.replaceChildren();note.textContent='Move cursor to preview selected orientation.';};
     svg.addEventListener('pointermove',move);svg.addEventListener('pointerdown',down,true);svg.addEventListener('click',click,true);document.addEventListener('keydown',key,true);
@@ -1966,13 +1982,13 @@ async function openEditor(initial=null){
   for(const [label,control] of [['Sheet size',select],['View scale',scaleSelect],['Display style',modeSelect]]){
     const field=document.createElement('label');field.className='field';const caption=document.createElement('span');caption.textContent=label;field.append(caption,control);sheetProps.append(field);
   }
-  const baseViewBtn=btn('Place base view',()=>beginViewPlacement('base')),projectedViewBtn=btn('Place projected view',()=>beginViewPlacement('projected'));
+  const baseViewBtn=btn('Base View',()=>beginViewPlacement('base')),projectedViewBtn=btn('Projected View',()=>beginViewPlacement('projected'));
   const smartDimension=btn('Dimension',()=>pointDialog(null,'auto'));
   const autoLayout=btn('Automatic Layout',()=>{if(busy||closed||!last)return;if(dimensions.length||pointDimensions.length||holeDimensions.length||holeLocations.length||annotations.length||drawingSketch.length||section||detail||breakView||auxiliaryViews.length){note.textContent='Automatic Layout is available before annotating the sheet';return}moveViews({},null)});
-  const projectionBtn=btn('First-angle projection',changeProjectionAngle);
-  const flexibleBtn=btn('Flexible sheet layout',enableFlexibleLayout),isoViewBtn=btn('Place isometric view',()=>{if(viewAlignment?.visible)beginViewPlacement('iso');else note.textContent='Enable flexible sheet layout first';});
+  const projectionBtn=btn('Projection Standard',changeProjectionAngle);
+  const flexibleBtn=btn('Flexible sheet layout',enableFlexibleLayout),isoViewBtn=btn('Isometric View',()=>{if(viewAlignment?.visible)beginViewPlacement('iso');else note.textContent='Enable flexible sheet layout first';});
   const resetViews=btn('Reset view positions',()=>moveViews(alignedOffsets({},viewAlignment))),resetBalloons=btn('Reset BOM balloons',()=>moveBalloon(null,null));
-  const multiSection=btn('Add section (multi)',()=>beginAuxiliary('section',true)),multiDetail=btn('Add detail (multi)',()=>beginAuxiliary('detail',true)),inclinedView=btn('Inclined auxiliary view',beginInclinedAuxiliary),clearAux=btn('Clear auxiliary views',()=>changeAuxiliary([]));
+  const multiSection=btn('Add section (multi)',()=>beginAuxiliary('section',true)),multiDetail=btn('Add detail (multi)',()=>beginAuxiliary('detail',true)),inclinedView=btn('Auxiliary View',beginInclinedAuxiliary),clearAux=btn('Clear auxiliary views',()=>changeAuxiliary([]));
   const dimensionTools=[smartDimension,btn('Add dimension',()=>dimensionDialog()),btn('Point dimension',()=>pointDialog()),btn('Angular dimension',()=>pointDialog(null,'angular')),btn('Hole diameter',()=>holeDialog()),btn('Grouped hole callout',()=>beginHoleGroup()),btn('Manufacturing hole callout',()=>beginSnap('manufacturing')),btn('Hole radius',()=>beginSnap('radius')),btn('Hole location / spacing',()=>locationDialog())];
   const annotationTools=[btn('GD&T frame',()=>gdtDialog('frame')),btn('Datum',()=>gdtDialog('datum')),btn('Manufacturing note',()=>gdtDialog('note')),btn('General tolerances',()=>gdtDialog('general_tolerance')),btn('Surface finish',()=>gdtDialog('surface_finish'))];
   const template=btn('Save template',saveTemplate),save=btn('Save drawing setup',()=>saveSetup()),nativeSave=btn('Save native drawing',()=>saveSetup(true)),load=btn('Load template / setup',()=>loadInput.click()),closeButton=btn('Close',close);
@@ -2019,8 +2035,9 @@ async function openEditor(initial=null){
     return group;
   }
   addGroup('Place Views','Create',[baseViewBtn,projectedViewBtn,inclinedView,sectionBtn,detailBtn,isoViewBtn],['◫','◫','◫','◫','◉','◫'],['base','projected','auxiliary','section','detail','iso']);
-  addGroup('Place Views','Modify',[breakBtn,multiSection,multiDetail,removeSection,removeDetail,removeBreak,clearAux,resetViews],['≋','◫','◉','×','×','×','×','↺'],['break','section','detail']);
-  addGroup('Place Views','Layout',[autoLayout,projectionBtn,flexibleBtn],['▤','◫','▤'],['layout','projection','sheet']);
+  addGroup('Place Views','Modify',[breakBtn],['≋'],['break']);
+  addGroup('Manage','View management',[multiSection,multiDetail,removeSection,removeDetail,removeBreak,clearAux,resetViews],['◫','◉','×','×','×','×','↺'],['section','detail']);
+  addGroup('Manage','Layout',[autoLayout,projectionBtn,flexibleBtn],['▤','◫','▤'],['layout','projection','sheet']);
   addGroup('Annotate','Dimension',dimensionTools,['↔','↔','↔','∠','⌀','◎','⌴','R','⊕'],['dimension','dimension','pointdim','angular','diameter','hole','hole','radius','pointdim']);
   addGroup('Annotate','Symbols',annotationTools,['⌖','▣','≡','±','⌯'],['frame','datum','note','tolerance','finish']);
   const sketchToolbar=document.createElement('div');sketchToolbar.dataset.drawingSketchToolbar='true';sketchToolbar.setAttribute('role','toolbar');sketchToolbar.setAttribute('aria-label','Drawing sketch');
