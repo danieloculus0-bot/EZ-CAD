@@ -2,7 +2,7 @@
 :root{color-scheme:dark;--bg:#101417;--panel:#171c20;--border:#293238;--muted:#89979e;--accent:#bcf36b;--text:#e1e8eb}*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font:13px 'Segoe UI',system-ui,sans-serif;height:100vh;display:flex;flex-direction:column;overflow:hidden}button,input,select{font:inherit;color:inherit;background:#20272c;border:1px solid #333e45;border-radius:5px;padding:7px 10px}button{cursor:pointer}button:hover{border-color:var(--accent);color:var(--accent)}button:disabled{opacity:.35;cursor:default}button.primary{background:var(--accent);color:#182113;border-color:var(--accent);font-weight:700}header{height:52px;display:flex;align-items:center;gap:12px;padding:0 16px;border-bottom:1px solid var(--border);background:#111619}.brand{font-size:19px;letter-spacing:2px;font-weight:750;color:var(--accent)}.brand span{color:#e5ebed}.tag{font-size:10px;letter-spacing:1.6px;color:var(--muted)}.spacer{flex:1}.doc{color:#c4cdd1}.ribbon{display:flex;align-items:stretch;min-height:91px;background:#1a2024;border-bottom:1px solid var(--border);padding:9px 12px;gap:12px;overflow-x:auto}.group{display:flex;gap:5px;align-items:center;position:relative;padding:0 12px 17px 0;border-right:1px solid #333b40;white-space:nowrap}.group small{position:absolute;bottom:0;left:0;color:var(--muted);font-size:10px;text-transform:uppercase;letter-spacing:1px}.tool{height:52px;min-width:59px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;background:transparent;border-color:transparent;font-size:11px;padding:4px}.glyph{color:var(--accent);font-size:23px;line-height:25px}.active{background:#303b2b!important;border-color:#6b9042!important;color:var(--accent)!important}.main{display:grid;grid-template-columns:246px minmax(0,1fr) 260px;flex:1;min-height:0}.panel{background:var(--panel);min-height:0;overflow:auto;border-right:1px solid var(--border)}.right{border-left:1px solid var(--border);border-right:0}.panelhead{display:flex;align-items:center;justify-content:space-between;font-size:11px;letter-spacing:1.5px;text-transform:uppercase;color:#a8b5bb;padding:15px 14px;border-bottom:1px solid var(--border)}.tree{padding:8px}.node{display:flex;align-items:center;gap:8px;padding:9px 8px;border:1px solid transparent;border-radius:4px;cursor:pointer;overflow:hidden}.node:hover{background:#232b30}.node.selected{background:#293729;border-color:#506746;color:var(--accent)}.node.muted{opacity:.45}.node .sym{width:17px;color:#a4c98b;text-align:center}.root{padding:12px 10px;color:#c8d3d7;font-weight:600}.origin{padding:5px 18px 9px;color:var(--muted);font-size:12px}.viewport{position:relative;overflow:hidden;background:radial-gradient(ellipse at 50% 35%,#253039 0,#181e24 55%,#10161a 100%)}canvas{display:block;width:100%;height:100%;touch-action:none;outline:none}.viewportlabel{position:absolute;left:18px;top:15px;color:#a0aeb5;font-size:11px;letter-spacing:1.2px;pointer-events:none}.viewcontrols{position:absolute;top:15px;right:15px;display:grid;grid-template-columns:repeat(2,49px);gap:4px}.viewcontrols button{background:#151c21d9;padding:7px 3px;font-size:10px}.viewcontrols .iso{grid-column:span 2;color:var(--accent);height:40px;font-size:15px;font-weight:700}.hint{position:absolute;bottom:13px;left:18px;font-size:11px;color:#a4afb5;pointer-events:none}.form{padding:15px}.form h3{font-size:16px;margin:0 0 5px}.form p{color:var(--muted);line-height:1.5;margin:8px 0 15px}.field{display:flex;flex-direction:column;gap:5px;margin-bottom:11px}.field label{color:#a7b3b9;font-size:11px}.field input,.field select{width:100%;min-width:0}.actions{display:flex;gap:6px;flex-wrap:wrap;margin:12px 0}.actions button{flex:1}.stats{padding:14px;border-top:1px solid var(--border)}.stat{display:flex;justify-content:space-between;margin:12px 0;color:var(--muted);font-size:12px}.stat b{color:#d8e3e7;font-weight:500;font-variant-numeric:tabular-nums}.status{height:31px;border-top:1px solid var(--border);display:flex;align-items:center;gap:12px;padding:0 14px;background:#111619;font-size:11px;color:var(--muted)}.dot{width:7px;height:7px;border-radius:50%;background:var(--accent)}.err{color:#ff9d90!important}.badge{color:var(--accent);font-size:10px;background:#263324;border:1px solid #394f32;border-radius:4px;padding:3px 6px}.hidden{display:none} @media(max-width:900px){.main{grid-template-columns:180px minmax(0,1fr) 220px}.tag{display:none}}
 </style></head><body><header><div class="brand">EZ<span>·CAD</span></div><span class="tag">DESIGN / ENGINEERING</span><span class="badge">OPEN SOURCE</span><div class="spacer"></div><span class="doc" id="docname">Untitled part</span><button id="new">New</button><button id="open">Open</button><button id="save">Save</button><input type="file" id="file" accept=".ezcad,.json" hidden></header>
 <div class="ribbon"><div class="group"><button class="tool" data-tool="rectangle"><span class="glyph">▱</span>Rectangle</button><button class="tool" data-tool="circle"><span class="glyph">◯</span>Circle</button><button class="tool" data-tool="polygon"><span class="glyph">⬠</span>Polyline</button><button class="tool" data-tool="ellipse"><span class="glyph">⬭</span>Ellipse</button><button class="tool" data-tool="slot"><span class="glyph">⬬</span>Slot</button><button class="tool" data-feature="path"><span class="glyph">⌇</span>3D Path</button><small>Sketch</small></div><div class="group"><button class="tool" data-feature="extrude"><span class="glyph">▣</span>Extrude</button><button class="tool" data-feature="revolve"><span class="glyph">⟳</span>Revolve</button><button class="tool" data-feature="sweep"><span class="glyph">⌁</span>Sweep</button><button class="tool" data-feature="loft"><span class="glyph">⏢</span>Loft</button><button class="tool" data-feature="fillet"><span class="glyph">◜</span>Fillet</button><button class="tool" data-feature="chamfer"><span class="glyph">◩</span>Chamfer</button><button class="tool" data-feature="scale"><span class="glyph">⤢</span>Scale</button><button class="tool" data-feature="shell"><span class="glyph">▢</span>Shell</button><small>Solid modeling</small></div><div class="group"><button class="tool" id="undo"><span class="glyph">↶</span>Undo</button><button class="tool" id="redo"><span class="glyph">↷</span>Redo</button><button class="tool" id="fit"><span class="glyph">⛶</span>Fit</button><small>Modify / view</small></div><div class="group"><button class="tool" id="export"><span class="glyph">⇩</span>Export</button><button class="tool" id="drawing"><span class="glyph">▤</span>Drawing</button><small>Output</small></div></div>
-<div class="main"><aside class="panel"><div class="panelhead">Model browser <span id="count">0</span></div><div class="tree"><div class="root">◈ &nbsp; Part document</div><div class="origin">⌄ &nbsp; Origin · XY / XZ / YZ</div><div id="tree"></div></div></aside><main class="viewport"><canvas id="canvas" tabindex="0"></canvas><div class="viewportlabel" id="vlabel">MODEL SPACE · ORTHOGRAPHIC</div><div class="viewcontrols"><button class="iso" data-view="iso">◇ ISO</button><button data-view="front">FRONT</button><button data-view="right">RIGHT</button><button data-view="top">TOP</button><button data-view="back">BACK</button></div><div class="hint" id="hint">Wheel: zoom · MMB: pan · Shift + MMB: orbit · Double MMB: fit</div></main><aside class="panel right"><div class="panelhead">Properties <span class="badge">MM</span></div><div class="form" id="form"></div><div class="stats"><div class="tag">GEOMETRY / EXACT B-REP</div><div class="stat">Volume <b id="vol">—</b></div><div class="stat">Surface area <b id="area">—</b></div><div class="stat">Bounding box <b id="bounds">—</b></div><div class="stat">Solids <b id="solids">—</b></div></div></aside></div><footer class="status"><span class="dot"></span><span id="status">Ready</span><div class="spacer"></div><span>LOCAL WORKSPACE</span><span>OCCT / CadQuery</span><span>v0.4.0</span></footer>
+<div class="main"><aside class="panel"><div class="panelhead">Model browser <span id="count">0</span></div><div class="tree"><div class="root">◈ &nbsp; Part document</div><div class="origin">⌄ &nbsp; Origin · XY / XZ / YZ</div><div id="tree"></div></div></aside><main class="viewport"><canvas id="canvas" tabindex="0"></canvas><div class="viewportlabel" id="vlabel">MODEL SPACE · ORTHOGRAPHIC</div><div class="viewcontrols"><button class="iso" data-view="iso">◇ ISO</button><button data-view="front">FRONT</button><button data-view="right">RIGHT</button><button data-view="top">TOP</button><button data-view="back">BACK</button></div><div class="hint" id="hint">Wheel: zoom · MMB: pan · Shift + MMB: orbit · Double MMB: fit</div></main><aside class="panel right"><div class="panelhead">Properties <span class="badge">MM</span></div><div class="form" id="form"></div><div class="stats"><div class="tag">GEOMETRY / EXACT B-REP</div><div class="stat">Volume <b id="vol">—</b></div><div class="stat">Surface area <b id="area">—</b></div><div class="stat">Bounding box <b id="bounds">—</b></div><div class="stat">Solids <b id="solids">—</b></div></div></aside></div><footer class="status"><span class="dot"></span><span id="status">Ready</span><div class="spacer"></div><span id="sketch_dof" hidden role="status" aria-label="Sketch constraint status"></span><span>LOCAL WORKSPACE</span><span>OCCT / CadQuery</span><span>v0.4.0</span></footer>
 <script>
 'use strict';const $=id=>document.getElementById(id);const c=$('canvas'),ctx=c.getContext('2d');const copy=x=>JSON.parse(JSON.stringify(x));let model={version:1,units:'in',features:[]},mesh={vertices:[],triangles:[],edges:[],properties:null},selected=null,draft=null,history=[],future=[],requestId=0,documentName='Untitled part',mode='model',points=[],cursor=null,view={yaw:-Math.PI/4,pitch:Math.asin(1/Math.sqrt(3)),zoom:5,px:0,py:0,center:[0,0,0]},drag=null,keyMode=null,lastMiddle=0;const uid=()=>globalThis.crypto?.randomUUID?.()||Date.now()+'-'+Math.random();const fmt=n=>Number(n).toLocaleString(undefined,{maximumFractionDigits:2});const status=(s,e=false)=>{$('status').textContent=s;$('status').className=e?'err':''};const escape=s=>String(s).replace(/[&<>"']/g,x=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[x]));const selectedSketch=()=>model.features.find(f=>f.id===selected&&f.type==='sketch'&&!f.suppressed)||model.features.filter(f=>f.type==='sketch'&&!f.suppressed).at(-1);const symbols={sketch:'▱',extrude:'▣',revolve:'⟳',sweep:'⌁',fillet:'◜',chamfer:'◩',shell:'▢',loft:'⏢',path:'⌇'};
 function resize(){const r=c.getBoundingClientRect(),d=devicePixelRatio||1;c.width=Math.max(1,r.width*d);c.height=Math.max(1,r.height*d);ctx.setTransform(d,0,0,d,0,0);draw()}new ResizeObserver(resize).observe(c);const W=()=>c.clientWidth,H=()=>c.clientHeight;function basis(){const a=view.yaw,b=view.pitch;return [[Math.cos(a),Math.sin(a),0],[-Math.sin(a)*Math.sin(b),Math.cos(a)*Math.sin(b),Math.cos(b)],[Math.sin(a)*Math.cos(b),-Math.cos(a)*Math.cos(b),Math.sin(b)]]}function dot(a,b){return a.reduce((s,x,i)=>s+x*b[i],0)}function sub(a,b){return a.map((x,i)=>x-b[i])}function cross(a,b){return[a[1]*b[2]-a[2]*b[1],a[2]*b[0]-a[0]*b[2],a[0]*b[1]-a[1]*b[0]]}function project(p,b=basis()){const q=sub(p,view.center);return[W()/2+view.px+dot(q,b[0])*view.zoom,H()/2+view.py-dot(q,b[1])*view.zoom,dot(q,b[2])]}function sketchProject(p){return[W()/2+view.px+p[0]*view.zoom,H()/2+view.py-p[1]*view.zoom]}function sketchUnproject(x,y){return[Math.round((x-W()/2-view.px)/view.zoom*10)/10,Math.round((H()/2+view.py-y)/view.zoom*10)/10]}function line(a,b,color,width=1){ctx.strokeStyle=color;ctx.lineWidth=width;ctx.beginPath();ctx.moveTo(a[0],a[1]);ctx.lineTo(b[0],b[1]);ctx.stroke()}
@@ -12,7 +12,47 @@ const off=document.createElement('canvas'),oc=off.getContext('2d');
 function rasterSolid(vs,triangles,b){const w=Math.max(1,Math.ceil(W())),h=Math.max(1,Math.ceil(H()));if(off.width!==w||off.height!==h){off.width=w;off.height=h}const image=oc.createImageData(w,h),pix=image.data,depth=new Float32Array(w*h);depth.fill(-Infinity);for(let ti=0;ti<triangles.length;ti++){const t=triangles[ti];const [a,c,d]=t.map(i=>vs[i]);const [p,q,r]=t.map(i=>mesh.vertices[i]),n=cross(sub(q,p),sub(r,p)),len=Math.hypot(...n)||1;const light=Math.max(0,dot(n,[-.35,-.6,.72])/len),tone=.55+light*.43;const col=mesh.face_colors?.[ti]||[154,179,188];const R=Math.round(col[0]*tone),G=Math.round(col[1]*tone),B=Math.round(col[2]*tone);const den=(c[1]-d[1])*(a[0]-d[0])+(d[0]-c[0])*(a[1]-d[1]);if(Math.abs(den)<1e-10)continue;const x0=Math.max(0,Math.floor(Math.min(a[0],c[0],d[0]))),x1=Math.min(w-1,Math.ceil(Math.max(a[0],c[0],d[0]))),y0=Math.max(0,Math.floor(Math.min(a[1],c[1],d[1]))),y1=Math.min(h-1,Math.ceil(Math.max(a[1],c[1],d[1])));for(let y=y0;y<=y1;y++)for(let x=x0;x<=x1;x++){const u=((c[1]-d[1])*(x+.5-d[0])+(d[0]-c[0])*(y+.5-d[1]))/den,v=((d[1]-a[1])*(x+.5-d[0])+(a[0]-d[0])*(y+.5-d[1]))/den,k=1-u-v;if(u<-.00001||v<-.00001||k<-.00001)continue;const z=u*a[2]+v*c[2]+k*d[2],i=y*w+x;if(z>depth[i]){depth[i]=z;const j=i*4;pix[j]=R;pix[j+1]=G;pix[j+2]=B;pix[j+3]=255}}}for(const edge of mesh.edges){const path=edge.map(v=>project(v,b));for(let k=1;k<path.length;k++){const a=path[k-1],c=path[k],steps=Math.min(5000,Math.ceil(Math.hypot(c[0]-a[0],c[1]-a[1])));for(let j=0;j<=steps;j++){const t=steps?j/steps:0,x=Math.floor(a[0]+t*(c[0]-a[0])),y=Math.floor(a[1]+t*(c[1]-a[1])),z=a[2]+t*(c[2]-a[2]);if(x<0||x>=w||y<0||y>=h)continue;const i=y*w+x;if(z>=depth[i]-Math.max(.15,1.2/view.zoom)&&pix[4*i+3]){pix[4*i]=48;pix[4*i+1]=64;pix[4*i+2]=70}}}}oc.putImageData(image,0,0);ctx.drawImage(off,0,0,W(),H())}
 function drawSketch(){const step=Math.max(1,Math.pow(10,Math.floor(Math.log10(75/view.zoom))));const ox=W()/2+view.px,oy=H()/2+view.py,sp=step*view.zoom;for(let x=((ox%sp)+sp)%sp;x<W();x+=sp)line([x,0],[x,H()],'#84969b20');for(let y=((oy%sp)+sp)%sp;y<H();y+=sp)line([0,y],[W(),y],'#84969b20');line([0,oy],[W(),oy],'#a65e5e');line([ox,0],[ox,H()],'#658e62');if(!draft)return;let s=draft;ctx.strokeStyle='#bcf36b';ctx.fillStyle='#bcf36b15';ctx.lineWidth=1.7;ctx.beginPath();if(s.kind==='ellipse'||s.kind==='slot'){const p=sketchProject([s.x,s.y]);ctx.save();ctx.translate(...p);ctx.rotate(-(s.rotation||0)*Math.PI/180);const a=Math.max(0,s.w*view.zoom/2),b=Math.max(0,s.h*view.zoom/2);if(s.kind==='ellipse'){ctx.ellipse(0,0,a,b,0,0,2*Math.PI)}else if(a>b){ctx.moveTo(-a+b,-b);ctx.lineTo(a-b,-b);ctx.arc(a-b,0,b,-Math.PI/2,Math.PI/2);ctx.lineTo(-a+b,b);ctx.arc(-a+b,0,b,Math.PI/2,3*Math.PI/2);ctx.closePath()}ctx.restore()}else if(s.kind==='rectangle'){const a=sketchProject([s.x-s.w/2,s.y+s.h/2]);ctx.rect(a[0],a[1],s.w*view.zoom,s.h*view.zoom)}else if(s.kind==='circle'){const p=sketchProject([s.x,s.y]);ctx.arc(p[0],p[1],Math.max(0,s.r*view.zoom),0,2*Math.PI)}else{const pp=s.points||[];pp.forEach((p,i)=>{const q=sketchProject(p);i?ctx.lineTo(...q):ctx.moveTo(...q)});if(cursor&&points.length)ctx.lineTo(...sketchProject(cursor));if(!points.length&&pp.length>=3)ctx.closePath()}ctx.fill();ctx.stroke();if(cursor){const p=sketchProject(cursor);ctx.fillStyle='#c6d5da';ctx.fillText(`${displayLength(cursor[0])}, ${displayLength(cursor[1])} ${lengthUnit()}`,p[0]+10,p[1]-10)}}
 function fit(){if(mode==='sketch'){view.zoom=Math.min(W(),H())/140;view.px=view.py=0}else{const p=mesh.properties;view.center=p?.center||[0,0,0];view.zoom=Math.min(W(),H())*.7/Math.max(1,...(p?.bounds||[100]));view.px=view.py=0}draw()}function setView(v){const map={iso:[-Math.PI/4,Math.asin(1/Math.sqrt(3))],front:[0,0],right:[Math.PI/2,0],top:[0,Math.PI/2],back:[Math.PI,0]};[view.yaw,view.pitch]=map[v];draw()}
-function renderTree(){const t=$('tree');t.replaceChildren();$('count').textContent=model.features.length;for(const f of model.features){const n=document.createElement('div');n.className='node'+(selected===f.id?' selected':'')+(f.suppressed?' muted':'');n.innerHTML=`<span class="sym">${symbols[f.type]||'◇'}</span><span>${escape(f.name||f.type)}</span>`;n.onclick=()=>{selected=f.id;draft=null;mode='model';points=[];renderTree();renderForm();draw()};n.ondblclick=()=>edit(f);t.append(n)}}const lengthFieldIds=new Set(['f_x','f_y','f_w','f_h','f_r','f_offset','f_distance','f_back_distance','f_size','f_second_size','f_end_radius','f_diameter','f_depth','f_head_diameter','f_head_depth','f_pitch','f_major_diameter','f_spacing','f_thickness','f_radius','f_width','f_base','f_flange','f_tx','f_ty','f_tz','f_length','f_position','f_span','new_plane_offset','g_width','g_bore','g_backlash','c_pitch_radius','c_lead','rel_length','ref_width','ref_offset','ref_x','ref_y']);
+const browserCollapsed=new Set();
+function sketchReferences(f){
+  if(f.suppressed)return [];
+  if(f.type==='loft')return [...new Set(f.sections||[])];
+  if(['extrude','revolve','sweep','rib','web','emboss'].includes(f.type))return f.sketch?[f.sketch]:[];
+  return [];
+}
+function renderTree(){
+  const t=$('tree');t.replaceChildren();$('count').textContent=model.features.length;
+  const fs=model.features,owners=new Map(),children=new Map(),consumers=new Map(),byId=new Map(fs.map(f=>[f.id,f])),order=new Map(fs.map((f,i)=>[f.id,i]));
+  // A shared sketch has one canonical definition and linked aliases, never copies.
+  for(const f of fs)for(const id of sketchReferences(f)){
+    if(byId.get(id)?.type!=='sketch'||order.get(id)>=order.get(f.id))continue;
+    if(!consumers.has(id))consumers.set(id,[]);
+    consumers.get(id).push(f.id);
+    if(!children.has(f.id))children.set(f.id,[]);
+    children.get(f.id).push(byId.get(id));
+  }
+  const shared=f=>f.type==='sketch'&&(f.browser_shared===true||(consumers.get(f.id)?.length||0)>1);
+  for(const f of fs)if(f.type==='sketch'&&!shared(f)&&consumers.get(f.id)?.length===1)owners.set(f.id,consumers.get(f.id)[0]);
+  function row(f,depth=0,parent=null){
+    const alias=parent!==null&&shared(f),active=draft?.id===f.id&&['sketch','sketch_setup'].includes(draft.type);
+    const n=document.createElement('div');
+    n.className='node'+(selected===f.id||active?' selected':'')+(f.suppressed?' muted':'')+(active?' sketch-editing':'')+(alias?' sketch-reference':'');n.dataset.featureId=f.id;n.dataset.browserRole=alias?'reference':'definition';if(parent!==null)n.dataset.parentFeatureId=parent;n.style.paddingLeft=(8+depth*15)+'px';
+    const kids=alias?[]:children.get(f.id)||[];
+    if(kids.length){const toggle=document.createElement('button');toggle.type='button';toggle.className='browser-expand';toggle.textContent=browserCollapsed.has(f.id)?'▸':'▾';toggle.setAttribute('aria-label','Toggle sketches under '+(f.name||f.type));const expanded=!browserCollapsed.has(f.id)||kids.some(k=>draft?.id===k.id&&draft.type==='sketch');toggle.setAttribute('aria-expanded',String(expanded));toggle.textContent=expanded?'▾':'▸';toggle.onclick=e=>{e.stopPropagation();if(kids.some(k=>draft?.id===k.id&&draft.type==='sketch')){status('Finish the active sketch before collapsing its parent',true);return}if(browserCollapsed.has(f.id))browserCollapsed.delete(f.id);else browserCollapsed.add(f.id);renderTree();Array.from(t.querySelectorAll('.node')).find(row=>row.dataset.featureId===f.id&&row.dataset.browserRole==='definition')?.querySelector('.browser-expand')?.focus()};n.append(toggle)}
+    const icon=document.createElement('span');icon.className='sym';icon.textContent=alias?'↪':symbols[f.type]||'◇';const label=document.createElement('span');label.textContent=f.name||f.type;n.append(icon,label);
+    if(active||shared(f)){const b=document.createElement('small');b.textContent=active?'Editing':alias?'Linked':'Shared';n.append(b)}
+    if(f.type==='sketch'){n.dataset.sketchVisible=String(f.browser_visible===true&&!f.suppressed);if(f.browser_visible===true&&!f.suppressed){const b=document.createElement('span');b.className='sketch-visibility-mark';b.textContent='◉';b.title='Sketch visible in model space';b.setAttribute('aria-label','Sketch visible');b.style.cssText='color:var(--accent);font-size:10px;margin-left:auto';n.append(b)}}
+    if(alias)n.title='Linked to the original sketch; editing updates every consumer';
+    n.onclick=()=>{if(draft){status('Finish or cancel the active command first',true);return}selected=f.id;points=[];mode='model';for(const item of t.children)item.classList.toggle('selected',item.dataset.featureId===selected);renderForm();draw()};
+    n.ondblclick=()=>{if(!draft)edit(f)};
+    t.append(n);
+    if(parent!==null&&browserCollapsed.has(parent)&&!active&&!(children.get(parent)||[]).some(k=>draft?.id===k.id&&draft.type==='sketch'))n.hidden=true;
+    for(const child of kids)row(child,depth+1,f.id);
+  }
+  for(const f of fs)if(!owners.has(f.id))row(f);
+  if(draft&&['sketch_setup','sketch'].includes(draft.type)&&!byId.has(draft.id)){
+    const n=document.createElement('div');n.className='sketch-draft-node selected';n.dataset.featureId=draft.id;const icon=document.createElement('span');icon.textContent='▱ ';const label=document.createElement('span');label.textContent=draft.name||'New sketch';const badge=document.createElement('small');badge.textContent=draft.type==='sketch_setup'?'Select plane':'Editing';n.append(icon,label,badge);t.append(n);
+  }
+}const lengthFieldIds=new Set(['f_x','f_y','f_w','f_h','f_r','f_offset','f_distance','f_back_distance','f_size','f_second_size','f_end_radius','f_diameter','f_depth','f_head_diameter','f_head_depth','f_pitch','f_major_diameter','f_spacing','f_thickness','f_radius','f_width','f_base','f_flange','f_tx','f_ty','f_tz','f_length','f_position','f_span','new_plane_offset','g_width','g_bore','g_backlash','c_pitch_radius','c_lead','rel_length','ref_width','ref_offset','ref_x','ref_y']);
 function lengthUnit(){return model.units==='mm'?'mm':'in'}
 function lengthScale(){return lengthUnit()==='in'?25.4:1}
 function displayLength(mm){return Number((Number(mm)/lengthScale()).toPrecision(14))}
@@ -51,25 +91,74 @@ function sameSketchPoints(a,b){
 }
 const directEquationFields={rib:['thickness','distance','offset'],web:['thickness','distance','offset'],emboss:['distance'],datum_plane:['offset'],split_body:['offset'],press_pull:['distance'],offset_face:['distance'],sketch:['x','y','w','h','r','offset'],extrude:['distance','back_distance'],fillet:['size','end_radius'],chamfer:['size','second_size'],shell:['size'],hole:['x','y','diameter','depth','head_diameter','head_depth','offset','pitch','major_diameter'],sheet_metal:['thickness','radius','width','base','flange'],sheet_face:['thickness','width','length'],sheet_flange:['length','radius'],component:['tx','ty','tz'],move_copy:['tx','ty','tz'],linear_pattern:['spacing'],mirror:['offset']};
 function equationTarget(id){const key=id.startsWith('f_')?id.slice(2):'';return draft&&(directEquationFields[draft.type]||[]).includes(key)?key:null}
-function dimensionRow(key){return Object.entries(model.parameters||{}).find(([,row])=>row.feature===draft?.id&&row.field===key)}
+const draftParameterRows=new WeakMap();
+function sketchParameterTable(f=draft){return {...model.parameters,...(f&&draftParameterRows.get(f))}}
+function dimensionRow(key){return Object.entries(sketchParameterTable()).find(([,row])=>row.feature===draft?.id&&row.field===key)}
+function dimensionExpression(row,factor=1){
+  const expr=row?.expression?.trim();if(!expr)return "";
+  const ratio=factor/(row.display_factor||1);
+  return ratio===1?expr:"=("+expr.replace(/^=/,"")+")*"+ratio;
+}
+function dimensionInputValue(field,value,factor=1,angular=false){
+  return dimensionExpression(dimensionRow(field)?.[1],factor)||String(Number((value*factor/(angular?1:lengthScale())).toPrecision(15)));
+}
+async function evaluateSketchDimension(f,field,raw,current,factor=1,angular=false){
+  const table=sketchParameterTable(f),old=Object.entries(table).find(([,row])=>row.feature===f.id&&row.field===field);
+  let name=old?.[0];if(!name){let i=1;while(Object.hasOwn(table,"d"+i))i++;name="d"+i}
+  raw=raw.trim();const named=raw.match(/^([A-Za-z][A-Za-z0-9_]{0,31})\s*=\s*(.+)$/);if(named){if(table[named[1]]&&named[1]!==name)throw Error('Parameter name already exists');if(old&&old[0]!==named[1])throw Error('Rename existing parameters in Parameters');name=named[1];raw=named[2].trim()}let value=angular?Number(raw.replace(/°$/,"")):parseLength(raw)/factor;
+  if(!raw)value=current;
+  const constraintId=field.split("/")[1],constraint=f.region_constraints?.find(c=>c.parameter_id===constraintId);
+  const absoluteAngle=["line_angle","construction_angle"].includes(constraint?.type);
+  const allowZero=absoluteAngle||["distance_x","distance_y","point_line_distance","parallel_distance"].includes(constraint?.type);
+  const valid=v=>Number.isFinite(v)&&(allowZero?v>=0:v>1e-6)&&(angular?v<(absoluteAngle?360:180):v<=1e6);
+  const expression=raw&&!Number.isFinite(value)?(raw.startsWith("=")?raw:"="+raw):"";
+  if(!expression&&!valid(value))throw Error(allowZero?"Enter a nonnegative positional dimension":"Enter a valid positive dimension");
+  const candidate=copy(f);
+  const parts=field.split("/"),target=parts.length===3?candidate.region_constraints.find(x=>x.parameter_id===parts[1]):candidate,key=parts.length===3?"value":field;
+  if(!target)throw Error("Dimension target is missing");
+  target[key]=expression?current:value;
+  table[name]={feature:f.id,field,expression,display_factor:factor};
+  const next=copy(model),i=next.features.findIndex(x=>x.id===f.id);
+  if(i<0)next.features.push(candidate);else next.features[i]=candidate;
+  next.parameters=table;
+  const response=await fetch("/api/parameters",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({model:next})});
+  const result=await response.json();if(!response.ok)throw Error(result.error||"Invalid dimension equation");
+  value=result[name]?.mm;
+  if(!valid(value))throw Error("Equation must evaluate to a valid "+(allowZero?"nonnegative positional":"positive")+" dimension");
+  const updated={};for(const [id,row] of Object.entries(table))if(row.feature===f.id)updated[id]=row;
+  return {value,rows:updated,result};
+}
+function positionDimensionInput(input,box){
+  const rect=c.getBoundingClientRect(),w=Math.max(74,Math.min(180,box.w+16)),h=26;
+  input.style.width=w+"px";input.style.height=h+"px";
+  input.style.left=(rect.left+Math.max(0,Math.min(rect.width-w,box.x+box.w/2-w/2)))+"px";
+  input.style.top=(rect.top+Math.max(0,Math.min(rect.height-h,box.y+box.h/2-h/2)))+"px";
+}
+function styleDimensionInput(input){
+  input.autocomplete="off";input.spellcheck=false;input.title="Enter a value or equation; Enter accepts, Tab advances, Escape cancels";
+  input.style.cssText="position:fixed;z-index:10000;padding:3px 6px;background:#172021;color:#e1ffb1;border:1px solid #bcf36b;border-radius:3px;text-align:center;font:600 12px Segoe UI,sans-serif";
+}
 function readNumeric(id){const n=$(id);const key=equationTarget(id);if(key&&n?.value.trim().startsWith('='))return Number.isFinite(draft[key])?draft[key]:0;return n?.dataset.length==='1'?parseLength(n.value):n?.value.trim()?Number(n.value):NaN}
 function directEquations(next,f){
- const rows={...next.parameters}; 
+ const rows={...next.parameters,...(draft?.id===f.id?draftParameterRows.get(draft):{})}; 
  for(const key of directEquationFields[f.type]||[]){
   const input=$('f_'+key);if(!input||draft?.id!==f.id||f.suppressed||input.disabled)continue;
   const raw=input.value.trim(),existing=Object.entries(rows).find(([,row])=>row.feature===f.id&&row.field===key);
+  // Unchanged committed fields keep their original display units and equation identity.
+  if(existing&&raw===(dimensionExpression(existing[1],1)||String(displayLength(f[key]))))continue;
   if(raw.startsWith('=')){
    if(!raw.slice(1).trim())throw Error('Enter an equation after =');
    let name=existing?.[0];if(!name){let i=1;while(Object.hasOwn(rows,'d'+i))i++;name='d'+i}
-   rows[name]={feature:f.id,field:key,expression:raw};
+   const factor=existing?.[1]?.display_factor||1;
+   rows[name]={feature:f.id,field:key,expression:factor===1?raw:'=('+raw.slice(1)+')*'+factor,display_factor:factor};
   }else if(existing){rows[existing[0]]={...existing[1],expression:''}}
  }
  if(Object.keys(rows).length)next.parameters=rows;
 }
-function field(label,id,value,type='number'){if(type==='number'&&lengthFieldIds.has(id)){const unit=lengthUnit();label=label.replace(/\(mm\/rev\)/g,'('+unit+'/rev)').replace(/\(mm\)/g,'('+unit+')');if(!label.includes('('+unit))label+=' ('+unit+')';return `<div class="field"><label for="${id}">${label}</label><input id="${id}" type="text" data-length="1" value="${escape((equationTarget(id)&&dimensionRow(equationTarget(id))?.[1]?.expression)|| (value==null?'':displayLength(value)))}" title="Decimal or fraction; optional in or mm suffix; =named dimension on supported fields"></div>`}return `<div class="field"><label for="${id}">${label}</label><input id="${id}" type="${type}" ${type==='number'?'step="any"':''} value="${escape(value??'')}"></div>`}function select(label,id,options,value){return `<div class="field"><label for="${id}">${label}</label><select id="${id}">${options.map(x=>`<option value="${escape(x[0])}" ${x[0]===value?'selected':''}>${escape(x[1])}</option>`).join('')}</select></div>`}function formValues(){if(!draft)return;for(const k of ['x','y','w','h','r','offset','distance','back_distance','angle','size','rotation','factor'])if($('f_'+k))draft[k]=readNumeric('f_'+k);for(const k of ['plane','operation','edges','side','sketch','transition','curve','path_id','pivot','extent'])if($('f_'+k))draft[k]=$('f_'+k).value;if($('f_section_a')){draft.sections=[$('f_section_a').value,$('f_section_b').value];if($('f_section_c').value)draft.sections.push($('f_section_c').value);draft.ruled=$('f_ruled').value==='yes'}if($('f_points')){const input=$('f_points');if(draft.projection_profile){input.setCustomValidity('')}else try{const parsed=parseSketchPoints(input.value);if(input.value!==displayPath(draft.points)&&!sameSketchPoints(parsed,draft.points)){draft.points=parsed;points=[];if(draft.curve_loops?.[0]&&!sameSketchPoints(parsed,draft.curve_loops[0].anchors))draft.curve_loops[0]=null}input.setCustomValidity('')}catch(e){input.setCustomValidity(e.message)}}if($('f_path')){const input=$('f_path');try{if(input.value!==displayPath(draft.path))draft.path=parsePath(input.value);input.setCustomValidity('')}catch(e){input.setCustomValidity(e.message)}}draw()}
+function field(label,id,value,type='number'){if(type==='number'&&lengthFieldIds.has(id)){const unit=lengthUnit();label=label.replace(/\(mm\/rev\)/g,'('+unit+'/rev)').replace(/\(mm\)/g,'('+unit+')');if(!label.includes('('+unit))label+=' ('+unit+')';return `<div class="field"><label for="${id}">${label}</label><input id="${id}" type="text" data-length="1" value="${escape((equationTarget(id)&&dimensionExpression(dimensionRow(equationTarget(id))?.[1],1))|| (value==null?'':displayLength(value)))}" title="Decimal or fraction; optional in or mm suffix; =named dimension on supported fields"></div>`}return `<div class="field"><label for="${id}">${label}</label><input id="${id}" type="${type}" ${type==='number'?'step="any"':''} value="${escape(value??'')}"></div>`}function select(label,id,options,value){return `<div class="field"><label for="${id}">${label}</label><select id="${id}">${options.map(x=>`<option value="${escape(x[0])}" ${x[0]===value?'selected':''}>${escape(x[1])}</option>`).join('')}</select></div>`}function formValues(){if(!draft)return;for(const k of ['x','y','w','h','r','offset','distance','back_distance','angle','size','rotation','factor'])if($('f_'+k))draft[k]=readNumeric('f_'+k);for(const k of ['plane','operation','edges','side','sketch','transition','curve','path_id','pivot','extent'])if($('f_'+k))draft[k]=$('f_'+k).value;if($('f_section_a')){draft.sections=[$('f_section_a').value,$('f_section_b').value];if($('f_section_c').value)draft.sections.push($('f_section_c').value);draft.ruled=$('f_ruled').value==='yes'}if($('f_points')){const input=$('f_points');if(draft.projection_profile){input.setCustomValidity('')}else try{const parsed=parseSketchPoints(input.value);if(input.value!==displayPath(draft.points)&&!sameSketchPoints(parsed,draft.points)){draft.points=parsed;points=[];if(draft.curve_loops?.[0]&&!sameSketchPoints(parsed,draft.curve_loops[0].anchors))draft.curve_loops[0]=null}input.setCustomValidity('')}catch(e){input.setCustomValidity(e.message)}}if($('f_path')){const input=$('f_path');try{if(input.value!==displayPath(draft.path))draft.path=parsePath(input.value);input.setCustomValidity('')}catch(e){input.setCustomValidity(e.message)}}draw()}
 function renderForm(){const p=$('form');$('vlabel').textContent=mode==='sketch'?'SKETCH SPACE · '+(draft?.plane||'XY'):'MODEL SPACE · ORTHOGRAPHIC';$('hint').textContent=mode==='sketch'?'Click to draw · Enter closes polyline · Esc cancels · Wheel zooms':'Wheel: zoom · MMB: pan · Shift + MMB: orbit · Double MMB: fit';document.querySelectorAll('[data-tool]').forEach(b=>b.classList.toggle('active',mode==='sketch'&&draft?.kind===b.dataset.tool));if(!draft){const f=model.features.find(x=>x.id===selected);p.innerHTML=f?`<h3>${escape(f.name)}</h3><p>${escape(f.type)} · ${f.suppressed?'suppressed':'active'}</p><div class="actions"><button id="edit">Edit</button><button id="suppress">${f.suppressed?'Unsuppress':'Suppress'}</button><button id="delete">Delete</button></div>`:`<h3>Part workspace</h3><p>Start a sketch on an origin plane, set its dimensions, then create an extrusion, revolution or sweep.</p><button class="primary" id="start">Start sketch</button><div class="actions"><button id="sample">Load example</button></div>`;if(f){$('edit').onclick=()=>edit(f);$('suppress').onclick=()=>apply({...copy(f),suppressed:!f.suppressed});$('delete').onclick=()=>{const next=copy(model);next.features=next.features.filter(x=>x.id!==f.id);if(next.parameters)for(const [name,row] of Object.entries(next.parameters))if(row.feature===f.id)delete next.parameters[name];commit(next,null)}}else{$('start').onclick=()=>startSketch('rectangle');$('sample').onclick=sample}return}const f=draft;let h=`<h3>${escape(f.name)}</h3><p>${f.type==='sketch'?'Draw on the grid or enter exact coordinates.':'Edit feature parameters and regenerate the solid.'}</p>`;if(f.type==='sketch'){h+=select('Sketch plane','f_plane',[['XY','XY · Top'],['XZ','XZ · Front'],['YZ','YZ · Right']],f.plane)+field('Plane offset (mm)','f_offset',f.offset);if(f.kind==='polygon')h+=field('Vertices [[x,y],…] ('+lengthUnit()+')','f_points',displayPath(f.points),'text')+'<p>Enter XY pairs in document units, or quoted dimensions such as &quot;1/4 in&quot;.</p>';else{h+=field('Center X (mm)','f_x',f.x)+field('Center Y (mm)','f_y',f.y);h+=f.kind==='circle'?field('Radius (mm)','f_r',f.r):field('Width (mm)','f_w',f.w)+field('Height (mm)','f_h',f.h);if(['ellipse','slot'].includes(f.kind))h+=field('Rotation (degrees)','f_rotation',f.rotation||0)}}else if(f.type==='path'){h+=field('Path XYZ (local '+lengthUnit()+')','f_path',displayPath(f.path),'text')+select('Curve type','f_curve',[['polyline','Polyline'],['spline','Smooth spline']],f.curve||'polyline')+'<p>Reusable relative path: start [0,0,0], first segment along local Z. Use numbers in document units or quoted dimensions such as &quot;1/2 in&quot;. Select it in Sweep.</p>'}else if(f.type==='loft'){const opts=model.features.filter(x=>x.type==='sketch'&&!x.suppressed).map(x=>[x.id,x.name]);h+=select('First section','f_section_a',opts,f.sections[0])+select('Second section','f_section_b',opts,f.sections[1])+select('Third section (optional)','f_section_c',[['','None'],...opts],f.sections[2]||'')+select('Surface type','f_ruled',[['no','Smooth'],['yes','Ruled']],f.ruled?'yes':'no')+select('Operation','f_operation',[['join','Join'],['new_body','New independent body'],['cut','Cut']],f.operation)}else if(['extrude','revolve','sweep'].includes(f.type)){h+=select('Source sketch','f_sketch',model.features.filter(x=>x.type==='sketch'&&!x.suppressed).map(x=>[x.id,x.name]),f.sketch)+select('Operation','f_operation',[['join','Join'],['new_body','New independent body'],['cut','Cut']],f.operation);h+=f.type==='extrude'?select('Extent','f_extent',[['one_side','One side (signed)'],['symmetric','Symmetric (total thickness)'],['two_sided','Two sides (independent)'],['through_all','Through All (cut)'],['to_face','To Face (parallel plane)']],f.extent||'one_side')+field('Distance (mm)','f_distance',f.distance)+field('Reverse distance (mm)','f_back_distance',f.back_distance??f.distance)+ '<p>For two sides, enter positive forward and reverse distances. Symmetric distance is the full thickness.</p>':f.type==='revolve'?field('Angle (degrees) · local Y axis','f_angle',f.angle):select('Path source','f_path_id',[['','Inline coordinates'],...model.features.filter(x=>x.type==='path'&&!x.suppressed).map(x=>[x.id,x.name])],f.path_id||'')+field('Inline path XYZ (local '+lengthUnit()+')','f_path',displayPath(f.path),'text')+select('Inline curve','f_curve',[['polyline','Polyline'],['spline','Smooth spline']],f.curve||'polyline')+select('Corner transition','f_transition',[['right','Miter'],['round','Round']],f.transition)+'<p>Start at [0,0,0]; first segment along local Z. Path is relative to the sketch origin/center. Use numbers in document units or quoted dimensions such as &quot;1/2 in&quot;.</p>'}else if(f.type==='scale'){h+=field('Uniform scale factor','f_factor',f.factor)+select('Pivot','f_pivot',[['origin','Global origin'],['center','Center of mass']],f.pivot)+'<p>Scales the entire current solid result. Factor is dimensionless.</p>'}else{h+=field(f.type==='shell'?'Wall thickness (mm)':'Size (mm)','f_size',f.size);h+=f.type==='shell'?select('Open face','f_side',[['top','Top (+Z)'],['bottom','Bottom (-Z)']],f.side):select('Edge selection','f_edges',[['all','All edges'],['vertical','Parallel to Z'],['x','Parallel to X'],['y','Parallel to Y'],['top','Top edges'],['bottom','Bottom edges']],f.edges)}p.innerHTML=h+'<div class="actions"><button class="primary" id="apply">'+(f.type==='sketch'?'Finish sketch':'Apply feature')+'</button><button id="cancel">Cancel</button></div>';p.querySelectorAll('input,select').forEach(el=>el.addEventListener('input',formValues));if($('f_extent')){const syncExtent=()=>{const mode=$('f_extent').value;const back=$('f_back_distance');back.disabled=mode!=='two_sided';back.closest('.field').hidden=back.disabled;$('f_distance').closest('.field').querySelector('label').textContent=(mode==='symmetric'?'Total thickness':mode==='two_sided'?'Forward distance':'Signed distance')+' ('+lengthUnit()+')'};$('f_extent').addEventListener('input',syncExtent);syncExtent()}$('apply').onclick=()=>{formValues();const vertexInput=$('f_points');if(vertexInput&&!draft.projection_profile&&!vertexInput.checkValidity()){status(vertexInput.validationMessage,true);vertexInput.reportValidity();return}const pathInput=$('f_path');if(pathInput&&!draft.path_id&&!pathInput.checkValidity()){status(pathInput.validationMessage,true);pathInput.reportValidity();return}apply(copy(draft))};$('cancel').onclick=cancel}
 function cancel(){draft=null;points=[];mode='model';renderForm();draw()}function startSketch(kind){const name='Sketch '+(model.features.filter(f=>f.type==='sketch').length+1);draft={id:uid(),type:'sketch',name,kind,plane:'XY',offset:0,x:0,y:0,w:60,h:40,r:15,rotation:0,points:[]};points=[];mode='sketch';fit();renderForm()}function edit(f){draft=copy(f);points=[];mode=f.type==='sketch'?'sketch':'model';if(mode==='sketch')fit();renderForm();draw()}function startFeature(type){const sk=selectedSketch();const sections=model.features.filter(x=>x.type==='sketch'&&!x.suppressed);if(type==='loft'&&sections.length<2){status('Create at least two offset sketches first',true);return}if(['extrude','revolve','sweep'].includes(type)&&!sk){status('Create a sketch first',true);return}draft={id:uid(),type,name:type[0].toUpperCase()+type.slice(1)+' '+(model.features.filter(f=>f.type===type).length+1),sketch:sk?.id,sections:sections.slice(-2).map(x=>x.id),curve:'polyline',path_id:'',ruled:false,operation:'join',distance:10,angle:360,path:[[0,0,0],[0,0,40],[40,0,40]],transition:'right',size:2,edges:'vertical',side:'top',factor:1,pivot:'origin'};mode='model';renderForm();draw()}
-async function build(next){const res=await fetch('/api/rebuild',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({model:next})});const data=await res.json();if(!res.ok)throw Error(data.error||'Rebuild failed');return data}function showMesh(data,doFit=false){mesh=data;const p=data.properties;$('vol').textContent=p&&p.volume!=null?Number((p.volume/lengthScale()**3).toPrecision(7))+' '+lengthUnit()+'³':'—';$('area').textContent=p?Number((p.area/lengthScale()**2).toPrecision(7))+' '+lengthUnit()+'²':'—';$('bounds').textContent=p?p.bounds.map(v=>Number(displayLength(v).toPrecision(7))).join(' × ')+' '+lengthUnit():'—';$('solids').textContent=p&&p.solids!=null?p.solids:'—';doFit?fit():draw()}async function commit(next,id,record=true,replacementName=null){const serial=++requestId;status('Regenerating geometry…');try{const m=await build(next);if(serial!==requestId)return false;const wasEmpty=!mesh.properties;if(replacementName!==null){history=[];future=[];documentName=replacementName;$('docname').textContent=documentName}else if(record){history.push(copy(model));future=[]}model=m.resolved_model||next;selected=id;draft=null;points=[];mode='model';mesh=m;renderTree();renderForm();showMesh(m,wasEmpty);status('Geometry regenerated');return true}catch(e){if(serial===requestId)status(e.message,true);return false}}function apply(f){const next=copy(model),i=next.features.findIndex(x=>x.id===f.id);if(i<0)next.features.push(f);else next.features[i]=f;try{directEquations(next,f)}catch(e){status(e.message,true);return}commit(next,f.id)}async function undo(){if(!history.length)return;const old=copy(model),next=history.at(-1);if(await commit(next,null,false)){history.pop();future.push(old)}}async function redo(){if(!future.length)return;const old=copy(model),next=future.at(-1);if(await commit(next,null,false)){future.pop();history.push(old)}}function sample(){const a=uid(),b=uid();commit({version:1,units:lengthUnit(),features:[{id:a,type:'sketch',name:'Sketch 1 · Plate',kind:'rectangle',plane:'XY',offset:0,x:0,y:0,w:80,h:50},{id:uid(),type:'extrude',name:'Extrude 1',sketch:a,distance:12,operation:'join'},{id:b,type:'sketch',name:'Sketch 2 · Bore',kind:'circle',plane:'XY',offset:0,x:0,y:0,r:10},{id:uid(),type:'extrude',name:'Cut 1',sketch:b,distance:12,operation:'cut'},{id:uid(),type:'fillet',name:'Fillet 1',size:3,edges:'vertical'}]},null)}
+async function build(next){const res=await fetch('/api/rebuild',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({model:next})});const data=await res.json();if(!res.ok)throw Error(data.error||'Rebuild failed');return data}function showMesh(data,doFit=false){mesh=data;const p=data.properties;$('vol').textContent=p&&p.volume!=null?Number((p.volume/lengthScale()**3).toPrecision(7))+' '+lengthUnit()+'³':'—';$('area').textContent=p?Number((p.area/lengthScale()**2).toPrecision(7))+' '+lengthUnit()+'²':'—';$('bounds').textContent=p?p.bounds.map(v=>Number(displayLength(v).toPrecision(7))).join(' × ')+' '+lengthUnit():'—';$('solids').textContent=p&&p.solids!=null?p.solids:'—';doFit?fit():draw()}async function commit(next,id,record=true,replacementName=null){const serial=++requestId;status('Regenerating geometry…');try{const m=await build(next);if(serial!==requestId)return false;const wasEmpty=!mesh.properties;if(replacementName!==null){history=[];future=[];browserCollapsed.clear();documentName=replacementName;$('docname').textContent=documentName}else if(record){history.push(copy(model));future=[]}model=m.resolved_model||next;selected=id;draft=null;points=[];mode='model';mesh=m;renderTree();renderForm();showMesh(m,wasEmpty);status('Geometry regenerated');return true}catch(e){if(serial===requestId)status(e.message,true);return false}}function apply(f){const next=copy(model),i=next.features.findIndex(x=>x.id===f.id);if(i<0)next.features.push(f);else next.features[i]=f;try{directEquations(next,f)}catch(e){status(e.message,true);return}commit(next,f.id)}async function undo(){if(!history.length)return;const old=copy(model),next=history.at(-1);if(await commit(next,null,false)){history.pop();future.push(old)}}async function redo(){if(!future.length)return;const old=copy(model),next=future.at(-1);if(await commit(next,null,false)){future.pop();history.push(old)}}function sample(){const a=uid(),b=uid();commit({version:1,units:lengthUnit(),features:[{id:a,type:'sketch',name:'Sketch 1 · Plate',kind:'rectangle',plane:'XY',offset:0,x:0,y:0,w:80,h:50},{id:uid(),type:'extrude',name:'Extrude 1',sketch:a,distance:12,operation:'join'},{id:b,type:'sketch',name:'Sketch 2 · Bore',kind:'circle',plane:'XY',offset:0,x:0,y:0,r:10},{id:uid(),type:'extrude',name:'Cut 1',sketch:b,distance:12,operation:'cut'},{id:uid(),type:'fillet',name:'Fillet 1',size:3,edges:'vertical'}]},null)}
 function download(blob,name){const a=document.createElement('a'),url=URL.createObjectURL(blob);a.href=url;a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(url),1000)}function save(){const name=documentName==='Untitled part'?'part.ezcad':documentName.replace(/\.(ezcad|json)$/i,'')+'.ezcad';download(new Blob([JSON.stringify(model,null,2)],{type:'application/json'}),name);status('Native document saved')}async function output(fmt,view='iso'){try{status('Exporting '+fmt+'…');const r=await fetch('/api/export',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({model,format:fmt,sketch:selectedSketch()?.id,view})});if(!r.ok)throw Error((await r.json()).error);download(await r.blob(),'part.'+fmt.toLowerCase());status(fmt+' exported')}catch(e){status(e.message,true)}}function exportPanel(drawing=false){cancel();const p=$('form');p.innerHTML=`<h3>${drawing?'Drawing projection':'Export geometry'}</h3><p>${drawing?'Exact CAD projection as SVG. No dimensioned drawing sheet yet.':'STEP retains solid geometry. STL and 3MF export tessellated geometry. DXF exports the selected sketch.'}</p>${drawing?select('View','outview',[['iso','Isometric'],['front','Front'],['top','Top'],['right','Right']],'iso'):''}<div class="actions">${(drawing?['SVG']:['STEP','STL','3MF','DXF']).map(f=>`<button data-out="${f}">${f}</button>`).join('')}<button id="back">Back</button></div>`;p.querySelectorAll('[data-out]').forEach(b=>b.onclick=()=>output(b.dataset.out,$('outview')?.value||'iso'));$('back').onclick=renderForm}
 function loc(e){const r=c.getBoundingClientRect();return[e.clientX-r.left,e.clientY-r.top]}c.addEventListener('contextmenu',e=>e.preventDefault());c.addEventListener('pointerdown',e=>{c.focus();const [x,y]=loc(e);if(e.button===1){e.preventDefault();if(Date.now()-lastMiddle<300){fit();lastMiddle=0;return}lastMiddle=Date.now()}if(e.button===1||e.button===2||(e.button===0&&keyMode)){drag={x,y,kind:mode==='sketch'?'pan':keyMode||(e.shiftKey?'orbit':'pan')};c.setPointerCapture(e.pointerId);return}if(e.button!==0||mode!=='sketch'||!draft)return;const p=sketchUnproject(x,y);if(draft.kind==='polygon'){points.push(p);draft.points=copy(points);renderForm();draw()}else if(!points.length){points=[p];draft.x=p[0];draft.y=p[1];draw()}else{if(['rectangle','ellipse','slot'].includes(draft.kind)){draft.x=(p[0]+points[0][0])/2;draft.y=(p[1]+points[0][1])/2;draft.w=Math.abs(p[0]-points[0][0]);draft.h=Math.abs(p[1]-points[0][1])}else draft.r=Math.hypot(p[0]-points[0][0],p[1]-points[0][1]);points=[];renderForm();draw()}});c.addEventListener('pointermove',e=>{const [x,y]=loc(e);if(drag){const dx=x-drag.x,dy=y-drag.y;if(drag.kind==='orbit'){view.yaw+=dx*.008;view.pitch=Math.max(-Math.PI/2,Math.min(Math.PI/2,view.pitch+dy*.008))}else if(drag.kind==='zoom')view.zoom=Math.max(.02,Math.min(500,view.zoom*Math.exp(-dy*.012)));else{view.px+=dx;view.py+=dy}drag.x=x;drag.y=y;draw();return}if(mode==='sketch'&&draft){cursor=sketchUnproject(x,y);if(points.length===1&&draft.kind!=='polygon'){const p=points[0],q=cursor;if(draft.kind==='circle')draft.r=Math.hypot(q[0]-p[0],q[1]-p[1]);else{draft.x=(p[0]+q[0])/2;draft.y=(p[1]+q[1])/2;draft.w=Math.abs(q[0]-p[0]);draft.h=Math.abs(q[1]-p[1])}}draw()}});c.addEventListener('pointerup',()=>drag=null);c.addEventListener('pointercancel',()=>drag=null);c.addEventListener('wheel',e=>{e.preventDefault();view.zoom=Math.max(.02,Math.min(500,view.zoom*Math.exp(-e.deltaY*.001)));draw()},{passive:false});window.addEventListener('keydown',e=>{if(['INPUT','SELECT','TEXTAREA'].includes(e.target.tagName))return;if(['F2','F3','F4'].includes(e.key)){e.preventDefault();keyMode={F2:'pan',F3:'zoom',F4:'orbit'}[e.key]}if(e.key==='Escape')cancel();if(e.key==='Enter'&&mode==='sketch'&&draft?.kind==='polygon'){points=[];renderForm();draw()}if(e.ctrlKey&&e.key.toLowerCase()==='z'){e.preventDefault();e.shiftKey?redo():undo()}if(e.ctrlKey&&e.key.toLowerCase()==='s'){e.preventDefault();save()}});window.addEventListener('keyup',e=>{if(['F2','F3','F4'].includes(e.key))keyMode=null});window.addEventListener('blur',()=>{keyMode=null;drag=null});document.querySelectorAll('[data-tool]').forEach(b=>b.onclick=()=>startSketch(b.dataset.tool));document.querySelectorAll('[data-feature]').forEach(b=>b.onclick=()=>startFeature(b.dataset.feature));document.querySelectorAll('[data-view]').forEach(b=>b.onclick=()=>setView(b.dataset.view));$('fit').onclick=fit;$('undo').onclick=undo;$('redo').onclick=redo;$('save').onclick=save;async function replaceDocument(next,name){
     if(!next||next.version!==1||!Array.isArray(next.features)||!['in','mm',undefined].includes(next.units))throw Error('Invalid native CAD document');
@@ -169,7 +258,7 @@ function markerPosition(doc,id){
       const index=markerPosition(model,insertion.id),marker=document.createElement("div");
       marker.className="history-marker";marker.style.cssText="padding:5px 10px;color:#bcf36b;border-top:1px solid #bcf36b;font-size:11px";
       marker.textContent="END OF PART";
-      tree.insertBefore(marker,tree.children[index]||null);
+      tree.insertBefore(marker,Array.from(tree.children).find(n=>n.dataset.featureId===model.features[index]?.id)||null);
     }
     $("hist_insert").disabled=!f||busy;
     $("hist_clear_insert").disabled=!insertion||busy;
@@ -617,30 +706,220 @@ function expandSketchPatterns(entities,patterns){
 (function(){
   let session=null;
   const active=()=>session&&session.feature===draft&&mode==="sketch";
+  let dofTimer=null,lineEntry=null;
+  function updateDofDisplay(){
+    const indicator=$("sketch_dof");
+    if(!active()){indicator.hidden=true;return}
+    const s=session,report=s.report;
+    const label=!s.entities.length?"Empty sketch":report?(report.degrees_of_freedom===0?"Fully constrained":report.degrees_of_freedom+" DOF remaining"):s.dofError?"Constraint review required":"Assessing constraints…";
+    indicator.hidden=false;indicator.textContent=label;
+    indicator.style.color=report?.degrees_of_freedom===0?"var(--accent)":s.dofError?"#ffb85c":"var(--muted)";
+    if($("entity_count"))$("entity_count").textContent=s.entities.length+" entities · "+s.tool+" · "+label;
+    if($("relation_report"))$("relation_report").textContent=report?"Local degrees of freedom: "+report.degrees_of_freedom+" · residual "+report.max_residual.toExponential(2):s.dofError||"Assessing constraints…";
+  }
+  function equivalentGeometry(a,b){
+    if(typeof a==="number"&&typeof b==="number")return Math.abs(a-b)<=1e-6;
+    if(!a||!b||typeof a!==typeof b)return a===b;
+    if(typeof a!=="object")return a===b;
+    const keys=Object.keys(a);return keys.length===Object.keys(b).length&&keys.every(k=>Object.hasOwn(b,k)&&equivalentGeometry(a[k],b[k]));
+  }
+  function scheduleDof(){
+    clearTimeout(dofTimer);
+    if(!active())return;
+    const s=session,rev=s.revision;
+    s.dofError="";
+    if(!s.constraints.length){
+      s.report={rank:0,degrees_of_freedom:s.entities.reduce((n,e)=>n+(Array.isArray(e)?4:e.circle?3:5),0),max_residual:0,fixed_entities:s.entities.map(()=>false)};
+      updateDofDisplay();return;
+    }
+    if(!s.entities.length)return;
+    const entities=copy(s.entities),constraints=copy(s.constraints),projected=copy(s.projected),construction=copy(s.construction);
+    dofTimer=setTimeout(async()=>{
+      if(!active()||session!==s||s.revision!==rev||s.report||s.busy)return;
+      try{
+        const response=await fetch("/api/sketch-constraints",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({segments:entities,constraints,projected,construction})});
+        const data=await response.json();
+        if(!active()||session!==s||s.revision!==rev||s.busy||s.report)return;
+        if(!response.ok)throw Error(data.error||"Constraint assessment failed");
+        // Never silently change the sketch or report a solved state for different geometry.
+        if(!equivalentGeometry(entities,data.entities)||!equivalentGeometry(construction,data.construction))throw Error("Solve constraints to update geometry and DOF");
+        s.report=data.report;updateDofDisplay();draw();
+      }catch(e){if(active()&&session===s&&s.revision===rev&&!s.report){s.dofError=e.message;updateDofDisplay();draw()}}
+    },180);
+  }
   function begin(){
     if(draft?.type!=="sketch"||mode!=="sketch"){status("Start a sketch and choose a plane first",true);return}
     if(draft.kind&&!draft.region_entities){status("Start a fresh sketch for the multi-entity Line tool",true);return}
     draft.kind="regions";draft.regions=draft.regions||[];
-    session={feature:draft,entities:copy(draft.region_entities||[]),tool:"line",anchor:null,tangent:null,arcPoints:[],press:null,preview:null,busy:false,revision:0,undo:[],selectedEntity:null,constraints:copy(draft.region_constraints||[]),report:null,auto:false,relationPick:null,chainSource:null,topologyChanged:false,annotations:[],dragPoint:null,dragPreview:null,dragRequest:null,lastPreviewAt:0,construction:copy(draft.region_construction||[]),cornerPick:null,modifySize:"",modifySide:"1",mirrorAxis:"Y",group:[],patternNX:"2",patternNY:"1",patternDX:"1",patternDY:"1",patternCount:"4",patternAngle:"360",patternCX:"0",patternCY:"0",edgeCandidates:[],edgeSource:draft.region_edge_source||"",edgeMode:draft.region_edge_mode||"reference",edgeSelected:[],projected:copy(draft.region_projected_entities||[]),patterns:copy(draft.region_patterns||[]),patternEdit:null};
-    points=[];renderForm();draw();
+    session={feature:draft,entities:copy(draft.region_entities||[]),tool:"line",anchor:null,tangent:null,arcPoints:[],press:null,preview:null,busy:false,revision:0,undo:[],redo:[],selectedEntity:null,constraints:copy(draft.region_constraints||[]),report:null,auto:false,relationPick:null,chainSource:null,topologyChanged:false,annotations:[],dragPoint:null,dragPreview:null,dragRequest:null,lastPreviewAt:0,construction:copy(draft.region_construction||[]),cornerPick:null,modifySize:"",modifySide:"1",mirrorAxis:"Y",group:[],patternNX:"2",patternNY:"1",patternDX:"1",patternDY:"1",patternCount:"4",patternAngle:"360",patternCX:"0",patternCY:"0",edgeCandidates:[],edgeSource:draft.region_edge_source||"",edgeMode:draft.region_edge_mode||"reference",edgeSelected:[],projected:copy(draft.region_projected_entities||[]),patterns:copy(draft.region_patterns||[]),patternEdit:null};
+    points=[];scheduleDof();renderForm();draw();
     if(draft.region_edge_source&&draft.region_edge_mode==="reference"){
       const s=session,f=draft;s.busy=true;renderForm();
       fetch("/api/sketch-edge-projection",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({model,target:f,source:f.region_edge_source,refs:f.region_edge_refs,mode:"reference"})})
         .then(async response=>{const data=await response.json();if(!response.ok)throw Error(data.error);if(active()&&session===s){s.projected=data.entities;f.region_projected_entities=copy(data.entities)}})
         .catch(e=>{if(active()&&session===s){s.projected=[];status(e.message,true)}})
-        .finally(()=>{if(active()&&session===s){s.busy=false;renderForm();draw()}});
+        .finally(()=>{if(active()&&session===s){s.busy=false;s.report=null;scheduleDof();renderForm();draw()}});
     }
   }
-  function clearChain(){session.anchor=null;session.tangent=null;session.arcPoints=[];session.press=null;session.preview=null;session.chainSource=null;session.relationPick=null;session.dragPoint=null;session.dragPreview=null;session.cornerPick=null;session.group=[];session.patternEdit=null}
-  function selectTool(tool){if(!active()||session.busy)return;clearChain();session.selectedEntity=null;session.tool=tool;renderForm();draw()}
-  function point(e,orthogonal=false){return sketchSnap(sketchUnproject(...loc(e)),[...session.entities,...session.construction,...session.projected],8/view.zoom,session.anchor,orthogonal&&!e.altKey)}
+  function clearChain(){closeLineEntry();session.relationHover=null;session.snapHint=null;session.anchor=null;session.tangent=null;session.arcPoints=[];session.press=null;session.preview=null;session.chainSource=null;session.relationPick=null;session.dragPoint=null;session.dragPreview=null;session.cornerPick=null;session.group=[];session.patternEdit=null}
+  let directRelation=null;
+  function selectTool(tool){if(!active()||session.busy)return;dimPending=null;dimFirst=null;dimMode="general";directRelation=null;closeDimEditor();clearChain();session.selectedEntity=null;session.tool=tool;renderForm();draw()}
+  function point(e,orthogonal=false){
+    const s=session,raw=sketchUnproject(...loc(e)),entities=[...s.entities,...s.construction,...s.projected],tol=8/view.zoom;
+    s.snapHint=null;
+    if(e.ctrlKey||e.altKey)return raw;
+    const candidates=[],push=(q,kind)=>{const d=Math.hypot(q[0]-raw[0],q[1]-raw[1]);if(d<=tol)candidates.push({q,kind,d})};
+    push([0,0],"Origin");
+    for(const entity of entities){
+      if(Array.isArray(entity)){
+        push(entity[0],"Endpoint");push(entity[1],"Endpoint");push(entity[0].map((v,i)=>(v+entity[1][i])/2),"Midpoint");
+        if(s.anchor&&s.tool==="line"){
+          const foot=lineFoot(s.anchor,entity).foot,dx=entity[1][0]-entity[0][0],dy=entity[1][1]-entity[0][1],t=((foot[0]-entity[0][0])*dx+(foot[1]-entity[0][1])*dy)/(dx*dx+dy*dy);
+          if(t>=0&&t<=1)push(foot,"Perpendicular");
+        }
+      }else if(entity.circle){
+        const [x,y,r]=entity.circle;push([x,y],"Center");
+        if(s.anchor&&s.tool==="line"){
+          const dx=s.anchor[0]-x,dy=s.anchor[1]-y,d=Math.hypot(dx,dy);
+          if(d>r+1e-6){const base=Math.atan2(dy,dx),a=Math.acos(r/d);for(const t of [base+a,base-a])push([x+r*Math.cos(t),y+r*Math.sin(t)],"Tangent")}
+        }
+      }else if(entity.arc){push(entity.arc[0],"Endpoint");push(entity.arc[2],"Endpoint");push(entity.arc[1],"Arc point")}
+    }
+    if(s.anchor)push(s.anchor,"Start");
+    candidates.sort((a,b)=>a.d-b.d);
+    if(candidates.length){s.snapHint=candidates[0];return [...s.snapHint.q]}
+    const snapped=sketchSnap(raw,[],tol,s.anchor,orthogonal);
+    if(snapped[0]!==raw[0]||snapped[1]!==raw[1])s.snapHint={q:snapped,kind:snapped[0]===s.anchor?.[0]?"Vertical":"Horizontal"};
+    return snapped;
+  }
+  function regularPolygon(center,p,n,circumscribed){
+    if(!Number.isInteger(n)||n<3||n>64)throw Error("Choose 3 to 64 sides");
+    const dx=p[0]-center[0],dy=p[1]-center[1],r=Math.hypot(dx,dy);
+    if(r<1e-6)throw Error("Choose a nonzero polygon size");
+    const radius=circumscribed?r/Math.cos(Math.PI/n):r,angle=Math.atan2(dy,dx)+(circumscribed?Math.PI/n:0);
+    return Array.from({length:n},(_,i)=>[center[0]+radius*Math.cos(angle+2*Math.PI*i/n),center[1]+radius*Math.sin(angle+2*Math.PI*i/n)]);
+  }
   function segment(p){return [session.anchor,p]}
-  function saveUndo(){const s=session;s.undo.push({entities:copy(s.entities),constraints:copy(s.constraints),construction:copy(s.construction),patterns:copy(s.patterns),projected:copy(s.projected),edgeSource:s.feature.region_edge_source||"",edgeMode:s.feature.region_edge_mode||"reference",edgeRefs:copy(s.feature.region_edge_refs||[]),topologyChanged:s.topologyChanged})}
+  // Live line entry is a transient overlay until a click or Enter accepts it.
+  function closeLineEntry(){const old=lineEntry;lineEntry=null;old?.host.remove()}
+  const lineAngle=v=>((v%360)+360)%360;
+  function lineMetrics(a,p){const dx=p[0]-a[0],dy=p[1]-a[1];return {length:Math.hypot(dx,dy),angle:lineAngle(Math.atan2(dy,dx)*180/Math.PI)}}
+  function lineEndpoint(a,length,angle){const t=angle*Math.PI/180;return [a[0]+length*Math.cos(t),a[1]+length*Math.sin(t)]}
+  function lineEntryValues(entry,p){
+    const m=lineMetrics(entry.anchor,p);
+    const l=entry.dirty.length?parseLength(entry.length.value):m.length;
+    const a=entry.dirty.angle&&entry.angle.value.trim()?Number(entry.angle.value.trim().replace(/°$/,"")):m.angle;
+    return {length:Number.isFinite(l)&&l>1e-6?l:m.length,angle:Number.isFinite(a)?lineAngle(a):m.angle};
+  }
+  function syncLineEntry(){
+    if(!active()||session.tool!=="line"||!session.anchor||session.relationPick){closeLineEntry();return}
+    const s=session;
+    if(lineEntry?.s!==s||lineEntry.anchor!==s.anchor){
+      closeLineEntry();
+      const host=document.createElement("div");host.id="live_line_dimensions";
+      host.style.cssText="position:fixed;z-index:10001;display:flex;gap:5px;align-items:center;padding:4px;background:#172021ee;border:1px solid #627781;border-radius:4px;color:#b9e6f6;font-size:11px";
+      const e={s,anchor:s.anchor,host,cursor:[s.anchor[0]+lengthScale(),s.anchor[1]],dirty:{length:false,angle:false},busy:false};
+      for(const [key,label,unit] of [["length","Line length",lengthUnit()],["angle","Line angle","°"]]){
+        const field=document.createElement("input");field.id="live_line_"+key;field.type="text";field.autocomplete="off";field.spellcheck=false;field.setAttribute("aria-label",label);field.title=label+"; Tab switches field, Enter draws, Escape cancels entry";
+        field.style.cssText="width:80px;text-align:center;padding:4px;color:#e1ffb1;border-color:#627781";
+        e[key]=field;const wrap=document.createElement("label");wrap.style.cssText="display:flex;gap:3px;align-items:center";wrap.append(field,document.createTextNode(unit));host.append(wrap);
+        field.addEventListener("input",()=>{e.dirty[key]=true;updateLinePreview(e);draw()});
+        field.addEventListener("keydown",ev=>{
+          ev.stopImmediatePropagation();
+          if(ev.key==="Tab"){ev.preventDefault();const other=e[key==="length"?"angle":"length"];other.focus();other.select()}
+          else if(ev.key==="Enter"){ev.preventDefault();commitLineEntry(e,e.cursor)}
+          else if(ev.key==="Escape"){ev.preventDefault();if(e.busy){closeLineEntry();e.s.preview=null;c.focus();status("Exact line entry cancelled");draw();return}e.dirty={length:false,angle:false};updateLinePreview(e);c.focus();draw()}
+        });
+      }
+      document.body.append(host);lineEntry=e;
+    }
+    const e=lineEntry,m=lineMetrics(e.anchor,e.cursor);
+    if(!e.dirty.length&&document.activeElement!==e.length)e.length.value=String(Number((m.length/lengthScale()).toPrecision(6)));
+    if(!e.dirty.angle&&document.activeElement!==e.angle)e.angle.value=String(Number(m.angle.toFixed(2)));
+    const v=lineEntryValues(e,e.cursor),end=lineEndpoint(e.anchor,v.length,v.angle),mid=sketchProject([(e.anchor[0]+end[0])/2,(e.anchor[1]+end[1])/2]),rect=c.getBoundingClientRect();
+    e.host.style.left=rect.left+Math.max(4,Math.min(rect.width-e.host.offsetWidth-4,mid[0]-e.host.offsetWidth/2))+"px";
+    e.host.style.top=rect.top+Math.max(4,Math.min(rect.height-e.host.offsetHeight-4,mid[1]-35))+"px";
+  }
+  function updateLinePreview(e){
+    if(lineEntry!==e||!active())return;
+    const v=lineEntryValues(e,e.cursor);e.s.preview=[e.anchor,lineEndpoint(e.anchor,v.length,v.angle)];
+  }
+  async function commitLineEntry(e,p){
+    const s=e.s;if(lineEntry!==e||!active()||s.busy||e.busy)return;
+    const rev=s.revision,anchor=copy(e.anchor),raw={length:e.length.value.trim(),angle:e.angle.value.trim()},dirty={...e.dirty};
+    const m=lineMetrics(anchor,p);
+    let length=m.length,angle=m.angle;
+    if(!dirty.length&&!dirty.angle){if(length>1e-6){complete(p,false,false);renderForm();draw()}return}
+    if(length<=1e-6)length=lengthScale();
+    e.busy=true;s.busy=true;e.length.readOnly=e.angle.readOnly=true;
+    const stillCurrent=()=>active()&&session===s&&s.revision===rev&&lineEntry===e;
+    try{
+      const index=s.entities.length,rows=copy(s.constraints),newRows=[];
+      if(dirty.length)newRows.push({type:"length",a:index,value:length,parameter_id:uid()});
+      if(dirty.angle)newRows.push({type:"line_angle",a:index,value:angle,parameter_id:uid()});
+      rows.push(...newRows);
+      const candidate={...copy(s.feature),region_entities:[...copy(s.entities),[anchor,lineEndpoint(anchor,length,angle)]],region_constraints:rows};
+      let table=copy(draftParameterRows.get(s.feature)||{});
+      for(const row of newRows){
+        const key=row.type==="length"?"length":"angle";
+        if(!raw[key])throw Error("Enter "+key+" or press Escape to use free placement");
+        let value=raw[key];
+        if(key==="angle"&&Number.isFinite(Number(value.replace(/°$/,""))))value=String(lineAngle(Number(value.replace(/°$/,""))));
+        draftParameterRows.set(candidate,table);
+        const result=await evaluateSketchDimension(candidate,"constraint/"+row.parameter_id+"/value",value,row.value,1,key==="angle");
+        if(!stillCurrent())return;
+        table=result.rows;
+        for(const [name,record] of Object.entries(table)){const match=rows.find(c=>"constraint/"+c.parameter_id+"/value"===record.field);if(match&&Number.isFinite(result.result[name]?.mm))match.value=result.result[name].mm}
+        if(key==="length")length=result.value;else angle=result.value;
+        candidate.region_entities[index]=[anchor,lineEndpoint(anchor,length,angle)];
+      }
+      // Respect the chain's preceding endpoint even when loose inference is disabled.
+      if(s.chainSource!==null&&s.chainSource<index)rows.push({type:"coincident",a:s.chainSource,b:index,point_a:"end",point_b:"start",parameter_id:uid()});
+      const response=await fetch("/api/sketch-constraints",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({segments:candidate.region_entities,constraints:rows,projected:s.projected,construction:s.construction})});
+      const result=await response.json();if(!response.ok)throw Error(result.error||"Line constraint solve failed");
+      if(!stillCurrent())return;
+      saveUndo();s.entities=result.entities;s.construction=result.construction||s.construction;s.constraints=rows;draftParameterRows.set(s.feature,table);s.topologyChanged=true;
+      const solved=s.entities[index];s.anchor=solved[1].slice();s.tangent=solved[1].map((v,i)=>v-solved[0][i]);s.chainSource=index;
+      closeLineEntry();syncEntities();s.report=result.report;status("Exact line created");c.focus();
+    }catch(err){if(stillCurrent())status(err.message,true)}
+    finally{if(active()&&session===s){s.busy=false;if(lineEntry===e){e.busy=false;e.length.readOnly=e.angle.readOnly=false;const field=dirty.length?e.length:e.angle;field.focus();field.select()}renderForm();draw()}}
+  }
+  // A history entry is a complete committed sketch gesture, not a document commit.
+  function sketchSnapshot(s){
+    return {parameterRows:copy(draftParameterRows.get(s.feature)||{}),dimensionPositions:copy(s.feature.region_dimension_positions||{}),entities:copy(s.entities),constraints:copy(s.constraints),construction:copy(s.construction),patterns:copy(s.patterns),projected:copy(s.projected),edgeSource:s.feature.region_edge_source||"",edgeMode:s.feature.region_edge_mode||"reference",edgeRefs:copy(s.feature.region_edge_refs||[]),topologyChanged:s.topologyChanged};
+  }
+  function saveUndo(before=sketchSnapshot(session)){const s=session;s.undo.push(before);s.redo.length=0}
+  function restoreSketchSnapshot(s,old){
+    draftParameterRows.set(s.feature,old.parameterRows);
+    s.feature.region_dimension_positions=old.dimensionPositions;
+    s.entities=old.entities;s.constraints=old.constraints;s.patterns=old.patterns;s.construction=old.construction;s.projected=old.projected;
+    s.edgeSource=old.edgeSource;s.edgeMode=old.edgeMode;
+    if(old.edgeSource){s.feature.region_edge_source=old.edgeSource;s.feature.region_edge_mode=old.edgeMode;s.feature.region_edge_refs=old.edgeRefs;s.feature.region_projected_entities=copy(s.projected)}
+    else{for(const key of ["region_edge_source","region_edge_mode","region_edge_refs","region_projected_entities"])delete s.feature[key]}
+    s.edgeCandidates=[];s.edgeSelected=[];s.topologyChanged=old.topologyChanged;s.selectedEntity=null;s.mirrorAxis="Y";
+    syncEntities();
+  }
+  function cancelDimensionGesture(){
+    if(!dimGesture||dimGesture.session!==session)return;
+    session.feature.region_dimension_positions=dimGesture.before.dimensionPositions;
+    dimGesture=null;
+  }
+  function sketchHistory(redo=false){
+    if(!active())return false;
+    const s=session;
+    if(s.busy){status("Wait for the current sketch operation to finish");return true}
+    cancelDimensionGesture();dimPending=null;dimFirst=null;directRelation=null;closeDimEditor();closeSketchMenu();clearChain();
+    if(s.tool==="direct_relation")s.tool="line";
+    const from=redo?s.redo:s.undo,to=redo?s.undo:s.redo;
+    if(from.length){to.push(sketchSnapshot(s));restoreSketchSnapshot(s,from.pop());status(redo?"Sketch operation redone":"Sketch operation undone")}
+    else status(redo?"No sketch redo available":"No sketch undo available");
+    renderForm();draw();c.focus();return true;
+  }
   function ensureDimensionIds(s){
     const used=new Set([...s.constraints,...s.patterns].map(r=>r.parameter_id).filter(Boolean));
     for(const row of [...s.constraints,...s.patterns])if(!row.parameter_id){let id;do{id=uid()}while(used.has(id));row.parameter_id=id;used.add(id)}
   }
-  function syncEntities(){const s=session;ensureDimensionIds(s);s.revision++;s.report=null;s.feature.region_entities=copy(s.entities);s.feature.region_constraints=copy(s.constraints);s.feature.region_construction=copy(s.construction);s.feature.region_patterns=copy(s.patterns);s.feature.regions=[];s.preview=null}
+  function syncEntities(){const s=session;ensureDimensionIds(s);s.revision++;s.report=null;s.feature.region_entities=copy(s.entities);s.feature.region_constraints=copy(s.constraints);s.feature.region_construction=copy(s.construction);s.feature.region_patterns=copy(s.patterns);s.feature.regions=[];s.preview=null;scheduleDof()}
   function replaceEntities(next,inferred=[],topology=false){const s=session;saveUndo();if(topology||next.length!==s.entities.length)s.topologyChanged=true;s.entities=next;s.constraints.push(...inferred);syncEntities()}
   function append(e,tangentFrom=null,allowAuto=true){const s=session,next=[...s.entities,e];replaceEntities(next,s.auto&&allowAuto?inferEntityRelations(next,s.entities.length,tangentFrom):[])}
   function pick(p){
@@ -658,24 +937,264 @@ function expandSketchPatterns(entities,patterns){
     if(!pts?.length)return;
     ctx.strokeStyle=color;ctx.lineWidth=1.8;ctx.beginPath();pts.forEach((p,i)=>{const q=sketchProject(p);i?ctx.lineTo(...q):ctx.moveTo(...q)});if(e.circle)ctx.closePath();ctx.stroke();
   }
+  // Dimension annotations use the existing transactional constraint solver.
+  let dimEditor=null,dimEditing=null,dimGesture=null,dimPending=null,dimFirst=null,dimMode='general';
+  function dimRow(i){
+    const e=session.entities[i];if(!e)return null;
+    const type=Array.isArray(e)?"length":"radius";
+    let value;
+    if(Array.isArray(e))value=Math.hypot(e[1][0]-e[0][0],e[1][1]-e[0][1]);
+    else if(e.circle)value=e.circle[2];
+    else if(e.arc){const [a,b,c]=e.arc;const ab=Math.hypot(b[0]-a[0],b[1]-a[1]),bc=Math.hypot(c[0]-b[0],c[1]-b[1]),ca=Math.hypot(a[0]-c[0],a[1]-c[1]);value=ab*bc*ca/(2*Math.abs((b[0]-a[0])*(c[1]-a[1])-(b[1]-a[1])*(c[0]-a[0])))}
+    if(!Number.isFinite(value)||value<=0)return null;
+    return session.constraints.find(c=>c.type===type&&c.a===i)||{type,a:i,value,parameter_id:uid()};
+  }
+  const dimensionTypes=["length","radius","distance","distance_x","distance_y","point_line_distance","parallel_distance","centerline_diameter","angle","line_angle","construction_length","construction_angle"];
+  const constructionDimension=row=>["construction_length","construction_angle"].includes(row.type);
+  const dimensionEntity=row=>constructionDimension(row)?session.construction[row.axis_index]:(session.dragPreview||session.entities)[row.a];
+  function pointRoles(e){return Array.isArray(e)?[["start",e[0]],["end",e[1]]]:e.circle?[["center",e.circle.slice(0,2)]]:[["start",e.arc[0]],["end",e.arc[2]]]}
+  function dimensionPoint(i,role){return pointRoles((session.dragPreview||session.entities)[i]).find(x=>x[0]===role)?.[1]}
+  function pickDimensionPoint(p,optional=false){
+    const hits=session.entities.flatMap((e,a)=>pointRoles(e).map(([role,q])=>({a,role,q,d:Math.hypot(p[0]-q[0],p[1]-q[1])}))).filter(x=>x.d<=10/view.zoom).sort((a,b)=>a.d-b.d);
+    if(!hits.length&&!optional)throw Error("Click an endpoint or circle center");
+    return hits[0];
+  }
+  function lineFoot(p,line){
+    const [a,b]=line,dx=b[0]-a[0],dy=b[1]-a[1],n=Math.hypot(dx,dy);
+    if(n<1e-9)throw Error("Select a nondegenerate line");
+    const t=((p[0]-a[0])*dx+(p[1]-a[1])*dy)/(n*n);
+    return {foot:[a[0]+t*dx,a[1]+t*dy],signed:(dx*(p[1]-a[1])-dy*(p[0]-a[0]))/n};
+  }
+  function sameDimensionTarget(c,row){return c.type===row.type&&c.a===row.a&&c.b===row.b&&c.point_a===row.point_a&&c.point_b===row.point_b&&c.axis_index===row.axis_index}
+  function existingDimension(row){
+    return session.constraints.find(c=>sameDimensionTarget(c,row))||row;
+  }
+  function pickCenterline(p,optional=false){
+    const hits=session.construction.map((axis,i)=>{const [a,b]=axis,dx=b[0]-a[0],dy=b[1]-a[1],n=dx*dx+dy*dy;if(n<1e-12)return {i,d:Infinity};const t=Math.max(0,Math.min(1,((p[0]-a[0])*dx+(p[1]-a[1])*dy)/n));return {i,d:Math.hypot(p[0]-a[0]-t*dx,p[1]-a[1]-t*dy)}}).filter(h=>h.d<=8/view.zoom).sort((a,b)=>a.d-b.d);
+    if(!hits.length){if(optional)return null;throw Error("Select a dashed construction centerline")}
+    if(hits.length>1&&Math.abs(hits[0].d-hits[1].d)<1/view.zoom)throw Error("Ambiguous centerline; click away from the intersection");
+    return hits[0].i;
+  }
+  function startConstructionDimension(index,p,type="construction_length"){
+    const axis=session.construction[index];if(!axis)throw Error("Select a construction line");
+    const metrics=lineMetrics(axis[0],axis[1]),value=type==="construction_angle"?metrics.angle:metrics.length;
+    if(metrics.length<1e-6)throw Error("Construction line is collapsed");
+    const row=existingDimension({type,axis_index:index,value,parameter_id:uid()});
+    dimFirst=null;dimPending={session,row,position:p,placementOnly:true};
+    status("Click to place the construction dimension");draw();
+  }
+  function centerlineDimension(hit,index,p){
+    if(!hit||!session.construction[index])throw Error("Select a profile point and construction centerline");
+    const axis=copy(session.construction[index]),{signed}=lineFoot(hit.q,axis);
+    if(Math.abs(signed)<1e-6)throw Error("Select a profile point off the centerline");
+    const row={type:"centerline_diameter",a:hit.a,point_a:hit.role,axis,axis_index:index,value:2*Math.abs(signed),side:signed<0?-1:1,parameter_id:uid()};
+    dimFirst=null;dimPending={session,row:existingDimension(row),position:p,placementOnly:true};
+    status("Place diameter across the centerline, then enter the full diameter");draw();
+  }
+  function parallelSpacing(a,b,p){
+    const first=session.entities[a],second=session.entities[b];
+    if(a===b||!Array.isArray(first)||!Array.isArray(second))throw Error("Select two distinct straight lines");
+    const signed=lineFoot(second[0],first).signed,row={type:"parallel_distance",a,b,value:Math.abs(signed),side:signed<0?-1:1,parameter_id:uid()};
+    dimFirst=null;dimPending={session,row:existingDimension(row),position:p,placementOnly:true};
+    status("Place the perpendicular spacing dimension");draw();
+  }
+  function parallelLines(a,b){
+    if(!Array.isArray(a)||!Array.isArray(b))return false;
+    const u=a[1].map((v,i)=>v-a[0][i]),v=b[1].map((x,i)=>x-b[0][i]),n=Math.hypot(...u)*Math.hypot(...v);
+    return n>1e-9&&Math.abs(u[0]*v[1]-u[1]*v[0])/n<1e-5;
+  }
+  function pointLineDimension(hit,index,p){
+    if(!hit||hit.a===index||!Array.isArray(session.entities[index]))throw Error("Select a point and a separate straight line");
+    const {signed}=lineFoot(hit.q,session.entities[index]),row={type:"point_line_distance",a:hit.a,b:index,point_a:hit.role,value:Math.abs(signed),side:signed<0?-1:1,parameter_id:uid()};
+    dimFirst=null;dimPending={session,row:existingDimension(row),position:p,placementOnly:true};
+    status("Click to place perpendicular distance, then enter a value");draw();
+  }
+  function inferPointPair(p){
+    if(!dimPending?.inferPair)return;
+    const raw=dimPending.inferPair,a=dimensionPoint(raw.a,raw.point_a),b=dimensionPoint(raw.b,raw.point_b);
+    if(!a||!b)return;
+    const A=sketchProject(a),B=sketchProject(b),P=sketchProject(p),margin=6;
+    const outsideX=P[0]<Math.min(A[0],B[0])-margin||P[0]>Math.max(A[0],B[0])+margin;
+    const outsideY=P[1]<Math.min(A[1],B[1])-margin||P[1]>Math.max(A[1],B[1])+margin;
+    const dx=b[0]-a[0],dy=b[1]-a[1];
+    const type=outsideY&&!outsideX?"distance_x":outsideX&&!outsideY?"distance_y":"distance";
+    const value=type==="distance_x"?Math.abs(dx):type==="distance_y"?Math.abs(dy):Math.hypot(dx,dy);
+    dimPending.row=existingDimension({...raw,type,value,side:(type==="distance_x"?dx:dy)<0?-1:1});
+  }
+  function pairDimension(p){
+    if(["construction_length","construction_angle"].includes(dimMode)){startConstructionDimension(pickCenterline(p),p,dimMode);return}
+    if(dimMode==="centerline_diameter"){
+      if(!dimFirst){dimFirst=pickDimensionPoint(p);status("Select a dashed construction centerline");draw();return}
+      centerlineDimension(dimFirst,pickCenterline(p),p);return;
+    }
+    if(dimMode==="parallel_distance"){const i=pick(p);if(!Array.isArray(session.entities[i]))throw Error("Select a straight line");if(!dimFirst){dimFirst={a:i};session.selectedEntity=i;status("Select the second parallel line");draw();return}parallelSpacing(dimFirst.a,i,p);return}
+    if(dimMode==="point_line_distance"){
+      if(!dimFirst){dimFirst=pickDimensionPoint(p);status("Select a straight line for perpendicular distance");draw();return}
+      pointLineDimension(dimFirst,pick(p),p);return;
+    }
+    const angle=dimMode==="angle",hit=angle?{a:pick(p)}:pickDimensionPoint(p);
+    if(angle&&!Array.isArray(session.entities[hit.a]))throw Error("Select a straight line");
+    if(!dimFirst){dimFirst=hit;session.selectedEntity=hit.a;status(angle?"Select the second line":"Select the second point");draw();return}
+    const first=dimFirst;
+    if(first.a===hit.a&&(angle||first.role===hit.role))throw Error("Choose a different "+(angle?"line":"point"));
+    const row={type:angle?"angle":dimMode,a:first.a,b:hit.a,parameter_id:uid()};
+    if(angle){const a=session.entities[first.a],b=session.entities[hit.a],u=[a[1][0]-a[0][0],a[1][1]-a[0][1]],v=[b[1][0]-b[0][0],b[1][1]-b[0][1]],theta=Math.atan2(u[0]*v[1]-u[1]*v[0],u[0]*v[0]+u[1]*v[1]);row.value=Math.abs(theta)*180/Math.PI;row.side=theta<0?-1:1;if(row.value<.0001||row.value>179.9999)throw Error("Parallel lines have no nondegenerate included angle; use Parallel or a positional dimension")}
+    else{row.point_a=first.role;row.point_b=hit.role;const dx=hit.q[0]-first.q[0],dy=hit.q[1]-first.q[1];row.value=dimMode==="distance_x"?Math.abs(dx):dimMode==="distance_y"?Math.abs(dy):Math.hypot(dx,dy);row.side=(dimMode==="distance_x"?dx:dy)<0?-1:1;if(row.value<1e-6&&dimMode==="distance")throw Error("Select distinct points, or use horizontal or vertical distance for zero separation")}
+    dimFirst=null;dimPending={session,row:existingDimension(row),position:p,placementOnly:true};status("Click to place dimension, then enter a value");draw();
+  }
+  // General Dimension infers line length, radius, point pairs or angle from
+  // geometry selection; explicit modes remain available for ambiguous cases.
+  function generalDimension(p){
+    const pointHit=pickDimensionPoint(p,true);
+    if(dimFirst){
+      if(pointHit){const first=dimFirst;if(first.a===pointHit.a&&first.role===pointHit.role)throw Error("Choose a different point");const raw={a:first.a,b:pointHit.a,point_a:first.role,point_b:pointHit.role,parameter_id:uid()};dimFirst=null;dimPending={session,row:{...raw,type:"distance_x",value:Math.abs(pointHit.q[0]-first.q[0]),side:pointHit.q[0]<first.q[0]?-1:1},inferPair:raw,position:p,placementOnly:true};inferPointPair(p);status("Place above/below for horizontal, beside for vertical, or diagonally for aligned distance");draw();return}
+      const axis=pickCenterline(p,true);if(axis!==null){centerlineDimension(dimFirst,axis,p);return}
+      const i=pick(p);pointLineDimension(dimFirst,i,p);return;
+    }
+    if(dimPending?.row.type==="length"&&!dimPending.placementOnly){
+      let i=-1;try{i=pick(p)}catch{}const first=dimPending.row.a;
+      if(pointHit&&pointHit.a!==first){pointLineDimension(pointHit,first,p);return}
+      if(i!==first&&Array.isArray(session.entities[i])){
+        if(parallelLines(session.entities[first],session.entities[i])){parallelSpacing(first,i,p);return}
+        dimPending=null;dimFirst={a:first};dimMode="angle";try{pairDimension(p)}finally{dimMode="general"}return
+      }
+    }
+    if(!dimPending&&pointHit){dimFirst=pointHit;session.selectedEntity=pointHit.a;status("Select second point");draw();return}
+    if(dimPending){inferPointPair(p);if(dimPending.row.type==="distance"&&dimPending.row.value<1e-6)throw Error("Place a horizontal or vertical dimension for coincident points");const row=dimPending.row,screen=sketchProject(p);dimPending=null;editDimension(row,screen,p);draw();return}
+    let i;try{i=pick(p)}catch(err){const axis=pickCenterline(p,true);if(axis===null)throw err;startConstructionDimension(axis,p);return}const row=dimRow(i);if(!row)throw Error("Select sketch geometry");
+    const existing=session.constraints.find(c=>c.parameter_id===row.parameter_id);
+    if(existing){editDimension(row,sketchProject(p));return}
+    dimPending={session,row,position:p};session.selectedEntity=i;status("Click to place dimension, or select a second line for angle or spacing");draw();
+  }
+  function dimOffsets(){return session.feature.region_dimension_positions??=(Object.create(null))}
+  function dimHit(e){const [x,y]=loc(e);return session.annotations.find(v=>v.dimension&&x>=v.x&&x<=v.x+v.w&&y>=v.y&&y<=v.y+v.h)}
+  function dimArrow(a,b){const dx=b[0]-a[0],dy=b[1]-a[1],n=Math.hypot(dx,dy)||1,u=[dx/n,dy/n];for(const k of [-1,1])line(a,[a[0]+7*u[0]+k*3*u[1],a[1]+7*u[1]-k*3*u[0]],"#b9e6f6",1)}
+  function drawDimension(row,e,i,pending=false){
+    const centerline=row.type==="centerline_diameter",parallel=row.type==="parallel_distance",perpendicular=centerline||parallel||row.type==="point_line_distance",pair=perpendicular||row.type.startsWith("distance"),angular=["angle","line_angle","construction_angle"].includes(row.type);
+    const pa=parallel&&Array.isArray(e)?e[0]:pair?dimensionPoint(row.a,row.point_a):null,ref=centerline?(session.construction[row.axis_index]||row.axis):(session.dragPreview||session.entities)[row.b];
+    const foot=perpendicular&&pa&&Array.isArray(ref)?lineFoot(pa,ref).foot:null;
+    const pb=foot?(centerline?foot.map((v,k)=>2*v-pa[k]):foot):pair&&!perpendicular?dimensionPoint(row.b,row.point_b):null;
+    const mid=pair&&pa&&pb?[(pa[0]+pb[0])/2,(pa[1]+pb[1])/2]:Array.isArray(e)?[(e[0][0]+e[1][0])/2,(e[0][1]+e[1][1])/2]:e.circle?[e.circle[0]+e.circle[2],e.circle[1]]:e.arc[1],q=sketchProject(mid);
+    const pos=pending?(dimPending?.position||dimEditing?.position):dimOffsets()[row.parameter_id];
+    const target=pos?sketchProject(pos):[q[0]+24,q[1]-26];
+    const diameter=row.type==="radius"&&!!e.circle,expr=dimensionRow("constraint/"+row.parameter_id+"/value")?.[1]?.expression,label=(expr?"fx ":"")+(angular?Number(row.value.toPrecision(7))+"°":(diameter||centerline?"Ø ":row.type==="radius"?"R ":"")+Number((row.value*(diameter?2:1)/lengthScale()).toPrecision(7))+" "+lengthUnit());
+    const w=ctx.measureText(label).width+12,h=19;
+    if(["line_angle","construction_angle"].includes(row.type)){
+      const origin=sketchProject(e[0]),end=sketchProject(e[1]),angle=Math.atan2(end[1]-origin[1],end[0]-origin[0]),delta=-row.value*Math.PI/180;
+      const radius=Math.max(24,Math.min(110,Math.hypot(target[0]-origin[0],target[1]-origin[1]))),at=t=>[origin[0]+radius*Math.cos(t),origin[1]+radius*Math.sin(t)];
+      line(origin,at(0),"#b9e6f6",1);line(origin,at(angle),"#b9e6f6",1);ctx.strokeStyle="#b9e6f6";ctx.lineWidth=1;ctx.beginPath();ctx.arc(...origin,radius,0,delta,true);ctx.stroke();const m=at(delta/2);target[0]=m[0];target[1]=m[1];
+    }else if(angular){
+      const b=(session.dragPreview||session.entities)[row.b];if(!Array.isArray(e)||!Array.isArray(b))return;
+      const a0=sketchProject(e[0]),a1=sketchProject(e[1]),b0=sketchProject(b[0]),b1=sketchProject(b[1]),u=[a1[0]-a0[0],a1[1]-a0[1]],v=[b1[0]-b0[0],b1[1]-b0[1]],cross=(a,b)=>a[0]*b[1]-a[1]*b[0],den=cross(u,v);
+      const t=Math.abs(den)>1e-8?cross([b0[0]-a0[0],b0[1]-a0[1]],v)/den:0,origin=[a0[0]+t*u[0],a0[1]+t*u[1]];
+      const alpha=Math.atan2(u[1],u[0]),delta=Math.atan2(cross(u,v),u[0]*v[0]+u[1]*v[1]);
+      const radius=Math.max(25,Math.min(Math.max(W(),H()),Math.hypot(target[0]-origin[0],target[1]-origin[1]))),at=t=>[origin[0]+radius*Math.cos(t),origin[1]+radius*Math.sin(t)];
+      const start=at(alpha),end=at(alpha+delta);line(origin,start,"#b9e6f6",1);line(origin,end,"#b9e6f6",1);ctx.strokeStyle="#b9e6f6";ctx.lineWidth=1;ctx.beginPath();ctx.arc(...origin,radius,alpha,alpha+delta,delta<0);ctx.stroke();dimArrow(start,at(alpha+delta*.1));dimArrow(end,at(alpha+delta*.9));const m=at(alpha+delta/2);target[0]=m[0];target[1]=m[1];
+    }else if(perpendicular&&pa&&pb){
+      const a=sketchProject(pa),b=sketchProject(pb),r0=sketchProject(ref[0]),r1=sketchProject(ref[1]),dx=r1[0]-r0[0],dy=r1[1]-r0[1],n=Math.hypot(dx,dy)||1,u=[dx/n,dy/n];
+      const d=(target[0]-q[0])*u[0]+(target[1]-q[1])*u[1],aa=a.map((v,k)=>v+d*u[k]),bb=b.map((v,k)=>v+d*u[k]);
+      line(a,aa,"#b9e6f6",1);if(centerline){ctx.save();ctx.setLineDash([3,3]);line(b,bb,"#b9e6f6",1);ctx.restore()}else line(b,bb,"#b9e6f6",1);line(aa,bb,"#b9e6f6",1);
+      if(Math.hypot(aa[0]-bb[0],aa[1]-bb[1])>1){dimArrow(aa,bb);dimArrow(bb,aa)}else{const p=[aa[0]-12*u[1],aa[1]+12*u[0]],q=[aa[0]+12*u[1],aa[1]-12*u[0]];line(p,q,"#b9e6f6",1);dimArrow(aa,p);dimArrow(bb,q)}
+      target[0]=(aa[0]+bb[0])/2;target[1]=(aa[1]+bb[1])/2;
+    }else if(pair||Array.isArray(e)){
+      if(pair&&(!pa||!pb))return;
+      const a=sketchProject(pair?pa:e[0]),b=sketchProject(pair?pb:e[1]);
+      if(row.type==="distance_x"||row.type==="distance_y"){
+        const k=row.type==="distance_x"?0:1,j=1-k,aa=a.slice(),bb=b.slice();aa[j]=bb[j]=target[j];line(a,aa,"#b9e6f6",1);line(b,bb,"#b9e6f6",1);line(aa,bb,"#b9e6f6",1);if(Math.hypot(aa[0]-bb[0],aa[1]-bb[1])<1){const l=aa.slice(),r=aa.slice();l[k]-=12;r[k]+=12;line(l,r,"#b9e6f6",1);dimArrow(aa,l);dimArrow(bb,r)}else{dimArrow(aa,bb);dimArrow(bb,aa)}target[k]=(aa[k]+bb[k])/2;
+      }else{
+      const dx=b[0]-a[0],dy=b[1]-a[1],n=Math.hypot(dx,dy)||1,normal=[-dy/n,dx/n];
+      const d=(target[0]-q[0])*normal[0]+(target[1]-q[1])*normal[1],off=Math.abs(d)<14?(d>0?14:-14):d;
+      const aa=a.map((v,k)=>v+off*normal[k]),bb=b.map((v,k)=>v+off*normal[k]);
+      line(a,aa,"#b9e6f6",1);line(b,bb,"#b9e6f6",1);line(aa,bb,"#b9e6f6",1);dimArrow(aa,bb);dimArrow(bb,aa);target[0]=(aa[0]+bb[0])/2;target[1]=(aa[1]+bb[1])/2;
+      }
+    }else{line(q,target,"#b9e6f6",1);dimArrow(q,target)}
+    const x=Math.max(0,Math.min(W()-w,target[0]-w/2)),y=Math.max(0,Math.min(H()-h,target[1]-h/2));
+    ctx.fillStyle="#172021";ctx.fillRect(x,y,w,h);ctx.fillStyle="#b9e6f6";ctx.fillText(label,x+6,y+13);
+    const box={i,x,y,w,h,dimension:true};if(!pending)session.annotations.push(box);
+    if(dimEditing?.row.parameter_id===row.parameter_id&&dimEditor)positionDimensionInput(dimEditor,box);
+    return box;
+  }
+  // Anchor relationship badges to the participating geometry, not a list index.
+  function relationAnchor(row,e){
+    const entities=session.dragPreview||session.entities,other=entities[row.b];
+    const midpoint=v=>Array.isArray(v)?[(v[0][0]+v[1][0])/2,(v[0][1]+v[1][1])/2]:v.circle?v.circle.slice(0,2):v.arc[1];
+    const getPoint=(v,role)=>v&&pointRoles(v).find(([name])=>name===role)?.[1];
+    const a=getPoint(e,row.point_a||"start"),b=getPoint(other,row.point_b||"start");
+    if(["fixed","projected_point"].includes(row.type)&&a)return a;
+    if(row.type==="coincident"&&a&&b)return [(a[0]+b[0])/2,(a[1]+b[1])/2];
+    if(row.type==="concentric")return getPoint(e,"center")||midpoint(e);
+    if(row.type==="tangent"&&a&&b)return [(a[0]+b[0])/2,(a[1]+b[1])/2];
+    return midpoint(e);
+  }
+  function relationBadgeHit(event){
+    const [x,y]=loc(event);
+    return session.annotations.find(v=>!v.dimension&&x>=v.x&&x<=v.x+v.w&&y>=v.y&&y<=v.y+v.h)
+  }
+  function closeDimEditor(){const old=dimEditor;dimEditor=null;dimEditing=null;old?.remove()}
+  function editDimension(row,screen,position){
+    closeDimEditor();const s=session,e=dimensionEntity(row),factor=row.type==="radius"&&e?.circle?2:1,angular=["angle","line_angle","construction_angle"].includes(row.type);
+    const input=document.createElement("input");input.id="sketch_inline_dimension";input.type="text";input.setAttribute("aria-label",angular?"Angle":factor===2||row.type==="centerline_diameter"?"Diameter":row.type==="radius"?"Radius":row.type==="point_line_distance"?"Perpendicular distance":row.type==="parallel_distance"?"Parallel spacing":"Length");
+    const field="constraint/"+row.parameter_id+"/value";
+    input.value=dimensionInputValue(field,row.value,factor,angular);styleDimensionInput(input);
+    dimEditing={row,position:position||dimOffsets()[row.parameter_id],references:{}};document.body.append(input);dimEditor=input;draw();input.focus();input.select();
+    input.addEventListener("keydown",async ev=>{ev.stopImmediatePropagation();if(ev.key==="Escape"){ev.preventDefault();closeDimEditor();draw();return}if(ev.key!=="Enter"&&ev.key!=="Tab")return;ev.preventDefault();if(!active()||session!==s){closeDimEditor();return}
+      try{if(input.readOnly)return;input.readOnly=true;
+        const rows=copy(s.constraints.filter(c=>c.parameter_id!==row.parameter_id&&!sameDimensionTarget(c,row)));
+        const candidate={...s.feature,region_entities:copy(s.entities),region_constraints:[...rows,row]};
+        // Evaluate against the current document and staged sketch, not JavaScript eval.
+        const prior=draftParameterRows.get(s.feature);draftParameterRows.set(candidate,{...prior,...dimEditing.references});
+        const resolved=await evaluateSketchDimension(candidate,field,input.value,row.value,factor,angular);
+        if(!active()||session!==s||dimEditor!==input)return;
+        const next={...row,value:resolved.value};
+        // Preserve exact endpoint connectivity when an unconstrained chain gains its first driving dimension.
+        const entities=s.entities,roles=v=>Array.isArray(v)?[["start",v[0]],["end",v[1]]]:v.arc?[["start",v.arc[0]],["end",v.arc[2]]]:[];
+        for(let a=0;a<entities.length;a++)for(let b=a+1;b<entities.length;b++)for(const [pa,p] of roles(entities[a]))for(const [pb,q] of roles(entities[b]))if(Math.hypot(p[0]-q[0],p[1]-q[1])<1e-7&&!rows.some(c=>["coincident","tangent"].includes(c.type)&&((c.a===a&&c.b===b&&c.point_a===pa&&c.point_b===pb)||(c.a===b&&c.b===a&&c.point_a===pb&&c.point_b===pa))))rows.push({type:"coincident",a,b,point_a:pa,point_b:pb,parameter_id:uid()});
+        const all=[...rows,next];for(const [name,record] of Object.entries(resolved.rows)){const match=all.find(c=>"constraint/"+c.parameter_id+"/value"===record.field);if(match&&Number.isFinite(resolved.result[name]?.mm))match.value=resolved.result[name].mm}
+        const accepted=await solveTransaction(all,null,{rows:resolved.rows,parameterId:next.parameter_id,position,isCurrent:()=>dimEditor===input});
+        if(accepted){closeDimEditor();dimPending=null;draw();if(ev.key==="Tab"){const candidates=s.constraints.filter(c=>dimensionTypes.includes(c.type)),index=candidates.findIndex(c=>c.parameter_id===row.parameter_id);if(candidates.length>1){const next=candidates[(index+(ev.shiftKey?candidates.length-1:1))%candidates.length];editDimension(next,screen)}}}else if(dimEditor===input){input.readOnly=false;input.focus();input.select()}
+      }catch(err){status(err.message,true);if(dimEditor===input){input.readOnly=false;input.select()}}
+    });input.addEventListener("blur",()=>{if(dimEditor===input&&!input.readOnly){closeDimEditor();draw()}});
+  }
+  function insertDimensionReference(row){
+    const input=dimEditor,editing=dimEditing;if(!input||!editing||input.readOnly)return false;
+    if(row.parameter_id===editing.row.parameter_id){status("A dimension cannot reference itself",true);return true}
+    const angular=t=>["angle","line_angle","construction_angle"].includes(t);
+    if(angular(row.type)!==angular(editing.row.type)){status("Reference a dimension of the same kind (angle or length)",true);return true}
+    const field="constraint/"+row.parameter_id+"/value",table={...sketchParameterTable(),...editing.references};
+    let name=Object.entries(table).find(([,r])=>r.feature===draft.id&&r.field===field)?.[0];
+    if(!name){let n=1;while(Object.hasOwn(table,"d"+n))n++;name="d"+n;editing.references[name]={feature:draft.id,field,expression:"",display_factor:row.type==="radius"&&session.entities[row.a]?.circle?2:1}}
+    let start=input.selectionStart??input.value.length,end=input.selectionEnd??start;
+    const replaceAll=start===0&&end===input.value.length;
+    if(replaceAll||!input.value.trim()){input.value="="+name;input.setSelectionRange(input.value.length,input.value.length)}
+    else input.setRangeText(name,start,end,"end");
+    input.focus();status("Inserted parameter "+name);return true;
+  }
+  const previousModelDraw=draw;draw=function(){if(!active()){$("sketch_dof").hidden=true;closeLineEntry();closeSketchMenu()}previousModelDraw()};
   const previousDraw=drawSketch;
   drawSketch=function(){
-    previousDraw();if(!active())return;
+    previousDraw();if(!active()){closeDimEditor();dimPending=null;dimGesture=null;updateDofDisplay();return}updateDofDisplay();
     ctx.save();ctx.setLineDash([6,4]);session.construction.forEach((e,i)=>strokeEntity(e,session.mirrorAxis==="c"+i?"#ffb85c":"#9ca3af"));ctx.restore();ctx.save();ctx.setLineDash([3,3]);session.projected.forEach((e,i)=>{strokeEntity(e,"#d4a5ff");const p=Array.isArray(e)?[(e[0][0]+e[1][0])/2,(e[0][1]+e[1][1])/2]:e.circle?[e.circle[0]+e.circle[2],e.circle[1]]:e.arc[1];const q=sketchProject(p);ctx.fillStyle="#d4a5ff";ctx.fillText("P"+(i+1),q[0]+5,q[1]-5)});ctx.restore();
     try{const seeds=session.dragPreview||session.entities;for(const e of expandSketchPatterns(seeds,session.patterns).slice(seeds.length))strokeEntity(e,"#68d5b5")}catch{}
-    session.annotations=[];(session.dragPreview||session.entities).forEach((e,i)=>{strokeEntity(e,session.group.includes(i)||i===session.cornerPick||i===session.selectedEntity?"#ffb85c":session.report?.fixed_entities?.[i]?"#b8c5cc":"#59c5ff");const p=Array.isArray(e)?[(e[0][0]+e[1][0])/2,(e[0][1]+e[1][1])/2]:e.circle?[e.circle[0]+e.circle[2],e.circle[1]]:e.arc[1];const q=sketchProject(p);ctx.fillStyle="#e1ffb1";ctx.fillText(String(i+1),q[0]+4,q[1]-5)});
+    const highlighted=session.constraints[session.relationHover];
+    session.annotations=[];(session.dragPreview||session.entities).forEach((e,i)=>{strokeEntity(e,highlighted&&[highlighted.a,highlighted.b].includes(i)||session.group.includes(i)||i===session.cornerPick||i===session.selectedEntity?"#ffb85c":session.report?.fixed_entities?.[i]?"#bcf36b":"#59c5ff");const p=Array.isArray(e)?[(e[0][0]+e[1][0])/2,(e[0][1]+e[1][1])/2]:e.circle?[e.circle[0]+e.circle[2],e.circle[1]]:e.arc[1];const q=sketchProject(p);ctx.fillStyle="#e1ffb1";ctx.fillText(String(i+1),q[0]+4,q[1]-5)});
     session.constraints.forEach((row,i)=>{
-      const e=(session.dragPreview||session.entities)[row.a];if(!e)return;
+      const e=dimensionEntity(row);if(!e)return;
       const p=Array.isArray(e)?[(e[0][0]+e[1][0])/2,(e[0][1]+e[1][1])/2]:e.circle?[e.circle[0]+e.circle[2],e.circle[1]]:e.arc[1];
-      const q=sketchProject(p),label=dimensionLabel(row,lengthScale(),lengthUnit()),rect=placeSketchLabel(q,ctx.measureText(label).width+10,16,W(),H(),session.annotations);
+      if(dimensionTypes.includes(row.type)){drawDimension(row,e,i);return}
+      const q=sketchProject(relationAnchor(row,e)),label=dimensionLabel(row,lengthScale(),lengthUnit()),rect=placeSketchLabel(q,Math.max(20,ctx.measureText(label).width+10),19,W(),H(),session.annotations);
       if(!rect)return;
       const {x,y,w,h}=rect;
       line(q,[x+w/2,y+h/2],"#82959b",.8);
-      ctx.fillStyle="#172021";ctx.fillRect(x,y,w,h);ctx.fillStyle="#e1ffb1";ctx.fillText(label,x+5,y+12);
+      ctx.fillStyle=session.relationHover===i?"#4a3b27":"#172021";ctx.fillRect(x,y,w,h);ctx.strokeStyle=session.relationHover===i?"#ffb85c":"#637c86";ctx.lineWidth=.8;ctx.strokeRect(x+.5,y+.5,w-1,h-1);ctx.fillStyle="#e1ffb1";ctx.fillText(label,x+5,y+13);
       session.annotations.push({i,...rect});
     });
+    if(dimPending?.session===session){const row=dimPending.row;drawDimension(row,dimensionEntity(row),-1,true)}
+    else if(dimEditing&&!session.constraints.some(c=>c.parameter_id===dimEditing.row.parameter_id)){const row=dimEditing.row;drawDimension(row,dimensionEntity(row),-1,true)}
+    if(dimFirst?.q){const q=sketchProject(dimFirst.q);ctx.strokeStyle="#ffb85c";ctx.strokeRect(q[0]-5,q[1]-5,10,10)}
     if(session.dragPoint){const q=sketchProject(session.dragPoint.target);ctx.strokeStyle="#ffb85c";ctx.strokeRect(q[0]-5,q[1]-5,10,10)}
+    syncLineEntry();
     if(session.preview)strokeEntity(session.preview,"#59c5ff");
+    if(session.snapHint){const h=session.snapHint,[x,y]=sketchProject(h.q);ctx.save();ctx.strokeStyle="#ffcf75";ctx.fillStyle="#ffcf75";ctx.lineWidth=1.5;ctx.beginPath();ctx.moveTo(x,y-5);ctx.lineTo(x+5,y);ctx.lineTo(x,y+5);ctx.lineTo(x-5,y);ctx.closePath();ctx.stroke();ctx.fillText(h.kind,x+9,y-8);ctx.restore()}
     const a=session.anchor;if(a){const [x,y]=sketchProject(a);ctx.fillStyle="#59c5ff";ctx.fillRect(x-3,y-3,6,6)}
     for(const p of session.arcPoints){const [x,y]=sketchProject(p);ctx.fillStyle="#59c5ff";ctx.fillRect(x-3,y-3,6,6)}
   };
@@ -763,8 +1282,24 @@ function expandSketchPatterns(entities,patterns){
     const s=session,f=draft;
     $("vlabel").textContent="SKETCH SPACE · "+f.plane;
     $("hint").textContent="Line: click endpoints · drag from last endpoint for tangent arc · Esc ends chain";
-    $("form").innerHTML='<h3>Draw sketch entities</h3><p>Click successive points for lines. Press and drag from the last endpoint to draw a tangent arc. Continue with a line or another arc. Alt bypasses horizontal/vertical inference and persistent inferred constraints.</p><div class="actions"><button id="entity_line">Line</button><button id="entity_circle">Circle</button><button id="entity_rect">Rectangle</button><button id="entity_arc">3-point Arc</button><button id="entity_trim">Trim</button><button id="entity_extend">Extend</button><button id="entity_dimension">Dimension</button><button id="entity_drag">Move point</button><button id="entity_fillet">Fillet</button><button id="entity_chamfer">Chamfer</button><button id="entity_offset">Offset</button><button id="entity_mirror">Mirror</button><button id="entity_construction">Construction line</button><button id="entity_chain_offset">Offset chain</button><button id="entity_group_mirror">Mirror group</button><button id="entity_rect_pattern">Rectangular pattern</button><button id="entity_circ_pattern">Circular pattern</button></div><div id="entity_pattern_panel" hidden><label>Columns / count <input id="pattern_nx" type="number" min="1" max="100"></label><label>Rows <input id="pattern_ny" type="number" min="1" max="100"></label><label>X spacing <input id="pattern_dx"></label><label>Y spacing <input id="pattern_dy"></label><label>Rotation center X <input id="pattern_cx"></label><label>Rotation center Y <input id="pattern_cy"></label><label>Sweep (degrees) <input id="pattern_angle"></label></div><div id="entity_modify_panel" hidden><label>Size (document units)</label><input id="entity_modify_size" type="text"><select id="entity_modify_side"><option value="1">Left / outward</option><option value="-1">Right / inward</option></select><select id="entity_mirror_axis"><option value="Y">Y axis</option><option value="X">X axis</option></select><p id="entity_modify_hint"></p><button id="entity_group_apply" hidden>Apply selected group</button></div><div id="entity_projection_panel"><label>Project earlier sketch as linked profile</label><select id="entity_projection_source"></select><button id="entity_projection_apply">Project profile</button></div><details id="entity_edge_panel"><summary>Project solid edges</summary><p>Choose an earlier solid state and load its exact line/circular edge references. Purple geometry is linked reference geometry, not material.</p><select id="entity_edge_source"></select><button id="entity_edge_load">Load edges</button><div id="entity_edge_list"></div><select id="entity_edge_mode"><option value="reference">Reference only</option><option value="profile">Linked closed profile</option></select><button id="entity_edge_apply">Project selected edges</button></details><details id="entity_pattern_list"><summary>Driving sketch patterns</summary><div id="pattern_rows"></div></details><p id="entity_count"></p><label><input id="entity_auto" type="checkbox"> Persist inferred constraints</label><details id="constraint_panel"><summary>Geometric constraints</summary><p>Entity numbers are shown on the canvas. Add explicit constraints, then solve. Fixed targets and dimensions use document units.</p><select id="relation_type"></select><select id="relation_a"></select><select id="relation_point_a"></select><button id="relation_pick_a">Pick A on canvas</button><select id="relation_b"></select><select id="relation_point_b"></select><button id="relation_pick_b">Pick B on canvas</button><label>Projected reference <select id="relation_projected"></select></label><label>Projected point <select id="relation_projected_role"><option value="min">Line minimum endpoint (XY order)</option><option value="max">Line maximum endpoint (XY order)</option><option value="center">Curve center</option></select></label><input id="relation_value" placeholder="Length/radius or fixed X,Y"><select id="relation_mode"><option value="external">External / left / Y symmetry</option><option value="internal">Internal / right / X symmetry</option></select><button id="relation_add">Add constraint</button><button id="relation_solve">Solve</button><div id="relation_list"></div><p id="relation_report"></p></details><div id="entity_dim_panel" hidden><label id="entity_dim_label"></label><input id="entity_dim_value" type="text"><button id="entity_dim_apply">Set dimension</button></div><div class="actions"><button id="entity_end">End chain</button><button id="entity_undo">Undo entity</button></div><p>Circle and rectangle: click two points or drag. Arc: click start, point on arc, end.</p><div class="actions"><button id="apply" class="primary">Finish sketch</button><button id="cancel">Cancel</button></div>';
-    for(const [id,t] of [["entity_line","line"],["entity_circle","circle"],["entity_rect","rectangle"],["entity_arc","arc"],["entity_trim","trim"],["entity_extend","extend"],["entity_dimension","dimension"],["entity_drag","drag"],["entity_fillet","fillet"],["entity_chamfer","chamfer"],["entity_offset","offset"],["entity_mirror","mirror"],["entity_construction","construction"],["entity_chain_offset","chain_offset"],["entity_group_mirror","group_mirror"],["entity_rect_pattern","rect_pattern"],["entity_circ_pattern","circ_pattern"]]){$(id).classList.toggle("active",s.tool===t);$(id).onclick=()=>selectTool(t);$(id).disabled=s.busy}
+    $("form").innerHTML='<h3>Draw sketch entities</h3><p>Click successive points for lines. Press and drag from the last endpoint to draw a tangent arc. Continue with a line or another arc. Ctrl or Alt temporarily bypasses snapping and inferred constraints.</p><div class="actions"><button id="entity_line">Line</button><button id="entity_circle">Circle</button><button id="entity_rect">Rectangle</button><button id="entity_polygon">Regular polygon</button><button id="entity_arc">3-point Arc</button><button id="entity_trim">Trim</button><button id="entity_extend">Extend</button><button id="entity_dimension">Dimension</button><button id="entity_drag">Move point</button><button id="entity_fillet">Fillet</button><button id="entity_chamfer">Chamfer</button><button id="entity_offset">Offset</button><button id="entity_mirror">Mirror</button><button id="entity_construction">Construction line</button><button id="entity_to_construction">Make construction</button><button id="entity_to_profile">Make profile</button><button id="entity_chain_offset">Offset chain</button><button id="entity_group_mirror">Mirror group</button><button id="entity_rect_pattern">Rectangular pattern</button><button id="entity_circ_pattern">Circular pattern</button></div><div id="entity_pattern_panel" hidden><label>Columns / count <input id="pattern_nx" type="number" min="1" max="100"></label><label>Rows <input id="pattern_ny" type="number" min="1" max="100"></label><label>X spacing <input id="pattern_dx"></label><label>Y spacing <input id="pattern_dy"></label><label>Rotation center X <input id="pattern_cx"></label><label>Rotation center Y <input id="pattern_cy"></label><label>Sweep (degrees) <input id="pattern_angle"></label></div><div id="entity_modify_panel" hidden><label>Size (document units)</label><input id="entity_modify_size" type="text"><select id="entity_modify_side"><option value="1">Left / outward</option><option value="-1">Right / inward</option></select><select id="entity_mirror_axis"><option value="Y">Y axis</option><option value="X">X axis</option></select><p id="entity_modify_hint"></p><button id="entity_group_apply" hidden>Apply selected group</button></div><div id="entity_projection_panel"><label>Project earlier sketch as linked profile</label><select id="entity_projection_source"></select><button id="entity_projection_apply">Project profile</button></div><details id="entity_edge_panel"><summary>Project solid edges</summary><p>Choose an earlier solid state and load its exact line/circular edge references. Purple geometry is linked reference geometry, not material.</p><select id="entity_edge_source"></select><button id="entity_edge_load">Load edges</button><div id="entity_edge_list"></div><select id="entity_edge_mode"><option value="reference">Reference only</option><option value="profile">Linked closed profile</option></select><button id="entity_edge_apply">Project selected edges</button></details><details id="entity_pattern_list"><summary>Driving sketch patterns</summary><div id="pattern_rows"></div></details><p id="entity_count"></p><label><input id="entity_auto" type="checkbox"> Persist inferred constraints</label><details id="constraint_panel"><summary>Geometric constraints</summary><p>Entity numbers are shown on the canvas. Add explicit constraints, then solve. Fixed targets and dimensions use document units.</p><select id="relation_type"></select><select id="relation_a"></select><select id="relation_point_a"></select><button id="relation_pick_a">Pick A on canvas</button><select id="relation_b"></select><select id="relation_point_b"></select><button id="relation_pick_b">Pick B on canvas</button><label>Projected reference <select id="relation_projected"></select></label><label>Projected point <select id="relation_projected_role"><option value="min">Line minimum endpoint (XY order)</option><option value="max">Line maximum endpoint (XY order)</option><option value="center">Curve center</option></select></label><input id="relation_value" placeholder="Length/radius or fixed X,Y"><select id="relation_mode"><option value="external">External / left / Y symmetry</option><option value="internal">Internal / right / X symmetry</option></select><button id="relation_add">Add constraint</button><button id="relation_solve">Solve</button><div id="relation_list"></div><p id="relation_report"></p></details><div id="entity_dim_panel" hidden><label id="entity_dim_label"></label><input id="entity_dim_value" type="text"><button id="entity_dim_apply">Set dimension</button></div><div class="actions"><button id="entity_end">End chain</button><button id="entity_undo">Undo</button><button id="entity_redo">Redo</button></div><p>Circle and rectangle: click two points or drag. Arc: click start, point on arc, end.</p><div class="actions"><button id="apply" class="primary">Finish sketch</button><button id="cancel">Cancel</button></div>';
+    for(const [id,t] of [["entity_line","line"],["entity_circle","circle"],["entity_rect","rectangle"],["entity_polygon","regular_polygon"],["entity_arc","arc"],["entity_trim","trim"],["entity_extend","extend"],["entity_dimension","dimension"],["entity_drag","drag"],["entity_fillet","fillet"],["entity_chamfer","chamfer"],["entity_offset","offset"],["entity_mirror","mirror"],["entity_construction","construction"],["entity_to_construction","to_construction"],["entity_to_profile","to_profile"],["entity_chain_offset","chain_offset"],["entity_group_mirror","group_mirror"],["entity_rect_pattern","rect_pattern"],["entity_circ_pattern","circ_pattern"]]){$(id).classList.toggle("active",s.tool===t);$(id).onclick=()=>selectTool(t);$(id).disabled=s.busy}
+    if(s.tool==="to_construction"||s.tool==="to_profile")$("hint").textContent=s.tool==="to_construction"?"Select a free solid sketch line to make construction geometry":"Select a free dashed construction line to make profile geometry";
+    if(s.tool==="regular_polygon"){
+      const panel=document.createElement("div");panel.className="actions";
+      const label=document.createElement("label");label.textContent="Sides ";
+      const sides=document.createElement("input");sides.id="polygon_sides";sides.type="number";sides.min="3";sides.max="64";sides.value=String(s.polygonSides??6);sides.oninput=()=>{s.polygonSides=Number(sides.value);draw()};label.append(sides);
+      const fit=document.createElement("select");fit.id="polygon_fit";for(const [value,text] of [["inscribed","Inscribed"],["circumscribed","Circumscribed"]]){const o=document.createElement("option");o.value=value;o.textContent=text;fit.append(o)}fit.value=s.polygonFit||"inscribed";fit.onchange=()=>{s.polygonFit=fit.value;draw()};
+      panel.append(label,fit);$("entity_dimension").parentElement.after(panel);$("hint").textContent="Select polygon center, then a vertex (inscribed) or side midpoint (circumscribed)";
+    }
+    const relations=document.createElement("div");relations.className="actions";relations.setAttribute("aria-label","Graphical constraints");
+    for(const [type,label] of [["horizontal","Horizontal"],["vertical","Vertical"],["coincident","Coincident"],["parallel","Parallel"],["perpendicular","Perpendicular"],["equal","Equal"],["concentric","Concentric"],["tangent","Tangent"],["fixed","Fix point"]]){const b=document.createElement("button");b.type="button";b.id="direct_relation_"+type;b.textContent=label;b.classList.toggle("active",s.tool==="direct_relation"&&directRelation?.type===type);b.disabled=s.busy;b.onclick=()=>{selectTool("direct_relation");directRelation={type,first:null};renderForm();status("Select geometry for "+type);draw()};relations.append(b)}
+    $("entity_dimension").parentElement.after(relations);
+    const dimModes=document.createElement("div");dimModes.className="actions";
+    for(const [mode,label] of [["general","General Dimension"],["single","Length / Ø / R"],["distance","Point distance"],["distance_x","Horizontal distance"],["distance_y","Vertical distance"],["point_line_distance","Point to line"],["parallel_distance","Parallel spacing"],["centerline_diameter","Centerline Ø"],["construction_length","Construction length"],["construction_angle","Construction angle"],["angle","Angle"]]){
+      const b=document.createElement("button");b.id="dim_mode_"+mode;b.textContent=label;b.classList.toggle("active",s.tool==="dimension"&&dimMode===mode);b.disabled=s.busy;b.onclick=()=>{selectTool("dimension");dimMode=mode;renderForm();status(mode==="angle"?"Select two lines":mode==="point_line_distance"?"Select a point, then a straight line":mode==="parallel_distance"?"Select two straight lines":mode==="centerline_diameter"?"Select a profile point, then a dashed construction centerline":mode.startsWith("construction_")?"Select a dashed construction line":mode==="single"?"Select a line, circle or arc":mode==="general"?"Select geometry or two points":"Select two endpoints or circle centers");draw()};dimModes.append(b);
+    }
+    $("entity_dimension").parentElement.after(dimModes);dimModes.hidden=s.tool!=="dimension";
     $("entity_count").textContent=s.entities.length+" entities · "+s.tool+(s.report?" · "+s.report.degrees_of_freedom+" local DOF":"");
     $("entity_modify_panel").hidden=!["fillet","chamfer","offset","mirror","chain_offset","group_mirror","rect_pattern","circ_pattern"].includes(s.tool);
     $("entity_modify_size").value=s.modifySize;$("entity_modify_side").value=s.modifySide;
@@ -824,7 +1359,7 @@ function expandSketchPatterns(entities,patterns){
     $("entity_projection_apply").disabled=s.busy||!$("entity_projection_source").value;
     $("entity_projection_apply").onclick=()=>createProjection(f,$("entity_projection_source").value,s);
     if(s.tool==="construction")$("hint").textContent="Click two endpoints for reference-only geometry.";
-    $("entity_count").title="Blue: free or not yet assessed. Gray: locally fixed. Orange: selected. Use Solve to refresh.";
+    $("entity_count").title="Blue: free or not yet assessed. Green: locally fixed. Orange: selected. DOF assessment is non-mutating.";
     if(s.tool==="drag")$("hint").textContent="Drag a line/arc endpoint or circle center; live solved preview, final solve on release.";
     $("entity_auto").checked=s.auto;$("entity_auto").disabled=s.busy;$("entity_auto").onchange=()=>{s.auto=$("entity_auto").checked;status(s.auto?"Persistent inference enabled":"Loose snapping only")};
     for(const role of ["a","b"]){$("relation_pick_"+role).disabled=s.busy;$("relation_pick_"+role).onclick=()=>{s.relationPick=role;status("Pick "+role.toUpperCase()+" on canvas; click near an endpoint for point constraints")}}
@@ -834,7 +1369,7 @@ function expandSketchPatterns(entities,patterns){
     s.projected.forEach((e,i)=>option($("relation_projected"),String(i),"Projected "+(i+1)+" · "+(Array.isArray(e)?"Line":e.circle?"Circle":"Arc")));
     $("relation_projected").parentElement.hidden=!s.projected.length;$("relation_projected_role").parentElement.hidden=!s.projected.length;
     for(const id of ["relation_point_a","relation_point_b"])for(const point of ["start","end","center"])option($(id),point,point);
-    const list=$("relation_list");s.constraints.forEach((row,i)=>{const line=document.createElement("div"),b=document.createElement("button");line.textContent=row.type+" "+(row.a+1)+(row.b===undefined?"":" / "+(row.b+1))+" ";b.textContent="Remove";b.disabled=s.busy;b.onclick=()=>{saveUndo();s.constraints.splice(i,1);syncEntities();renderForm();$("constraint_panel").open=true};line.append(b);list.append(line)});
+    const list=$("relation_list");s.constraints.forEach((row,i)=>{const line=document.createElement("div"),b=document.createElement("button");line.textContent=row.type+" "+(constructionDimension(row)?"construction "+(row.axis_index+1):(row.a+1)+(row.b===undefined?"":" / "+(row.b+1)))+" ";b.textContent="Remove";b.disabled=s.busy;b.onclick=()=>{const field="constraint/"+row.parameter_id+"/value";if(dimensionRow(field)){status("Remove the named parameter binding before deleting this driving dimension",true);return}saveUndo();s.constraints.splice(i,1);syncEntities();renderForm();$("constraint_panel").open=true};line.append(b);list.append(line)});
     $("constraint_panel").open=!!s.constraints.length;
     $("relation_report").textContent=s.report?"Local degrees of freedom: "+s.report.degrees_of_freedom+" · residual "+s.report.max_residual.toExponential(2):"Not yet solved";
     $("relation_add").disabled=s.busy||!s.entities.length;$("relation_solve").disabled=s.busy||!s.entities.length;
@@ -854,10 +1389,10 @@ function expandSketchPatterns(entities,patterns){
     $("relation_solve").onclick=async()=>{
       const revision=s.revision;s.busy=true;renderForm();
       try{
-        const response=await fetch("/api/sketch-constraints",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({segments:s.entities,constraints:s.constraints,projected:s.projected})});
+        const response=await fetch("/api/sketch-constraints",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({segments:s.entities,constraints:s.constraints,projected:s.projected,construction:s.construction})});
         const data=await response.json();if(!response.ok)throw Error(data.error||"Constraint solve failed");
         if(!active()||session!==s||revision!==s.revision)return;
-        saveUndo();s.entities=data.entities;syncEntities();s.report=data.report;clearChain();status("Constraints solved");
+        saveUndo();s.entities=data.entities;s.construction=data.construction||s.construction;syncEntities();s.report=data.report;clearChain();status("Constraints solved");
       }catch(e){if(active()&&session===s)status(e.message,true)}
       finally{if(active()&&session===s){s.busy=false;renderForm();$("constraint_panel").open=true;draw()}}
     };
@@ -867,17 +1402,20 @@ function expandSketchPatterns(entities,patterns){
         $("entity_dim_apply").onclick=()=>{try{const value=parseLength($("entity_dim_value").value);if(!Number.isFinite(value)||value<=1e-6||value>1e6)throw Error("Enter a positive finite dimension");if(s.constraints.length||s.auto||e?.arc){solveTransaction([...s.constraints.filter(c=>!(c.type===kind&&c.a===s.selectedEntity)),{type:kind,a:s.selectedEntity,value,parameter_id:s.constraints.find(c=>c.type===kind&&c.a===s.selectedEntity)?.parameter_id||uid()}])}else{replaceEntities(exactSketchEntity(s.entities,s.selectedEntity,kind,value));renderForm();draw()}}catch(e){status(e.message,true)}}}
     }
     $("entity_end").onclick=()=>{clearChain();draw()};
-    $("entity_undo").onclick=()=>{if(s.busy)return;if(!s.undo.length)return;const old=s.undo.pop();s.entities=old.entities;s.constraints=old.constraints;s.patterns=old.patterns||[];s.construction=old.construction||[];s.projected=old.projected||[];s.edgeSource=old.edgeSource||"";s.edgeMode=old.edgeMode||"reference";s.feature.region_edge_source=s.edgeSource||undefined;s.feature.region_edge_mode=s.edgeMode;s.feature.region_edge_refs=old.edgeRefs||[];s.feature.region_projected_entities=copy(s.projected);s.edgeCandidates=[];s.edgeSelected=[];s.topologyChanged=old.topologyChanged;syncEntities();s.selectedEntity=null;clearChain();renderForm();draw()};
+    $("entity_undo").disabled=s.busy||!s.undo.length;
+    $("entity_redo").disabled=s.busy||!s.redo.length;
+    $("entity_undo").onclick=()=>sketchHistory();
+    $("entity_redo").onclick=()=>sketchHistory(true);
     $("apply").disabled=s.busy;
     $("apply").onclick=async()=>{
       if(!s.entities.length){status("Draw a closed profile first",true);return}
       ensureDimensionIds(s);
       const revision=s.revision;s.busy=true;renderForm();
       try{
-        const response=await fetch("/api/sketch-regions",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({segments:s.entities,constraints:s.constraints,patterns:s.patterns,projected:s.projected,previous:!s.topologyChanged?(()=>{const original=model.features.find(x=>x.id===f.id);return original?.region_entities?{entities:original.region_materialized_entities||original.region_entities,regions:original.regions}:null})():null})});
+        const response=await fetch("/api/sketch-regions",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({segments:s.entities,constraints:s.constraints,patterns:s.patterns,projected:s.projected,construction:s.construction,previous:!s.topologyChanged?(()=>{const original=model.features.find(x=>x.id===f.id);return original?.region_entities?{entities:original.region_materialized_entities||original.region_entities,regions:original.regions}:null})():null})});
         const data=await response.json();if(!response.ok)throw Error(data.error||"Region detection failed");
         if(!active()||session!==s||revision!==s.revision)return;
-        f.regions=data.regions;f.region_partition=true;f.region_entities=copy(data.entities||s.entities);f.region_materialized_entities=copy(data.expanded||data.entities||s.entities);f.region_constraints=copy(s.constraints);f.region_patterns=copy(s.patterns);
+        f.regions=data.regions;f.region_partition=true;f.region_entities=copy(data.entities||s.entities);f.region_construction=copy(data.construction||s.construction);f.region_materialized_entities=copy(data.expanded||data.entities||s.entities);f.region_constraints=copy(s.constraints);f.region_patterns=copy(s.patterns);
         s.busy=false;session=null;renderForm();draw();
         apply(copy(f));
       }catch(e){if(active()&&session===s){s.busy=false;renderForm();status(e.message,true)}}
@@ -890,7 +1428,7 @@ function expandSketchPatterns(entities,patterns){
     const token=s.dragPoint,revision=s.revision,target=copy(token.target);s.lastPreviewAt=performance.now();
     s.dragRequest=(async()=>{
       try{
-        const response=await fetch("/api/sketch-constraints",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({segments:s.entities,constraints:s.constraints,projected:s.projected,drag:{...token,target}})});
+        const response=await fetch("/api/sketch-constraints",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({segments:s.entities,constraints:s.constraints,projected:s.projected,construction:s.construction,drag:{...token,target}})});
         const data=await response.json();
         if(active()&&session===s&&s.dragPoint===token&&s.revision===revision&&!s.busy){
           if(response.ok){s.dragPreview=data.entities;draw()}else{s.dragPreview=null;draw()}
@@ -898,17 +1436,17 @@ function expandSketchPatterns(entities,patterns){
       }catch{}finally{s.dragRequest=null}
     })();
   }
-  async function solveTransaction(constraints,drag=null){
+  async function solveTransaction(constraints,drag=null,dimensionCommit=null){
     const s=session;if(!active()||s.busy)return;
     const revision=s.revision;s.busy=true;s.dragPreview=null;renderForm();
     try{
       if(s.dragRequest)await s.dragRequest;
       if(!active()||session!==s||s.revision!==revision)return;
-      const response=await fetch("/api/sketch-constraints",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({segments:s.entities,constraints,projected:s.projected,drag})});
+      const response=await fetch("/api/sketch-constraints",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({segments:s.entities,constraints,projected:s.projected,construction:s.construction,drag})});
       const data=await response.json();if(!response.ok)throw Error(data.error||"Constraint solve failed");
-      if(!active()||session!==s||revision!==s.revision)return;
-      saveUndo();s.entities=data.entities;s.constraints=constraints;syncEntities();s.report=data.report;clearChain();status(drag?"Point moved with constraints preserved":"Driving dimension solved");
-    }catch(e){if(active()&&session===s)status(e.message,true)}
+      if(!active()||session!==s||revision!==s.revision||dimensionCommit?.isCurrent?.()===false)return;
+      saveUndo();s.entities=data.entities;s.construction=data.construction||s.construction;s.constraints=constraints;if(dimensionCommit){draftParameterRows.set(s.feature,dimensionCommit.rows);if(dimensionCommit.position)dimOffsets()[dimensionCommit.parameterId]=dimensionCommit.position}syncEntities();s.report=data.report;clearChain();status(drag?"Point moved with constraints preserved":"Driving dimension solved");return true;
+    }catch(e){if(active()&&session===s)status(e.message,true);return false}
     finally{if(active()&&session===s){s.busy=false;s.dragPoint=null;renderForm();draw()}}
   }
   function pickDrag(p){
@@ -924,8 +1462,100 @@ function expandSketchPatterns(entities,patterns){
   }
   function consume(e){e.preventDefault();e.stopImmediatePropagation()}
   function mirrorAxisLine(s){const a=s.mirrorAxis;if(a==="X")return [[0,0],[1,0]];if(a==="Y")return [[0,0],[0,1]];const e=s.construction[Number(a.slice(1))];if(!e)throw Error("Choose a valid construction axis");return e}
+  function convertSketchLine(p,toConstruction){
+    const s=session,index=toConstruction?pick(p):pickCenterline(p);
+    const source=toConstruction?s.entities:s.construction;
+    const line=source[index];if(!Array.isArray(line))throw Error("Only straight lines can be converted by this command");
+    // Do not silently orphan named equations, attached geometry or downstream indexed references.
+    // Unreferenced lines are safe to move; remaining indices must be remapped.
+    if(model.features.some(f=>f.type==="revolve"&&f.sketch===s.feature.id&&f.axis_ref?.kind===(toConstruction?"entity":"construction")&&f.axis_ref.index>=index))throw Error("This conversion would invalidate a downstream revolve axis; reselect it first");
+    if(toConstruction&&model.features.some(f=>f.type==="hole"&&f.center_ref?.sketch===s.feature.id&&f.center_ref.index>=index))throw Error("Conversion would invalidate a linked hole center; remove or relink the dependent hole first");
+    if(toConstruction){
+      if(s.constraints.some(row=>row.a===index||row.b===index)||s.patterns.some(row=>row.indices.includes(index)))throw Error("Remove relations or patterns on this line before converting it");
+    }else if(s.constraints.some(row=>row.axis_index===index))throw Error("Remove dimensions referencing this construction line before converting it");
+    if(s.feature.region_edge_mode==="profile"&&s.feature.region_edge_source)throw Error("Edit the source of this linked profile");
+    saveUndo();
+    if(toConstruction){
+      s.entities.splice(index,1);s.construction.push(copy(line));
+      for(const row of s.constraints)for(const key of ["a","b"])if(Number.isInteger(row[key])&&row[key]>index)row[key]--;
+      for(const row of s.patterns)row.indices=row.indices.map(i=>i>index?i-1:i);
+    }else{
+      s.construction.splice(index,1);s.entities.push(copy(line));
+      for(const row of s.constraints)if(Number.isInteger(row.axis_index)&&row.axis_index>index)row.axis_index--;
+      s.mirrorAxis="Y";
+    }
+    s.selectedEntity=null;s.topologyChanged=true;clearChain();syncEntities();
+    status(toConstruction?"Line converted to reference construction geometry":"Construction line converted to profile geometry");
+  }
+  // A context action operates on the actual selected entity, not a guessed row.
+  let sketchMenu=null;
+  function closeSketchMenu(){sketchMenu?.remove();sketchMenu=null}
+  function deleteSketchEntity(index,construction){
+    const s=session;if(!active()||s.busy)return;
+    const rows=construction?s.construction:s.entities;
+    if(!rows[index])throw Error("Sketch entity is missing");
+    const attached=s.constraints.filter(row=>construction?row.axis_index===index:row.a===index||row.b===index);
+    if(attached.some(row=>dimensionRow("constraint/"+row.parameter_id+"/value")))throw Error("Remove the named dimension bindings before deleting the geometry");
+    if(!construction&&s.patterns.some(row=>row.indices.includes(index)))throw Error("Remove the sketch pattern before deleting a seed");
+    if(model.features.some(f=>f.type==="revolve"&&f.sketch===s.feature.id&&f.axis_ref?.kind===(construction?"construction":"entity")&&f.axis_ref.index>=index))throw Error("This edit would invalidate a downstream revolve axis; reselect the axis first");
+    if(!construction&&model.features.some(f=>f.type==="hole"&&f.center_ref?.sketch===s.feature.id&&f.center_ref.index>=index))throw Error("Deletion would invalidate a linked hole center; remove or relink the dependent hole first");
+    saveUndo();rows.splice(index,1);
+    const removed=new Set(attached.map(row=>row.parameter_id));
+    s.constraints=s.constraints.filter(row=>!removed.has(row.parameter_id));
+    for(const id of removed)delete dimOffsets()[id];
+    for(const row of s.constraints)for(const key of construction?["axis_index"]:["a","b"])if(Number.isInteger(row[key])&&row[key]>index)row[key]--;
+    if(!construction)for(const row of s.patterns)row.indices=row.indices.map(i=>i>index?i-1:i);
+    s.mirrorAxis="Y";s.selectedEntity=null;s.topologyChanged=true;clearChain();syncEntities();renderForm();draw();status("Sketch geometry deleted");
+  }
+  window.addEventListener("contextmenu",e=>{
+    if(!active()||session.busy||e.target!==c)return;
+    consume(e);closeSketchMenu();
+    const p=sketchUnproject(...loc(e)),s=session;
+    let entity=null,construction=null;
+    try{entity=pick(p)}catch{}
+    try{construction=pickCenterline(p,true)}catch{}
+    if(entity!==null&&construction!==null){status("Ambiguous selection; click away from the intersection",true);return}
+    const menu=document.createElement("div");menu.id="sketch_context_menu";menu.setAttribute("role","menu");menu.style.cssText="position:fixed;z-index:10002;display:grid;gap:3px;padding:5px;min-width:150px;background:#172021;border:1px solid #637c86;border-radius:5px";
+    const command=(label,fn)=>{const b=document.createElement("button");b.type="button";b.textContent=label;b.setAttribute("role","menuitem");b.onclick=()=>{closeSketchMenu();if(!active()||session!==s||s.busy)return;try{fn();renderForm();draw()}catch(err){status(err.message,true)}};menu.append(b)};
+    if(entity!==null||construction!==null){
+      command("Delete geometry",()=>deleteSketchEntity(entity??construction,construction!==null));
+      if(construction!==null||Array.isArray(s.entities[entity]))command(construction!==null?"Make profile":"Make construction",()=>convertSketchLine(p,construction===null));
+    }
+    command("End chain",()=>clearChain());
+    command("General Dimension",()=>selectTool("dimension"));
+    command("Finish sketch",()=>$("apply")?.click());
+    document.body.append(menu);sketchMenu=menu;menu.style.left=Math.max(4,Math.min(innerWidth-menu.offsetWidth-4,e.clientX))+"px";menu.style.top=Math.max(4,Math.min(innerHeight-menu.offsetHeight-4,e.clientY))+"px";
+  },true);
+  window.addEventListener("pointerdown",e=>{if(sketchMenu&&!sketchMenu.contains(e.target))closeSketchMenu()},true);
+  function pickRelationGeometry(p,type){
+    if(type==="coincident"||type==="fixed"){const hit=pickDimensionPoint(p);return {a:hit.a,role:hit.role,q:hit.q}}
+    const i=pick(p),entity=session.entities[i];
+    if(["horizontal","vertical","parallel","perpendicular"].includes(type)&&!Array.isArray(entity))throw Error("Select a straight line");
+    if(type==="concentric"&&Array.isArray(entity))throw Error("Select a circle or arc");
+    const role=pointRoles(entity).sort((a,b)=>Math.hypot(a[1][0]-p[0],a[1][1]-p[1])-Math.hypot(b[1][0]-p[0],b[1][1]-p[1]))[0]?.[0];
+    return {a:i,role};
+  }
+  async function directRelationPick(p){
+    const s=session,rel=directRelation;if(!rel||s.busy)return;
+    const hit=pickRelationGeometry(p,rel.type),single=["horizontal","vertical","fixed"].includes(rel.type);
+    if(!single&&!rel.first){rel.first=hit;s.selectedEntity=hit.a;status("Select the second entity for "+rel.type);draw();return}
+    const first=single?hit:rel.first;if(!single&&first.a===hit.a)throw Error("Select a different entity");
+    const row={type:rel.type,a:first.a,point_a:first.role,parameter_id:uid()};
+    if(!single){row.b=hit.a;row.point_b=hit.role}
+    if(rel.type==="fixed")row.target=first.q;
+    if(rel.type==="tangent"){
+      const a=s.entities[row.a],b=s.entities[row.b];
+      if(a.circle&&b.circle){const d=Math.hypot(a.circle[0]-b.circle[0],a.circle[1]-b.circle[1]);row.mode=Math.abs(d-(a.circle[2]+b.circle[2]))<=Math.abs(d-Math.abs(a.circle[2]-b.circle[2]))?"external":"internal"}
+      else if(Array.isArray(a)&&b.circle||Array.isArray(b)&&a.circle){const line=Array.isArray(a)?a:b,curve=a.circle||b.circle;row.side=lineFoot(curve.slice(0,2),line).signed<0?-1:1}
+    }
+    if(s.constraints.some(r=>r.type===row.type&&r.a===row.a&&r.b===row.b&&r.point_a===row.point_a&&r.point_b===row.point_b))throw Error("Relation already exists");
+    const accepted=await solveTransaction([...copy(s.constraints),row]);if(active()&&session===s){directRelation={type:rel.type,first:null};s.tool="direct_relation";renderForm();draw();if(accepted)status(rel.type+" applied; select geometry")}
+  }
   function complete(p,dragged,fromAnchor,allowAuto=true){
     const s=session,a=s.anchor;
+    if(s.tool==="direct_relation"){directRelationPick(p).catch(err=>status(err.message,true));return}
+    if(s.tool==="regular_polygon"){if(!a){s.anchor=p;return}const pts=regularPolygon(a,p,s.polygonSides??6,s.polygonFit==="circumscribed"),start=s.entities.length;if(start+pts.length>100)throw Error("Sketch entity limit exceeded");const lines=pts.map((q,i)=>[q,pts[(i+1)%pts.length]]),rows=lines.map((_,i)=>({type:"coincident",a:start+i,b:start+(i+1)%lines.length,point_a:"end",point_b:"start",parameter_id:uid()}));for(let i=1;i<lines.length;i++){rows.push({type:"equal",a:start,b:start+i,parameter_id:uid()});rows.push({type:"angle",a:start+i-1,b:start+i,value:360/lines.length,side:1,parameter_id:uid()})}if(s.constraints.length+rows.length>200)throw Error("Sketch constraint limit exceeded");replaceEntities([...s.entities,...lines],rows,true);clearChain();return}
+    if(s.tool==="to_construction"||s.tool==="to_profile"){convertSketchLine(p,s.tool==="to_construction");return}
     if(s.tool==="construction"){
       if(!a){s.anchor=p;return}
       if(Math.hypot(p[0]-a[0],p[1]-a[1])<1e-6)return;
@@ -973,8 +1603,17 @@ function expandSketchPatterns(entities,patterns){
         append({circle:[...a,radius]},null,allowAuto);
       }else{
         if(Math.abs(p[0]-a[0])<1e-6||Math.abs(p[1]-a[1])<1e-6)return;
-        const corners=[a,[p[0],a[1]],p,[a[0],p[1]]];
-        const next=[...s.entities,...corners.map((q,i)=>[q,corners[(i+1)%4]])];replaceEntities(next,s.auto&&allowAuto?inferEntityRelations(next,s.entities.length):[]);
+        // Rectangle is an explicit shape tool: retain its topology and right
+        // angles even with loose inference. Only external snaps are optional.
+        const start=s.entities.length,corners=[a,[p[0],a[1]],p,[a[0],p[1]]];
+        const lines=corners.map((q,i)=>[q,corners[(i+1)%4]]),next=[...s.entities,...lines],rows=[];
+        for(let i=0;i<4;i++){
+          rows.push({type:i%2?"vertical":"horizontal",a:start+i});
+          rows.push({type:"coincident",a:start+i,b:start+(i+1)%4,point_a:"end",point_b:"start"});
+        }
+        if(s.auto&&allowAuto)rows.push(...inferEntityRelations(next,start).filter(row=>row.type==="coincident"&&row.a<start&&row.b>=start));
+        if(next.length>100||s.constraints.length+rows.length>200)throw Error("Sketch entity or constraint limit exceeded");
+        replaceEntities(next,rows,true);
       }
       clearChain();
     }
@@ -982,10 +1621,15 @@ function expandSketchPatterns(entities,patterns){
   window.addEventListener("pointerdown",e=>{
     if(!active()||e.target!==c||e.button!==0||keyMode)return;
     if(session.busy){consume(e);return}
-    consume(e);c.focus();const p=point(e),a=session.anchor;
-    if(session.tool==="dimension"&&!session.relationPick){
-      const [x,y]=loc(e),hit=session.annotations.find(v=>x>=v.x&&x<=v.x+v.w&&y>=v.y&&y<=v.y+v.h);
-      if(hit){const row=session.constraints[hit.i];if(["length","radius"].includes(row.type)){session.selectedEntity=row.a;renderForm();$("entity_dim_value")?.focus();draw()}return}
+    consume(e);const reference=dimEditor&&dimHit(e);if(reference&&insertDimensionReference(session.constraints[reference.i]))return;if(dimEditor){closeDimEditor();draw();return}c.focus();const p=point(e),a=session.anchor;
+    if(!session.relationPick){
+      const hit=dimHit(e);
+      if(hit){dimGesture={session,row:session.constraints[hit.i],start:loc(e),moved:false,before:sketchSnapshot(session)};c.setPointerCapture(e.pointerId);return}
+      if(session.tool==="dimension"){
+        if(dimMode==="general"){try{generalDimension(sketchUnproject(...loc(e)))}catch(err){status(err.message,true)}return}
+        if(dimPending?.session===session){const row=dimPending.row,screen=loc(e),position=sketchUnproject(...screen);dimPending=null;editDimension(row,screen,position);draw();return}
+        try{if(dimMode!=="single"){pairDimension(sketchUnproject(...loc(e)));return}const i=pick(sketchUnproject(...loc(e))),row=dimRow(i);if(!row)throw Error("Select a line, circle or arc");const existing=session.constraints.find(x=>x.parameter_id===row.parameter_id);if(existing){editDimension(row,loc(e));return}dimPending={session,row,position:sketchUnproject(...loc(e))};session.selectedEntity=i;renderForm();status("Click to place dimension, then enter a value");draw()}catch(err){status(err.message,true)}return
+      }
     }
     if(session.tool==="drag"&&!session.relationPick){try{session.dragPoint=pickDrag(sketchUnproject(...loc(e)));session.dragPreview=null;session.lastPreviewAt=0}catch(err){status(err.message,true);return}}
     session.press={id:e.pointerId,p,screen:loc(e),fromAnchor:!!a&&Math.hypot(p[0]-a[0],p[1]-a[1])<1e-6};
@@ -993,16 +1637,26 @@ function expandSketchPatterns(entities,patterns){
   },true);
   window.addEventListener("pointermove",e=>{
     if(!active()||session.busy||e.target!==c||keyMode||drag)return;
-    consume(e);const s=session,a=s.anchor,p=point(e,s.tool==="line"&&!s.press?.fromAnchor);s.preview=null;
+    consume(e);const s=session;
+    const badge=relationBadgeHit(e);s.relationHover=badge?.i??null;
+    if(dimGesture?.session===s){const xy=loc(e);if(Math.hypot(xy[0]-dimGesture.start[0],xy[1]-dimGesture.start[1])>4)dimGesture.moved=true;if(dimGesture.moved){dimOffsets()[dimGesture.row.parameter_id]=sketchUnproject(...xy);draw()}return}
+    if(dimPending?.session===s){dimPending.position=sketchUnproject(...loc(e));inferPointPair(dimPending.position);draw();return}
+    const a=s.anchor,p=point(e,s.tool==="line"&&!s.press?.fromAnchor);s.preview=null;
     if(s.dragPoint&&s.press){s.dragPoint.target=sketchUnproject(...loc(e));requestDragPreview();draw();return}
     if((s.tool==="line"||s.tool==="construction")&&a){
-      try{s.preview=s.tool==="line"&&s.press?.fromAnchor&&s.tangent&&Math.hypot(...loc(e).map((v,i)=>v-s.press.screen[i]))>5?tangentSegment(a,p,s.tangent).entity:segment(p)}catch{}
+      try{const arc=s.tool==="line"&&s.press?.fromAnchor&&s.tangent&&Math.hypot(...loc(e).map((v,i)=>v-s.press.screen[i]))>5;s.preview=arc?tangentSegment(a,p,s.tangent).entity:segment(p);if(!arc&&lineEntry?.s===s){lineEntry.cursor=p;if(lineEntry.dirty.length||lineEntry.dirty.angle)updateLinePreview(lineEntry)}}catch{}
     }else if(s.tool==="circle"&&(a||s.press)){const center=a||s.press.p;s.preview={circle:[...center,Math.hypot(p[0]-center[0],p[1]-center[1])]}}
+    else if(s.tool==="regular_polygon"&&(a||s.press)){try{const pts=regularPolygon(a||s.press.p,p,s.polygonSides??6,s.polygonFit==="circumscribed");s.preview=[...pts,pts[0]]}catch{}}
     else if(s.tool==="rectangle"&&(a||s.press)){const q=a||s.press.p; s.preview=[q,[p[0],q[1]],p,[q[0],p[1]],q]}
     else if(s.tool==="arc"&&s.arcPoints.length===2)s.preview={arc:[...s.arcPoints,p]};
     draw();
   },true);
   window.addEventListener("pointerup",e=>{
+    if(active()&&dimGesture?.session===session){
+      consume(e);const g=dimGesture;dimGesture=null;
+      if(g.moved&&JSON.stringify(g.before.dimensionPositions)!==JSON.stringify(session.feature.region_dimension_positions||{})){saveUndo(g.before);renderForm()}
+      draw();return
+    }
     if(!active()||session.busy||!session.press||session.press.id!==e.pointerId)return;
     consume(e);const s=session,press=s.press,dragged=Math.hypot(...loc(e).map((v,i)=>v-press.screen[i]))>5;s.press=null;
     try{
@@ -1013,16 +1667,23 @@ function expandSketchPatterns(entities,patterns){
         points.sort((a,b)=>Math.hypot(a[1][0]-p[0],a[1][1]-p[1])-Math.hypot(b[1][0]-p[0],b[1][1]-p[1]));
         $("relation_"+role).value=String(i);$("relation_point_"+role).value=points[0][0];s.selectedEntity=i;s.relationPick=null;draw();status("Selected entity "+(i+1)+" for "+role.toUpperCase());return;
       }
-      const p=["trim","extend","dimension","fillet","chamfer","offset","mirror","chain_offset","group_mirror","rect_pattern","circ_pattern"].includes(s.tool)?sketchUnproject(...loc(e)):point(e,s.tool==="line"&&!(dragged&&press.fromAnchor));
-      if(!s.anchor&&dragged&&["circle","rectangle"].includes(s.tool))s.anchor=press.p;
-      complete(p,dragged,press.fromAnchor,!e.altKey);renderForm();draw();
+      const p=["trim","extend","dimension","fillet","chamfer","offset","mirror","chain_offset","group_mirror","rect_pattern","circ_pattern","to_construction","to_profile","direct_relation"].includes(s.tool)?sketchUnproject(...loc(e)):point(e,s.tool==="line"&&!(dragged&&press.fromAnchor));
+      if(!s.anchor&&dragged&&["circle","rectangle","regular_polygon"].includes(s.tool))s.anchor=press.p;
+      if(s.tool==="line"&&lineEntry?.s===s&&(lineEntry.dirty.length||lineEntry.dirty.angle)&&!(dragged&&press.fromAnchor)){commitLineEntry(lineEntry,p);return}
+      complete(p,dragged,press.fromAnchor,!e.altKey&&!e.ctrlKey);renderForm();draw();
     }catch(err){status(err.message,true);draw()}
   },true);
-  window.addEventListener("pointercancel",()=>{if(active()){session.press=null;session.preview=null;session.dragPoint=null;session.dragPreview=null;draw()}},true);
+  window.addEventListener("dblclick",e=>{if(!active()||session.busy||e.target!==c)return;const hit=dimHit(e);if(hit){consume(e);editDimension(session.constraints[hit.i],loc(e))}},true);
+  window.addEventListener("pointercancel",()=>{if(active())cancelDimensionGesture();else dimGesture=null;if(active()){session.press=null;session.preview=null;session.dragPoint=null;session.dragPreview=null;draw()}},true);
   window.addEventListener("keydown",e=>{
-    if(!active()||session.busy||["INPUT","TEXTAREA","SELECT"].includes(e.target.tagName))return;
-    if(e.key==="Escape"){consume(e);clearChain();draw();status("Chain ended · choose next start point")}
+    if(!active()||["INPUT","TEXTAREA","SELECT"].includes(e.target.tagName))return;
+    if((e.ctrlKey||e.metaKey)&&!e.altKey&&["z","y"].includes(e.key.toLowerCase())){consume(e);sketchHistory(e.key.toLowerCase()==="y"||e.shiftKey);return}
+    if(session.busy)return;
+    if(lineEntry?.s===session&&!e.ctrlKey&&!e.altKey&&!e.metaKey&&(e.key==="Tab"||e.key==="Enter"||/^[0-9.=+-]$/.test(e.key))){consume(e);const entry=lineEntry;if(e.key==="Enter"){commitLineEntry(entry,entry.cursor);return}const field=e.shiftKey?entry.angle:entry.length;field.focus();field.select();if(e.key!=="Tab"){field.value=e.key;entry.dirty.length=!e.shiftKey;entry.dirty.angle=!!e.shiftKey;updateLinePreview(entry);draw()}return}
+    if(e.key.toLowerCase()==="d"&&!e.ctrlKey&&!e.altKey&&!e.metaKey){consume(e);selectTool("dimension");if(e.shiftKey){dimMode="angle";renderForm()}status(e.shiftKey?"Select two lines":"Select geometry or two points to dimension");return}
+    if(e.key==="Escape"){consume(e);if(sketchMenu){closeSketchMenu();return}if(directRelation){directRelation=null;selectTool("line");status("Constraint command ended");return}cancelDimensionGesture();dimPending=null;dimFirst=null;closeDimEditor();clearChain();draw();status("Chain ended · choose next start point")}
   },true);
+  for(const [id,redo] of [["undo",false],["redo",true]])$(id).addEventListener("click",e=>{if(active()){consume(e);sketchHistory(redo)}},true);
 })();
 
 </script><script id="explicit-curves-start-script">

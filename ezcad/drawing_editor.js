@@ -233,20 +233,30 @@ function openEditor(){
     for(const v of ['FRONT','RIGHT','TOP']){const o=document.createElement('option');o.value=v;o.textContent=v;direction.append(o);}
     direction.value=section?.view||'FRONT';
     const magnification=document.createElement('input');magnification.type='number';magnification.min='.001';magnification.step='any';magnification.value=String(multi?1:kind==='detail'?(detail?.scale??2):(breakView?.scale??1));magnification.setAttribute('aria-label','Auxiliary view scale');magnification.style.width='80px';
-    if(kind==='section')controls.append('Section direction',direction);
+    const snap=document.createElement('input');snap.type='checkbox';snap.checked=true;snap.setAttribute('aria-label','Snap section line to geometry');
+    if(kind==='section'){const label=document.createElement('label');label.append(snap,document.createTextNode(' Snap to geometry'));controls.append('Section direction',direction,label);}
     if(kind!=='section'||multi)controls.append('View scale',magnification);
     if(!multi)controls.append(btn('Exact coordinates',()=>{cancelSnap();({section:numericSection,detail:numericDetail,break:numericBreak})[kind]();}));
     controls.append(btn('Cancel selection',()=>{cancelSnap();note.textContent='Auxiliary view selection cancelled';}));
     commandPanel.append(controls);
     const layer=document.createElementNS(NS,'g');layer.dataset.auxiliaryOverlay=kind;layer.setAttribute('pointer-events','none');svg.append(layer);
     const cursor=svg.style.cursor;svg.style.cursor='crosshair';
-    let first=null,view=null,hover=null;
+    let first=null,view=null,hover=null,sectionSnap=null;
     const cut={FRONT:['TOP',1],RIGHT:['TOP',0],TOP:['FRONT',1]};
     const point=e=>{const p=new DOMPoint(e.clientX,e.clientY).matrixTransform(svg.getScreenCTM().inverse());return [p.x,p.y];};
     const round=n=>Math.round(n*1e6)/1e6;
     const world=(v,p)=>{const f=frames[v];return [(p[0]-f.origin[0])/f.scale,(f.origin[1]-p[1])/f.scale].map(round);};
     const contains=(v,p)=>{const [x,y,w,h]=frames[v].region;return x<=p[0]&&p[0]<=x+w&&y<=p[1]&&p[1]<=y+h;};
     const candidate=p=>kind==='section'?(contains(cut[direction.value][0],p)?cut[direction.value][0]:null):view?(contains(view,p)?view:null):Object.keys(frames).find(v=>contains(v,p));
+    function sectionPoint(p){
+      sectionSnap=null;if(kind!=='section'||!snap.checked)return p;
+      const parent=cut[direction.value][0];if(!contains(parent,p))return p;
+      const matrix=svg.getScreenCTM(),tol=12/Math.max(.001,Math.hypot(matrix.a,matrix.b));
+      const targets=(last.point_targets||[]).filter(t=>t.view===parent&&Array.isArray(t.point)&&!t.sketch);
+      const ranked=targets.map(t=>({t,d:Math.hypot(t.point[0]-p[0],t.point[1]-p[1])})).sort((a,b)=>a.d-b.d);
+      if(ranked[0]?.d<=tol){sectionSnap=ranked[0].t;return sectionSnap.point.slice()}
+      return p
+    }
     function make(tag,attrs){const el=document.createElementNS(NS,tag);for(const [k,v] of Object.entries(attrs))el.setAttribute(k,String(v));layer.append(el);}
     function redraw(){
       layer.replaceChildren();
@@ -262,13 +272,14 @@ function openEditor(){
         const axis=kind==='section'?cut[direction.value][1]:0;
         const guide=p=>axis===0?line([p[0],y],[p[0],y+h]):line([x,p[1]],[x+w,p[1]]);
         if(first)guide(first);guide(hover);
+        if(sectionSnap){const [sx,sy]=sectionSnap.point;make('circle',{cx:sx,cy:sy,r:.055,stroke:'#e09b12','stroke-width':.025,fill:'none'});make('path',{d:'M'+(sx-.08)+' '+sy+' H'+(sx+.08)+' M'+sx+' '+(sy-.08)+' V'+(sy+.08),stroke:'#e09b12','stroke-width':.015,fill:'none'})}
       }
     }
-    function move(e){hover=point(e);redraw();}
+    function move(e){hover=sectionPoint(point(e));redraw();}
     function down(e){e.stopImmediatePropagation();}
     function click(e){
       e.preventDefault();e.stopImmediatePropagation();
-      const p=point(e),v=candidate(p);
+      const p=sectionPoint(point(e)),v=candidate(p);
       if(!v){note.textContent='Select within the highlighted parent drawing view';return;}
       if(kind==='section'){
         const [parent,axis]=cut[direction.value],offset=world(parent,p)[axis];
