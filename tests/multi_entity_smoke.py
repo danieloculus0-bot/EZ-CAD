@@ -307,6 +307,37 @@ try:
         page.locator('#apply').click()
         page.wait_for_function("!draft && model.features.length===3",timeout=20000)
         assert abs(page.evaluate('mesh.properties.volume')-7960)<.02
+        # Physical mass, independent appearance, and native undo/redo.
+        page.evaluate("""async()=>await commit({version:1,units:'in',features:[
+            {id:'base',name:'Material profile',type:'sketch',kind:'rectangle',plane:'XY',x:0,y:0,w:50.8,h:25.4},
+            {id:'plate',name:'Material block',type:'extrude',sketch:'base',distance:12.7}
+        ]},'plate')""")
+        assert page.evaluate('mesh.part_properties.mass_kg===null')
+        page.locator('#part_material_edit').click()
+        page.locator('#part_material_preset').select_option('steel')
+        page.locator('#part_appearance_enabled').check()
+        page.locator('#part_appearance_color').fill('#336699')
+        page.locator('#part_material_apply').click()
+        page.locator('#part_material_dialog').wait_for(state='detached')
+        expected=25.4**3*7850/1e9
+        assert abs(page.evaluate('mesh.part_properties.mass_kg')-expected)<1e-8
+        assert page.evaluate('model.appearance.color')==[51,102,153]
+        assert 'lb' in page.locator('#part_material_summary').inner_text()
+        page.locator('#part_material_edit').click()
+        page.locator('#part_appearance_color').fill('#996633')
+        page.locator('#part_material_apply').click()
+        page.locator('#part_material_dialog').wait_for(state='detached')
+        assert abs(page.evaluate('mesh.part_properties.mass_kg')-expected)<1e-8
+        assert page.evaluate('model.appearance.color')==[153,102,51]
+        page.evaluate("async()=>await undo()")
+        assert page.evaluate('model.appearance.color')==[51,102,153]
+        page.evaluate("async()=>await redo()")
+        assert page.evaluate('model.appearance.color')==[153,102,51]
+        page.locator('#tree').get_by_text('Material block',exact=True).dblclick()
+        page.locator('#f_distance').fill('1')
+        page.locator('#apply').click()
+        page.wait_for_function("!draft && Math.abs(model.features[1].distance-25.4)<1e-6",timeout=20000)
+        assert abs(page.evaluate('mesh.part_properties.mass_kg')-2*expected)<1e-8
         print('PASS graphical line, tangent drag, closed region and extrusion')
 finally:
     server.terminate();server.wait(timeout=10)
