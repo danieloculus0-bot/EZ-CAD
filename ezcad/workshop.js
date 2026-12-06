@@ -1804,6 +1804,8 @@ renderForm();draw();
 
 /* Native split and face movement. Preview is transient, never a model commit. */
 const faceOps=['split_body','press_pull','offset_face'];
+const extendedPreviewOps=['linear_pattern','circular_pattern','sweep','loft','path'];
+const nativePreviewOps=[...faceOps,...extendedPreviewOps];
 let nativePreview=null,previewEpoch=0,previewTimer=null,constructionSnap=true;
 function startNativeFaceOperation(type){
     if(draft){status('Finish or cancel the active command first',true);return}
@@ -1834,7 +1836,7 @@ function featurePreviewReceiptIsCurrent(f,base,revision,snapshot){
 function requestNativePreview(){
     clearTimeout(previewTimer);nativePreview=null;const serial=++previewEpoch;
     const f=draft,base=model,rev=requestId,note=$('native_preview_note');
-    if(!f||!faceOps.includes(f.type)||!$('live_native_preview')?.checked||pendingDocumentCommit){
+    if(!f||!nativePreviewOps.includes(f.type)||!$('live_native_preview')?.checked||!note||pendingDocumentCommit){
         if(note)note.textContent='';draw();return;
     }
     note.textContent='Preview pending';draw();
@@ -1844,20 +1846,25 @@ function requestNativePreview(){
         const current=()=>serial===previewEpoch&&$('native_preview_note')===note&&
             featurePreviewReceiptIsCurrent(f,base,rev,snapshot);
         try{
-            const candidate=readFaceDraft(f),next=copy(base),i=next.features.findIndex(x=>x.id===f.id);
+            if(!faceOps.includes(f.type)){
+                const invalid=[...$('form').querySelectorAll('input,select,textarea')].find(el=>!el.disabled&&!el.validity.valid);
+                if(invalid)throw Error(invalid.validationMessage||'Invalid feature input');
+            }
+            const candidate=faceOps.includes(f.type)?readFaceDraft(f):copy(f),next=copy(base),i=next.features.findIndex(x=>x.id===f.id);
             if(i<0)next.features.push(candidate);else next.features[i]=candidate;
             directEquations(next,candidate);
             snapshot=featureEditSnapshot(f);
-            const data=await build(next);
+            const started=performance.now(),data=await build(next),elapsedMs=performance.now()-started;
             if(!current())return;
-            nativePreview={draft:f,model:base,data,revision:rev,snapshot};
-            note.textContent='Preview: '+data.properties.solids+' solid(s), '+Number((data.properties.volume/lengthScale()**3).toPrecision(7))+' '+lengthUnit()+'³';
+            nativePreview={draft:f,model:base,data,revision:rev,snapshot,elapsedMs};
+            const p=data.properties;
+            note.textContent=(p?'Preview: '+p.solids+' solid(s), '+Number((p.volume/lengthScale()**3).toPrecision(7))+' '+lengthUnit()+'³':'Preview: construction only')+' · '+Math.round(elapsedMs)+' ms rebuild';
             draw();
         }catch(e){
             if(snapshot===null)snapshot=featureEditSnapshot(f);
             if(current()){note.textContent=e.message;draw()}
         }
-    },350);
+    },faceOps.includes(f.type)?350:240);
 }
 const nativeFaceRender=renderForm;
 renderForm=function(){
@@ -2722,7 +2729,7 @@ style.textContent=`
                 label.hidden=!enabled||!!ref.value||!!geometry;
             };
             ref.oninput=()=>{delete f[key+'_geometry'];if(ref.value)f[key+'_ref']=ref.value;else delete f[key+'_ref'];sync();draw()};
-            clear.onclick=()=>{delete f[key+'_geometry'];sync();draw()};
+            clear.onclick=()=>{delete f[key+'_geometry'];sync();$('form').dispatchEvent(new Event('input',{bubbles:true}));draw()};
             button.onclick=()=>{session={f,base:model,key,ref,kind:'datum'};hover=null;status('Click a displayed construction axis');draw()};
             async function beginSolid(kind){
                 const base=model;session=hover=null;
@@ -3716,4 +3723,27 @@ function nativeStationPosition(start,delta,axis,flip,lower,upper){
         return result;
     };
     const prev=draw;draw=function(){prev();sync()};
+})();
+
+// Reuse the face-operation exact preview scheduler for commands not covered
+// by the #76 inline controller. No parallel scheduler or document commits.
+(()=>{
+    const active=()=>mode==='model'&&extendedPreviewOps.includes(draft?.type);
+    const previous=renderForm;renderForm=function(){
+        const result=previous();if(!active())return result;
+        const f=draft,form=$('form'),row=document.createElement('div');
+        row.innerHTML='<label><input id="live_native_preview" type="checkbox" checked> Exact live preview</label><p id="native_preview_note" role="status" aria-live="polite"></p>';
+        form.append(row);
+        $('live_native_preview').checked=f.live_preview!==false;
+        $('live_native_preview').oninput=()=>{f.live_preview=$('live_native_preview').checked};
+        requestNativePreview();return result;
+    };
+    document.addEventListener('input',e=>{
+        if(active()&&$('form').contains(e.target)&&$('native_preview_note'))requestNativePreview();
+    });
+    document.addEventListener('ezcad:feature-input-ready',e=>{
+        if(!active()||e.detail?.featureId!==draft.id)return;
+        clearTimeout(previewTimer);++previewEpoch;nativePreview=null;
+        const note=$('native_preview_note');if(note)note.textContent='Pick input geometry';draw();
+    });
 })();
