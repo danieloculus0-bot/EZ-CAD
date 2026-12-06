@@ -44,6 +44,12 @@ jobs:
           name: bundled-test-qualification
           path: build/bundled-test-receipt.json
           if-no-files-found: warn
+      - name: Hash internal test installer before installed acceptance
+        if: ${{ github.event_name == 'pull_request' && github.base_ref == 'release/beta-2026-12-04' && github.head_ref == 'co/chatgpt-beta-package-qualification-20261205' }}
+        shell: pwsh
+        run: |
+          $hash=(Get-FileHash 'dist/EZ-CAD-Setup-x64.exe' -Algorithm SHA256).Hash.ToLowerInvariant()
+          "$hash  EZ-CAD-Setup-x64.exe" | Set-Content -Encoding ascii 'dist/EZ-CAD-Setup-x64.exe.sha256'
       - name: Archive internal test installer before installed acceptance
         if: ${{ github.event_name == 'pull_request' && github.base_ref == 'release/beta-2026-12-04' && github.head_ref == 'co/chatgpt-beta-package-qualification-20261205' }}
         uses: actions/upload-artifact@v4
@@ -51,6 +57,7 @@ jobs:
           name: EZ-CAD-INTERNAL-UNQUALIFIED-Windows-x64
           path: |
             dist/EZ-CAD-Setup-x64.exe
+            dist/EZ-CAD-Setup-x64.exe.sha256
             build/bundled-test-receipt.json
           if-no-files-found: error
       - name: Build standalone Windows bootstrap
