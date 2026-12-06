@@ -291,7 +291,14 @@ try:
             page.mouse.click(box['x']+hit['x'],box['y']+hit['y'])
             hidden.click()
             assert page.evaluate('draft.edge_refs.length')==0
-            page.locator('#cancel').click()
+            page.mouse.click(box['x']+hit['x'],box['y']+hit['y'])
+            hidden.click()
+            page.locator('#f_size').fill('1')
+            page.locator('#apply').click();ready()
+            removed=40*(1-math.pi/4) if command=='fillet' else 20
+            assert abs(volume()-(8000-removed))<1e-5
+            page.locator('#undo').click();ready()
+            assert abs(volume()-8000)<1e-6
         # A real hybrid workflow must expose fresh geometry controls immediately
         # after a commit, not only after reselecting the feature in the tree.
         import base64, json, tempfile
