@@ -1910,21 +1910,21 @@ window.addEventListener('click',e=>{
 },true);
 const facePreviewDraw=draw;
 draw=function(){
-    facePreviewDraw();
-    if(mode!=='model'||!nativePreview||!featurePreviewReceiptIsCurrent(nativePreview.draft,nativePreview.model,nativePreview.revision,nativePreview.snapshot))return;
+    const current=mode==='model'&&nativePreview&&featurePreviewReceiptIsCurrent(nativePreview.draft,nativePreview.model,nativePreview.revision,nativePreview.snapshot);
+    if(!current){facePreviewDraw();return}
     const data=nativePreview.data;
     // Render the candidate using the existing depth-buffered rasterizer.
     // Restore the input mesh synchronously even if rendering throws.
     if(extendedPreviewOps.includes(draft.type)&&data.vertices?.length&&data.triangles?.length&&!hasSelectionInput()){
+        committedGeometry();
         const saved=mesh;
         try{
             mesh=data;
-            const b=basis();
-            ctx.clearRect(0,0,W(),H());
-            rasterSolid(data.vertices.map(v=>project(v,b)),data.triangles,b);
+            facePreviewDraw();
         }finally{mesh=saved}
         return;
     }
+    facePreviewDraw();
     ctx.save();
     for(const path of data.edges||[]){
         const ps=path.map(v=>project(v));
