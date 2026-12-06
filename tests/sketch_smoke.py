@@ -163,7 +163,13 @@ try:
         for tool, center in [('rectangle',False),('center_rectangle',True)]:
             page.locator('#new_sketch').click()
             page.locator('[data-plane=XY]').click()
-            page.locator('[data-tool='+tool+']').click()
+            page.locator('[data-cad-tab=sketch]').click()
+            family=page.locator('[data-ribbon-family=rectangle]')
+            family.locator('.cad-split-toggle').click()
+            page.get_by_role('menuitemradio',name='Center Rectangle' if center else 'Corner Rectangle',exact=True).click()
+            assert family.locator('[data-tool='+tool+']').is_visible()
+            assert page.evaluate("placementState(draft).mode")==('center' if center else 'corner')
+            assert page.locator('[data-rectangle-mode='+tool+']').is_visible()
             box=page.locator('#canvas').bounding_box()
             first=[-24,-18] if not center else [12,10]
             def at(p):
@@ -179,9 +185,17 @@ try:
                     const q=s.mode==='center'?[draft.x,draft.y]:
                         [draft.x-s.sign[0]*draft.w/2,draft.y-s.sign[1]*draft.h/2];
                     return q.every((v,i)=>Math.abs(v-s.anchor[i])<1e-8)}""")
-            page.mouse.click(*at([32,25]))
+            if center:
+                # Type immediately after selecting the center, without clicking
+                # the second point. Entry freezes rubber-band motion.
+                page.keyboard.press('4')
+            else:
+                page.mouse.click(*at([32,25]))
             inline=page.locator('#profile_inline_dimension')
             inline.wait_for()
+            if center:
+                assert inline.input_value()=='4'
+                assert page.evaluate("placementState(draft).phase")=='placed'
             inline.fill('40');inline.press('Tab')
             page.wait_for_function("draft.w===40 && document.activeElement?.getAttribute('aria-label')==='Height'")
             inline.fill('30');inline.press('Enter')
@@ -199,6 +213,7 @@ try:
             page.locator('#finish_sketch').click();ready()
             assert page.evaluate("model.features[0].kind==='rectangle' && model.features[0].w===40 && model.features[0].h===30")
             page.locator('#new').click();ready();page.evaluate("model.units='mm'")
+        page.locator('[data-cad-tab=all]').click()
         # Multi-entity circle: D, select, place, enter, then finish a solver-backed sketch.
         page.locator('#new_sketch').click();page.locator('[data-plane=XY]').click()
         page.locator('#multi_entity_start').click();page.locator('#entity_circle').click()
