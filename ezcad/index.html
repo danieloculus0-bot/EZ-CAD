@@ -632,7 +632,7 @@ function expandSketchPatterns(entities,patterns){
     }
   }
   function clearChain(){session.anchor=null;session.tangent=null;session.arcPoints=[];session.press=null;session.preview=null;session.chainSource=null;session.relationPick=null;session.dragPoint=null;session.dragPreview=null;session.cornerPick=null;session.group=[];session.patternEdit=null}
-  function selectTool(tool){if(!active()||session.busy)return;clearChain();session.selectedEntity=null;session.tool=tool;renderForm();draw()}
+  function selectTool(tool){if(!active()||session.busy)return;dimPending=null;closeDimEditor();clearChain();session.selectedEntity=null;session.tool=tool;renderForm();draw()}
   function point(e,orthogonal=false){return sketchSnap(sketchUnproject(...loc(e)),[...session.entities,...session.construction,...session.projected],8/view.zoom,session.anchor,orthogonal&&!e.altKey)}
   function segment(p){return [session.anchor,p]}
   function saveUndo(){const s=session;s.undo.push({entities:copy(s.entities),constraints:copy(s.constraints),construction:copy(s.construction),patterns:copy(s.patterns),projected:copy(s.projected),edgeSource:s.feature.region_edge_source||"",edgeMode:s.feature.region_edge_mode||"reference",edgeRefs:copy(s.feature.region_edge_refs||[]),topologyChanged:s.topologyChanged})}
@@ -658,15 +658,64 @@ function expandSketchPatterns(entities,patterns){
     if(!pts?.length)return;
     ctx.strokeStyle=color;ctx.lineWidth=1.8;ctx.beginPath();pts.forEach((p,i)=>{const q=sketchProject(p);i?ctx.lineTo(...q):ctx.moveTo(...q)});if(e.circle)ctx.closePath();ctx.stroke();
   }
+  // Dimension annotations use the existing transactional constraint solver.
+  let dimEditor=null,dimGesture=null,dimPending=null;
+  function dimRow(i){
+    const e=session.entities[i];if(!e)return null;
+    const type=Array.isArray(e)?"length":"radius";
+    let value;
+    if(Array.isArray(e))value=Math.hypot(e[1][0]-e[0][0],e[1][1]-e[0][1]);
+    else if(e.circle)value=e.circle[2];
+    else if(e.arc){const [a,b,c]=e.arc;const ab=Math.hypot(b[0]-a[0],b[1]-a[1]),bc=Math.hypot(c[0]-b[0],c[1]-b[1]),ca=Math.hypot(a[0]-c[0],a[1]-c[1]);value=ab*bc*ca/(2*Math.abs((b[0]-a[0])*(c[1]-a[1])-(b[1]-a[1])*(c[0]-a[0])))}
+    if(!Number.isFinite(value)||value<=0)return null;
+    return session.constraints.find(c=>c.type===type&&c.a===i)||{type,a:i,value,parameter_id:uid()};
+  }
+  function dimOffsets(){return session.feature.region_dimension_positions??=(Object.create(null))}
+  function dimHit(e){const [x,y]=loc(e);return session.annotations.find(v=>v.dimension&&x>=v.x&&x<=v.x+v.w&&y>=v.y&&y<=v.y+v.h)}
+  function dimArrow(a,b){const dx=b[0]-a[0],dy=b[1]-a[1],n=Math.hypot(dx,dy)||1,u=[dx/n,dy/n];for(const k of [-1,1])line(a,[a[0]+7*u[0]+k*3*u[1],a[1]+7*u[1]-k*3*u[0]],"#b9e6f6",1)}
+  function drawDimension(row,e,i,pending=false){
+    const mid=Array.isArray(e)?[(e[0][0]+e[1][0])/2,(e[0][1]+e[1][1])/2]:e.circle?[e.circle[0]+e.circle[2],e.circle[1]]:e.arc[1],q=sketchProject(mid);
+    const pos=pending?dimPending?.position:dimOffsets()[row.parameter_id];
+    const target=pos?sketchProject(pos):[q[0]+24,q[1]-26];
+    const diameter=!!e.circle,label=(diameter?"Ø ":row.type==="radius"?"R ":"")+Number((row.value*(diameter?2:1)/lengthScale()).toPrecision(7))+" "+lengthUnit();
+    const w=ctx.measureText(label).width+12,h=19;
+    if(Array.isArray(e)){
+      const a=sketchProject(e[0]),b=sketchProject(e[1]),dx=b[0]-a[0],dy=b[1]-a[1],n=Math.hypot(dx,dy)||1,normal=[-dy/n,dx/n];
+      const d=(target[0]-q[0])*normal[0]+(target[1]-q[1])*normal[1],off=Math.abs(d)<14?(d>0?14:-14):d;
+      const aa=a.map((v,k)=>v+off*normal[k]),bb=b.map((v,k)=>v+off*normal[k]);
+      line(a,aa,"#b9e6f6",1);line(b,bb,"#b9e6f6",1);line(aa,bb,"#b9e6f6",1);dimArrow(aa,bb);dimArrow(bb,aa);target[0]=(aa[0]+bb[0])/2;target[1]=(aa[1]+bb[1])/2;
+    }else{line(q,target,"#b9e6f6",1);dimArrow(q,target)}
+    const x=Math.max(0,Math.min(W()-w,target[0]-w/2)),y=Math.max(0,Math.min(H()-h,target[1]-h/2));
+    ctx.fillStyle="#172021";ctx.fillRect(x,y,w,h);ctx.fillStyle="#b9e6f6";ctx.fillText(label,x+6,y+13);
+    if(!pending)session.annotations.push({i,x,y,w,h,dimension:true});
+  }
+  function closeDimEditor(){dimEditor?.remove();dimEditor=null}
+  function editDimension(row,screen,position){
+    closeDimEditor();const s=session,e=s.entities[row.a],factor=e.circle?2:1;
+    const input=document.createElement("input");input.id="sketch_inline_dimension";input.type="text";input.setAttribute("aria-label",e.circle?"Diameter":row.type==="radius"?"Radius":"Length");
+    input.value=String(Number((row.value*factor/lengthScale()).toPrecision(10)));input.style.cssText="position:fixed;z-index:10000;width:110px;padding:6px;background:#172021;color:#e1ffb1;border:1px solid #bcf36b;border-radius:4px";
+    const rect=c.getBoundingClientRect();input.style.left=Math.max(0,Math.min(innerWidth-120,rect.left+screen[0]-55))+"px";input.style.top=Math.max(0,Math.min(innerHeight-35,rect.top+screen[1]-15))+"px";document.body.append(input);dimEditor=input;input.focus();input.select();
+    input.addEventListener("keydown",ev=>{ev.stopImmediatePropagation();if(ev.key==="Escape"){ev.preventDefault();closeDimEditor();draw();return}if(ev.key!=="Enter")return;ev.preventDefault();if(!active()||session!==s){closeDimEditor();return}
+      try{const value=parseLength(input.value)/factor;if(!Number.isFinite(value)||value<=1e-6||value>1e6)throw Error("Enter a positive finite dimension");
+        const rows=s.constraints.filter(c=>!(c.type===row.type&&c.a===row.a));const next={...row,value};
+        // Preserve exact endpoint connectivity when an unconstrained chain gains its first driving dimension.
+        const entities=s.entities,roles=v=>Array.isArray(v)?[["start",v[0]],["end",v[1]]]:v.arc?[["start",v.arc[0]],["end",v.arc[2]]]:[];
+        for(let a=0;a<entities.length;a++)for(let b=a+1;b<entities.length;b++)for(const [pa,p] of roles(entities[a]))for(const [pb,q] of roles(entities[b]))if(Math.hypot(p[0]-q[0],p[1]-q[1])<1e-7&&!rows.some(c=>["coincident","tangent"].includes(c.type)&&((c.a===a&&c.b===b&&c.point_a===pa&&c.point_b===pb)||(c.a===b&&c.b===a&&c.point_a===pb&&c.point_b===pa))))rows.push({type:"coincident",a,b,point_a:pa,point_b:pb,parameter_id:uid()});
+        if(position)dimOffsets()[next.parameter_id]=position;
+        closeDimEditor();dimPending=null;solveTransaction([...rows,next]);
+      }catch(err){status(err.message,true);input.select()}
+    });input.addEventListener("blur",()=>{if(dimEditor===input){closeDimEditor();draw()}});
+  }
   const previousDraw=drawSketch;
   drawSketch=function(){
-    previousDraw();if(!active())return;
+    previousDraw();if(!active()){closeDimEditor();dimPending=null;dimGesture=null;return}
     ctx.save();ctx.setLineDash([6,4]);session.construction.forEach((e,i)=>strokeEntity(e,session.mirrorAxis==="c"+i?"#ffb85c":"#9ca3af"));ctx.restore();ctx.save();ctx.setLineDash([3,3]);session.projected.forEach((e,i)=>{strokeEntity(e,"#d4a5ff");const p=Array.isArray(e)?[(e[0][0]+e[1][0])/2,(e[0][1]+e[1][1])/2]:e.circle?[e.circle[0]+e.circle[2],e.circle[1]]:e.arc[1];const q=sketchProject(p);ctx.fillStyle="#d4a5ff";ctx.fillText("P"+(i+1),q[0]+5,q[1]-5)});ctx.restore();
     try{const seeds=session.dragPreview||session.entities;for(const e of expandSketchPatterns(seeds,session.patterns).slice(seeds.length))strokeEntity(e,"#68d5b5")}catch{}
     session.annotations=[];(session.dragPreview||session.entities).forEach((e,i)=>{strokeEntity(e,session.group.includes(i)||i===session.cornerPick||i===session.selectedEntity?"#ffb85c":session.report?.fixed_entities?.[i]?"#b8c5cc":"#59c5ff");const p=Array.isArray(e)?[(e[0][0]+e[1][0])/2,(e[0][1]+e[1][1])/2]:e.circle?[e.circle[0]+e.circle[2],e.circle[1]]:e.arc[1];const q=sketchProject(p);ctx.fillStyle="#e1ffb1";ctx.fillText(String(i+1),q[0]+4,q[1]-5)});
     session.constraints.forEach((row,i)=>{
       const e=(session.dragPreview||session.entities)[row.a];if(!e)return;
       const p=Array.isArray(e)?[(e[0][0]+e[1][0])/2,(e[0][1]+e[1][1])/2]:e.circle?[e.circle[0]+e.circle[2],e.circle[1]]:e.arc[1];
+      if(["length","radius"].includes(row.type)){drawDimension(row,e,i);return}
       const q=sketchProject(p),label=dimensionLabel(row,lengthScale(),lengthUnit()),rect=placeSketchLabel(q,ctx.measureText(label).width+10,16,W(),H(),session.annotations);
       if(!rect)return;
       const {x,y,w,h}=rect;
@@ -674,6 +723,7 @@ function expandSketchPatterns(entities,patterns){
       ctx.fillStyle="#172021";ctx.fillRect(x,y,w,h);ctx.fillStyle="#e1ffb1";ctx.fillText(label,x+5,y+12);
       session.annotations.push({i,...rect});
     });
+    if(dimPending?.session===session){const row=dimPending.row;drawDimension(row,session.entities[row.a],-1,true)}
     if(session.dragPoint){const q=sketchProject(session.dragPoint.target);ctx.strokeStyle="#ffb85c";ctx.strokeRect(q[0]-5,q[1]-5,10,10)}
     if(session.preview)strokeEntity(session.preview,"#59c5ff");
     const a=session.anchor;if(a){const [x,y]=sketchProject(a);ctx.fillStyle="#59c5ff";ctx.fillRect(x-3,y-3,6,6)}
@@ -983,9 +1033,13 @@ function expandSketchPatterns(entities,patterns){
     if(!active()||e.target!==c||e.button!==0||keyMode)return;
     if(session.busy){consume(e);return}
     consume(e);c.focus();const p=point(e),a=session.anchor;
-    if(session.tool==="dimension"&&!session.relationPick){
-      const [x,y]=loc(e),hit=session.annotations.find(v=>x>=v.x&&x<=v.x+v.w&&y>=v.y&&y<=v.y+v.h);
-      if(hit){const row=session.constraints[hit.i];if(["length","radius"].includes(row.type)){session.selectedEntity=row.a;renderForm();$("entity_dim_value")?.focus();draw()}return}
+    if(!session.relationPick){
+      const hit=dimHit(e);
+      if(hit){dimGesture={session,row:session.constraints[hit.i],start:loc(e),moved:false};c.setPointerCapture(e.pointerId);return}
+      if(session.tool==="dimension"){
+        if(dimPending?.session===session){const row=dimPending.row,screen=loc(e),position=sketchUnproject(...screen);dimPending=null;editDimension(row,screen,position);draw();return}
+        try{const i=pick(sketchUnproject(...loc(e))),row=dimRow(i);if(!row)throw Error("Select a line, circle or arc");const existing=session.constraints.find(x=>x.parameter_id===row.parameter_id);if(existing){editDimension(row,loc(e));return}dimPending={session,row,position:sketchUnproject(...loc(e))};session.selectedEntity=i;status("Click to place dimension, then enter a value");draw()}catch(err){status(err.message,true)}return
+      }
     }
     if(session.tool==="drag"&&!session.relationPick){try{session.dragPoint=pickDrag(sketchUnproject(...loc(e)));session.dragPreview=null;session.lastPreviewAt=0}catch(err){status(err.message,true);return}}
     session.press={id:e.pointerId,p,screen:loc(e),fromAnchor:!!a&&Math.hypot(p[0]-a[0],p[1]-a[1])<1e-6};
@@ -993,7 +1047,10 @@ function expandSketchPatterns(entities,patterns){
   },true);
   window.addEventListener("pointermove",e=>{
     if(!active()||session.busy||e.target!==c||keyMode||drag)return;
-    consume(e);const s=session,a=s.anchor,p=point(e,s.tool==="line"&&!s.press?.fromAnchor);s.preview=null;
+    consume(e);const s=session;
+    if(dimGesture?.session===s){const xy=loc(e);if(Math.hypot(xy[0]-dimGesture.start[0],xy[1]-dimGesture.start[1])>4)dimGesture.moved=true;if(dimGesture.moved){dimOffsets()[dimGesture.row.parameter_id]=sketchUnproject(...xy);draw()}return}
+    if(dimPending?.session===s){dimPending.position=sketchUnproject(...loc(e));draw();return}
+    const a=s.anchor,p=point(e,s.tool==="line"&&!s.press?.fromAnchor);s.preview=null;
     if(s.dragPoint&&s.press){s.dragPoint.target=sketchUnproject(...loc(e));requestDragPreview();draw();return}
     if((s.tool==="line"||s.tool==="construction")&&a){
       try{s.preview=s.tool==="line"&&s.press?.fromAnchor&&s.tangent&&Math.hypot(...loc(e).map((v,i)=>v-s.press.screen[i]))>5?tangentSegment(a,p,s.tangent).entity:segment(p)}catch{}
@@ -1003,6 +1060,7 @@ function expandSketchPatterns(entities,patterns){
     draw();
   },true);
   window.addEventListener("pointerup",e=>{
+    if(active()&&dimGesture?.session===session){consume(e);dimGesture=null;draw();return}
     if(!active()||session.busy||!session.press||session.press.id!==e.pointerId)return;
     consume(e);const s=session,press=s.press,dragged=Math.hypot(...loc(e).map((v,i)=>v-press.screen[i]))>5;s.press=null;
     try{
@@ -1018,10 +1076,12 @@ function expandSketchPatterns(entities,patterns){
       complete(p,dragged,press.fromAnchor,!e.altKey);renderForm();draw();
     }catch(err){status(err.message,true);draw()}
   },true);
-  window.addEventListener("pointercancel",()=>{if(active()){session.press=null;session.preview=null;session.dragPoint=null;session.dragPreview=null;draw()}},true);
+  window.addEventListener("dblclick",e=>{if(!active()||session.busy||e.target!==c)return;const hit=dimHit(e);if(hit){consume(e);editDimension(session.constraints[hit.i],loc(e))}},true);
+  window.addEventListener("pointercancel",()=>{dimGesture=null;if(active()){session.press=null;session.preview=null;session.dragPoint=null;session.dragPreview=null;draw()}},true);
   window.addEventListener("keydown",e=>{
     if(!active()||session.busy||["INPUT","TEXTAREA","SELECT"].includes(e.target.tagName))return;
-    if(e.key==="Escape"){consume(e);clearChain();draw();status("Chain ended · choose next start point")}
+    if(e.key.toLowerCase()==="d"&&!e.ctrlKey&&!e.altKey&&!e.metaKey){consume(e);dimPending=null;selectTool("dimension");status("Select a line, circle or arc to dimension");return}
+    if(e.key==="Escape"){consume(e);dimPending=null;closeDimEditor();clearChain();draw();status("Chain ended · choose next start point")}
   },true);
 })();
 
