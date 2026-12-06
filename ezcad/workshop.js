@@ -2736,6 +2736,11 @@ style.textContent=`
   // Missing entries inherit the default; an explicitly invalid entry must not.
   const radiusAt=(f,i)=>Object.hasOwn(f.edge_radii||[],i)?f.edge_radii[i]:f.size;
   const canPick=()=>active()&&(!model.features.some(f=>f.id===draft.id)||hasSelectionInput());
+  // Navigation must not auto-arm its fallback edge handler for these commands.
+  // An explicitly armed navigation tool (Look At / Zoom Selected) remains free
+  // to consume its own gesture; only automatic feature picking is exclusive.
+  window.ezcadOwnsFeatureEdgePick=()=>active()&&['fillet','chamfer'].includes(draft.type);
+
   const notify=()=> $('form').dispatchEvent(new Event('input',{bubbles:true}));
   function closeMenu(){menu?.remove();menu=null;menuDraft=null}
   // Cache projected edges and face bounds until the geometry or camera changes.
@@ -2855,8 +2860,15 @@ style.textContent=`
     if(i>=0){refs.splice(i,1);radii.splice(i,1)}else{refs.push(copy(r));radii.push(f.size)}
     f.edge_refs=refs;f.edge_radii=radii;
     if(f.type==='chamfer')delete f.chamfer_face;
-    closeMenu();refresh();notify();draw();
+    closeMenu();refresh();notify();draw();return true;
   }
+  // If a shared selection menu supplies an edge, route the mutation through
+  // this same handler instead of directly modifying edge_refs. The parallel
+  // radius array, chamfer reference and exact-preview notification stay atomic.
+  window.ezcadToggleFeatureEdge=(data,index)=>{
+    if(!window.ezcadOwnsFeatureEdgePick()||!canPick()||data!==selectionGeometry()||!Number.isInteger(index)||!data.edge_refs?.[index])return false;
+    return toggleEdge({data,i:index})===true;
+  };
   function showMenu(e,hits){
     closeMenu();menuDraft=draft;menu=document.createElement('div');menu.id='edge_select_other';
     menu.style.cssText='position:fixed;z-index:10005;background:#20272c;border:1px solid #62747e;border-radius:5px;padding:6px;display:grid;gap:3px;max-height:45vh;overflow:auto;color:#dce5e8';
