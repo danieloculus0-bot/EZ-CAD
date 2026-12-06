@@ -1576,6 +1576,18 @@ function moveMixedHandle(loop,handle,p){
     if(prior&&['plane_offset','parallel_point'].includes(method))f.plane_source={datum_ref:prior.id};
     renderForm();draw();
   }
+  // Contract for the shared graphical plane picker in #76. This owns only
+  // work-plane command state, never plane rendering or hit testing.
+  window.ezcadWorkPlaneReferenceTarget=target=>{
+    const f=draft;
+    if(!active()||!['plane_offset','parallel_point'].includes(f.datum_method)||!target)return false;
+    if(target.datum_ref){
+      if(!earlierFeatures(f).some(x=>x.id===target.datum_ref&&x.type==='datum_plane'))return false;
+      f.plane_source={datum_ref:target.datum_ref};
+    }else if(['XY','XZ','YZ'].includes(target.origin_plane))f.plane_source={origin_plane:target.origin_plane};
+    else return false;
+    renderForm();draw();return true;
+  };
   function pick(f){
     const method=f.datum_method;
     const data=selectionGeometry(),i=model.features.findIndex(x=>x.id===f.id),source=model.features.findIndex(x=>x.id===data.projection_source);
@@ -1591,6 +1603,11 @@ function moveMixedHandle(loop,handle,p){
       });return;
     }
     if(['plane_offset','parallel_point'].includes(method)){
+      // Optional shared picker supplied by sketch/browser track after integration.
+      if(typeof window.ezcadBeginPlaneReferencePick==='function'){
+        window.ezcadBeginPlaneReferencePick(window.ezcadWorkPlaneReferenceTarget);
+        return;
+      }
       if(source<0||(i>=0&&source>=i)){status('Choose an earlier reference plane or solid face',true);return}
       window.ezcadPickDatumFace((face,data)=>{
         if(draft!==f||!active()||!face.ref)return;
@@ -1652,7 +1669,7 @@ function moveMixedHandle(loop,handle,p){
     const f=draft,host=$('form'),method=f.datum_method,mid=method==='midplane',three=method==='three_point',angle=method==='edge_angle',plane=method==='plane_offset'||method==='parallel_point',parallel=method==='parallel_point';
     f.face_sources=f.face_sources||[];f.point_sources=f.point_sources||[];
     const instruction=({midplane:'Select two distinct parallel faces.',face_offset:'Select a planar face and enter a signed offset.',three_point:'Select three distinct noncollinear endpoints or construction points.',edge_angle:'Select a planar face, then a straight edge on that face and enter a signed angle.',plane_offset:'Select an origin plane, earlier work plane or planar face and enter an offset.',parallel_point:'Select a reference plane and a construction point or native endpoint.'})[method];
-    const pickLabel=plane?(parallel&&f.plane_source?'point':'reference face'):three?'point '+(Math.min(f.point_sources.length+1,3)):angle&&f.face_sources.length?'straight edge':mid&&f.face_sources.length===1?'second face':'reference face';
+    const pickLabel=plane?(parallel&&f.plane_source?'point':typeof window.ezcadBeginPlaneReferencePick==='function'?'reference plane':'reference face'):three?'point '+(Math.min(f.point_sources.length+1,3)):angle&&f.face_sources.length?'straight edge':mid&&f.face_sources.length===1?'second face':'reference face';
     const earlier=earlierFeatures(f).filter(x=>x.type==='datum_plane');
     const reference=f.plane_source?.datum_ref?'datum:'+f.plane_source.datum_ref:f.plane_source?.origin_plane?'origin:'+f.plane_source.origin_plane:'';
     const planeOptions=plane?select('Reference plane','datum_graph_plane_ref',[['','Pick face in viewport'],['origin:XY','Top (XY)'],['origin:XZ','Front (XZ)'],['origin:YZ','Right (YZ)'],...earlier.map(x=>['datum:'+x.id,x.name])],reference):'';
@@ -1660,7 +1677,7 @@ function moveMixedHandle(loop,handle,p){
       (plane&&f.plane_source?'<button id="datum_graph_repick_plane">Change reference plane</button>':'')+
       '<button id="datum_graph_pick">Pick '+pickLabel+'</button>'+
       '<button id="datum_graph_clear">Clear references</button>'+
-      '<p>'+(three?f.point_sources.length:f.face_sources.length+(f.edge_source?1:0))+' reference(s) selected</p>'+
+      '<p>'+(plane?Number(!!f.plane_source)+Number(!!f.point_source):three?f.point_sources.length:f.face_sources.length+(f.edge_source?1:0))+' reference(s) selected</p>'+
       (['face_offset','plane_offset'].includes(method)?field('Signed offset','f_offset',f.offset):angle?field('Signed angle (degrees)','datum_graph_angle_value',f.angle):'')+
       '<p id="datum_graph_status" aria-live="polite"></p><div class="actions"><button class="primary" id="apply" disabled>Apply</button><button id="cancel">Cancel</button></div>';
     bindMethods(f);
