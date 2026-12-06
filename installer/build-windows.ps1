@@ -1,3 +1,4 @@
+param([switch]$InternalCandidate)
 $ErrorActionPreference='Stop'
 Set-Location (Split-Path $PSScriptRoot -Parent)
 $pythonVersion='3.12.10'
@@ -50,7 +51,9 @@ if($LASTEXITCODE){throw 'Icon generation failed'}
 if($LASTEXITCODE){throw 'Bundled runtime smoke failed'}
 # Keep the embedded runtime authoritative; append the checkout solely for
 # source-only verification helpers (e.g. tools.feature_fidelity).
-& "$runtime\python.exe" -c "import sys,unittest;from pathlib import Path;import ezcad;assert Path(ezcad.__file__).resolve().is_relative_to(Path(sys.executable).resolve().parent),ezcad.__file__;sys.path.insert(0,str(Path('tests').resolve()));sys.path.append(str(Path.cwd()));r=unittest.TextTestRunner(verbosity=2).run(unittest.defaultTestLoader.discover('tests'));sys.exit(not r.wasSuccessful())"
+$testArgs=@('installer/verify_bundled_tests.py','--receipt','build/bundled-test-receipt.json')
+if($InternalCandidate){$testArgs+='--internal-candidate'}
+& "$runtime\python.exe" @testArgs
 if($LASTEXITCODE){throw 'Bundled geometry tests failed'}
 $csc=Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
 & $csc /nologo /target:winexe /platform:x64 /reference:System.Windows.Forms.dll /reference:System.Drawing.dll /win32icon:build\ezcad.ico /out:build\EZ-CAD.exe installer\Launcher.cs
