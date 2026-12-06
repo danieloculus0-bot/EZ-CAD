@@ -176,3 +176,44 @@ class Modeling(unittest.TestCase):
             faces=[f for f in data['face_meshes'] if i in f['edge_indices']]
             self.assertEqual(len(faces),2)
             self.assertTrue(all(f['ref']['kind']=='PLANE' for f in faces))
+
+    def test_pattern_native_axis_association(self):
+        import json
+        from cadquery import Vector
+        m=doc(*block(),hole(),
+              dict(id='p0',type='datum_point',position=[5,0,0]),
+              dict(id='p1',type='datum_point',position=[5,0,20]),
+              dict(id='ax',type='datum_axis',start_ref='p0',end_ref='p1'),
+              dict(id='pat',type='circular_pattern',source='h',axis='Z',
+                   axis_ref='ax',count=4,angle=360))
+        for cx in (5,0):
+            for idx in (3,4):m['features'][idx]['position'][0]=cx
+            shape=rebuild(json.loads(json.dumps(m)))
+            self.assertTrue(shape.isValid())
+            self.assertAlmostEqual(shape.Volume(),80000-4*90*math.pi,places=5)
+            radius=10-cx
+            for x,y in [(10,0),(cx,radius),(cx-radius,0),(cx,-radius)]:
+                self.assertFalse(shape.isInside(Vector(x,y,5),1e-6))
+        m['features'][5]['suppressed']=True
+        with self.assertRaisesRegex(ValueError,'earlier active construction axis'):
+            rebuild(m)
+
+    def test_linear_pattern_oblique_and_parallel_reference_rejection(self):
+        import json
+        from cadquery import Vector
+        m=doc(*block(),hole(),
+              dict(id='ax',type='datum_axis',start=[2,0,0],end=[5,4,0]),
+              dict(id='ay',type='datum_axis',start=[0,0,0],end=[0,10,0]),
+              dict(id='pat',type='linear_pattern',source='h',axis='X',axis_ref='ax',
+                   count=2,spacing=10,second_direction=True,second_axis='Y',
+                   second_axis_ref='ay',second_count=2,second_spacing=15))
+        for end,dx,dy in [([5,4,0],6,8),([12,0,0],10,0)]:
+            m['features'][3]['end']=end
+            shape=rebuild(json.loads(json.dumps(m)))
+            self.assertTrue(shape.isValid())
+            self.assertAlmostEqual(shape.Volume(),80000-4*90*math.pi,places=5)
+            for x,y in [(10,0),(10+dx,dy),(10,15),(10+dx,dy+15)]:
+                self.assertFalse(shape.isInside(Vector(x,y,5),1e-6))
+        m['features'][3]['end']=[2,-10,0]
+        with self.assertRaisesRegex(ValueError,'directions must be distinct'):
+            rebuild(m)
