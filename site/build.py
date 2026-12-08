@@ -1,4 +1,5 @@
 """Stage the desktop UI and every local script with its static mesh adapter."""
+import os
 import re
 from pathlib import Path
 from shutil import copyfile
@@ -30,6 +31,19 @@ copyfile(ROOT / 'assets/ezcad.svg', OUT / 'ezcad.svg')
 for name in re.findall(r'<script src="([^"]+)"', html):
     if name.startswith('/') or not (OUT / name).is_file():
         raise RuntimeError(f'Unstaged preview script: {name}')
+# Browser-only navigation; leave the installed desktop UI unchanged.
+portfolio = 'https://danieloculus0-bot.github.io/BEAN/portfolio/#demos'
+assert '</header>' in html
+html = html.replace('</header>', f'<a href="{portfolio}" target="_top" style="color:var(--accent);white-space:nowrap;margin-left:8px">All demos</a></header>', 1)
+
+# Publish the exact source revision and invalidate cached workspace/script URLs.
+revision = os.environ.get('GITHUB_SHA', '')
+if re.fullmatch(r'[0-9a-f]{40}', revision):
+    html = re.sub(r'(<script src=")([^"]+\.js)(")', lambda m: m[1] + m[2] + '?v=' + revision + m[3], html)
+    landing = (OUT / 'index.html').read_text(encoding='utf-8')
+    landing = landing.replace('workspace.html"', f'workspace.html?v={revision}"')
+    landing = landing.replace('<span data-preview-revision></span>', f'<span data-preview-revision> · Preview source <a href="https://github.com/danieloculus0-bot/EZ-CAD/commit/{revision}">{revision[:12]}</a></span>')
+    (OUT / 'index.html').write_text(landing, encoding='utf-8')
 (OUT / 'workspace.html').write_text(html, encoding='utf-8')
 (OUT / '.nojekyll').touch()
 print('Static EZ-CAD preview built at', OUT)
