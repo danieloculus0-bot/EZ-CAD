@@ -66,6 +66,7 @@ try:
             page.wait_for_function("!document.querySelector('#hw_apply').disabled")
             assert '1/4-20 UNC' in page.locator('#hw_result').inner_text()
             page.locator('#hw_apply').click();ready()
+            page.wait_for_function('model.features.length===6',timeout=60000);ready()
             assert page.locator('#solids').inner_text()=='6'
             assert page.evaluate('model.features.length')==6
             page.locator('#undo').click();ready()
@@ -74,6 +75,8 @@ try:
             m=model
             m['features'][1].update(tx=40,tz=0)
             assert page.evaluate("(m)=>commit(m,null,true)",m)
+            # Wait for the separated layout to regenerate before framing it.
+            page.wait_for_function("mesh.properties && Math.abs(mesh.properties.bounds[0]-70)<1e-6",timeout=30000)
             page.evaluate("setView('top');fit()")
             page.locator('#assembly_constraints').click()
             page.locator('#am_moving').select_option('top')

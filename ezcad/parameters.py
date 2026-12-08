@@ -27,6 +27,7 @@ OPS = {ast.Add: operator.add, ast.Sub: operator.sub, ast.Mult: operator.mul,
        ast.Div: operator.truediv}
 NAME = re.compile(r"[A-Za-z][A-Za-z0-9_]{0,31}\Z")
 FRACTION_LITERAL = re.compile(r"(?<![\w.])(?:(\d+)\s+)?(\d+)\s*/\s*(\d+)\s*(mm|in)\b")
+MIXED_NUMBER = re.compile(r"(?<![\w.])(\d+)\s+(\d+)\s*/\s*(\d+)(?![\d.])")
 LITERAL = re.compile(r"(?<![\w.])((?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?)\s*(mm|in)\b")
 
 
@@ -128,6 +129,9 @@ def resolve(model):
                 # Convert each integer separately so the AST stays restricted.
                 return "(" + function + "(" + str(int(whole or 0)) + ")+" + function + "(" + str(int(numerator)) + ")/" + str(int(denominator)) + ")"
             raw = FRACTION_LITERAL.sub(fraction_literal, raw)
+            # Unitless mixed numbers ("3 1/2") are accepted by every dimension
+            # field; read them the same way here.
+            raw = MIXED_NUMBER.sub(lambda m: "(" + m[1] + "+" + m[2] + "/" + m[3] + ")", raw)
             raw = LITERAL.sub(lambda m: ("inch" if m[2] == "in" else "millimetre") + "(" + m[1] + ")", raw)
             try:
                 expressions[name] = ast.parse(raw, mode="eval").body

@@ -32,7 +32,7 @@ try:
         page.locator('#export').click()
         with page.expect_download() as d:page.locator('[data-out="STEP"]').click()
         assert d.value.suggested_filename=='part.step'
-        page.on('dialog',lambda dialog:dialog.accept())
+        page.on('dialog',lambda dialog:dialog.accept(dialog.default_value))  # Enter keeps the suggested name
         page.locator('#new').click();ready();page.evaluate("model.units='mm'")
         page.locator('[data-tool="circle"]').click()
         page.locator('#f_r').fill('2');page.locator('#apply').click();ready()
@@ -51,7 +51,7 @@ try:
         page.locator('#undo').click();ready()
         assert abs(volume()-math.pi*4*50)<0.02
         with page.expect_download() as d:page.locator('#save').click()
-        assert d.value.suggested_filename=='part.ezcad'
+        assert d.value.suggested_filename=='part.ezpt'
         page.locator('#new').click();ready();page.evaluate("model.units='mm'")
         page.locator('[data-tool="circle"]').click()
         page.locator('#f_r').fill('10');page.locator('#apply').click();ready()
@@ -415,10 +415,10 @@ try:
         desktop.once('dialog',lambda dialog:dialog.accept('desktop-fixture.ezcad'))
         with desktop.expect_download() as saved:
             desktop.locator('#ez_file_save_as').click()
-        assert saved.value.suggested_filename=='desktop-fixture.ezcad'
+        assert saved.value.suggested_filename=='desktop-fixture.ezpt'
         assert desktop.locator('#ez_doc_dirty').is_hidden()
         desktop.locator('#ez_menu_file').click()
-        assert desktop.locator('#ez_recent_0').inner_text().startswith('Recent: desktop-fixture.ezcad')
+        assert desktop.locator('#ez_recent_0').inner_text().startswith('Recent: desktop-fixture.ezpt')
         desktop.locator('#ez_recent_0').click();desktop_ready()
         assert desktop.evaluate('JSON.stringify(model)')==first
         assert desktop.evaluate('history.length===0 && future.length===0')

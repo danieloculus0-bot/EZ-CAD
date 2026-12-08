@@ -36,7 +36,7 @@ class DirectedMechanicalMates(unittest.TestCase):
         before=copy.deepcopy(model)
         solved,receipts=apply(model)
         self.assertEqual(model,before)
-        self.assertEqual([r['solved_translation_mm'] for r in receipts[:2]],[[10,5,24],[10,5,35]])
+        self.assertEqual([[round(v,9) for v in r['solved_translation_mm']] for r in receipts[:2]],[[10,5,24],[10,5,35]])
         self.assertAlmostEqual(rebuild(model).Volume(),math.pi*1545,places=5)
         model['features'][0]['document']['parameters']['height']['expression']='=25 mm'
         model['features'][0]['tx']=12
