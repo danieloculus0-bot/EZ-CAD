@@ -73,6 +73,64 @@ class NativeFairMappingTests(unittest.TestCase):
             self.assertTrue(0<=x0<x1<=792 and 0<=y0<y1<=612)
         self.assertTrue(rows[-1]['metadata']['review_required'])
 
+    def test_group_member_identity_survives_reorder_and_revision(self):
+        from test_drawing_native_export import model
+        part=model()
+        part['features'][0].update(w=50.8,h=25.4)
+        part['features'][-1]['x']=-6.35
+        part['features'].append(dict(part['features'][-1],id='h2',x=6.35))
+        spec=dict(id='group',feature_id='h',role='bore',members=['h','h2'],
+                  at=[3.5,1.1],precision=3,plus=.005,minus=.002)
+        def mapped():
+            return native_rows(execute(dict(model=part,format='DRAWING_PREVIEW',
+                                drawing=dict(scale=1,hole_dimensions=[spec]))))[0]
+        a=mapped()
+        self.assertEqual(len(a),2)
+        self.assertEqual([r['metadata']['native_drawing_id'] for r in a],['group','group'])
+        keys={r['metadata']['member_feature_id']:r['metadata']['native_characteristic_key'] for r in a}
+        self.assertEqual(len(set(keys.values())),2)
+        spec.update(feature_id='h2',members=['h2','h'])
+        for f in part['features'][-2:]:
+            f.update(diameter=5)
+        b=mapped()
+        self.assertEqual({r['metadata']['member_feature_id']:r['metadata']['native_characteristic_key'] for r in b},keys)
+        self.assertEqual([r['metadata']['member_feature_id'] for r in b],['h2','h'])
+        self.assertEqual([r['metadata']['nominal_text'] for r in b],['0.197','0.197'])
+        self.assertEqual([r['metadata']['lower_text'] for r in b],['0.195','0.195'])
+        self.assertEqual([r['metadata']['upper_text'] for r in b],['0.202','0.202'])
+        self.assertTrue(all(r['actual']=='' and r['tooling']=='' for r in b))
+
+    def test_auxiliary_dimension_handoff_uses_native_size_and_identity(self):
+        from test_drawing_rib_benchmark import rib_bracket
+        import math
+        part=rib_bracket()
+        opts=dict(scale=1)
+        initial=execute(dict(model=part,format='DRAWING_PREVIEW',drawing=opts))
+        edge=next(t['edge'] for t in initial['point_targets'] if t['view']=='FRONT'
+                  and t['kind']=='midpoint' and abs(math.dist(*t['edge'])-math.hypot(38.1,25.4))<1e-5)
+        ref=dict(view='FRONT',edge=edge,reverse=False)
+        opts['auxiliary_views']=[dict(kind='inclined',label='A',slot=0,scale=.5,spec=ref)]
+        preview=execute(dict(model=part,format='DRAWING_PREVIEW',drawing=opts))
+        targets=[t for t in preview['point_targets'] if t['view']=='AUXILIARY A' and t['kind']=='endpoint']
+        a=next(t for t in targets if math.dist(*t['edge'])>12.7)
+        b=next(t for t in targets if t['edge']==a['edge'] and t['t']!=a['t'])
+        at=[(a['point'][i]+b['point'][i])/2 for i in (0,1)]
+        opts['point_dimensions']=[dict(id='aux-inspection',view='AUXILIARY A',auxiliary_ref=ref,
+            first=dict(edge=a['edge'],t=a['t']),second=dict(edge=b['edge'],t=b['t']),
+            at=at,direction='aligned',precision=4,plus=.005,minus=.002,notation='stacked')]
+        result=execute(dict(model=part,format='DRAWING_PREVIEW',drawing=opts))
+        rows,excluded=native_rows(result)
+        self.assertEqual(len(rows),1)
+        self.assertEqual(excluded,[])
+        row=rows[0]
+        self.assertEqual(row['metadata']['native_characteristic_key'],'["aux-inspection",null]')
+        self.assertEqual(row['metadata']['nominal_text'],format(math.dist(*a['edge'])/25.4,'.4f'))
+        self.assertEqual(row['metadata']['notation'],'stacked')
+        self.assertTrue(row['reference_location'].startswith('AUXILIARY A'))
+        self.assertEqual(row['actual'],'')
+        self.assertAlmostEqual((row['rect'][0]+row['rect'][2])/144,at[0],places=5)
+        self.assertAlmostEqual((row['rect'][1]+row['rect'][3])/144,at[1],places=5)
+
     def test_basic_reference_suppression_and_conflict(self):
         request = fixture()
         request['drawing']['dimensions'] = [dict(id='ref',axis='X'),

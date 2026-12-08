@@ -3,7 +3,7 @@ from .drawing_hole_references import references
 from .drawing_hole_locations import _center, _datum, AXES
 
 
-def snap_targets(model, pose, projected, transforms, scale, display_mode):
+def snap_targets(model, pose, projected, transforms, scale, display_mode, native_rims=None):
     # A wireframe view does not establish visibility.
     if set(pose) != {'part'} or display_mode == 'wireframe':
         return []
@@ -15,6 +15,8 @@ def snap_targets(model, pose, projected, transforms, scale, display_mode):
             view,p,r=_center(ref,projected)
         except ValueError:
             continue
+        if native_rims is not None:
+            native_rims.setdefault(view,[]).append((ref['feature_id'],ref['role'],p,r))
         edges=[]
         for i,axis in enumerate(AXES[view]):
             for side in ('min','max'):

@@ -1,4 +1,5 @@
 """Real-browser smoke for native snap dimensions; synthetic geometry only."""
+import copy
 import json
 import subprocess
 import sys
@@ -6,7 +7,7 @@ import time
 import urllib.request
 from pathlib import Path
 from xml.etree import ElementTree as ET
-from playwright.sync_api import sync_playwright
+from playwright.sync_api import sync_playwright, expect
 
 ROOT=Path(__file__).resolve().parents[1]
 PORT=18772
@@ -99,6 +100,23 @@ try:
         click([3,2.8])
         editor.locator('[data-point-dimension]').wait_for()
         assert editor.locator('[data-point-dimension] text').text_content()=='0.500 ±0.003'
+        # Native hole center selection must save a persistent feature reference.
+        center=next(r for r in data['point_targets'] if r.get('feature_id')=='h' and r['kind']=='circle_center')
+        answers.extend(['horizontal','3','.005,.002'])
+        editor.get_by_role('button',name='Point dimension',exact=True).click()
+        click(center['point'])
+        click(endpoint['point'])
+        with page.expect_response(lambda r:'/api/drawing' in r.url and r.request.method=='POST') as native:
+            click([3,2.8])
+        assert native.value.ok
+        spec=native.value.request.post_data_json['drawing']['point_dimensions'][-1]
+        assert spec['first']=={'feature_id':'h','role':'bore','t':'circle_center'}
+        assert native.value.json()['dimensions'][-1]['nominal_text']=='0.500'
+        expect(editor.locator('[data-point-dimension]')).to_have_count(2)
+        with page.expect_response(lambda r:'/api/drawing' in r.url and r.request.method=='POST') as undone:
+            editor.get_by_role('button',name='Undo drawing',exact=True).click()
+        assert undone.value.ok
+        expect(editor.locator('[data-point-dimension]')).to_have_count(1)
         # Pick an actual rectangle vertex and the two incident rays.
         top=[r for r in data['point_targets'] if r['view']=='TOP' and r['t'] in (0,1)]
         va,vb=next((a,b) for a in top for b in top
@@ -223,7 +241,7 @@ try:
         svg.wait_for()
         expect(state).to_have_text('No unsaved drawing changes')
         assert editor.locator('[data-angle-dimension]').count()==0
-        loader=editor.locator('input[accept=".json,application/json"]')
+        loader=editor.locator('input[accept=".EZdrw,.json,application/json"]')
         def load_setup(value):
             loader.set_input_files(dict(name='fixture.json',mimeType='application/json',buffer=json.dumps(value).encode()))
         with page.expect_response(lambda r:'/api/drawing' in r.url and r.request.method=='POST') as reopened:
@@ -472,6 +490,602 @@ try:
         import csv,io
         records=list(csv.DictReader(io.StringIO(Path(ev.value.path()).read_text(encoding='utf-8'))))
         assert len(records)==3 and all(r['ACTUAL']=='' for r in records)
+        # Reopen a real mouse-authored dimension against a revised native part.
+        answers.append(True)
+        editor.get_by_role('button',name='Close',exact=True).click()
+        expect(editor).to_have_count(0)
+        prism={'version':1,'units':'in','features':[dict(f) for f in model['features'][:2]]}
+        assert page.evaluate('(m)=>commit(m,null)',prism)
+        with page.expect_response(lambda r:'/api/drawing' in r.url and r.request.method=='POST') as opened:
+            page.get_by_role('button',name='Drawing sheet editor').click()
+        assert opened.value.ok
+        with page.expect_response(lambda r:'/api/drawing' in r.url and r.request.method=='POST') as scaled:
+            editor.get_by_role('combobox',name='Drawing scale').select_option('1')
+        assert scaled.value.ok
+        refs=scaled.value.json()['point_targets']
+        def midpoint(role):
+            return next(r for r in refs if r['view']=='TOP' and r['t']==.5
+                        and r.get('native_edge',{}).get('role')==role)
+        answers.extend(['horizontal','3','.005,.002'])
+        editor.get_by_role('button',name='Point dimension',exact=True).click()
+        click(midpoint(['min','mid'])['point'])
+        click(midpoint(['max','mid'])['point'])
+        with page.expect_response(lambda r:'/api/drawing' in r.url and r.request.method=='POST') as width:
+            click([3,2.8])
+        assert width.value.ok
+        spec=width.value.request.post_data_json['drawing']['point_dimensions'][0]
+        assert all('native_edge' in spec[k] for k in ('first','second'))
+        assert width.value.json()['dimensions'][0]['nominal_text']=='1.000'
+        with page.expect_download() as ev:
+            editor.get_by_role('button',name='Save drawing setup',exact=True).click()
+        prism_setup=json.loads(Path(ev.value.path()).read_text(encoding='utf-8'))
+        editor.get_by_role('button',name='Close',exact=True).click()
+        expect(editor).to_have_count(0)
+        prism['features'][0]['w']=38.1
+        assert page.evaluate('(m)=>commit(m,null)',prism)
+        page.get_by_role('button',name='Drawing sheet editor').click()
+        svg.wait_for()
+        answers.append(True)
+        with page.expect_response(lambda r:'/api/drawing' in r.url and r.request.method=='POST') as revision:
+            load_setup(prism_setup)
+        assert revision.value.ok
+        assert revision.value.request.post_data_json['drawing']['point_dimensions'][0]==spec
+        d=revision.value.json()['dimensions'][0]
+        assert (d['nominal_text'],d['lower_text'],d['upper_text'])==('1.500','1.498','1.505')
+        expect(editor.locator('[data-point-dimension] text')).to_have_text('1.500 +0.005/-0.002')
+        expect(state).to_have_text('Unsaved drawing changes')
+        assert not answers,answers
+        assert not errors,errors
+        # Select the actual slot ends with the mouse, then reopen on a rotated revision.
+        answers.append(True)
+        editor.get_by_role('button',name='Close',exact=True).click()
+        expect(editor).to_have_count(0)
+        slotted={'version':1,'units':'in','features':[
+            dict(prism['features'][0],w=50.8,h=38.1),dict(prism['features'][1]),
+            dict(id='slot',type='sketch',kind='slot',plane='XY',offset=6.35,
+                 x=0,y=0,w=25.4,h=6.35,rotation=0),
+            dict(id='slot-cut',type='extrude',sketch='slot',distance=-6.35,operation='cut')]}
+        assert page.evaluate('(m)=>commit(m,null)',slotted)
+        with page.expect_response(lambda r:'/api/drawing' in r.url and r.request.method=='POST') as opened:
+            page.get_by_role('button',name='Drawing sheet editor').click()
+        assert opened.value.ok
+        with page.expect_response(lambda r:'/api/drawing' in r.url and r.request.method=='POST') as scaled:
+            editor.get_by_role('combobox',name='Drawing scale').select_option('1')
+        assert scaled.value.ok
+        refs=scaled.value.json()['point_targets']
+        origin=scaled.value.json()['view_frames']['TOP']['origin']
+        def slot_end(end,kind):
+            return next(r for r in refs if r['view']=='TOP' and r['kind']==kind
+                        and r.get('native_slot',{}).get('end')==end)
+        for kind,offset,nominal in (('arc_apex',.65,'1.000'),('arc_center',-.65,'0.750')):
+            answers.extend(['aligned','3','.005,.002'])
+            editor.get_by_role('button',name='Point dimension',exact=True).click()
+            click(slot_end('start',kind)['point'])
+            click(slot_end('end',kind)['point'])
+            with page.expect_response(lambda r:'/api/drawing' in r.url and r.request.method=='POST') as dim:
+                click([origin[0],origin[1]+offset])
+            assert dim.value.ok
+            spec=dim.value.request.post_data_json['drawing']['point_dimensions'][-1]
+            assert all('native_slot' in spec[k] for k in ('first','second'))
+            assert dim.value.json()['dimensions'][-1]['nominal_text']==nominal
+        expect(editor.locator('[data-point-dimension]')).to_have_count(2)
+        with page.expect_download() as ev:
+            editor.get_by_role('button',name='Save drawing setup',exact=True).click()
+        slot_setup=json.loads(Path(ev.value.path()).read_text(encoding='utf-8'))
+        editor.get_by_role('button',name='Close',exact=True).click()
+        expect(editor).to_have_count(0)
+        slotted['features'][-2].update(w=31.75,h=9.525,rotation=30)
+        assert page.evaluate('(m)=>commit(m,null)',slotted)
+        page.get_by_role('button',name='Drawing sheet editor').click()
+        svg.wait_for()
+        answers.append(True)
+        with page.expect_response(lambda r:'/api/drawing' in r.url and r.request.method=='POST') as revision:
+            load_setup(slot_setup)
+        assert revision.value.ok
+        assert revision.value.request.post_data_json['drawing']['point_dimensions']==slot_setup['point_dimensions']
+        assert [d['nominal_text'] for d in revision.value.json()['dimensions']]==['1.250','0.875']
+        expect(editor.locator('[data-point-dimension]')).to_have_count(2)
+        assert not answers,answers
+        assert not errors,errors
+        # Suspend without discarding unsaved dimensions, edit the source, and resume.
+        editor.get_by_role('button',name='Edit source model',exact=True).click()
+        expect(editor).to_have_count(0)
+        slotted['features'][-2].update(w=34.925,h=9.525,rotation=30)
+        assert page.evaluate('(m)=>commit(m,null)',slotted)
+        with page.expect_response(lambda r:'/api/drawing' in r.url and r.request.method=='POST') as synced:
+            page.get_by_role('button',name='Drawing sheet editor').click()
+        assert synced.value.ok
+        assert synced.value.request.post_data_json['drawing']['point_dimensions']==slot_setup['point_dimensions']
+        assert [d['nominal_text'] for d in synced.value.json()['dimensions']]==['1.375','1.000']
+        expect(editor.get_by_role('button',name='Export PDF',exact=True)).to_be_enabled()
+        expect(state).to_have_text('Unsaved drawing changes')
+        # Stale geometry cannot silently produce a manufacturing export.
+        editor.get_by_role('button',name='Edit source model',exact=True).click()
+        slotted['features'][-1]['suppressed']=True
+        assert page.evaluate('(m)=>commit(m,null)',slotted)
+        with page.expect_response(lambda r:'/api/drawing' in r.url and r.request.method=='POST') as rejected:
+            page.get_by_role('button',name='Drawing sheet editor').click()
+        assert not rejected.value.ok
+        expect(editor.locator('[data-drawing-source-state]')).to_be_visible()
+        expect(editor.get_by_role('button',name='Export PDF',exact=True)).to_be_disabled()
+        expect(editor.get_by_role('button',name='Save drawing setup',exact=True)).to_be_disabled()
+        editor.get_by_role('button',name='Edit source model',exact=True).click()
+        slotted['features'][-1]['suppressed']=False
+        assert page.evaluate('(m)=>commit(m,null)',slotted)
+        with page.expect_response(lambda r:'/api/drawing' in r.url and r.request.method=='POST') as recovered:
+            page.get_by_role('button',name='Drawing sheet editor').click()
+        assert recovered.value.ok
+        expect(editor.locator('[data-drawing-source-state]')).to_be_hidden()
+        expect(editor.get_by_role('button',name='Export PDF',exact=True)).to_be_enabled()
+        assert not answers,answers
+        assert not errors,errors
+        # Save a linked native drawing and reopen in a fresh browser context.
+        editor.get_by_role('button',name='Edit source model',exact=True).click()
+        slotted['document_id']='a'*32
+        slotted['document_kind']='part'
+        assert page.evaluate('(m)=>commit(m,null)',slotted)
+        with page.expect_response(lambda r:'/api/drawing' in r.url and r.request.method=='POST') as identified:
+            page.get_by_role('button',name='Drawing sheet editor').click()
+        assert identified.value.ok
+        with page.expect_download() as ev:
+            editor.get_by_role('button',name='Save native drawing',exact=True).click()
+        assert ev.value.suggested_filename.endswith('.EZdrw')
+        native=json.loads(Path(ev.value.path()).read_text(encoding='utf-8'))
+        assert native['kind']=='native-drawing' and len(native['drawing_id'])==32
+        assert native['source_link']['document_id']=='a'*32
+        assert native['source_link']['mode']=='document'
+        fresh=browser.new_page(viewport={'width':1440,'height':900},accept_downloads=True)
+        fresh.goto(URL)
+        revised=json.loads(json.dumps(slotted))
+        revised['features'][-2]['w']=38.1
+        assert fresh.evaluate('(m)=>commit(m,null)',revised)
+        fresh.get_by_role('button',name='Drawing sheet editor').click()
+        e2=fresh.locator('#ez-drawing-editor')
+        e2.locator('svg[viewBox="0 0 11 8.5"]').wait_for()
+        inp=e2.locator('input[accept=".EZdrw,.json,application/json"]')
+        def load_native(value):
+            inp.set_input_files(dict(name='fixture.EZdrw',mimeType='application/json',buffer=json.dumps(value).encode()))
+        foreign=json.loads(json.dumps(native))
+        foreign['source_link']['document_id']='b'*32
+        load_native(foreign)
+        expect(e2.get_by_role('status')).to_contain_text('Wrong source document')
+        expect(e2.locator('[data-point-dimension]')).to_have_count(0)
+        with fresh.expect_response(lambda r:'/api/drawing' in r.url and r.request.method=='POST') as linked:
+            load_native(native)
+        assert linked.value.ok
+        assert [d['nominal_text'] for d in linked.value.json()['dimensions']]==['1.500','1.125']
+        assert linked.value.request.post_data_json['drawing']['point_dimensions']==native['point_dimensions']
+        expect(e2.locator('[data-drawing-save-state]')).to_have_text('Unsaved drawing changes')
+        with fresh.expect_download() as ev:
+            e2.get_by_role('button',name='Save native drawing',exact=True).click()
+        updated=json.loads(Path(ev.value.path()).read_text(encoding='utf-8'))
+        assert updated['drawing_id']==native['drawing_id']
+        assert updated['source_link']['document_id']==native['source_link']['document_id']
+        assert updated['source_sha256']!=native['source_sha256']
+        fresh.close()
+        # Standard File Open, no source initially open. Wrong selection must not
+        # replace the current document; a renamed correct source is accepted.
+        direct=browser.new_page(viewport={'width':1440,'height':900},accept_downloads=True)
+        direct.goto(URL)
+        direct.locator('#file').set_input_files(dict(name='drawing.EZdrw',mimeType='application/json',buffer=json.dumps(native).encode()))
+        locator=direct.get_by_role('dialog',name='Locate drawing source')
+        expect(locator).to_be_visible()
+        wrong=dict(revised,document_id='b'*32)
+        source_input=locator.locator('input[type=file]')
+        source_input.set_input_files(dict(name='wrong.EZpt',mimeType='application/json',buffer=json.dumps(wrong).encode()))
+        expect(locator.get_by_role('status')).to_contain_text('Wrong source document')
+        assert direct.evaluate('model.features.length')==0
+        with direct.expect_response(lambda r:'/api/drawing' in r.url and r.request.method=='POST') as direct_open:
+            source_input.set_input_files(dict(name='renamed-part.EZpt',mimeType='application/json',buffer=json.dumps(revised).encode()))
+        assert direct_open.value.ok
+        assert [d['nominal_text'] for d in direct_open.value.json()['dimensions']]==['1.500','1.125']
+        expect(locator).to_have_count(0)
+        e3=direct.locator('#ez-drawing-editor')
+        expect(e3.locator('[data-point-dimension]')).to_have_count(2)
+        direct.on('dialog',lambda d:d.accept())
+        e3.get_by_role('button',name='Close',exact=True).click()
+        expect(e3).to_have_count(0)
+        # The already-open source is selected without another file picker.
+        with direct.expect_response(lambda r:'/api/drawing' in r.url and r.request.method=='POST') as direct_again:
+            direct.locator('#file').set_input_files(dict(name='drawing.EZdrw',mimeType='application/json',buffer=json.dumps(native).encode()))
+        assert direct_again.value.ok
+        expect(locator).to_have_count(0)
+        expect(e3.locator('[data-point-dimension]')).to_have_count(2)
+        # Replace the native slot-cut feature, making both dimensions stale.
+        e3.get_by_role('button',name='Edit source model',exact=True).click()
+        replacement=json.loads(json.dumps(revised))
+        replacement['features'][-1]['id']='replacement-slot'
+        assert direct.evaluate('(m)=>commit(m,null)',replacement)
+        with direct.expect_response(lambda r:'/api/drawing' in r.url and r.request.method=='POST') as broken:
+            direct.get_by_role('button',name='Drawing sheet editor').click()
+        assert not broken.value.ok
+        expect(e3.get_by_role('button',name='Export PDF',exact=True)).to_be_disabled()
+        expect(e3.locator('[data-drawing-source-state]')).to_contain_text('2 dimension(s), 4 broken point reference(s)')
+        expect(e3.locator('[data-broken-reference]')).to_have_count(2)
+        with direct.expect_response(lambda r:'/api/drawing' in r.url and r.request.method=='POST') as repair_data:
+            e3.locator('[data-broken-reference]').first.dblclick()
+        assert repair_data.value.ok
+        repair=e3.get_by_role('dialog',name='Repair dimension references')
+        expect(repair).to_be_visible()
+        expect(repair.locator('[data-repair-issues] li')).to_have_count(4)
+        expect(repair.get_by_label('Reference to replace').locator('option:checked')).to_contain_text('BROKEN')
+        # Cancelling is non-destructive and leaves export locked.
+        repair.get_by_role('button',name='Cancel repair').click()
+        expect(repair).to_have_count(0)
+        expect(e3.get_by_role('button',name='Export PDF',exact=True)).to_be_disabled()
+        with direct.expect_response(lambda r:'/api/drawing' in r.url and r.request.method=='POST') as repair_data:
+            e3.get_by_role('button',name='Repair dimension references',exact=True).click()
+        assert repair_data.value.ok
+        targets=repair_data.value.json()['point_targets']
+        repair_svg=repair.locator('[data-repair-projection]')
+        original_dims=native['point_dimensions']
+        for i,spec in enumerate(original_dims):
+            repair.get_by_label('Dimension to repair').select_option(spec['id'])
+            for key in ('first','second'):
+                repair.get_by_label('Reference to replace').select_option(key)
+                old=spec[key]
+                target=next(t for t in targets if t.get('native_slot',{}).get('end')==old['native_slot']['end']
+                            and t['kind']==old['t'])
+                xy=repair_svg.evaluate('(s,p)=>{const q=new DOMPoint(...p).matrixTransform(s.getScreenCTM());return [q.x,q.y]}',target['point'])
+                direct.mouse.click(*xy)
+            if i==0:
+                # One repaired dimension is insufficient; full validation
+                # rejects the transaction and the remaining repair can continue.
+                with direct.expect_response(lambda r:'/api/drawing' in r.url and r.request.method=='POST') as partial:
+                    repair.get_by_role('button',name='Apply repaired references').click()
+                assert not partial.value.ok
+                expect(repair.get_by_role('status')).to_contain_text('Repair not accepted')
+        with direct.expect_response(lambda r:'/api/drawing' in r.url and r.request.method=='POST') as repaired:
+            repair.get_by_role('button',name='Apply repaired references').click()
+        assert repaired.value.ok
+        expect(repair).to_have_count(0)
+        expect(e3.locator('[data-broken-reference]')).to_have_count(0)
+        expect(e3.get_by_role('button',name='Export PDF',exact=True)).to_be_enabled()
+        for old,new in zip(original_dims,repaired.value.request.post_data_json['drawing']['point_dimensions']):
+            assert {k:v for k,v in old.items() if k not in ('first','second')}=={k:v for k,v in new.items() if k not in ('first','second')}
+            assert all(new[k]['native_slot']['extrusion']=='replacement-slot' for k in ('first','second'))
+        assert [d['nominal_text'] for d in repaired.value.json()['dimensions']]==['1.500','1.125']
+        # Reopen the unrepaired native file from the standard File Open command
+        # with the changed linked model already open. Recovery must not depend
+        # on a prior valid drawing preview.
+        e3.get_by_role('button',name='Close',exact=True).click()
+        expect(e3).to_have_count(0)
+        with direct.expect_response(lambda r:'/api/drawing' in r.url and r.request.method=='POST') as failed_open:
+            direct.locator('#file').set_input_files(dict(name='drawing.EZdrw',mimeType='application/json',buffer=json.dumps(native).encode()))
+        assert not failed_open.value.ok
+        expect(e3.locator('[data-recovery-preview]')).to_be_visible()
+        expect(e3.locator('[data-drawing-source-state]')).to_contain_text('RECOVERY SESSION')
+        expect(e3.locator('[data-broken-reference]')).to_have_count(2)
+        expect(e3.get_by_role('button',name='Save native drawing',exact=True)).to_be_disabled()
+        expect(e3.get_by_role('button',name='Export native FAI',exact=True)).to_be_disabled()
+        e3.get_by_role('button',name='Repair all drawing references',exact=True).click()
+        hub=e3.get_by_role('dialog',name='Repair drawing references')
+        with direct.expect_response(lambda r:'/api/drawing' in r.url and r.request.method=='POST') as current:
+            hub.get_by_role('button',name='Stage point reference repair').click()
+        assert current.value.ok
+        repair=e3.get_by_role('dialog',name='Repair dimension references')
+        targets=current.value.json()['point_targets']
+        for spec in original_dims:
+            repair.get_by_label('Dimension to repair').select_option(spec['id'])
+            for key in ('first','second'):
+                repair.get_by_label('Reference to replace').select_option(key)
+                old=spec[key]
+                target=next(t for t in targets if t['view']==spec['view'] and
+                            t.get('native_slot',{}).get('end')==old['native_slot']['end'] and t['t']==old['t'])
+                xy=repair.locator('[data-repair-projection]').evaluate('(s,p)=>{const q=new DOMPoint(...p).matrixTransform(s.getScreenCTM());return [q.x,q.y]}',target['point'])
+                direct.mouse.click(*xy)
+        repair.get_by_role('button',name='Stage repaired point references').click()
+        with direct.expect_response(lambda r:'/api/drawing' in r.url and r.request.method=='POST') as recovered:
+            hub.get_by_role('button',name='Validate and apply all repairs').click()
+        assert recovered.value.ok
+        expect(e3.locator('[data-recovery-preview]')).to_have_count(0)
+        expect(e3.get_by_role('button',name='Save native drawing',exact=True)).to_be_enabled()
+        with direct.expect_download() as saved:
+            e3.get_by_role('button',name='Save native drawing',exact=True).click()
+        recovered_doc=json.loads(Path(saved.value.path()).read_text(encoding='utf-8'))
+        assert recovered_doc['drawing_id']==native['drawing_id']
+        assert recovered_doc['source_link']['document_id']==native['source_link']['document_id']
+        assert recovered_doc['source_sha256']!=native['source_sha256']
+        assert [d['id'] for d in recovered_doc['point_dimensions']]==[d['id'] for d in original_dims]
+        for old,new in zip(original_dims,recovered_doc['point_dimensions']):
+            assert {k:v for k,v in old.items() if k not in ('first','second')}=={k:v for k,v in new.items() if k not in ('first','second')}
+            assert all(new[k]['native_slot']['extrusion']=='replacement-slot' for k in ('first','second'))
+        direct.close()
+        # Native hole replacement: preserve an authored diameter and baseline.
+        hp=browser.new_page(viewport={'width':1440,'height':900},accept_downloads=True)
+        hp.goto(URL)
+        plate=json.loads(json.dumps(model))
+        assert hp.evaluate('(m)=>commit(m,null)',plate)
+        hp.get_by_role('button',name='Drawing sheet editor').click()
+        he=hp.locator('#ez-drawing-editor')
+        hs=he.locator('svg[viewBox="0 0 11 8.5"]')
+        hs.wait_for()
+        with hp.expect_response(lambda r:'/api/drawing' in r.url and r.request.method=='POST') as sized:
+            he.get_by_label('Drawing scale').select_option('1')
+        hd=sized.value.json()
+        setup=dict(version=1,kind='drawing-setup',sheet='A',scale=1,display_mode='visible',
+            title_block=hd['title_block'],item_ledger=hd['item_ledger'],dimensions=[],
+            hole_dimensions=[dict(id='diameter',feature_id='h',role='bore',at=[4,1.1],precision=3,plus=.005,minus=.002)],
+            hole_locations=[dict(id='baseline',feature_id='h',role='bore',kind='baseline',axis='X',datum='min',line_in=2.8,precision=3,plus=.003,minus=.003)])
+        hp.on('dialog',lambda d:d.accept())
+        with hp.expect_response(lambda r:'/api/drawing' in r.url and r.request.method=='POST') as initial:
+            he.locator('input[accept=".EZdrw,.json,application/json"]').set_input_files(dict(name='holes.json',mimeType='application/json',buffer=json.dumps(setup).encode()))
+        assert initial.value.ok
+        he.get_by_role('button',name='Edit source model',exact=True).click()
+        plate['features'][-1]['id']='replacement-hole'
+        assert hp.evaluate('(m)=>commit(m,null)',plate)
+        with hp.expect_response(lambda r:'/api/drawing' in r.url and r.request.method=='POST') as broken:
+            hp.get_by_role('button',name='Drawing sheet editor').click()
+        assert not broken.value.ok
+        expect(he.locator('[data-broken-hole-reference]')).to_have_count(2)
+        with hp.expect_response(lambda r:'/api/drawing' in r.url and r.request.method=='POST') as repair_data:
+            he.locator('[data-broken-hole-reference]').first.dblclick()
+        assert repair_data.value.ok
+        hr=he.get_by_role('dialog',name='Repair hole references')
+        expect(hr.locator('[data-hole-repair-issues] li')).to_have_count(2)
+        rim=next(t for t in repair_data.value.json()['snap_targets'] if t['feature_id']=='replacement-hole')
+        projection=hr.locator('[data-hole-repair-projection]')
+        xy=projection.evaluate('(s,p)=>{const q=new DOMPoint(...p).matrixTransform(s.getScreenCTM());return [q.x,q.y]}',rim['center'])
+        for ident in ('diameter','baseline'):
+            hr.get_by_label('Hole dimension to repair').select_option(ident)
+            hr.get_by_label('Hole reference to replace').select_option('feature_id')
+            hp.mouse.click(*xy)
+        with hp.expect_response(lambda r:'/api/drawing' in r.url and r.request.method=='POST') as repaired:
+            hr.get_by_role('button',name='Apply repaired hole references').click()
+        assert repaired.value.ok
+        for field in ('hole_dimensions','hole_locations'):
+            assert repaired.value.request.post_data_json['drawing'][field]==[dict(setup[field][0],feature_id='replacement-hole')]
+        expect(he.locator('[data-broken-hole-reference]')).to_have_count(0)
+        expect(he.get_by_role('button',name='Export PDF',exact=True)).to_be_enabled()
+        # Second revision breaks both an authored hole and its point dimension.
+        data=repaired.value.json()
+        refs=[t for t in data['point_targets'] if t.get('feature_id')=='replacement-hole']
+        left=next(t for t in refs if t['kind']=='tangent_left')
+        right=next(t for t in refs if t['kind']=='tangent_right')
+        setup['hole_dimensions']=[dict(setup['hole_dimensions'][0],feature_id='replacement-hole')]
+        setup['hole_locations']=[dict(setup['hole_locations'][0],feature_id='replacement-hole')]
+        setup['point_dimensions']=[dict(id='rim-width',view=left['view'],direction='horizontal',
+            first=dict(feature_id=left['feature_id'],role=left['role'],t=left['t']),
+            second=dict(feature_id=right['feature_id'],role=right['role'],t=right['t']),
+            at=[left['point'][0],left['point'][1]+.4],precision=3,plus=.002,minus=.001)]
+        with hp.expect_response(lambda r:'/api/drawing' in r.url and r.request.method=='POST') as loaded:
+            he.locator('input[accept=".EZdrw,.json,application/json"]').set_input_files(dict(name='mixed.json',mimeType='application/json',buffer=json.dumps(setup).encode()))
+        assert loaded.value.ok
+        he.get_by_role('button',name='Edit source model',exact=True).click()
+        plate['features'][-1]['id']='replacement-two'
+        assert hp.evaluate('(m)=>commit(m,null)',plate)
+        with hp.expect_response(lambda r:'/api/drawing' in r.url and r.request.method=='POST') as stale:
+            hp.get_by_role('button',name='Drawing sheet editor').click()
+        assert not stale.value.ok
+        he.get_by_role('button',name='Repair all drawing references',exact=True).click()
+        hub=he.get_by_role('dialog',name='Repair drawing references')
+        with hp.expect_response(lambda r:'/api/drawing' in r.url and r.request.method=='POST') as holes:
+            hub.get_by_role('button',name='Stage hole reference repair').click()
+        assert holes.value.ok
+        hr=he.get_by_role('dialog',name='Repair hole references')
+        rim=next(t for t in holes.value.json()['snap_targets'] if t['feature_id']=='replacement-two')
+        xy=hr.locator('[data-hole-repair-projection]').evaluate('(s,p)=>{const q=new DOMPoint(...p).matrixTransform(s.getScreenCTM());return [q.x,q.y]}',rim['center'])
+        for ident in ('diameter','baseline'):
+            hr.get_by_label('Hole dimension to repair').select_option(ident)
+            hr.get_by_label('Hole reference to replace').select_option('feature_id')
+            hp.mouse.click(*xy)
+        hr.get_by_role('button',name='Stage repaired hole references').click()
+        expect(he.get_by_role('button',name='Export PDF',exact=True)).to_be_disabled()
+        with hp.expect_response(lambda r:'/api/drawing' in r.url and r.request.method=='POST') as points:
+            hub.get_by_role('button',name='Stage point reference repair').click()
+        assert points.value.ok
+        pr=he.get_by_role('dialog',name='Repair dimension references')
+        for field,kind in (('first','tangent_left'),('second','tangent_right')):
+            target=next(t for t in points.value.json()['point_targets'] if t.get('feature_id')=='replacement-two' and t['kind']==kind)
+            pr.get_by_label('Reference to replace').select_option(field)
+            xy=pr.locator('[data-repair-projection]').evaluate('(s,p)=>{const q=new DOMPoint(...p).matrixTransform(s.getScreenCTM());return [q.x,q.y]}',target['point'])
+            hp.mouse.click(*xy)
+        pr.get_by_role('button',name='Stage repaired point references').click()
+        with hp.expect_response(lambda r:'/api/drawing' in r.url and r.request.method=='POST') as all_fixed:
+            hub.get_by_role('button',name='Validate and apply all repairs').click()
+        assert all_fixed.value.ok
+        submitted=all_fixed.value.request.post_data_json['drawing']
+        for field in ('hole_dimensions','hole_locations'):
+            assert submitted[field]==[dict(setup[field][0],feature_id='replacement-two')]
+        expected=copy.deepcopy(setup['point_dimensions'][0])
+        for key in ('first','second'):expected[key]['feature_id']='replacement-two'
+        assert submitted['point_dimensions']==[expected]
+        expect(he.get_by_role('button',name='Export PDF',exact=True)).to_be_enabled()
+        hp.close()
+        # Select a native hole center as a persistent section cut.
+        sp=browser.new_page(viewport={'width':1440,'height':900},accept_downloads=True)
+        sp.goto(URL)
+        section_model=copy.deepcopy(model)
+        assert sp.evaluate('(m)=>commit(m,null)',section_model)
+        sp.get_by_role('button',name='Drawing sheet editor').click()
+        se=sp.locator('#ez-drawing-editor');ss=se.locator('svg[viewBox="0 0 11 8.5"]')
+        ss.wait_for()
+        with sp.expect_response(lambda r:'/api/drawing' in r.url and r.request.method=='POST') as scaled:
+            se.get_by_label('Drawing scale').select_option('1')
+        assert scaled.value.ok
+        target=next(t for t in scaled.value.json()['point_targets'] if t.get('feature_id')=='h' and t['kind']=='circle_center')
+        se.get_by_role('button',name='Section A-A',exact=True).click()
+        se.get_by_label('Section direction').select_option('FRONT')
+        assert se.get_by_label('Link section to native geometry').is_checked()
+        xy=ss.evaluate('(s,p)=>{const q=new DOMPoint(...p).matrixTransform(s.getScreenCTM());return [q.x,q.y]}',target['point'])
+        sp.mouse.move(*xy)
+        expect(se.locator('[data-linked-section-witness]')).to_be_visible()
+        with sp.expect_response(lambda r:'/api/drawing' in r.url and r.request.method=='POST') as cut:
+            sp.mouse.click(*xy)
+        assert cut.value.ok
+        linked=cut.value.json()['section']
+        assert linked['source_reference']=={k:target[k] for k in ('feature_id','role','t')}
+        se.get_by_role('button',name='Edit source model',exact=True).click()
+        section_model['features'][-1]['y']=2.54
+        assert sp.evaluate('(m)=>commit(m,null)',section_model)
+        with sp.expect_response(lambda r:'/api/drawing' in r.url and r.request.method=='POST') as moved_section:
+            sp.get_by_role('button',name='Drawing sheet editor').click()
+        assert moved_section.value.ok
+        assert abs(moved_section.value.json()['section']['offset_in']-.1)<1e-7
+        assert moved_section.value.json()['section']['source_reference']==linked['source_reference']
+        se.get_by_role('button',name='Edit source model',exact=True).click()
+        section_model['features'][-1]['id']='replacement-cut-hole'
+        assert sp.evaluate('(m)=>commit(m,null)',section_model)
+        with sp.expect_response(lambda r:'/api/drawing' in r.url and r.request.method=='POST') as stale:
+            sp.get_by_role('button',name='Drawing sheet editor').click()
+        assert not stale.value.ok
+        expect(se.get_by_role('button',name='Export PDF',exact=True)).to_be_disabled()
+        se.get_by_role('button',name='Repair all drawing references',exact=True).click()
+        hub=se.get_by_role('dialog',name='Repair drawing references')
+        with sp.expect_response(lambda r:'/api/drawing' in r.url and r.request.method=='POST') as repair:
+            hub.get_by_role('button',name='Stage section reference repair').click()
+        assert repair.value.ok
+        target=next(t for t in repair.value.json()['point_targets'] if t.get('feature_id')=='replacement-cut-hole' and t['kind']=='circle_center')
+        sr=se.get_by_role('dialog',name='Repair section references')
+        xy=sr.locator('[data-section-repair-projection]').evaluate('(s,p)=>{const q=new DOMPoint(...p).matrixTransform(s.getScreenCTM());return [q.x,q.y]}',target['point'])
+        sp.mouse.click(*xy)
+        sr.get_by_role('button',name='Stage repaired section reference').click()
+        with sp.expect_response(lambda r:'/api/drawing' in r.url and r.request.method=='POST') as fixed:
+            hub.get_by_role('button',name='Validate and apply all repairs').click()
+        assert fixed.value.ok
+        assert fixed.value.json()['section']['source_reference']['feature_id']=='replacement-cut-hole'
+        assert abs(fixed.value.json()['section']['offset_in']-.1)<1e-7
+        expect(se.get_by_role('button',name='Export PDF',exact=True)).to_be_enabled()
+        sp.close()
+        # Construction reference recovery retains the derived circle and its
+        # authored diameter instead of deleting either after a feature change.
+        cp=browser.new_page(viewport={'width':1440,'height':900},accept_downloads=True)
+        cp.goto(URL)
+        cm=copy.deepcopy(model);cm['features']=cm['features'][:2]
+        assert cp.evaluate('(m)=>commit(m,null)',cm)
+        cp.get_by_role('button',name='Drawing sheet editor').click()
+        ce=cp.locator('#ez-drawing-editor')
+        ce.locator('svg[viewBox="0 0 11 8.5"]').wait_for()
+        with cp.expect_response(lambda r:'/api/drawing' in r.url and r.request.method=='POST') as cr:
+            ce.get_by_label('Drawing scale').select_option('1')
+        assert cr.value.ok
+        data=cr.value.json()
+        upper=next(t for t in data['point_targets'] if t['view']=='TOP' and t['kind']=='midpoint'
+                   and t.get('native_edge',{}).get('role')==['mid','max'])
+        origin=data['view_frames']['TOP']['origin']
+        construction=dict(id='linked-circle',view='TOP',kind='construction_circle',
+                          refs=[dict(point_in=[0,0]),dict(native_edge=upper['native_edge'],t=.5)])
+        dimension=dict(id='linked-diameter',view='TOP',direction='circle_diameter',
+                       first=dict(sketch='linked-circle',t=1),second=dict(sketch='linked-circle',t=2),
+                       at=[origin[0],origin[1]+.7],plus=.005,minus=.002)
+        setup=dict(version=1,kind='drawing-setup',sheet='A',scale=1,display_mode='visible',
+                   title_block=data['title_block'],item_ledger=data['item_ledger'],dimensions=[],
+                   drawing_sketch=[construction],point_dimensions=[dimension])
+        cp.on('dialog',lambda d:d.accept())
+        with cp.expect_response(lambda r:'/api/drawing' in r.url and r.request.method=='POST') as loaded:
+            ce.locator('input[accept=".EZdrw,.json,application/json"]').set_input_files(dict(name='construction.json',mimeType='application/json',buffer=json.dumps(setup).encode()))
+        assert loaded.value.ok
+        assert loaded.value.json()['dimensions'][0]['nominal_text']=='0.500'
+        ce.get_by_role('button',name='Edit source model',exact=True).click()
+        cm['features'][0]['h']=19.05;cm['features'][1]['id']='new-construction-body'
+        assert cp.evaluate('(m)=>commit(m,null)',cm)
+        with cp.expect_response(lambda r:'/api/drawing' in r.url and r.request.method=='POST') as stale:
+            cp.get_by_role('button',name='Drawing sheet editor').click()
+        assert not stale.value.ok
+        expect(ce.get_by_role('button',name='Export PDF',exact=True)).to_be_disabled()
+        ce.get_by_role('button',name='Repair all drawing references',exact=True).click()
+        hub=ce.get_by_role('dialog',name='Repair drawing references')
+        with cp.expect_response(lambda r:'/api/drawing' in r.url and r.request.method=='POST') as repair:
+            hub.get_by_role('button',name='Stage construction reference repair').click()
+        assert repair.value.ok
+        target=next(t for t in repair.value.json()['point_targets'] if t['view']=='TOP' and t['kind']=='midpoint'
+                    and t.get('native_edge',{}).get('role')==['mid','max'])
+        rr=ce.get_by_role('dialog',name='Repair construction references')
+        xy=rr.locator('[data-construction-repair-projection]').evaluate('(s,p)=>{const q=new DOMPoint(...p).matrixTransform(s.getScreenCTM());return [q.x,q.y]}',target['point'])
+        cp.mouse.click(*xy)
+        rr.get_by_role('button',name='Stage repaired construction references').click()
+        with cp.expect_response(lambda r:'/api/drawing' in r.url and r.request.method=='POST') as repaired:
+            hub.get_by_role('button',name='Validate and apply all repairs').click()
+        assert repaired.value.ok
+        assert repaired.value.request.post_data_json['drawing']['point_dimensions']==[dimension]
+        assert repaired.value.json()['dimensions'][0]['nominal_text']=='0.750'
+        assert repaired.value.json()['dimensions'][0]['id']=='linked-diameter'
+        expect(ce.get_by_role('button',name='Export PDF',exact=True)).to_be_enabled()
+        cp.close()
+        # Cursor placement and independent projected-view alignment.
+        vp=browser.new_page(viewport={'width':1440,'height':900},accept_downloads=True)
+        vp.goto(URL)
+        assert vp.evaluate('(m)=>commit(m,null)',model)
+        vp.get_by_role('button',name='Drawing sheet editor').click()
+        ve=vp.locator('#ez-drawing-editor')
+        vs=ve.locator('svg[viewBox="0 0 11 8.5"]')
+        vs.wait_for()
+        with vp.expect_response(lambda r:'/api/drawing' in r.url and r.request.method=='POST') as initial:
+            ve.get_by_label('Drawing scale').select_option('1')
+        frames=initial.value.json()['view_frames']
+        def cursor(point):
+            return vs.evaluate('(s,p)=>{const q=new DOMPoint(...p).matrixTransform(s.getScreenCTM());return [q.x,q.y]}',point)
+        ve.get_by_role('button',name='Place base view',exact=True).click()
+        ve.get_by_label('Base orientation').select_option('FRONT')
+        x,y=frames['FRONT']['center']
+        xy=cursor([x+.2,y+.1])
+        vp.mouse.move(*xy)
+        expect(ve.locator('[data-view-placement-preview] polyline').first).to_be_visible()
+        with vp.expect_response(lambda r:'/api/drawing' in r.url and r.request.method=='POST') as base_placed:
+            vp.mouse.click(*xy)
+        assert base_placed.value.ok
+        data=base_placed.value.json()
+        assert data['view_alignment']=={'base':'FRONT','breaks':[]}
+        frames=data['view_frames']
+        assert abs(frames['TOP']['origin'][0]-frames['FRONT']['origin'][0])<1e-5
+        assert abs(frames['RIGHT']['origin'][1]-frames['FRONT']['origin'][1])<1e-5
+        ve.get_by_role('button',name='Place projected view',exact=True).click()
+        ve.get_by_label('Projection parent').select_option('FRONT')
+        x,y=frames['TOP']['center']
+        xy=cursor([x+.3,y+.2])
+        with vp.expect_response(lambda r:'/api/drawing' in r.url and r.request.method=='POST') as top_placed:
+            vp.mouse.click(*xy)
+        assert top_placed.value.ok
+        frames=top_placed.value.json()['view_frames']
+        assert abs(frames['TOP']['origin'][0]-frames['FRONT']['origin'][0])<1e-5
+        ve.locator('[data-drawing-node="view:TOP"]').click(button='right')
+        with vp.expect_response(lambda r:'/api/drawing' in r.url and r.request.method=='POST') as broken:
+            ve.get_by_role('button',name='Break TOP / FRONT alignment',exact=True).click()
+        assert broken.value.ok
+        assert broken.value.json()['view_alignment']['breaks']==['TOP']
+        label=ve.locator('[data-view-handle=TOP]')
+        rect=label.bounding_box()
+        vp.mouse.move(rect['x']+rect['width']/2,rect['y']+rect['height']/2)
+        vp.mouse.down()
+        vp.mouse.move(rect['x']+rect['width']/2+20,rect['y']+rect['height']/2,steps=6)
+        with vp.expect_response(lambda r:'/api/drawing' in r.url and r.request.method=='POST') as moved:
+            vp.mouse.up()
+        assert moved.value.ok
+        f=moved.value.json()['view_frames']
+        assert abs(f['TOP']['origin'][0]-f['FRONT']['origin'][0])>.05
+        # Explicitly switch to free placement, remove views, and add a projection
+        # back on the far side of the original fixed TOP drawing region.
+        with vp.expect_response(lambda r:'/api/drawing' in r.url and r.request.method=='POST') as flexible:
+            ve.get_by_role('button',name='Flexible sheet layout',exact=True).click()
+        assert flexible.value.ok
+        for name in ('TOP','RIGHT','ISO'):
+            ve.locator('[data-drawing-node="view:'+name+'"]').click(button='right')
+            with vp.expect_response(lambda r:'/api/drawing' in r.url and r.request.method=='POST') as removed:
+                ve.get_by_role('button',name='Remove drawing view',exact=True).click()
+            assert removed.value.ok
+            expect(ve.locator('[data-view-handle="'+name+'"]')).to_have_count(0)
+        assert removed.value.json()['view_alignment']['visible']==['FRONT']
+        ve.get_by_role('button',name='Place base view',exact=True).click()
+        ve.get_by_label('Base orientation').select_option('FRONT')
+        xy=cursor([7.4,4.2])
+        vp.mouse.move(*xy)
+        with vp.expect_response(lambda r:'/api/drawing' in r.url and r.request.method=='POST') as freely:
+            vp.mouse.click(*xy)
+        assert freely.value.ok
+        assert abs(freely.value.json()['view_frames']['FRONT']['center'][0]-7.4)<.04
+        ve.get_by_role('button',name='Place projected view',exact=True).click()
+        ve.get_by_label('Projection parent').select_option('FRONT')
+        xy=cursor([7.4,1.8])
+        vp.mouse.move(*xy)
+        expect(ve.locator('[data-view-placement-preview] polyline').first).to_be_visible()
+        with vp.expect_response(lambda r:'/api/drawing' in r.url and r.request.method=='POST') as added:
+            vp.mouse.click(*xy)
+        assert added.value.ok
+        frames=added.value.json()['view_frames']
+        assert set(frames)=={'TOP','FRONT'}
+        assert abs(frames['TOP']['origin'][0]-frames['FRONT']['origin'][0])<1e-5
+        assert frames['TOP']['center'][0]>7
+        vp.close()
         browser.close()
         print('PASS: real browser rim, point and angular snapping, edit, Escape, physical labels, explicit setup and SVG export')
 finally:

@@ -53,6 +53,8 @@ const fingerprint=m=>JSON.stringify(m);
 const documents=[{id:uid(),name:documentName,saved:fingerprint(model),model:null}];
 let active=documents[0], pending=0, changing=false, menuOpen=null;
 const recent=[]; // Only explicitly opened or saved documents, never autosaved drafts.
+// Drawing sessions bind to this tab, not its filename or current selection.
+window.ezDrawingSourceState=()=>({id:active.id,ready:!changing&&!pending&&!draft});
 function dirty(doc=active){
     return fingerprint(doc===active?model:doc.model)!==doc.saved;
 }
@@ -112,18 +114,37 @@ async function openTab(next,name,source=null){
     }finally{changing=false;refresh()}
 }
 function newTab(){return openTab(empty(),'Untitled part')}
-function openFile(){if(!blocked())$('file').click()}
+function openFile(){if(!blocked()){$('file').accept='.ezcad,.json,.EZpt,.EZasm,.EZdrw';$('file').click()}}
 async function readFile(file,name=file.name){
     if(blocked())return;
     changing=true;status('Opening document…');refresh();
     let next;
     try{next=JSON.parse(await file.text())}catch(e){status(e.message,true);return}
     finally{changing=false;refresh()}
+    if(next?.kind==='native-drawing'||/\.ezdrw$/i.test(name)){
+        if(typeof window.ezOpenNativeDrawing!=='function'){status('Drawing editor unavailable',true);return;}
+        await window.ezOpenNativeDrawing(next,name);return;
+    }
     await openTab(next,name,file);
 }
+window.ezDrawingLocateSource=async matches=>{
+    if(blocked())return 'blocked';
+    const original=active,originalModel=model, tabs=documents.slice();
+    const hits=[];
+    for(const doc of tabs)if(await matches(doc===active?model:doc.model))hits.push(doc);
+    if(active!==original||model!==originalModel||tabs.length!==documents.length||tabs.some((d,i)=>documents[i]!==d)||blocked())return 'blocked';
+    if(hits.length!==1)return hits.length?'ambiguous':'missing';
+    if(hits[0]!==active){snapshot();install(hits[0]);}
+    return 'found';
+};
+window.ezDrawingOpenSource=async (next,name,file)=>{
+    if(blocked())return false;
+    return await openTab(next,name,file);
+};
 function closeTab(doc){
     if(blocked())return;
     if(dirty(doc)&&!confirm('Close '+(doc===active?documentName:doc.name)+' without saving its changes?'))return;
+    if(window.ezDrawingBeforeSourceClose?.(doc.id)===false)return;
     if(doc!==active){documents.splice(documents.indexOf(doc),1);refresh();return}
     if(documents.length===1){
         // Keep the last tab intact if an empty document cannot be generated.
