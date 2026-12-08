@@ -29,3 +29,37 @@ class Advanced(unittest.TestCase):
         for kind,area in [('ellipse',math.pi*10*5),('slot',10*10+math.pi*25)]:
             s=dict(type='sketch',id='a',kind=kind,x=2,y=3,w=20,h=10,rotation=30)
             self.assertAlmostEqual(rebuild(model(s,dict(type='extrude',id='e',sketch='a',distance=10))).Volume(),area*10)
+
+    def test_open_sketch_rib_and_parent_edit(self):
+        import json
+        base=[dict(type='sketch',id='base',kind='rectangle',x=0,y=0,w=40,h=20),
+              dict(type='extrude',id='plate',sketch='base',distance=5)]
+        line=dict(type='sketch',id='guide',kind='open_line',plane='XY',offset=5,points=[[-10,0],[10,0]])
+        rib=dict(type='rib',id='rib',sketch='guide',thickness=2,distance=8)
+        m=model(*base,line,rib)
+        for length in (20,30):
+            line['points'][1][0]=length-10
+            shape=rebuild(json.loads(json.dumps(m)))
+            self.assertTrue(shape.isValid())
+            self.assertEqual(len(shape.Solids()),1)
+            self.assertAlmostEqual(shape.Volume(),4000+length*2*8)
+        with self.assertRaisesRegex(ValueError,'Open sketch'):
+            rebuild(model(line,dict(type='extrude',id='bad',sketch='guide',distance=5)))
+        line['points']=[[0,0],[0,0]]
+        with self.assertRaisesRegex(ValueError,'distinct'):
+            rebuild(m)
+
+    def test_sweep_path_guides_and_regeneration(self):
+        from ezcad.kernel import preview
+        import json
+        p=path('p',[[0,0,0],[0,0,20],[15,0,40],[30,0,45]],'spline')
+        a=circle('a',2)
+        a.update(x=7,y=3)
+        receipt=preview(model(a,p))
+        self.assertGreaterEqual(len(receipt['path_guides']['p']),96)
+        self.assertIsNone(receipt['properties'])
+        for length in (20,40):
+            guide=path('p',[[0,0,0],[0,0,length]])
+            m=json.loads(json.dumps(model(a,guide,sweep())))
+            self.assertAlmostEqual(rebuild(m).Volume(),math.pi*4*length)
+            self.assertEqual(preview(m)['path_guides']['p'],guide['path'])

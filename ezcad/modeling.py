@@ -39,9 +39,44 @@ def hole_tool(f):
     elif kind!='plain': raise ValueError('Unsupported hole type')
     return tool
 
-def copies(f,tool):
-    t=f['type']; a=axis(f.get('axis','X'))
+def pattern_geometry_axis(obj):
+    """Extract an exact line or cylinder axis, with deterministic sign."""
+    if isinstance(obj,cq.Edge) and obj.geomType()=='LINE':
+        origin=obj.Center()
+        direction=obj.endPoint()-obj.startPoint()
+    elif isinstance(obj,cq.Face) and obj.geomType()=='CYLINDER':
+        from OCP.BRepAdaptor import BRepAdaptor_Surface
+        ax=BRepAdaptor_Surface(obj.wrapped).Cylinder().Axis()
+        p,d=ax.Location(),ax.Direction()
+        origin=cq.Vector(p.X(),p.Y(),p.Z())
+        direction=cq.Vector(d.X(),d.Y(),d.Z())
+    else:
+        raise ValueError('Pattern axis requires a straight edge or cylindrical face')
+    if direction.Length<1e-9:raise ValueError('Degenerate pattern axis')
+    direction=direction.normalized()
+    v=direction.toTuple()
+    # Stable sign even if OCCT reverses edge orientation.
+    if next(x for x in v if abs(x)>1e-8)<0:direction=direction.multiply(-1)
+    return {'origin':list(origin.toTuple()),'direction':list(direction.toTuple())}
+
+
+def copies(f,tool,construction_axes=None,geometry_axes=None):
+    t=f['type']; axes=construction_axes or {}
+    def reference(which,default):
+        key=f.get(which+'_ref')
+        if f.get(which+'_geometry') is not None:
+            if key:raise ValueError('Choose one pattern axis reference')
+            if which not in (geometry_axes or {}):raise ValueError('Pattern geometry axis is missing; reselect it')
+            row=geometry_axes[which]
+            return tuple(row['origin']),tuple(row['direction'])
+        if not key:return (0,0,0),axis(f.get(which,default))
+        if not isinstance(key,str) or key not in axes:
+            raise ValueError('Pattern axis must identify an earlier active construction axis; restore or reselect it')
+        row=axes[key]
+        return tuple(row['origin']),tuple(row['direction'])
+    origin,a=reference('axis','X')
     if t=='mirror':
+        if f.get('axis_ref') or f.get('axis_geometry'):raise ValueError('Mirror requires a principal plane')
         return [tool.mirror(a,tuple(v*val(f.get('offset',0)) for v in a))]
     count=val(f['count'])
     if not count.is_integer() or not 2<=count<=100: raise ValueError('Pattern count must be integer 2–100')
@@ -49,17 +84,33 @@ def copies(f,tool):
     if t=='linear_pattern':
         spacing=val(f['spacing'])
         if spacing==0: raise ValueError('Spacing cannot be zero')
-        return [tool.translate(tuple(v*spacing*i for v in a)) for i in range(1,n)]
+        if not f.get('second_direction'):
+            return [tool.translate(tuple(v*spacing*i for v in a)) for i in range(1,n)]
+        _,b=reference('second_axis','Y')
+        if abs(sum(x*y for x,y in zip(a,b)))>1-1e-9:raise ValueError('Rectangular pattern directions must be distinct (not parallel)')
+        count2=val(f['second_count']);spacing2=val(f['second_spacing'])
+        if not count2.is_integer() or not 2<=count2<=100 or spacing2==0:
+            raise ValueError('Second direction requires 2–100 instances and nonzero spacing')
+        if n*int(count2)>100:raise ValueError('Maximum 100 rectangular pattern instances')
+        return [tool.translate(tuple(a[k]*spacing*i+b[k]*spacing2*j for k in range(3)))
+                for j in range(int(count2)) for i in range(n) if i or j]
     angle=val(f['angle'])
     if not 0<abs(angle)<=360: raise ValueError('Pattern angle must be within ±360°')
     step=angle/(n if abs(angle)==360 else n-1)
-    return [tool.rotate((0,0,0),a,step*i) for i in range(1,n)]
+    end=tuple(origin[i]+a[i] for i in range(3))
+    return [tool.rotate(origin,end,step*i) for i in range(1,n)]
 
 def combine(shape,tool,operation):
     if operation=='cut':
         if shape is None: raise ValueError('Cut requires existing solid')
         result=shape.cut(tool).clean()
         if shape.Volume()-result.Volume()<1e-9: raise ValueError('Cut does not intersect solid')
+        return result
+    if operation=='intersect':
+        if shape is None:raise ValueError('Intersect requires an existing solid')
+        result=shape.intersect(tool).clean()
+        if not result.isValid() or not result.Solids() or result.Volume()<=1e-9:
+            raise ValueError('Intersect requires positive-volume overlap')
         return result
     if operation=='new_body':
         return tool if shape is None else cq.Compound.makeCompound(shape.Solids()+tool.Solids())
@@ -246,15 +297,62 @@ def boundary_fill(shape, source, tool, seed):
     remaining=[s for n,s in enumerate(bodies) if n not in (i,j)]+[result]
     return (remaining[0] if len(remaining)==1 else cq.Compound.makeCompound(remaining)),result
 
-def variable_fillet(shape, edge, radius, end_radius, flip=False):
+def tangent_edge_groups(shape, edges, station_axes=None):
+    """Native OCCT tangent contours; indices are transient picker receipts."""
+    from OCP.BRepFilletAPI import BRepFilletAPI_MakeFillet
+    if len(edges)>160 or len(shape.Solids())!=1:return []
+    groups=[]
+    visited=set()
+    for i,edge in enumerate(edges):
+        if i in visited:continue
+        try:
+            maker=BRepFilletAPI_MakeFillet(shape.wrapped)
+            maker.Add(edge.wrapped)
+            contour=maker.Contour(edge.wrapped)
+            if contour<=0:continue
+            members=[maker.Edge(contour,j) for j in range(1,maker.NbEdges(contour)+1)]
+            indices=[k for k,e in enumerate(edges) if any(e.wrapped.IsSame(m) for m in members)]
+            if i in indices and len(indices)>1:
+                groups.append(indices)
+                visited.update(indices)
+            elif station_axes is not None and indices==[i] and edge.geomType()=='LINE':
+                first,last=maker.FirstVertex(contour),maker.LastVertex(contour)
+                if not first.IsNull() and not last.IsNull():
+                    from OCP.BRep import BRep_Tool
+                    a,b=BRep_Tool.Pnt_s(first),BRep_Tool.Pnt_s(last)
+                    station_axes[i]=[[a.X(),a.Y(),a.Z()],[b.X(),b.Y(),b.Z()]]
+        except Exception:
+            # Unavailable contour does not prevent ordinary edge selection.
+            continue
+    return groups
+
+
+def variable_fillet(shape, edge, radius, end_radius, flip=False, stations=None):
     """Linear radius evolution on one straight native edge."""
     from OCP.BRepFilletAPI import BRepFilletAPI_MakeFillet
     if shape is None or len(shape.Solids())!=1 or edge.geomType()!='LINE':
         raise ValueError('Variable fillet requires one solid and one straight edge')
     r1,r2=pos(radius),pos(end_radius)
-    if flip:r1,r2=r2,r1
     maker=BRepFilletAPI_MakeFillet(shape.wrapped)
-    maker.Add(r1,r2,edge.wrapped)
+    if stations is None or stations==[]:
+        if flip:r1,r2=r2,r1
+        maker.Add(r1,r2,edge.wrapped)
+    else:
+        from OCP.TColgp import TColgp_Array1OfPnt2d
+        from OCP.gp import gp_Pnt2d
+        if not isinstance(stations,list) or len(stations)>16:
+            raise ValueError('Variable fillet permits up to 16 intermediate radius stations')
+        values=[(0.,r1)]
+        for row in stations:
+            if not isinstance(row,dict):raise ValueError('Invalid fillet radius station')
+            u,r=val(row.get('position',-1)),pos(row.get('radius',0))
+            if not values[-1][0]<u<1:raise ValueError('Fillet stations must be strictly increasing between 0 and 1')
+            values.append((u,r))
+        values.append((1.,r2))
+        if flip:values=[(1-u,r) for u,r in reversed(values)]
+        law=TColgp_Array1OfPnt2d(1,len(values))
+        for i,(u,r) in enumerate(values,1):law.SetValue(i,gp_Pnt2d(u,r))
+        maker.Add(law,edge.wrapped)
     maker.Build()
     if not maker.IsDone():raise ValueError('Variable-radius fillet failed')
     result=cq.Shape.cast(maker.Shape())
@@ -306,11 +404,11 @@ def move_copy(shape, feature):
         raise ValueError('Copy overlaps its source')
     return cq.Compound.makeCompound([shape,result])
 
-def extrusion_solid(wp, feature, shape=None, context=None):
-    """Build one exact prism across the selected sketch plane.
+def extrusion_extent(plane, feature, shape=None, context=None):
+    """Resolve a signed prism distance, rear translation and taper.
 
-    Legacy signed one-sided depth remains unchanged. Symmetric distance is
-    total thickness; two-sided distances are positive extents on each side.
+    The plane is the actual profile workplane, not a global XY assumption.
+    Keep all termination validation identical for single and multiple regions.
     """
     mode=feature.get('extent','one_side')
     taper=val(feature.get('taper',0))
@@ -320,7 +418,7 @@ def extrusion_solid(wp, feature, shape=None, context=None):
     if mode=='one_side':
         d=val(feature['distance'])
         if d==0:raise ValueError('Extrusion distance cannot be zero')
-        return wp.extrude(d,combine=False,taper=taper).val()
+        return d,0,taper
     if mode in ('through_all','to_face'):
         if shape is None:raise ValueError('Termination requires existing native solid geometry')
         if mode=='through_all':
@@ -328,24 +426,24 @@ def extrusion_solid(wp, feature, shape=None, context=None):
             from itertools import product
             from .topology import _bounds
             lo,hi=_bounds(shape)
-            normal=wp.plane.zDir
+            normal=plane.zDir
             direction=feature.get('direction','forward')
             if direction not in ('forward','reverse','both'):raise ValueError('Unknown Through All direction')
-            values=[(cq.Vector(*xyz)-wp.plane.origin).dot(normal) for xyz in product(*zip(lo,hi))]
+            values=[(cq.Vector(*xyz)-plane.origin).dot(normal) for xyz in product(*zip(lo,hi))]
             margin=1.0
             front=max(0,max(values)+margin)
             back=max(0,-min(values)+margin)
-            if direction=='forward':return wp.extrude(pos(front),combine=False).val()
-            if direction=='reverse':return wp.extrude(-pos(back),combine=False).val()
-            return wp.extrude(pos(front+back),combine=False).val().translate(normal.multiply(-back))
+            if direction=='forward':return pos(front),0,0
+            if direction=='reverse':return -pos(back),0,0
+            return pos(front+back),back,0
         from .topology import resolve_persistent
         face=resolve_persistent(shape.Faces(),feature.get('termination_face'),context)
-        if face.geomType()!='PLANE' or abs(abs(face.normalAt().dot(wp.plane.zDir))-1)>1e-7:
+        if face.geomType()!='PLANE' or abs(abs(face.normalAt().dot(plane.zDir))-1)>1e-7:
             raise ValueError('To Face requires a planar face parallel to the sketch')
-        d=(face.Center()-wp.plane.origin).dot(wp.plane.zDir)
+        d=(face.Center()-plane.origin).dot(plane.zDir)
         if abs(d)<1e-6:raise ValueError('Termination face lies on the sketch plane')
-        # Explicit planar extension, not a claim of arbitrary curved-face trimming.
-        return wp.extrude(val(d),combine=False).val()
+        # Planar extension only, not arbitrary curved-face trimming.
+        return val(d),0,0
     if mode=='symmetric':
         d=pos(feature['distance'])
         back=d/2
@@ -355,7 +453,14 @@ def extrusion_solid(wp, feature, shape=None, context=None):
         d=pos(front+back)
     else:
         raise ValueError('Unknown extrusion extent')
-    return wp.extrude(d,combine=False).val().translate(wp.plane.zDir.multiply(-back))
+    return d,back,0
+
+def extrusion_solid(wp, feature, shape=None, context=None):
+    """Build one exact prism, preserving legacy signed depth semantics."""
+    distance,back,taper=extrusion_extent(wp.plane,feature,shape,context)
+    solid=wp.extrude(distance,combine=False,taper=taper).val()
+    return solid.translate(wp.plane.zDir.multiply(-back)) if back else solid
+
 
 def unequal_chamfer(shape, edge, face, size, second):
     """Exact two-distance chamfer with explicit adjacent planar reference face."""
@@ -371,4 +476,65 @@ def unequal_chamfer(shape, edge, face, size, second):
     if not maker.IsDone():raise ValueError('Two-distance chamfer could not be built')
     result=cq.Shape.cast(maker.Shape())
     if not result.isValid():raise ValueError('Two-distance chamfer produced invalid geometry')
+    return result
+
+
+def grouped_fillet(shape, assignments):
+    """Apply independent constant radii in one OCCT operation on input edges."""
+    from OCP.BRepFilletAPI import BRepFilletAPI_MakeFillet
+    if len(shape.Solids())!=1 or not 1<=len(assignments)<=100:
+        raise ValueError('Independent radii require one solid and 1 to 100 edges')
+    maker=BRepFilletAPI_MakeFillet(shape.wrapped)
+    seen=[]
+    for edge,radius in assignments:
+        if any(edge.isSame(other) for other in seen):
+            raise ValueError('Duplicate fillet edge')
+        seen.append(edge)
+        maker.Add(pos(radius),edge.wrapped)
+    # OCCT propagates tangent contours. Reject conflicting radii on a
+    # shared contour rather than silently applying the last radius.
+    contours={}
+    for edge,radius in assignments:
+        contour=maker.Contour(edge.wrapped)
+        if contour<=0:
+            raise ValueError('Unable to resolve fillet contour')
+        radius=pos(radius)
+        if contour in contours and abs(contours[contour]-radius)>1e-9:
+            raise ValueError('Tangent-connected edges require the same radius')
+        contours[contour]=radius
+    maker.Build()
+    if not maker.IsDone():
+        raise ValueError('Independent-radius fillet failed')
+    result=cq.Shape.cast(maker.Shape())
+    if not result.isValid() or len(result.Solids())!=1 or not 0<result.Volume()<shape.Volume():
+        raise ValueError('Independent-radius fillet produced invalid geometry')
+    return result
+
+
+def grouped_fillet(shape, assignments):
+    """Apply individually specified constant radii in one native OCCT operation.
+
+    A tangent contour is indivisible: different radii on the same contour are
+    rejected instead of letting the last assignment silently replace another.
+    """
+    from OCP.BRepFilletAPI import BRepFilletAPI_MakeFillet
+    if not 1<=len(assignments)<=100:
+        raise ValueError('Select 1–100 edges for individual radii')
+    maker=BRepFilletAPI_MakeFillet(shape.wrapped)
+    seen=[]
+    for edge,radius in assignments:
+        radius=pos(radius)
+        if any(edge.isSame(previous) for previous in seen):
+            raise ValueError('Individual fillet edges must be distinct')
+        seen.append(edge)
+        if maker.Contour(edge.wrapped):
+            raise ValueError('Selected edges share a tangent contour; select one edge per contour')
+        maker.Add(radius,edge.wrapped)
+        if not maker.Contour(edge.wrapped):
+            raise ValueError('Selected edge cannot form a fillet contour')
+    maker.Build()
+    if not maker.IsDone():raise ValueError('Individual-radius fillet failed; reduce radii or change edge selection')
+    result=cq.Shape.cast(maker.Shape())
+    if not result.isValid() or len(result.Solids())!=len(shape.Solids()) or result.Volume()<=1e-9:
+        raise ValueError('Individual-radius fillet produced invalid solid geometry')
     return result
