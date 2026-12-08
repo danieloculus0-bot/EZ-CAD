@@ -214,16 +214,17 @@ class Handler(BaseHTTPRequestHandler):
                         payload={'candidates':edge_candidates(shape,prefix,target)}
                     self.send(200,json.dumps(payload,allow_nan=False).encode(),'application/json')
                 elif self.path == '/api/sketch-constraints':
-                    from .entity_constraints import solve_entities
-                    entities,report=solve_entities(data['segments'],data['constraints'],drag=data.get('drag'),projected=data.get('projected'))
-                    self.send(200,json.dumps({'entities':entities,'report':report},allow_nan=False).encode(),'application/json')
+                    from .entity_constraints import solve_sketch_entities
+                    entities,construction,report=solve_sketch_entities(data['segments'],data['constraints'],construction=data.get('construction'),drag=data.get('drag'),projected=data.get('projected'))
+                    self.send(200,json.dumps({'entities':entities,'construction':construction,'report':report},allow_nan=False).encode(),'application/json')
                 elif self.path == '/api/sketch-regions':
                     from .region_arrangement import detect_regions
                     entities=data['segments']
                     report=None
+                    construction=data.get('construction',[])
                     if data.get('constraints'):
-                        from .entity_constraints import solve_entities
-                        entities,report=solve_entities(entities,data['constraints'],projected=data.get('projected'))
+                        from .entity_constraints import solve_sketch_entities
+                        entities,construction,report=solve_sketch_entities(entities,data['constraints'],construction=construction,projected=data.get('projected'))
                     from .sketch_patterns import expand_patterns
                     expanded=expand_patterns(entities,data.get('patterns',[])) if data.get('patterns') else entities
                     if isinstance(expanded,list) and any(isinstance(e,dict) for e in expanded):
@@ -235,7 +236,7 @@ class Handler(BaseHTTPRequestHandler):
                     if isinstance(previous,dict):
                         from .region_identity import retain_line_region_ids
                         rows=retain_line_region_ids(previous.get('entities'),previous.get('regions'),expanded,rows)
-                    self.send(200,json.dumps({'regions':rows,'entities':entities,'expanded':expanded,'report':report},allow_nan=False).encode(),'application/json')
+                    self.send(200,json.dumps({'regions':rows,'entities':entities,'construction':construction,'expanded':expanded,'report':report},allow_nan=False).encode(),'application/json')
                 elif self.path == '/api/rebuild':
                     model=data['model']
                     if model.get('closed_loop') is not None:
