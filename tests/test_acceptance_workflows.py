@@ -251,7 +251,7 @@ class TestG_OrdinaryMistakes(AcceptanceBase):
     def test_invalid_profile_missing_reference_and_cycles(self):
         self.assertRejected(doc(
             dict(type='sketch', id='s', kind='polygon', points=[[0, 0], [10, 10], [10, 0], [0, 10]]),
-            dict(type='extrude', id='e', sketch='s', distance=5)), 'Self-intersection')
+            dict(type='extrude', id='e', sketch='s', distance=5)), 'crosses itself')
         self.assertRejected(doc(dict(type='extrude', id='e', sketch='gone', distance=5)), 'restore or reselect')
         cyclic = self.block()
         cyclic['parameters'] = {'a': {'feature': 's', 'field': 'w', 'expression': 'b'},

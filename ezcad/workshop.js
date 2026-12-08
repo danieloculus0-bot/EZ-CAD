@@ -3,13 +3,13 @@ const workshopTypes=['hole','linear_pattern','circular_pattern','mirror','sheet_
 const labels={hole:'Hole',linear_pattern:'Linear pattern',circular_pattern:'Circular pattern',mirror:'Mirror',sheet_metal:'Sheet metal',component:'Component'};
 const axisOptions=[['X','X'],['Y','Y'],['Z','Z']];
 const oldStartFeature=startFeature,oldRenderForm=renderForm,oldFormValues=formValues,oldDrawSketch=drawSketch,oldDraw=draw;
-const bar=document.createElement('div');bar.className='ribbon';bar.style.minHeight='76px';bar.innerHTML='<div class="group"><button class="tool" data-work="hole"><span class="glyph">◎</span>Hole</button><button class="tool" data-work="linear_pattern"><span class="glyph">▦</span>Linear pattern</button><button class="tool" data-work="circular_pattern"><span class="glyph">◉</span>Circular pattern</button><button class="tool" data-work="mirror"><span class="glyph">◧</span>Mirror</button><small>Feature tools</small></div><div class="group"><button class="tool" data-work="sheet_metal"><span class="glyph">∟</span>Sheet metal</button><button class="tool" id="add_component"><span class="glyph">⬡</span>Insert part</button><button class="tool" id="assembly_mates">Constraints</button><small>Fabrication / assembly</small></div><div class="group"><button class="tool" id="sheet_export"><span class="glyph">▤</span>A3 drawing</button><button class="tool" id="flat_export"><span class="glyph">▱</span>Flat DXF</button><small>Documentation</small></div><input id="component_file" type="file" accept=".ezcad,.json" hidden>';
+const bar=document.createElement('div');bar.className='ribbon';bar.style.minHeight='76px';bar.innerHTML='<div class="group"><button class="tool" data-work="hole"><span class="glyph">◎</span>Hole</button><button class="tool" data-work="linear_pattern"><span class="glyph">▦</span>Linear pattern</button><button class="tool" data-work="circular_pattern"><span class="glyph">◉</span>Circular pattern</button><button class="tool" data-work="mirror"><span class="glyph">◧</span>Mirror</button><small>Feature tools</small></div><div class="group"><button class="tool" data-work="sheet_metal"><span class="glyph">∟</span>Sheet metal</button><button class="tool" id="add_component"><span class="glyph">⬡</span>Insert part</button><button class="tool" id="assembly_mates">Constraints</button><small>Fabrication / assembly</small></div><div class="group"><button class="tool" id="sheet_export"><span class="glyph">▤</span>A3 drawing</button><button class="tool" id="flat_export"><span class="glyph">▱</span>Flat DXF</button><small>Documentation</small></div><input id="component_file" type="file" accept=".ezcad,.ezpt,.json" hidden>';
 document.querySelector('.main').before(bar);bar.querySelectorAll('[data-work]').forEach(b=>b.onclick=()=>startFeature(b.dataset.work));$('sheet_export').onclick=()=>output('SHEET_SVG');$('flat_export').onclick=()=>output('FLAT_DXF');$('add_component').onclick=()=>{if(model.features.some(f=>f.type!=='component'&&!f.suppressed)){status('Start a new document for assembly components',true);return}$('component_file').click()};$('component_file').onchange=async()=>{try{const file=$('component_file').files[0];if(!file)return;const doc=JSON.parse(await file.text());draft={id:uid(),name:file.name,type:'component',document:doc,tx:0,ty:0,tz:0,rx:0,ry:0,rz:0};mode='model';renderForm();draw()}catch(e){status(e.message,true)}finally{$('component_file').value=''}};
 startFeature=function(type){if(!workshopTypes.includes(type))return oldStartFeature(type);const source=model.features.filter(f=>['extrude','revolve','sweep','loft','hole','sheet_metal'].includes(f.type)&&!f.suppressed);if(['linear_pattern','circular_pattern','mirror'].includes(type)&&!source.length){status('Create a feature to pattern or mirror first',true);return}if(type==='hole'&&!mesh.properties){status('Create a solid before drilling',true);return}draft={id:uid(),type,name:labels[type]+' '+(model.features.filter(f=>f.type===type).length+1),source:source.find(f=>f.id===selected)?.id||source.at(-1)?.id,axis:type==='circular_pattern'?'Z':'X',count:3,spacing:15,angle:360,offset:0,x:0,y:0,plane:'XY',diameter:6,depth:10,hole_kind:'plain',head_diameter:10,head_depth:3,included_angle:90,pitch:1,major_diameter:8,thickness:2,radius:3,width:40,base:50,flange:20,k_factor:.4};if(type==='hole'){draft.offset=mesh.hybrid?.cad_bounds?.[1][2]??mesh.vertices.reduce((z,p)=>Math.max(z,p[2]),-Infinity);draft.start='surface';draft.extent='distance'}mode='model';renderForm();draw()};
-formValues=function(){oldFormValues();if(!draft)return;for(const k of ['diameter','depth','head_diameter','head_depth','included_angle','pitch','major_diameter','count','spacing','thickness','radius','width','base','flange','k_factor','tx','ty','tz','rx','ry','rz'])if($('f_'+k))draft[k]=readNumeric('f_'+k);for(const k of ['source','axis','hole_kind','start','extent'])if($('f_'+k))draft[k]=$('f_'+k).value;if($('f_constraints'))try{draft.constraints=JSON.parse($('f_constraints').value)}catch{draft.constraints=null}};
+formValues=function(){oldFormValues();if(!draft)return;for(const k of ['diameter','depth','head_diameter','head_depth','included_angle','pitch','major_diameter','count','spacing','thickness','radius','width','base','flange','k_factor','tx','ty','tz','rx','ry','rz'])if($('f_'+k))draft[k]=readNumeric('f_'+k);for(const k of ['source','axis','hole_kind','start','extent'])if($('f_'+k))draft[k]=$('f_'+k).value;if($('f_constraints'))try{draft.constraints=JSON.parse($('f_constraints').value)}catch{draft.constraints=null}if($('f_center_x'))draft.center=['x','y','z'].map(a=>readNumeric('f_center_'+a))};
 function numberFields(f,fields){return fields.map(([key,label])=>field(label,'f_'+key,f[key])).join('')}
 function appendField(html){const a=$('form').querySelector('.actions');a.insertAdjacentHTML('beforebegin',html)}
-renderForm=function(){if(!draft||!workshopTypes.includes(draft.type)){oldRenderForm();if(!draft)return;const f=draft;if(f.type==='sketch'&&f.kind==='polygon'){appendField(field('Constraints JSON · vertex index i','f_constraints',JSON.stringify(f.constraints||[]),'text')+'<p>Types: fixed (x,y), horizontal, vertical, length (value), parallel, perpendicular, equal (j). Edge i joins vertex i to i+1.</p>');$('f_constraints').oninput=formValues;const applyHandler=$('apply').onclick;$('apply').onclick=()=>{formValues();if(!Array.isArray(draft.constraints)){status('Constraints must be a valid JSON array',true);return}applyHandler()}}if(['fillet','chamfer','shell'].includes(f.type)){appendField('<p id="selection_hint">'+(f.type==='shell'?'Click a visible face to select opening.':'Click visible edges to select or deselect.')+'</p><button id="clear_refs">Clear picked geometry</button>');$('clear_refs').onclick=()=>{delete f.edge_refs;delete f.face_ref;renderForm();draw()};if(model.features.some(x=>x.id===f.id)){appendField('<button id="reselect_input">Reselect on input body</button><p id="reselect_note">View geometry immediately before this feature to replace its selection.</p>');$('reselect_input').onclick=()=>loadSelectionInput(f)}updateSelectionHint()}if(f.type==='path'){appendField('<button id="draw_path">Draw XZ path</button><p>First point at origin, second on local Z. Remaining clicks set XZ coordinates. Finish with Apply.</p>');$('draw_path').onclick=()=>{f.path=[[0,0,0]];mode='sketch';fit();renderForm();draw()}}return}const f=draft;let h='<h3>'+escape(f.name)+'</h3><p>Exact model parameters · '+lengthUnit()+'</p>';if(f.type==='hole'){h+=select('Hole type','f_hole_kind',[['plain','Drilled'],['counterbore','Counterbore'],['countersink','Countersink'],['tapped','Tapped (nominal drill)']],f.hole_kind)+select('Start','f_start',[['surface','Part surface'],['plane','Entry plane offset']],f.start||'plane')+select('Termination','f_extent',[['through_all','Through All'],['distance','Blind depth']],f.extent||'distance')+select('Entry plane','f_plane',[['XY','XY'],['XZ','XZ'],['YZ','YZ']],f.plane)+numberFields(f,[['x','Center X'],['y','Center Y'],['offset','Entry plane offset'],['diameter','Drill diameter'],['depth','Depth'],['head_diameter','Head diameter'],['head_depth','Counterbore depth'],['included_angle','Countersink included angle'],['major_diameter','Thread major diameter'],['pitch','Thread pitch']])+'<p>Drill points along negative plane normal. Part surface and Through All follow thickness changes. Tapped mode stores thread dimensions; no physical helix.</p>'}else if(['linear_pattern','circular_pattern','mirror'].includes(f.type)){h+=select('Source feature','f_source',model.features.filter(x=>['extrude','revolve','sweep','loft','hole','sheet_metal'].includes(x.type)&&!x.suppressed&&x.id!==f.id).map(x=>[x.id,x.name]),f.source)+select('Global axis / mirror normal','f_axis',axisOptions,f.axis)+numberFields(f,f.type==='mirror'?[['offset','Mirror plane offset']]:[['count','Total instances'],[f.type==='linear_pattern'?'spacing':'angle',f.type==='linear_pattern'?'Spacing':'Total angle (degrees)']])+'<p>Repeats the source feature and its original join or cut operation.</p>'}else if(f.type==='sheet_metal'){h+=numberFields(f,[['thickness','Thickness'],['radius','Inside bend radius'],['width','Width'],['base','Base tangent length'],['flange','Flange tangent length'],['k_factor','K factor']])+'<p>Single 90° bend. Flat DXF uses bend allowance, not outer dimensions.</p>'}else{h+=numberFields(f,[['tx','Translate X'],['ty','Translate Y'],['tz','Translate Z'],['rx','Rotate X (°)'],['ry','Rotate Y (°)'],['rz','Rotate Z (°)']])+'<p>Fixed component placement. Imported part history is embedded in the document.</p>'}$('form').innerHTML=h+'<div class="actions"><button class="primary" id="apply">Apply feature</button><button id="cancel">Cancel</button></div>';$('form').querySelectorAll('input,select').forEach(el=>el.oninput=formValues);$('apply').onclick=()=>{formValues();apply(copy(draft))};$('cancel').onclick=cancel};
+renderForm=function(){if(!draft||!workshopTypes.includes(draft.type)){oldRenderForm();if(!draft)return;const f=draft;if(f.type==='sketch'&&f.kind==='polygon'){appendField(field('Constraints JSON · vertex index i','f_constraints',JSON.stringify(f.constraints||[]),'text')+'<p>Types: fixed (x,y), horizontal, vertical, length (value), parallel, perpendicular, equal (j). Edge i joins vertex i to i+1.</p>');$('f_constraints').oninput=formValues;const applyHandler=$('apply').onclick;$('apply').onclick=()=>{formValues();if(!Array.isArray(draft.constraints)){status('Constraints must be a valid JSON array',true);return}applyHandler()}}if(['fillet','chamfer','shell'].includes(f.type)){appendField('<p id="selection_hint">'+(f.type==='shell'?'Click a visible face to select opening.':'Click visible edges to select or deselect.')+'</p><button id="clear_refs">Clear picked geometry</button>');$('clear_refs').onclick=()=>{delete f.edge_refs;delete f.face_ref;renderForm();draw()};if(model.features.some(x=>x.id===f.id)){appendField('<button id="reselect_input">Reselect on input body</button><p id="reselect_note">View geometry immediately before this feature to replace its selection.</p>');$('reselect_input').onclick=()=>loadSelectionInput(f)}updateSelectionHint()}if(f.type==='path'){appendField('<button id="draw_path">Draw XZ path</button><p>First point at origin, second on local Z. Remaining clicks set XZ coordinates. Finish with Apply.</p>');$('draw_path').onclick=()=>{f.path=[[0,0,0]];mode='sketch';fit();renderForm();draw()}}return}const f=draft;let h='<h3>'+escape(f.name)+'</h3><p>Exact model parameters · '+lengthUnit()+'</p>';if(f.type==='hole'){h+=select('Hole type','f_hole_kind',[['plain','Drilled'],['counterbore','Counterbore'],['countersink','Countersink'],['tapped','Tapped (nominal drill)']],f.hole_kind)+select('Start','f_start',[['surface','Part surface'],['plane','Entry plane offset']],f.start||'plane')+select('Termination','f_extent',[['through_all','Through All'],['distance','Blind depth']],f.extent||'distance')+select('Entry plane','f_plane',[['XY','XY'],['XZ','XZ'],['YZ','YZ']],f.plane)+numberFields(f,[['x','Center X'],['y','Center Y'],['offset','Entry plane offset'],['diameter','Drill diameter'],['depth','Depth'],['head_diameter','Head diameter'],['head_depth','Counterbore depth'],['included_angle','Countersink included angle'],['major_diameter','Thread major diameter'],['pitch','Thread pitch']])+'<p>Drill points along negative plane normal. Part surface and Through All follow thickness changes. Tapped mode stores thread dimensions; no physical helix.</p>'}else if(['linear_pattern','circular_pattern','mirror'].includes(f.type)){h+=select('Source feature','f_source',model.features.filter(x=>['extrude','revolve','sweep','loft','hole','sheet_metal'].includes(x.type)&&!x.suppressed&&x.id!==f.id).map(x=>[x.id,x.name]),f.source)+select('Global axis / mirror normal','f_axis',axisOptions,f.axis)+numberFields(f,f.type==='mirror'?[['offset','Mirror plane offset']]:[['count','Total instances'],[f.type==='linear_pattern'?'spacing':'angle',f.type==='linear_pattern'?'Spacing':'Total angle (degrees)']])+(f.type==='circular_pattern'?field('Axis point X','f_center_x',(f.center||[0,0,0])[0])+field('Axis point Y','f_center_y',(f.center||[0,0,0])[1])+field('Axis point Z','f_center_z',(f.center||[0,0,0])[2]):'')+'<p>Repeats the source feature and its original join or cut operation.'+(f.type==='circular_pattern'?' The rotation axis passes through the axis point, so bolt circles need not be centered on the origin.':'')+'</p>'}else if(f.type==='sheet_metal'){h+=numberFields(f,[['thickness','Thickness'],['radius','Inside bend radius'],['width','Width'],['base','Base tangent length'],['flange','Flange tangent length'],['k_factor','K factor']])+'<p>Single 90° bend. Flat DXF uses bend allowance, not outer dimensions.</p>'}else{h+=numberFields(f,[['tx','Translate X'],['ty','Translate Y'],['tz','Translate Z'],['rx','Rotate X (°)'],['ry','Rotate Y (°)'],['rz','Rotate Z (°)']])+'<p>Fixed component placement. Imported part history is embedded in the document.</p>'}$('form').innerHTML=h+'<div class="actions"><button class="primary" id="apply">Apply feature</button><button id="cancel">Cancel</button></div>';$('form').querySelectorAll('input,select').forEach(el=>el.oninput=formValues);$('apply').onclick=()=>{formValues();apply(copy(draft))};$('cancel').onclick=cancel};
 function updateSelectionHint(){if($('selection_hint')&&draft){if(draft.edge_refs?.length)$('selection_hint').textContent=draft.edge_refs.length+' edge(s) selected';else if(draft.face_ref)$('selection_hint').textContent='One face selected'}}
 function bary(a,b,c,x,y){const den=(b[1]-c[1])*(a[0]-c[0])+(c[0]-b[0])*(a[1]-c[1]);if(Math.abs(den)<1e-9)return -Infinity;const u=((b[1]-c[1])*(x-c[0])+(c[0]-b[0])*(y-c[1]))/den,v=((c[1]-a[1])*(x-c[0])+(a[0]-c[0])*(y-c[1]))/den,w=1-u-v;return Math.min(u,v,w)>=-1e-6?u*a[2]+v*b[2]+w*c[2]:-Infinity}
 function frontFace(x,y,data=selectionGeometry()){let z=-Infinity,hit=null;for(const f of data.face_meshes||[]){const vs=f.vertices.map(v=>project(v));for(const t of f.triangles){const d=bary(...t.map(i=>vs[i]),x,y);if(d>z){z=d;hit=f}}}return {z,hit}}
@@ -405,7 +405,7 @@ function loopMotionPanel(){
 // Task-oriented ribbon. Move existing buttons, preserving their original handlers and IDs.
 (()=>{
 const genGroup=document.createElement('div');genGroup.className='group';genGroup.innerHTML='<button class="tool" id="mesh_import">Import Mesh</button><button class="tool" id="mesh_base">Add Base</button><button class="tool" id="mesh_combine">Combine Mesh</button><button class="tool" id="insert_image">Insert Image</button><button class="tool" id="auto_sketch">Auto Sketch</button><button class="tool" id="pdf_to_cad">PDF to CAD</button><button class="tool" id="image_to_mesh">Image to Mesh</button><button class="tool" id="human_reconstruction">Human Reconstruction</button><button class="tool" id="multi_view">Multi-View Reconstruction</button><button class="tool" id="text_to_cad">Text to CAD</button>';document.querySelector('.ribbon').append(genGroup);$('mesh_import').onclick=importMeshPanel;$('mesh_base').onclick=addMeshBase;$('mesh_combine').onclick=combineMeshPanel;$('insert_image').onclick=insertSketchImage;$('auto_sketch').onclick=()=>generationPanel('trace');$('pdf_to_cad').onclick=()=>generationPanel('pdf');$('image_to_mesh').onclick=()=>generationPanel('photo');$('human_reconstruction').onclick=humanGeneratePanel;$('multi_view').onclick=multiViewPanel;$('text_to_cad').onclick=textGenerationPanel;
-const smGroup=document.createElement('div');smGroup.className='group';smGroup.innerHTML='<button class="tool" id="sm_face">Face</button><button class="tool" id="sm_flange">Flange</button><button class="tool" id="sm_tab">Tab</button><button class="tool" id="sm_slot">Slot</button><button class="tool" id="sm_hole">Hole</button><button class="tool" id="sm_cut">Cut</button><button class="tool" id="sm_unfold">Unfold</button><button class="tool" id="sm_refold">Refold</button><button class="tool" id="sm_flat">Flat Pattern</button>';document.querySelector('.ribbon').append(smGroup);for(const key of ['face','flange','tab','slot','hole','cut'])$('sm_'+key).onclick=()=>startSheetFeature(key);$('sm_unfold').onclick=()=>sheetView(true);$('sm_refold').onclick=()=>sheetView(false);$('sm_flat').onclick=sheetPatternPanel;
+const smGroup=document.createElement('div');smGroup.className='group';smGroup.innerHTML='<button class="tool" id="sm_face">Face</button><button class="tool" id="sm_flange">Flange</button><button class="tool" id="sm_edge_flange">Edge Flange</button><button class="tool" id="sm_tab">Tab</button><button class="tool" id="sm_slot">Slot</button><button class="tool" id="sm_hole">Hole</button><button class="tool" id="sm_cut">Cut</button><button class="tool" id="sm_unfold">Unfold</button><button class="tool" id="sm_refold">Refold</button><button class="tool" id="sm_flat">Flat Pattern</button>';document.querySelector('.ribbon').append(smGroup);for(const key of ['face','flange','edge_flange','tab','slot','hole','cut'])$('sm_'+key).onclick=()=>startSheetFeature(key);$('sm_unfold').onclick=()=>sheetView(true);$('sm_refold').onclick=()=>sheetView(false);$('sm_flat').onclick=sheetPatternPanel;
 const wbGroup=document.createElement('div');wbGroup.className='group';wbGroup.innerHTML='<button class="tool" id="wb_fair">FAI Report</button><button class="tool" id="wb_cam">Facing Preview</button><button class="tool" id="wb_fea">Structural Analysis</button><button class="tool" id="wb_parameters">Parameters</button>';document.querySelector('.ribbon').append(wbGroup);$('wb_fair').onclick=()=>window.EZWorkbenches?.fair();$('wb_cam').onclick=()=>window.EZWorkbenches?.cam();$('wb_fea').onclick=()=>window.EZWorkbenches?.fea();$('wb_parameters').onclick=()=>window.EZWorkbenches?.parameters();
 const surfaceCommands=[['surface_patch','Patch'],['surface_extrude','Surface Extrude'],['surface_revolve','Surface Revolve'],['surface_sweep','Surface Sweep'],['surface_loft','Surface Loft'],['surface_trim','Trim'],['surface_extend','Extend'],['surface_stitch','Stitch'],['surface_thicken','Thicken']];
 for(const [id,label] of surfaceCommands){const b=document.createElement('button');b.id=id+'_cmd';b.className='tool';b.textContent=label;wbGroup.append(b);b.onclick=()=>startNativeSurface(id,label)}
@@ -450,6 +450,7 @@ const specs=[
 ['#wb_fea','Structural Analysis','Experimental EZ FEA','fea','Analysis','Send one native solid to the separate local EZ FEA solver.','sheet'],
 ['#sm_face','Face','Sheet metal base','fabricate','Create','Create a base panel with stock thickness, width and K factor.','sheetface'],
 ['#sm_flange','Flange','Straight bend','fabricate','Create','Append a straight flange to the end of the sheet with angle and inside radius.','bend'],
+['#sm_edge_flange','Edge Flange','Start or side flange','fabricate','Create','Flange the base Face start, left or right edge for trays and enclosures; corners stay open with a relief gap.','bend'],
 ['#sm_tab','Tab','Panel edge tab','fabricate','Modify','Add a rectangular tab on a free panel edge.','sheettab'],
 ['#sm_slot','Slot','Rounded slot','fabricate','Modify','Cut a rounded slot through a selected planar panel.','slot'],
 ['#sm_hole','Hole','Sheet metal hole','fabricate','Modify','Cut a circular hole through a selected planar panel.','hole'],
@@ -532,8 +533,66 @@ function choose(cat){category=cat;search.value='';refresh()}
 function getState(){const fs=model.features.filter(f=>!f.suppressed);return {fs,solid:!!mesh?.properties,sketches:fs.filter(f=>f.type==='sketch'),assembly:fs.some(f=>f.type==='component'),moving:fs.some(f=>f.type==='component'&&['revolute','slider'].includes(f.joint?.kind)&&!f.joint?.coupling)}}
 function prerequisite(c,s){if(c.sel==='#native_move_copy')return s.solid&&!s.assembly?'':'Create a native part solid first.';if(c.sel==='#ribbon_project_geometry')return draft?.type==='sketch'&&s.solid?'':'Start a sketch on a plane with an existing solid.';if(c.sel==='#finish_sketch')return draft?.type==='sketch'&&draft.kind?'':'Start a sketch and draw a profile first.';if(c.sel==='#cancel_sketch')return ['sketch','sketch_setup'].includes(draft?.type)?'':'No sketch is being edited.';if(c.sel==='#new_sketch'&&draft)return 'Finish or cancel the current command first.';if(c.sel==='[data-feature="loft"]'&&s.sketches.length<2)return 'Create two or more closed sketches on separate planes first.';if(['[data-feature="extrude"]','[data-feature="revolve"]','[data-feature="sweep"]'].includes(c.sel)&&!s.sketches.length)return 'Create and finish a closed sketch first.';if(['[data-work="hole"]','[data-feature="fillet"]','[data-feature="chamfer"]','[data-feature="shell"]','[data-feature="scale"]','#sheet_export'].includes(c.sel)&&!s.solid)return 'Create a solid part first.';if(c.sel==='#drive_joint'&&!s.moving)return 'Insert parts and define an independent moving joint first.';if(c.sel==='#add_component'&&s.fs.length&&!s.assembly)return 'Start a new empty assembly document first.';if(c.sel==='#flat_export'&&!s.fs.some(f=>['sheet_face','sheet_metal'].includes(f.type)))return 'Create a sheet metal part first.';if(c.sel==='#sm_face'&&s.fs.length)return 'Start an empty document for a sheet metal Face.';if(['#sm_flange','#sm_tab','#sm_slot','#sm_hole','#sm_cut'].includes(c.sel)&&!s.fs.some(f=>f.type==='sheet_face'))return 'Create a native sheet metal Face first.';if(['#sm_unfold','#sm_refold','#sm_flat'].includes(c.sel)&&!s.fs.some(f=>['sheet_face','sheet_metal'].includes(f.type)))return 'Create a sheet metal part first.';if(['[data-work="linear_pattern"]','[data-work="circular_pattern"]','[data-work="mirror"]'].includes(c.sel)&&!s.fs.some(f=>['extrude','revolve','sweep','loft','hole','sheet_metal'].includes(f.type)))return 'Create a repeatable solid or cut feature first.';return ''}
 function context(s){if(draft?.type==='sketch_setup')return ['1 · Choose a plane','Pick the top, front or right plane in Properties.','Choose plane',()=>document.querySelector('[data-plane]')?.focus()];if(draft?.type==='sketch'&&!draft.kind)return ['2 · Draw a shape','Choose a sketch tool, Insert Image, or Auto Sketch.','Show sketch tools',()=>choose('sketch')];if(draft?.type==='sketch')return ['3 · Finish your sketch','Set exact dimensions or drag the profile; a closed sketch need not be fully constrained.','Finish Sketch',()=>$('finish_sketch').click()];if(draft)return ['Editing a feature','Set the dimensions in Properties, then apply or cancel the command.','Show properties',()=>$('form').scrollIntoView({block:'nearest'})];if(s.assembly)return ['Assembly','Insert another part, edit a component to add a joint, or drive an existing joint.','Assembly tools',()=>choose('assembly')];if(s.sketches.length&&!s.solid)return ['4 · Make it 3D','Choose Extrude, Revolve, Sweep or Loft.','Extrude',()=>{choose('solid');document.querySelector('[data-feature="extrude"]').click()}];if(s.solid)return ['Refine your part','Add holes, round or bevel edges, repeat features, or export your design.','Modify tools',()=>choose('modify')];return ['1 · Start your first part','Create a 2D sketch, draw a closed profile, then use Extrude.','Start 2D Sketch',()=>{choose('sketch');$('new_sketch').click()}]}
-function refresh(){const state=getState();const q=search.value.trim().toLowerCase().split(/\s+/).filter(Boolean);let count=0;for(const c of commands){const allowed=category==='all'||category===c.cat||c.cat==='view'||(category==='solid'&&c.sel==='#new_sketch')||(category==='sketch'&&c.sel==='#auto_sketch')||(category==='generation'&&c.sel==='#insert_image');const hay=[c.title,c.sub,c.description,c.cat].join(' ').toLowerCase();const visible=q.length?q.every(v=>hay.includes(v)):allowed;c.b.hidden=!visible;if(visible)count++;const reason=prerequisite(c,state);if(reason)c.b.setAttribute('aria-disabled','true');else c.b.removeAttribute('aria-disabled');c.b.title=c.title+' · '+c.description+(reason?' '+reason:'')}
+function refresh(){const state=getState();const q=search.value.trim().toLowerCase().split(/\s+/).filter(Boolean);let count=0;for(const c of commands){const allowed=category==='all'||category===c.cat||(c.also||[]).includes(category)||c.cat==='view'||(category==='solid'&&c.sel==='#new_sketch')||(category==='sketch'&&c.sel==='#auto_sketch')||(category==='generation'&&c.sel==='#insert_image');const hay=[c.title,c.sub,c.description,c.cat].join(' ').toLowerCase();const visible=q.length?q.every(v=>hay.includes(v)):allowed;c.b.hidden=!visible;if(visible)count++;const reason=prerequisite(c,state);if(reason)c.b.setAttribute('aria-disabled','true');else c.b.removeAttribute('aria-disabled');c.b.title=c.title+' · '+c.description+(reason?' '+reason:'')}
 for(const g of Object.values(groups))g.hidden=!commands.some(c=>c.g===g&&!c.b.hidden);no.hidden=count!==0;nav.querySelectorAll('[data-cad-tab]').forEach(b=>b.setAttribute('aria-selected',String(!q.length&&b.dataset.cadTab===category)));const [step,tip,label,action]=context(state);$('cad_step').textContent=focusCommand?focusCommand.title:step;$('cad_tip').textContent=focusCommand?(prerequisite(focusCommand,state)||focusCommand.description):tip;$('cad_next').textContent=label;$('cad_next').onclick=action;}
+/* Inventor-style 3D Model tab: Sketch | Create | Modify | Pattern | Work
+   Features | Design. The everyday part workflow (sketch, extrude, hole,
+   fillet, chamfer, shell, draft, patterns) needs no tab switch. Direct-edit
+   tools remain on the Modify tab. */
+(function inventorPartTab(){
+  const sel=s=>commands.find(c=>c.sel===s);
+  const everyday=['[data-work="hole"]','[data-feature="fillet"]','[data-feature="chamfer"]','[data-feature="shell"]',
+    '#body_boolean_cmd','#split_body_cmd','#native_move_copy','[data-work="linear_pattern"]','[data-work="circular_pattern"]','[data-work="mirror"]'];
+  for(const s of everyday){const c=sel(s);if(c){c.also=[c.cat];c.cat='solid'}}
+  // Draft: neutral-plane draft of walls parallel to the pull direction.
+  const draftBtn=document.createElement('button');draftBtn.className='tool';draftBtn.id='draft_cmd';
+  draftBtn.innerHTML='<svg viewBox="0 0 40 40" aria-hidden="true"><path d="M10 32h20L26 9H14Z" fill="#617986" stroke="#d7e3e8" stroke-width="1.6"/><path d="M14 9v23M26 9v23" stroke="#bcf36b" stroke-dasharray="3 2" stroke-width="1.4"/></svg><span class="cad-title">Draft</span>';
+  draftBtn.title='Draft · Taper walls parallel to the pull direction about a neutral plane.';draftBtn.setAttribute('aria-label','Draft');
+  const modify=groups['Modify'];modify.insertBefore(draftBtn,sel('[data-feature="shell"]')?.b.nextSibling||modify.lastElementChild);
+  commands.push({b:draftBtn,sel:'#draft_cmd',title:'Draft',sub:'Mold taper',cat:'solid',description:'Taper walls parallel to the pull direction about a neutral plane.',g:modify});
+  draftBtn.onclick=()=>{if(!mesh?.properties){status('Create a solid part first',true);return}if(draft){status('Finish or cancel the current command first',true);return}
+    draft={id:uid(),type:'draft',name:'Draft '+(model.features.filter(f=>f.type==='draft').length+1),angle:3,plane:'XY',neutral_offset:0};mode='model';renderForm();draw()};
+  // Pattern group, separate from Modify as in Inventor.
+  const pattern=document.createElement('div');pattern.className='group';const label=document.createElement('small');label.textContent='Pattern';pattern.append(label);
+  for(const s of ['[data-work="linear_pattern"]','[data-work="circular_pattern"]','[data-work="mirror"]']){const c=sel(s);if(c){pattern.insertBefore(c.b,label);c.g=pattern}}
+  groups['Pattern']=pattern;
+  // Order inside Create and Modify.
+  const order=(g,list)=>{const label=g.lastElementChild;for(const s of list){const c=sel(s);if(c&&c.g===g)g.insertBefore(c.b,label)}};
+  order(groups['Create'],['[data-feature="extrude"]','[data-feature="revolve"]','[data-feature="sweep"]','[data-feature="loft"]','#native_rib','#native_web','#native_emboss']);
+  order(groups['Modify'],['[data-work="hole"]','[data-feature="fillet"]','[data-feature="chamfer"]','[data-feature="shell"]','#draft_cmd','#split_body_cmd','#body_boolean_cmd','#native_move_copy']);
+  {const gear=sel('#gear_generator'),design=groups['Design'];if(gear&&design){design.insertBefore(gear.b,design.lastElementChild);gear.g=design}}
+  if(groups['Construct'])groups['Construct'].lastElementChild.textContent='Work Features';
+  // Shaded part-modeling icons matching the existing feature set.
+  const box='<path d="M6 26l14-7 14 7-14 7Z" fill="#7d96a2" stroke="#d7e3e8" stroke-width="1.2"/><path d="M6 26v4l14 7v-4Z" fill="#4f6470"/><path d="M34 26v4l-14 7v-4Z" fill="#617986"/>';
+  const glyphs={'#native_rib':box+'<path d="M18 9h4v18h-4Z" fill="#bcf36b" stroke="#1b2329" stroke-width=".8"/>',
+    '#native_web':box+'<path d="M12 12l16 14M28 12L12 26" stroke="#bcf36b" stroke-width="3.4" stroke-linecap="round"/>',
+    '#native_emboss':box+'<path d="M14 18l6-3 6 3-6 3Z" fill="#bcf36b" stroke="#1b2329" stroke-width=".8"/><path d="M14 18v3l6 3v-3Z" fill="#8fb94f"/>',
+    '#split_body_cmd':'<path d="M7 14l13-6 13 6v14l-13 6-13-6Z" fill="#617986" stroke="#d7e3e8" stroke-width="1.2"/><path d="M4 22l16-8 16 8-16 8Z" fill="none" stroke="#bcf36b" stroke-width="1.8" stroke-dasharray="3 2"/>',
+    '#body_boolean_cmd':'<rect x="6" y="12" width="17" height="17" rx="1" fill="#617986" stroke="#d7e3e8" stroke-width="1.2"/><rect x="17" y="8" width="17" height="17" rx="1" fill="#7d96a2" fill-opacity=".85" stroke="#bcf36b" stroke-width="1.4"/>'};
+  for(const [s,g] of Object.entries(glyphs)){const c=sel(s);if(c){const svg=c.b.querySelector('svg');if(svg)svg.innerHTML=g}}
+  // Inventor-length labels keep the full Part tab on one ribbon row; tooltips keep the full names.
+  const short={'[data-work="linear_pattern"]':'Rectangular','[data-work="circular_pattern"]':'Circular','#body_boolean_cmd':'Combine','#split_body_cmd':'Split',
+    '#datum_point_cmd':'Point','#datum_axis_cmd':'Axis','#offset_datum':'Plane','#native_move_copy':'Move Bodies'};
+  for(const [s,label] of Object.entries(short)){const c=sel(s);const t=c?.b.querySelector('.cad-title');if(t)t.textContent=label}
+  // Command guidance moves into the status bar: the viewport keeps that row.
+  const footer=document.querySelector('footer.status');
+  if(footer&&guide){footer.insertBefore(guide,footer.querySelector('.spacer'));guide.classList.add('in-status')}
+  const statusCss=document.createElement('style');
+  statusCss.textContent='footer.status .cad-guidance.in-status{border:0;border-left:1px solid #2f3d44;background:none;min-height:0;padding:0 0 0 12px;margin-left:12px;min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}footer.status .cad-guidance.in-status #cad_tip{overflow:hidden;text-overflow:ellipsis}footer.status .cad-guidance.in-status button{padding:1px 8px;font-size:11px}.cad-ribbon .tool{min-width:50px;padding:2px 4px}';
+  document.head.append(statusCss);
+  // Assembly: Inventor terms in workflow order.
+  for(const [s,label] of [['#assembly_mates','Constrain'],['#assembly_constraints','Mate Manager'],['#loop_constraints','Mechanism Loop']]){const c=sel(s),t=c?.b.querySelector('.cad-title');if(t){t.textContent=label;c.title=label}}
+  if(groups['Assemble'])order(groups['Assemble'],['#add_component','#assembly_mates','#assembly_constraints','#drive_joint','#hardware_place','#component_library','#loop_constraints']);
+  // Group order across the ribbon.
+  const first=['Draw','Create','Modify','Pattern','Construct','Design','Inspect'];
+  const rest=[...ribbon.children].filter(g=>!first.some(n=>groups[n]===g));
+  ribbon.replaceChildren(...first.map(n=>groups[n]).filter(Boolean),...rest);
+  // Prerequisites for the moved and new commands.
+  const basePrerequisite=prerequisite;
+  const needsPart=['#draft_cmd','#native_rib','#native_web','#native_emboss','#split_body_cmd','#body_boolean_cmd'];
+  prerequisite=function(c,s){if(needsPart.includes(c.sel)&&!(s.solid&&!s.assembly))return 'Create a solid part first.';return basePrerequisite(c,s)};
+  refresh();
+})();
 for(const c of commands){c.b.addEventListener('mouseenter',()=>{focusCommand=c;refresh()});c.b.addEventListener('mouseleave',()=>{focusCommand=null;refresh()});c.b.addEventListener('focus',()=>{focusCommand=c;refresh()});c.b.addEventListener('blur',()=>{focusCommand=null;refresh()});c.b.addEventListener('click',e=>{const reason=prerequisite(c,getState());if(reason&&!c.b.disabled){e.stopImmediatePropagation();status(reason,true);$('cad_tip').textContent=reason}},true)}
 nav.querySelectorAll('[data-cad-tab]').forEach(b=>b.onclick=()=>choose(b.dataset.cadTab));search.oninput=refresh;$('cad_help').onclick=()=>{focusCommand=null;refresh();$('cad_tip').textContent='Scroll to zoom. Middle mouse pans. Shift + middle mouse orbits. Double-click a feature in the left browser to edit it. Search finds tools by everyday words or CAD names.'};
 const observer=new MutationObserver(()=>{const current=draft?.type==='sketch'||draft?.type==='sketch_setup'?'sketch':'model';if(category!=='all'&&!search.value&&current!==lastMode){if(current==='sketch')category='sketch';else if(lastMode==='sketch')category='solid'}lastMode=current;focusCommand=null;refresh()});observer.observe($('form'),{childList:true});observer.observe($('tree'),{childList:true});lastMode='model';refresh();
@@ -972,7 +1031,7 @@ renderForm=function(){
 renderForm();draw();
 
 /* Sheet metal feature history and reversible developed view. */
-const smTypes=new Set(['sheet_face','sheet_flange','sheet_tab','sheet_slot','sheet_hole','sheet_cut']);
+const smTypes=new Set(['sheet_face','sheet_flange','sheet_edge_flange','sheet_tab','sheet_slot','sheet_hole','sheet_cut']);
 function smPanels(){return model.features.filter(f=>['sheet_face','sheet_flange'].includes(f.type)&&!f.suppressed)}
 function smRoot(){return smPanels()[0]}
 function startSheetFeature(kind){
@@ -982,6 +1041,7 @@ function startSheetFeature(kind){
     if(kind!=='face'&&!root){status('Create a Face before adding sheet features',true);return}
     const type='sheet_'+kind;
     const panel=panels.find(f=>f.id===selected)||last;
+    if(kind==='edge_flange'){const used=new Set(model.features.filter(f=>f.type==='sheet_edge_flange'&&!f.suppressed).map(f=>f.edge));const free=['right','left','start'].find(e=>!used.has(e));if(!free){status('Start, left and right edges already have flanges',true);return}draft={id:uid(),type,name:'Edge Flange '+(used.size+1),edge:free,length:25,angle:90,radius:root.radius??3,k_factor:root.k_factor??.4,relief:root.thickness};mode='model';renderForm();draw();return}
     draft={id:uid(),type,name:kind[0].toUpperCase()+kind.slice(1)+' '+(active.filter(f=>f.type===type).length+1),length:kind==='face'?60:kind==='flange'?25:10,width:kind==='face'?40:kind==='hole'?6:4,thickness:2,radius:3,k_factor:root?.k_factor??.4,angle:90,panel:panel?.id,edge:'end',position:0,span:8,depth:5,x:panel?(panel.length/2):0,y:0};
     if(kind==='hole')draft.length=6;
     mode='model';renderForm();draw()
@@ -992,6 +1052,7 @@ renderForm=function(){
     const f=draft,typ=f.type,p=$('form'),panels=smPanels();
     let h='<h3>'+escape(f.name)+'</h3>';
     if(typ==='sheet_face')h+='<p>Base rectangular sheet · dimensions in '+lengthUnit()+'.</p>'+numberFields(f,[['length','Panel tangent length'],['width','Sheet width'],['thickness','Stock thickness'],['k_factor','Default K factor']]);
+    else if(typ==='sheet_edge_flange')h+='<p>Flange on an edge of the base Face. Side flanges stop a relief gap short of adjacent bends so corners stay open.</p>'+select('Base edge','sm_edge',[['right','Right side'],['left','Left side'],['start','Start edge']],f.edge)+numberFields(f,[['length','Flange tangent length'],['angle','Signed bend angle (°)'],['radius','Inside bend radius'],['k_factor','K factor'],['relief','Corner relief gap']]);
     else if(typ==='sheet_flange')h+='<p>Full-width flange at the end of the preceding panel. Signed bend angle sets bend direction. Length is tangent-to-edge, not an outside dimension.</p>'+numberFields(f,[['length','Flange tangent length'],['angle','Signed bend angle (°)'],['radius','Inside bend radius'],['k_factor','K factor']]);
     else {
         h+=select('Panel','sm_panel',panels.map(p=>[p.id,p.name]),f.panel);
@@ -999,7 +1060,7 @@ renderForm=function(){
         else h+=numberFields(f,[['x','Center along panel'],['y','Center across width'],['length',typ==='sheet_hole'?'Diameter':'Cut length'],...(typ==='sheet_hole'?[]:[['width','Cut width']])])+'<p>Through cut on the selected planar panel; geometry must stay clear of bends and edges.</p>'
     }
     p.innerHTML=h+'<div class="actions"><button class="primary" id="apply">Apply</button><button id="cancel">Cancel</button></div>';
-    $('apply').onclick=()=>{for(const k of ['length','width','thickness','k_factor','angle','radius','position','span','depth','x','y'])if($('f_'+k))f[k]=readNumeric('f_'+k);if($('sm_panel'))f.panel=$('sm_panel').value;if($('sm_edge'))f.edge=$('sm_edge').value;apply(copy(f))};
+    $('apply').onclick=()=>{for(const k of ['length','width','thickness','k_factor','angle','radius','position','span','depth','x','y','relief'])if($('f_'+k))f[k]=readNumeric('f_'+k);if($('sm_panel'))f.panel=$('sm_panel').value;if($('sm_edge'))f.edge=$('sm_edge').value;apply(copy(f))};
     $('cancel').onclick=cancel;
 };
 let sheetViewSerial=0;
@@ -1744,7 +1805,7 @@ window.addEventListener('click',e=>{
     e.preventDefault();e.stopImmediatePropagation();
     const face=frontFace(...loc(e),mesh).hit;
     if(face?.ref.kind!=='PLANE'){status('Pick a visible planar face',true);return}
-    const source=mesh.projection_source;faceSketchPick=null;
+    const source=face.source_feature||mesh.projection_source;faceSketchPick=null;
     chooseSketchPlane('XY');draft.face_source=source;draft.sketch_face=copy(face.ref);renderForm();draw();
 },true);
 const constructionDraw=draw;
@@ -2305,6 +2366,100 @@ style.textContent=`
  document.head.append(style);
 })();
 
+function componentPatternPanel(){
+    if(draft){status('Finish the active command first',true);return}
+    const seed=model.features.filter(f=>f.type==='component'&&!f.suppressed);
+    if(!seed.length){status('Insert a component first',true);return}
+    const base=model,p=$('form'),rows=copy(model.component_patterns||[]);
+    p.replaceChildren();
+    const title=document.createElement('h3');title.textContent='Component patterns';p.append(title);
+    const note=document.createElement('p');note.textContent='Associative copies follow the source pose. Offsets use source-local axes.';p.append(note);
+    const selectPattern=document.createElement('select');p.append(selectPattern);
+    const option=(el,value,label)=>{const o=document.createElement('option');o.value=value;o.textContent=label;el.append(o)};
+    option(selectPattern,'','New pattern');for(const r of rows)option(selectPattern,r.id,r.id);
+    const field=(label,options)=>{const line=document.createElement('label');line.textContent=label;const el=document.createElement(options?'select':'input');if(options)for(const [v,t] of options)option(el,v,t);else el.type='number';line.append(el);p.append(line);return el};
+    const source=field('Source',seed.map(f=>[f.id,f.name||f.id]));
+    const kind=field('Type',[['rectangular','Rectangular'],['circular','Circular']]);
+    const axes=['X','Y','Z'].map(a=>[a,a]),a=field('Axis',axes),b=field('Second axis',axes);
+    const n=field('Count'),m=field('Second count'),dx=field('Spacing ('+lengthUnit()+')'),dy=field('Second spacing ('+lengthUnit()+')'),ang=field('Sweep degrees');
+    const scale=lengthScale(), cx=field('Center X ('+lengthUnit()+')'),cy=field('Center Y ('+lengthUnit()+')'),cz=field('Center Z ('+lengthUnit()+')');
+    const load=()=>{const r=rows.find(x=>x.id===selectPattern.value)||{};source.value=r.source||seed[0].id;kind.value=r.kind||'rectangular';a.value=r.axis||'X';b.value=r.axis2||'Y';n.value=r.count??3;m.value=r.count2??1;dx.value=(r.spacing??25.4)/scale;dy.value=(r.spacing2??25.4)/scale;ang.value=r.angle??360;[cx.value,cy.value,cz.value]=(r.center||[0,0,0]).map(x=>x/scale)};
+    selectPattern.onchange=load;load();
+    const button=(label,fn)=>{const el=document.createElement('button');el.textContent=label;el.onclick=fn;p.append(el);return el};
+    const apply=async remove=>{if(model!==base||draft){status('Document changed; reopen patterns',true);return}try{
+        const id=selectPattern.value||uid(), next=copy(model);
+        const r={id,source:source.value,kind:kind.value,axis:a.value,axis2:b.value,count:Number(n.value),count2:Number(m.value),spacing:Number(dx.value)*scale,spacing2:Number(dy.value)*scale,angle:Number(ang.value),center:[cx,cy,cz].map(e=>Number(e.value)*scale)};
+        next.component_patterns=rows.filter(x=>x.id!==id);if(!remove)next.component_patterns.push(r);
+        if(await commit(next)){status(remove?'Pattern removed':'Component pattern applied');componentPatternPanel()}
+    }catch(e){status(e.message,true)}};
+    button('Apply pattern',()=>apply(false));button('Remove selected',()=>{if(selectPattern.value)apply(true)});button('Close',()=>renderForm());
+}
+const componentPatternButton=document.createElement('button');componentPatternButton.className='tool';componentPatternButton.id='component_pattern';componentPatternButton.textContent='Component Pattern';componentPatternButton.onclick=componentPatternPanel;
+$('add_component').parentElement.append(componentPatternButton);
+
+/* Draft feature form. */
+(function draftForm(){
+  const base=renderForm;
+  renderForm=function(){
+    if(!draft||draft.type!=='draft'){base();return}
+    const f=draft;
+    $('form').innerHTML='<h3>'+escape(f.name)+'</h3><p>Tapers every wall and bore parallel to the pull direction. Positive angles shrink material along the pull (mold draft).</p>'
+      +select('Pull direction','f_plane',[['XY','+Z (XY neutral plane)'],['XZ','+Y (XZ neutral plane)'],['YZ','+X (YZ neutral plane)']],f.plane)
+      +field('Draft angle (°)','f_angle',f.angle)+field('Neutral plane offset','f_neutral_offset',f.neutral_offset)
+      +'<div class="actions"><button class="primary" id="apply">Apply feature</button><button id="cancel">Cancel</button></div>';
+    const read=()=>{f.plane=$('f_plane').value;f.angle=readNumeric('f_angle');f.neutral_offset=readNumeric('f_neutral_offset')};
+    $('form').querySelectorAll('input,select').forEach(el=>el.oninput=read);
+    $('apply').onclick=()=>{read();if(!Number.isFinite(f.angle)||f.angle===0||Math.abs(f.angle)>=45){status('Draft angle must be nonzero and smaller than 45°',true);return}if(!Number.isFinite(f.neutral_offset)){status('Enter a valid neutral plane offset',true);return}apply(copy(f))};
+    $('cancel').onclick=cancel;
+  };
+})();
+
+/* Name the field instead of sending NaN (JSON null) to the kernel. */
+(function guardNumericFields(){
+  const baseApply=apply;
+  apply=function(f,...rest){
+    if(f&&typeof f==='object'){
+      for(const [k,v] of Object.entries(f)){
+        const input=document.getElementById('f_'+k);
+        if((typeof v==='number'&&!Number.isFinite(v))||(v===null&&input&&(input.type==='number'||input.dataset.length==='1'))){
+          const label=document.querySelector('label[for="f_'+k+'"]')?.textContent?.replace(/\s*\([^)]*\)\s*$/,'')||k;
+          status('Enter a valid number or expression for '+label,true);
+          input?.focus();
+          return;
+        }
+      }
+    }
+    return baseApply(f,...rest);
+  };
+})();
+
+
+/* Component commands on the component form: Open Part, Replace, Update Assembly. */
+(function componentCommands(){
+  const base=renderForm;
+  renderForm=function(){
+    base();
+    const f=!draft&&model.features.find(x=>x.id===selected&&x.type==='component');
+    const actions=document.querySelector('#form .actions');
+    if(f&&actions&&window.EZComponents){
+      const open=document.createElement('button');open.id='component_open';open.textContent='Open Part';open.title='Edit this part in its own tab; Update Assembly applies the change.';
+      open.onclick=()=>window.EZComponents.open(f.id);
+      const replace=document.createElement('button');replace.id='component_replace';replace.textContent='Replace…';replace.title='Replace the part document; placement, joint and mates are kept.';
+      replace.onclick=()=>{const input=document.createElement('input');input.type='file';input.accept='.ezpt,.ezcad,.json';input.id='component_replace_file';input.hidden=true;document.body.append(input);
+        input.onchange=async()=>{try{const file=input.files[0];if(!file)return;const doc=JSON.parse(await file.text());if(!doc||doc.version!==1||!Array.isArray(doc.features)||doc.features.some(x=>x.type==='component'))throw Error('Choose a native part document');
+          const next=copy(model),c=next.features.find(x=>x.id===f.id);c.document=doc;c.name=file.name;
+          if(!await commit(next,f.id))status('Replacement did not regenerate; the previous component is kept',true);else status('Component replaced; placement and relationships kept')}catch(e){status(e.message,true)}finally{input.remove()}};
+        input.click()};
+      actions.prepend(open,replace);
+    }
+    if(!draft&&window.EZComponents?.linked()){
+      const p=$('form');const b=document.createElement('button');b.className='primary';b.id='component_update';b.textContent='Update Assembly';
+      b.title='Apply this part to its assembly component, keeping placement and relationships.';b.onclick=()=>window.EZComponents.update();
+      p.prepend(b);
+    }
+  };
+  renderForm();
+})();
 /* Shared workspace chrome. Keep native model DOM and handlers intact. */
 (function(){
  const make=(tag,cls,text)=>{const n=document.createElement(tag);if(cls)n.className=cls;if(text!==undefined)n.textContent=text;return n};

@@ -158,7 +158,10 @@ def execute(req, output_dir=None):
     raise ValueError('Unknown operation')
 
 def main():
-    p=argparse.ArgumentParser();p.add_argument('--output-dir');a=p.parse_args()
+    p=argparse.ArgumentParser();p.add_argument('--output-dir');p.add_argument('--capabilities',action='store_true',help='print the axiom-capability/1 manifest');a=p.parse_args()
+    if a.capabilities:
+        from .capabilities import manifest
+        print(json.dumps(manifest(),allow_nan=False));return 0
     try:
         raw=sys.stdin.buffer.read(4_000_001)
         if len(raw)>4_000_000: raise ValueError('Request exceeds 4 MB')

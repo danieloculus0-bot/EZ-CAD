@@ -26,6 +26,8 @@ def _simple_context(features, shape):
         return None
     sketch, extrusion = active
     kind = sketch.get('kind')
+    if kind == 'polygon':
+        return _polygon_context(sketch, extrusion, shape)
     if (sketch.get('type') != 'sketch' or kind not in ('rectangle','circle')
             or extrusion.get('type') != 'extrude'
             or extrusion.get('sketch') != sketch.get('id')
@@ -63,6 +65,140 @@ def _simple_context(features, shape):
             'bounds':bounds, 'scheme':scheme}
 
 
+def _shell_context(active, shape):
+    """Name faces and edges of a rectangular prism shelled open at top or bottom.
+
+    Outer boundaries keep rect-extrusion roles relative to the outer bounds
+    (['outer', ...]); inner boundaries get the same roles relative to the
+    cavity bounds (['inner', ...]), which are the outer bounds inset by the
+    wall thickness except on the open side. Roles are recomputed from the
+    current dimensions, so a sketch on the inner floor survives length,
+    width, height and wall edits.
+    """
+    sketch, extrusion, shell = active
+    if (sketch.get('kind') != 'rectangle' or shell.get('face_ref') or shell.get('face_refs')
+            or shell.get('side','top') not in ('top','bottom')
+            or shell.get('shell_direction','inward') != 'inward' or shell.get('shell_join','arc') != 'arc'
+            or sketch.get('plane','XY') != 'XY' or shape is None or len(shape.Solids()) != 1):
+        return None
+    from .kernel import profile
+    try:
+        base = profile(sketch).extrude(float(extrusion['distance']), combine=False).val()
+        t = float(shell['size'])
+    except (KeyError,TypeError,ValueError):
+        return None
+    context = _simple_context(active[:2], base)
+    if context is None or context['scheme'] != 'rect-extrusion-v1' or not math.isfinite(t) or t <= 0:
+        return None
+    lo, hi = context['bounds']
+    inner_lo = [lo[0]+t, lo[1]+t, lo[2]+t]
+    inner_hi = [hi[0]-t, hi[1]-t, hi[2]-t]
+    if shell.get('side','top') == 'top':
+        inner_hi[2] = hi[2]
+    else:
+        inner_lo[2] = lo[2]
+    if any(b-a <= 10*TOL for a,b in zip(inner_lo,inner_hi)):
+        return None
+    lengths = [b-a for a,b in zip(lo,hi)]
+    cavity = math.prod(b-a for a,b in zip(inner_lo,inner_hi))
+    if not math.isclose(shape.Volume(), math.prod(lengths)-cavity, rel_tol=1e-7, abs_tol=TOL):
+        return None
+    return {'source': {**context['source'], 'shell': shell['id'], 'side': shell.get('side','top')},
+            'bounds': [lo, hi], 'inner': [inner_lo, inner_hi], 'scheme': 'rect-shell-v1'}
+
+
+def _shell_role(ref, context):
+    outer = _role(ref, context['bounds'])
+    inner = _role(ref, context.get('inner', []))
+    if (outer is None) == (inner is None):
+        return None
+    return ['outer', *outer] if outer is not None else ['inner', *inner]
+
+
+def _polygon_context(sketch, extrusion, shape):
+    """Name straight-sided polygon prism boundaries by sketch edge index.
+
+    Roles: ['bottom'|'top', k] for cap edge k (vertex k to k+1),
+    ['vertical', k] for the edge through vertex k, ['side', k] for the wall
+    on edge k and ['cap', 'min'|'max'] for the end faces (bottom is the
+    sketch plane). Identity is the sketch index, so it survives dimension
+    and constraint edits that keep the vertex count; it is recomputed from
+    the current sketch, never from OCCT enumeration order.
+    """
+    if (sketch.get('type') != 'sketch' or extrusion.get('type') != 'extrude'
+            or extrusion.get('sketch') != sketch.get('id')
+            or extrusion.get('operation','join') != 'join'
+            or sketch.get('holes') or sketch.get('curve_loops') is not None
+            or sketch.get('_frame') or sketch.get('datum_ref') or sketch.get('profile_ref') or sketch.get('face_source')
+            or extrusion.get('taper',0) or extrusion.get('extent','one_side') != 'one_side'
+            or shape is None or len(shape.Solids()) != 1):
+        return None
+    from .kernel import sketch_workplane
+    from .drafting import constrained_polygon
+    try:
+        pts = constrained_polygon([(float(x),float(y)) for x,y in sketch['points']], sketch.get('constraints',[]))
+        distance = float(extrusion['distance'])
+        plane = sketch_workplane(sketch).plane
+    except (KeyError,TypeError,ValueError):
+        return None
+    n = len(pts)
+    pts = [tuple(map(float,p)) for p in pts]
+    bottom = [list(plane.toWorldCoords((x,y,0)).toTuple()) for x,y in pts]
+    top = [list(plane.toWorldCoords((x,y,distance)).toTuple()) for x,y in pts]
+    faces = [f.geomType() for f in shape.Faces()]
+    edges = [e.geomType() for e in shape.Edges()]
+    if faces != ['PLANE']*(n+2) or edges != ['LINE']*(3*n):
+        return None
+    area = 0.5*sum(pts[i][0]*pts[(i+1)%n][1]-pts[(i+1)%n][0]*pts[i][1] for i in range(n))
+    if abs(area) <= 10*TOL or not math.isclose(shape.Volume(), abs(area*distance), rel_tol=1e-7, abs_tol=TOL):
+        return None
+    return {'source': {'sketch':sketch['id'], 'extrusion':extrusion['id'],
+                       'plane':sketch.get('plane','XY'), 'direction':1 if distance > 0 else -1},
+            'bounds': _bounds(shape), 'scheme': 'polygon-extrusion-v1',
+            'polygon': {'bottom': bottom, 'top': top}}
+
+
+def _polygon_targets(polygon):
+    bottom, top = polygon['bottom'], polygon['top']
+    n = len(bottom)
+    mid = lambda a,b: [(x+y)/2 for x,y in zip(a,b)]
+    targets = []
+    for k in range(n):
+        j = (k+1) % n
+        targets.append(('LINE', ['bottom',k], mid(bottom[k],bottom[j]), math.dist(bottom[k],bottom[j])))
+        targets.append(('LINE', ['top',k], mid(top[k],top[j]), math.dist(top[k],top[j])))
+        targets.append(('LINE', ['vertical',k], mid(bottom[k],top[k]), math.dist(bottom[k],top[k])))
+        targets.append(('PLANE', ['side',k], [sum(v)/4 for v in zip(bottom[k],bottom[j],top[j],top[k])],
+                        math.dist(bottom[k],bottom[j])*math.dist(bottom[k],top[k])))
+    return targets
+
+
+def _polygon_role(ref, polygon):
+    try:
+        if not isinstance(polygon,dict):
+            return None
+        center = [float(x) for x in ref['center']]
+        measure = float(ref['measure'])
+        found = [role for kind,role,c,m in _polygon_targets(polygon)
+                 if kind == ref['kind'] and math.dist(c,center) < TOL
+                 and math.isclose(measure,m,rel_tol=1e-8,abs_tol=TOL)]
+        if ref['kind'] == 'PLANE' and not found:
+            # Caps: identify by plane (all vertices of one cap are coplanar
+            # with the face centroid along the extrusion direction).
+            for side,loop in (('min',polygon['bottom']),('max',polygon['top'])):
+                a,b,c = loop[0],loop[1],loop[2]
+                u = [b[i]-a[i] for i in range(3)]; v = [c[i]-a[i] for i in range(3)]
+                nrm = [u[1]*v[2]-u[2]*v[1], u[2]*v[0]-u[0]*v[2], u[0]*v[1]-u[1]*v[0]]
+                size = math.sqrt(sum(x*x for x in nrm))
+                if size <= TOL:
+                    return None
+                if abs(sum((center[i]-a[i])*nrm[i] for i in range(3))/size) < TOL:
+                    found.append(['cap',side])
+        return found[0] if len(found) == 1 else None
+    except (KeyError,TypeError,ValueError,IndexError):
+        return None
+
+
 def prism_context(features, shape):
     """Keep intact base boundaries and full through-hole rims addressable.
     Unsupported history deliberately has no persistent context.
@@ -70,18 +206,23 @@ def prism_context(features, shape):
     active = [f for f in features if not f.get('suppressed')]
     if len(active) <= 2:
         return _simple_context(active, shape)
+    if len(active) == 3 and active[2].get('type') == 'shell':
+        return _shell_context(active, shape)
     if shape is None or len(shape.Solids()) != 1:
         return None
     first, extrusion = active[:2]
     if (first.get('type') != 'sketch' or first.get('datum_ref') or first.get('profile_ref') or first.get('face_source')
             or extrusion.get('type') != 'extrude' or extrusion.get('operation','join')!='join'
-            or first.get('kind') not in ('rectangle','circle')
+            or first.get('kind') not in ('rectangle','circle','polygon')
             or first.get('tilt_x',0) or first.get('tilt_y',0)
             or extrusion.get('taper',0) or extrusion.get('extent','one_side')!='one_side'):
         return None
     from .kernel import profile
     from .modeling import hole_tool, copies
-    base = profile(first).extrude(float(extrusion['distance']), combine=False).val()
+    try:
+        base = profile(first).extrude(float(extrusion['distance']), combine=False).val()
+    except (ValueError,KeyError,TypeError):
+        return None
     context = _simple_context(active[:2], base)
     if context is None:
         return None
@@ -123,7 +264,16 @@ def prism_context(features, shape):
             sketches[f['id']]=f
             continue
         if t=='hole' and not f.get('body_target'):
-            tool=hole_tool(f)
+            from .hole_extent import dynamic, hole_solid
+            if dynamic(f):
+                # Resolve against the same progressive solid the kernel drilled;
+                # a stored entry offset may be stale after upstream edits.
+                current=base
+                for prior in cut_tools.values():
+                    current=current.cut(prior)
+                _,tool=hole_solid(f,current)
+            else:
+                tool=hole_tool(f)
             cut_tools[f['id']]=tool
             register(tool,[f['id'],'hole',f.get('hole_kind','plain'),f.get('plane','XY'),0])
         elif t=='extrude' and f.get('operation')=='cut' and not f.get('body_target'):
@@ -134,6 +284,10 @@ def prism_context(features, shape):
             cut_tools[f['id']]=tool
             register(tool,[f['id'],'cut',s['id'],s.get('plane','XY'),0])
         elif t in ('linear_pattern','circular_pattern','mirror') and f.get('source') in cut_tools and not f.get('body_target'):
+            if t=='circular_pattern' and 'axis' not in f:
+                from .modeling import default_pattern_axis
+                src=next((x for x in active if x.get('id')==f['source']),{})
+                f={**f,'axis':default_pattern_axis(sketches.get(src.get('sketch'),src))}
             for i,tool in enumerate(copies(f,cut_tools[f['source']]),1):
                 register(tool,[f['id'],t,f['source'],f.get('axis','X'),
                                int(f.get('count',2)) if t=='circular_pattern' else 0,i])
@@ -224,6 +378,10 @@ def _context_role(ref,context):
         return _role(ref,context['bounds'])
     if context['scheme']=='circle-extrusion-v1':
         return _circle_role(ref,context['bounds'],context['source'])
+    if context['scheme']=='polygon-extrusion-v1':
+        return _polygon_role(ref,context.get('polygon'))
+    if context['scheme']=='rect-shell-v1':
+        return _shell_role(ref,context)
     return None
 
 
@@ -239,7 +397,9 @@ def persistent_reference(obj, context):
         role = _context_role(ref,context)
         if role is not None:
             ref['topology'] = {'scheme':context['scheme'], 'source':context['source'],
-                               'bounds':context['bounds'], 'role':role}
+                               'bounds':context['bounds'], 'role':role,
+                               **({'polygon':context['polygon']} if 'polygon' in context else {}),
+                               **({'inner':context['inner']} if 'inner' in context else {})}
     return ref
 
 
@@ -270,7 +430,15 @@ def resolve_persistent(objects, ref, context):
             or topology.get('scheme') != context['scheme']
             or topology.get('source') != context['source']):
         raise ValueError(error)
-    role = _context_role(ref,{'scheme':topology['scheme'],'source':context['source'],'bounds':topology.get('bounds',[])})
+    if topology['scheme']=='polygon-extrusion-v1':
+        saved=topology.get('polygon')
+        # Vertex indices are the identity; a changed vertex count renumbers
+        # them, so the selection must be reselected rather than retargeted.
+        if (not isinstance(saved,dict) or not isinstance(saved.get('bottom'),list)
+                or len(saved['bottom'])!=len(context.get('polygon',{}).get('bottom',[]))):
+            raise ValueError(error)
+    role = _context_role(ref,{'scheme':topology['scheme'],'source':context['source'],'bounds':topology.get('bounds',[]),
+                              'polygon':topology.get('polygon'),'inner':topology.get('inner')})
     if role is None or role != topology.get('role'):
         raise ValueError(error)
     matches = [o for o in objects if reference(o)['kind'] == ref['kind']

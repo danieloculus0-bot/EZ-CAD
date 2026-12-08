@@ -44,7 +44,8 @@ def build_bom(model, posed_shapes, prior_items=None, *, include_anchors=True):
     if any(not isinstance(k, str) or not k or type(v) is not int or v < 1
            for k, v in ledger.items()) or len(set(ledger.values())) != len(ledger):
         raise ValueError('Invalid drawing item ledger')
-    features = model.get('features', [])
+    from .component_pattern import expand
+    features = expand(model).get('features', [])
     ids = [f['id'] for f in features]
     if any(not isinstance(i, str) or not i for i in ids) or len(set(ids)) != len(ids):
         raise ValueError('Invalid or duplicate component ID')
@@ -62,7 +63,7 @@ def build_bom(model, posed_shapes, prior_items=None, *, include_anchors=True):
         if not isinstance(part, str):
             raise ValueError('Part number must be text')
         part = part.strip()
-        key = 'part:' + part if part else 'component:' + fid
+        key = 'part:' + part if part else 'component:' + f.get('pattern_source',fid)
         digest = _digest(f['document'])
         if key not in groups:
             groups[key] = {'part_number': part, 'description': f.get('name') or fid,
