@@ -157,16 +157,16 @@ function hardwarePanel(libraryOnly=false){
             const hs=fs.filter(f=>f.type==='hole'&&!f.suppressed&&(f.hole_kind||'plain')==='plain');
             const ids=hs.map(f=>[f.id,f.name||f.id]);
             for(const p of fs.filter(f=>['linear_pattern','circular_pattern'].includes(f.type)&&!f.suppressed&&hs.some(h=>h.id===f.source))){
-                const n=Number(p.count);if(Number.isInteger(n)&&n>=2&&n<=100)for(let i=1;i<n;i++)ids.push([p.id+'@'+i,(p.name||p.id)+' · '+(i+1)]);
+                const n=Number(p.count);if(Number.isInteger(n)&&n>=2&&n<=100){ids.push(['pattern:'+p.id,'Entire pattern · '+(p.name||p.id)]);for(let i=1;i<n;i++)ids.push([p.id+'@'+i,(p.name||p.id)+' · '+(i+1)])}
             }
             fill($('hw_hole'),ids.length?ids:[['','No eligible hole feature']]);invalidate()}
         function sizes(){fill($('hw_size'),[['','Automatic (unique match)'],...data.catalog.entries.filter(e=>e.system===$('hw_system').value).map(e=>[e.designation,e.thread_label])]);invalidate()}
         $('hw_component').onchange=holes;$('hw_system').onchange=sizes;
         for(const id of ['hw_hole','hw_size','hw_head','hw_nut','hw_pitches'])$(id).onchange=invalidate;
         holes();sizes();
-        function args(){if(!$('hw_hole').value)throw Error('Select an entry hole');return {component_id:$('hw_component').value,feature_id:$('hw_hole').value,system:$('hw_system').value,fastener:$('hw_size').value||null,head_washer:$('hw_head').checked,nut_washer:$('hw_nut').checked,protrusion_pitches:Number($('hw_pitches').value)}}
-        $('hw_review').onclick=async()=>{invalidate();const token=++serial;try{const parameters=args();report('Checking hole stack…');const d=await request('/api/hardware',{version:1,operation:'hardware_stack_plan',model:base,parameters});if(!same()||token!==serial)return;reviewed=parameters;$('hw_apply').disabled=false;report(d.hardware.thread_label+' · grip '+fmt(displayLength(d.grip_mm))+' '+lengthUnit()+' · bolt '+fmt(displayLength(d.length_mm))+' '+lengthUnit()+' · protrusion '+fmt(displayLength(d.protrusion_mm))+' '+lengthUnit())}catch(e){if(same()&&token===serial)report(e.message)}};
-        $('hw_apply').onclick=async()=>{if(!reviewed||!same())return;if(JSON.stringify(args())!==JSON.stringify(reviewed)){invalidate();return}const parameters={...reviewed,hardware_prefix:uid()},token=++serial;$('hw_apply').disabled=true;report('Generating and checking hardware…');try{const d=await request('/api/hardware',{version:1,operation:'hardware_stack_place',model:base,parameters});if(!same()||token!==serial)return;await commit(d.model,d.hardware_ids.bolt)}catch(e){if(same()&&token===serial){report(e.message);$('hw_apply').disabled=false}}};
+        function args(){if(!$('hw_hole').value)throw Error('Select an entry hole');const pick=$('hw_hole').value,source=pick.startsWith('pattern:')?{pattern_id:pick.slice(8)}:{feature_id:pick};return {component_id:$('hw_component').value,...source,system:$('hw_system').value,fastener:$('hw_size').value||null,head_washer:$('hw_head').checked,nut_washer:$('hw_nut').checked,protrusion_pitches:Number($('hw_pitches').value)}}
+        $('hw_review').onclick=async()=>{invalidate();const token=++serial;try{const parameters=args();report('Checking hole stack…');const d=await request('/api/hardware',{version:1,operation:parameters.pattern_id?'hardware_pattern_plan':'hardware_stack_plan',model:base,parameters});if(!same()||token!==serial)return;reviewed=parameters;$('hw_apply').disabled=false;if(d.stack_count){report(d.stack_count+' stacks · '+d.hardware.thread_label+' · bolt lengths '+fmt(displayLength(d.min_length_mm))+' to '+fmt(displayLength(d.max_length_mm))+' '+lengthUnit());return}report(d.hardware.thread_label+' · grip '+fmt(displayLength(d.grip_mm))+' '+lengthUnit()+' · bolt '+fmt(displayLength(d.length_mm))+' '+lengthUnit()+' · protrusion '+fmt(displayLength(d.protrusion_mm))+' '+lengthUnit())}catch(e){if(same()&&token===serial)report(e.message)}};
+        $('hw_apply').onclick=async()=>{if(!reviewed||!same())return;if(JSON.stringify(args())!==JSON.stringify(reviewed)){invalidate();return}const parameters={...reviewed,hardware_prefix:uid()},token=++serial;$('hw_apply').disabled=true;report('Generating and checking hardware…');try{const d=await request('/api/hardware',{version:1,operation:parameters.pattern_id?'hardware_pattern_place':'hardware_stack_place',model:base,parameters});if(!same()||token!==serial)return;await commit(d.model,d.hardware_ids.bolt)}catch(e){if(same()&&token===serial){report(e.message);$('hw_apply').disabled=false}}};
     }
     function render(data){if(!same())return;const list=$('hw_packs');list.replaceChildren();const starter=document.createElement('p');starter.textContent='Starter Hardware · 4 sizes · built in';list.append(starter);
         for(const pack of data.packs){const line=document.createElement('div'),label=document.createElement('span'),button=document.createElement('button');label.textContent=pack.name+' · '+pack.state+' ';button.textContent=pack.state==='installed'?'Remove':'Download';line.append(label,button);list.append(line);
@@ -2105,6 +2105,7 @@ function open(row,x,y){
  }
  command('edit','Edit feature',()=>edit(model.features.find(a=>a.id===f.id)));
  command('rename','Rename',()=>rename(f.id));
+ window.ezAssemblyOccurrenceCommands?.(f,command);
  command('suppress',f.suppressed?'Unsuppress':'Suppress',()=>$('suppress')?.click());
  if(f.type==='sketch'&&!f.suppressed){
   command('extrude','Extrude this sketch',()=>startFeature('extrude'));

@@ -82,6 +82,10 @@ def execute(req, output_dir=None):
     if op=='hardware_catalog':
         from .hardware import starter_catalog
         return {'version':VERSION,'operation':op,**starter_catalog()}
+    if op in ('hardware_pattern_plan','hardware_pattern_place'):
+        from .hardware import plan_hardware_pattern,place_hardware_pattern
+        fn=plan_hardware_pattern if op=='hardware_pattern_plan' else place_hardware_pattern
+        return {'version':VERSION,'operation':op,**fn(req['model'],**req['parameters'])}
     if op in ('hardware_stack_plan','hardware_stack_place'):
         from .hardware import plan_hardware, place_hardware
         fn=plan_hardware if op=='hardware_stack_plan' else place_hardware

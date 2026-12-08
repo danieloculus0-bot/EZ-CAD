@@ -62,6 +62,57 @@ class AssemblyMatePreview(unittest.TestCase):
         self.assertAlmostEqual(overlap['interferences'][0]['volume_mm3'],math.pi*25*5,places=5)
 
 
+    def test_insert_native_rims_offset_flip_and_conflict(self):
+        import numpy as np
+        from scipy.spatial.transform import Rotation
+        from ezcad.mechanical_relationships import apply
+        from ezcad.mechanical_face_datums import geometry,select
+        from ezcad.parameters import resolve
+        model=fixture()
+        # A grounded plate with a through hole and a smaller cylindrical pin.
+        a,b=model['features']
+        a['document']['features']=[
+            {'id':'s','type':'sketch','kind':'rectangle','plane':'XY','x':0,'y':0,'w':40,'h':40},
+            {'id':'e','type':'extrude','sketch':'s','distance':12,'operation':'join'},
+            {'id':'h','type':'hole','plane':'XY','x':0,'y':0,'offset':12,
+             'diameter':12,'depth':12,'hole_kind':'plain','start':'surface','extent':'through_all'}]
+        b['document']['features'][0]['r']=5
+        b.update(rx=0,ry=0,rz=0)
+        initial=execute({'operation':'mechanical_assembly_mate_preview','model':model})
+        rims=initial['circular_rims']
+        self.assertEqual(len(rims),4)
+        entry=max((r for r in rims if r['component']=='a'),key=lambda r:r['points'][0][2])
+        pin=min((r for r in rims if r['component']=='b'),key=lambda r:r['points'][0][2])
+        row=dict(kind='insert',a='a',b='b',datum_a=entry['datum'],datum_b=pin['datum'],offset_mm=3.175,flip=False)
+        model['mechanical_relationships']={'axes':[],'dimensions':[],
+            'simultaneous':{'grounded':['a'],'constraints':[row]}}
+        def verify():
+            before=copy.deepcopy(model)
+            out=execute({'operation':'mechanical_assembly_mate_preview','model':model})
+            self.assertEqual(model,before)
+            self.assertEqual(out['relationship_receipts'][0]['remaining_dof'],1)
+            solved,_=apply(model)
+            frames=[]
+            for f,d in zip(solved['features'],(row['datum_a'],row['datum_b'])):
+                p,n=select(geometry(f['document'],rebuild,resolve),d,'insert')
+                rotation=Rotation.from_euler('xyz',[f.get(k,0) for k in ('rx','ry','rz')],degrees=True)
+                frames.append((rotation.apply(p)+[f.get(k,0) for k in ('tx','ty','tz')],rotation.apply(n)))
+            (pa,na),(pb,nb)=frames
+            np.testing.assert_allclose(pb-pa,row['offset_mm']*na,atol=1e-6)
+            np.testing.assert_allclose(nb,(-1 if row['flip'] else 1)*na,atol=1e-8)
+            self.assertTrue(rebuild(model).isValid())
+        verify()
+        row['flip']=True
+        verify()
+        row['offset_mm']=-2
+        verify()
+        conflict=dict(row,offset_mm=5)
+        model['mechanical_relationships']['simultaneous']['constraints'].append(conflict)
+        before=copy.deepcopy(model)
+        with self.assertRaisesRegex(ValueError,'Conflicting or unresolved'):
+            execute({'operation':'mechanical_assembly_mate_preview','model':model})
+        self.assertEqual(model,before)
+
     def test_finite_motion_preview_and_interference_sampling(self):
         model=fixture()
         b=model['features'][1];b.update(tx=10,ty=5,tz=32,rx=0,ry=0,rz=0)
