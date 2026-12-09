@@ -34,6 +34,20 @@ def tangent_fit(mask, fits, tol, fixed_radius_px=None, junction_search_px=12):
         raise ValueError('Invalid constrained radius')
     sol=least_squares(residual,initial,bounds=(low,high),max_nfev=300,x_scale='jac',ftol=1e-10,xtol=1e-10,gtol=1e-10)
     j,r,m,R,cz,cr=unpack(sol.x)
+    # OCC classifies extremely shallow cones as cylinders, but the small
+    # nonzero taper then disagrees with independently integrated profile volume.
+    # For a land whose total taper is below 0.001 raster pixel (and well below
+    # the approved raster tolerance), explicitly refit the cylindrical model.
+    # This is a fit of a simpler primitive, not a post-fit coordinate snap.
+    if sol.success and abs(m*j)<=min(.001,tol*.001):
+        def axial_residual(p):
+            return residual(np.r_[p[:2],0.,p[2:]])
+        ids=[0,1]+([] if fixed_radius_px is not None else [3])
+        axial=least_squares(axial_residual,sol.x[ids],
+                            bounds=([low[i] for i in ids],[high[i] for i in ids]),
+                            max_nfev=300,x_scale='jac',ftol=1e-10,xtol=1e-10,gtol=1e-10)
+        if axial.success and np.max(np.abs(axial_residual(axial.x)[:n]))<=tol:
+            j,r,m,R,cz,cr=unpack(np.r_[axial.x[:2],0.,axial.x[2:]])
     def rad(z):
         term=R*R-(np.asarray(z)-cz)**2
         if np.any(term< -1e-8*R*R):raise ValueError('Constrained arc exceeds resolved branch')

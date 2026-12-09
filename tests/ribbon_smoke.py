@@ -46,6 +46,8 @@ try:
             assert page.evaluate("document.querySelector('.cad-ribbon').scrollLeft")>0
             page.locator('[data-cad-tab=solid]').click()
             assert page.evaluate("document.querySelector('.cad-ribbon').scrollLeft")==0
+            if width>=1440:
+                assert page.evaluate("document.querySelector('.cad-ribbon').scrollWidth<=document.querySelector('.cad-ribbon').clientWidth+1"), '3D Model should fit at ordinary desktop widths'
         page.set_viewport_size({'width':1440,'height':900})
         page.evaluate("model.units='mm'")  # Explicit metric regression fixture.
         assert page.locator('[data-cad-tab=solid]').get_attribute('aria-selected')=='true'
@@ -54,10 +56,34 @@ try:
         assert page.locator('[data-feature=extrude] .cad-title').inner_text()=='Extrude'
         assert page.locator('[data-feature=fillet] .cad-title').inner_text()=='Fillet'
         assert page.locator('[data-feature=chamfer] .cad-title').inner_text()=='Chamfer'
+        assert page.locator('[data-feature=chamfer]').is_hidden()
+        primary=page.evaluate("()=>[...document.querySelectorAll('.cad-ribbon .tool:not([hidden])')].slice(0,5).map(b=>b.querySelector('.cad-title').textContent)")
+        assert primary==['Start 2D Sketch','Extrude','Revolve','Sweep','Loft'],primary
         assert page.locator('.cad-ribbon .cad-sub').count()==0
         assert page.locator('[data-feature=extrude]').get_attribute('aria-disabled')=='true'
         page.locator('#new_sketch').click();page.locator('[data-plane=XY]').click()
         assert page.locator('[data-cad-tab=sketch]').get_attribute('aria-selected')=='true'
+        assert page.locator('.cad-ribbon .tool:not([hidden])').first.get_attribute('id')=='new_sketch'
+        assert page.locator('[data-tool=center_rectangle]').is_hidden()
+        family=page.locator('[data-ribbon-family=rectangle]')
+        assert family.locator('[data-tool=rectangle]').is_visible()
+        family.locator('.cad-split-toggle').click()
+        page.get_by_role('menuitemradio',name='Center Rectangle',exact=True).click()
+        assert family.locator('[data-tool=center_rectangle]').is_visible()
+        assert family.locator('[data-tool=rectangle]').is_hidden()
+        assert page.evaluate("placementState(draft).mode==='center'")
+        family.locator('.cad-split-toggle').click()
+        page.get_by_role('menuitemradio',name='Corner Rectangle',exact=True).click()
+        assert family.locator('[data-tool=rectangle]').is_visible()
+        assert page.evaluate("placementState(draft).mode==='corner'")
+        family.locator('.cad-split-toggle').click()
+        page.keyboard.press('Escape')
+        assert page.locator('.cad-split-menu').is_hidden()
+        assert page.evaluate("mode==='sketch'")
+        assert page.locator('#ribbon_sketch_dimension .cad-title').inner_text()=='Dimension'
+        assert page.locator('#ribbon_sketch_dimension svg').inner_html()!=page.locator('#ribbon_project_geometry svg').inner_html()
+        assert page.locator('[data-tool=rectangle] svg').inner_html()!=page.locator('[data-tool=center_rectangle] svg').inner_html()
+        assert page.locator('#native_rib svg').inner_html()!=page.locator('#native_web svg').inner_html()
         page.locator('[data-tool=rectangle]').click()
         page.locator('#f_w').fill('80');page.locator('#f_h').fill('40');page.locator('#finish_sketch').click()
         page.wait_for_function("document.querySelector('#status').textContent==='Geometry regenerated'")
@@ -70,7 +96,13 @@ try:
         assert unit=='mm³' and math.isclose(float(value.replace(',','')),32000,rel_tol=1e-7),volume_text
         page.locator('#cad_search').fill('round');assert page.locator('[data-feature=fillet]').is_visible()
         page.locator('#cad_search').fill('nosuchtool');assert page.locator('.cad-noresults').is_visible()
-        page.locator('[data-cad-tab=modify]').click();assert page.locator('[data-work=hole]').is_visible()
+        assert page.locator('[data-cad-tab=modify]').count()==0
+        page.locator('[data-cad-tab=solid]').click();assert page.locator('[data-work=hole]').is_visible()
+        assert page.locator('[data-feature=fillet]').is_visible() and page.locator('[data-feature=chamfer]').is_hidden()
+        page.locator('[data-ribbon-family=edge-finish] .cad-split-toggle').click()
+        assert page.get_by_role('menuitemradio',name='Chamfer',exact=True).is_enabled()
+        page.keyboard.press('Escape')
+        assert page.locator('.cad-split-menu').is_hidden()
         page.set_viewport_size({'width':1024,'height':768})
         page.locator('[data-work=hole]').click()
         page.locator('#ez_props_apply').wait_for(state='visible')

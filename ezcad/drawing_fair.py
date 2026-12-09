@@ -94,14 +94,22 @@ def native_rows(result):
     dims = _groups(root, 'data-dimension')
     title = title_metadata(result['title_block'])
     rows, excluded = [], []
+    identities=set()
     def add(kind, ident, reference, nominal, lower, upper, raw, rect, extra, units='in'):
         if kind in ('LINEAR','DIAMETER','RADIUS','ANGULAR') and (not all(math.isfinite(v) for v in (nominal,lower,upper)) or lower>upper):
             raise ValueError('Invalid numeric inspection requirement: '+ident)
+        # The human-facing balloon number can change when requirements are added
+        # or reordered. Identity belongs to the authored dimension and, for
+        # grouped holes, the member feature, not its enumeration index.
+        key=json.dumps([ident,extra.get('member_feature_id')],ensure_ascii=False,separators=(',',':'))
+        if key in identities:
+            raise ValueError('Duplicate native inspection characteristic identity: '+key)
+        identities.add(key)
         rows.append(dict(char_number=len(rows)+1, reference_location=reference,
                          nominal=nominal, lsl=lower, usl=upper, type=kind,
                          page_index=0, rect=rect, raw_text=raw, actual='',
                          tooling='', comments='', metadata={**title, **extra,
-                         'native_drawing_id':ident, 'units':units}))
+                         'native_drawing_id':ident, 'native_characteristic_key':key, 'units':units}))
     for d in expanded_hole_requirements(result['dimensions']):
         if d.get('manufacturing',{}).get('termination')=='through':
             excluded.append({'id':d['id']+':termination','requirement':'THRU','reason':'categorical hole termination; manual verification required, no numeric limits'})
@@ -226,6 +234,7 @@ def export_native_fai(result):
         receipt = {'schema':'ezcad-native-fai-v1','source_sha256':hashlib.sha256(raw).hexdigest(),
                    'units':next(iter(units)) if len(units)==1 else 'mixed','fair_engine':engine,'title_block':title_metadata(result['title_block']),
                    'rows':rows,'excluded':excluded,
+                   'projection_angle':result.get('projection_angle','third'),
                    'status':'drawing requirements only; inspection actuals not generated'}
         output = io.BytesIO()
         with zipfile.ZipFile(output,'w',zipfile.ZIP_DEFLATED) as archive:

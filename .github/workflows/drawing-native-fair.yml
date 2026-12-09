@@ -3,17 +3,18 @@ on:
   pull_request:
     branches: [main, release/beta-2026-12-04]
   push:
-    branches: [develop/drawings-manufacturing]
+    branches: [develop/drawings-manufacturing, fix/human-manufacturing-drawings]
     paths:
       - 'ezcad/drawing_*.py'
       - 'tests/test_drawing_native_fair.py'
+      - 'tests/test_drawing_rib_benchmark.py'
       - '.github/workflows/drawing-native-fair.yml'
   workflow_dispatch:
 permissions:
   contents: read
 jobs:
   native-fair:
-    if: github.event_name != 'pull_request' || startsWith(github.head_ref, 'release/beta-') || startsWith(github.head_ref, 'co/chatgpt-drawings') || startsWith(github.head_ref, 'co/chatgpt-consolidation-')
+    if: github.event_name != 'pull_request' || startsWith(github.head_ref, 'release/beta-') || startsWith(github.head_ref, 'co/chatgpt-drawings') || startsWith(github.head_ref, 'co/chatgpt-consolidation-') || github.head_ref == 'integration/human-cad-assembly-first'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     env:

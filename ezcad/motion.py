@@ -19,12 +19,51 @@ def move(s, steps):
     return s
 
 
+def validate_occurrence_tree(model):
+    """Reject recursive document identities and bound expanded occurrence cost.
+    
+    Repeated instances on separate branches are allowed. Identity, not filename,
+    determines ancestry; legacy untyped nested definitions remain unsupported.
+    """
+    count = 0
+    def visit(doc, ancestors, depth):
+        nonlocal count
+        if depth > 12:
+            raise ValueError('Nested assembly depth exceeds 12')
+        identity = doc.get('document_id')
+        if identity is not None:
+            if not isinstance(identity,str) or len(identity)!=32 or any(c not in '0123456789abcdef' for c in identity):
+                raise ValueError('Invalid native source document identity')
+            if identity in ancestors:
+                raise ValueError('Circular assembly reference')
+            ancestors = ancestors | {identity}
+        features = doc.get('features', [])
+        for f in features:
+            if f.get('type')!='component':continue
+            count += 1
+            if count > 500:
+                raise ValueError('Expanded assembly exceeds 500 occurrences')
+            child = f.get('document')
+            if not isinstance(child,dict):
+                raise ValueError('Missing component definition')
+            nested = child.get('document_kind')=='assembly' or any(x.get('type')=='component' for x in child.get('features',[]))
+            if nested and (child.get('document_kind')!='assembly' or not f.get('source_link')):
+                raise ValueError('Nested assemblies require a linked native assembly definition')
+            visit(child, ancestors, depth+1)
+    visit(model, set(), 0)
+
+
 class Assembly:
     """Child zero pose and joint pivot/axis are expressed in parent coordinates.
     Parents must precede children. Root components are fixed in world coordinates.
     """
     def __init__(self, model, rebuild):
         if model.get('version') != 1: raise ValueError('Unsupported document version')
+        if model.get('component_patterns'):
+            from .parameters import resolve
+            from .component_patterns import refresh_patterns
+            model=refresh_patterns(resolve(model)[0])
+        validate_occurrence_tree(model)
         if model.get('mechanical_relationships') is not None:
             from .mechanical_relationships import apply
             model,_=apply(model)
@@ -68,7 +107,20 @@ class Assembly:
                 factor=coupling_factor(coupling,self.parts[source][2],kind)
                 self.couplings[f['id']]=(source,factor,val(coupling.get('offset',0)))
             doc=f['document']
-            if any(x.get('type')=='component' for x in doc.get('features',[])): raise ValueError('Nested assembly documents not supported')
+            link=f.get('source_link')
+            if link is not None:
+                if (not isinstance(link,dict) or set(link)!={'document_id','filename'}
+                        or not isinstance(link['document_id'],str)
+                        or len(link['document_id'])!=32
+                        or any(c not in '0123456789abcdef' for c in link['document_id'])
+                        or not isinstance(link['filename'],str) or not link['filename']
+                        or doc.get('document_id')!=link['document_id']
+                        or doc.get('document_kind') not in ('part','assembly')):
+                    raise ValueError('Linked source identity is missing or mismatched; locate the original native document')
+            if 'grounded' in f and type(f['grounded']) is not bool:
+                raise ValueError('Invalid occurrence grounding state')
+            if f.get('grounded') and (parent is not None or kind!='fixed'):
+                raise ValueError('Grounded occurrences must be rigid root components')
             s=rebuild(doc)
             if s is None: raise ValueError('Empty component')
             base=[('rotate',(0,0,0),axis(a),val(f.get(k,0))) for a,k in [('X','rx'),('Y','ry'),('Z','rz')]]

@@ -5,7 +5,7 @@ import math
 def validate_detail(spec):
     if spec is None:
         return None
-    if not isinstance(spec, dict) or set(spec) != {'view', 'center_in', 'radius_in', 'scale'}:
+    if not isinstance(spec, dict) or not {'view', 'center_in', 'radius_in', 'scale'} <= set(spec) or set(spec)-{'view', 'center_in', 'radius_in', 'scale', 'at'}:
         raise ValueError('Invalid detail definition')
     view, center, radius, scale = (spec[k] for k in ('view', 'center_in', 'radius_in', 'scale'))
     if view not in ('TOP', 'FRONT', 'RIGHT'):
@@ -16,7 +16,13 @@ def validate_detail(spec):
         raise ValueError('Invalid detail center in projected inches')
     if not valid(radius) or radius <= 0 or not valid(scale) or scale <= 0:
         raise ValueError('Detail radius and scale must be positive finite numbers')
-    return dict(view=view, center_in=list(map(float, center)), radius_in=float(radius), scale=float(scale))
+    result = dict(view=view, center_in=list(map(float, center)), radius_in=float(radius), scale=float(scale))
+    if 'at' in spec:
+        at = spec['at']
+        if not isinstance(at,list) or len(at)!=2 or not all(map(valid,at)):
+            raise ValueError('Invalid detail placement in sheet inches')
+        result['at'] = list(map(float,at))
+    return result
 
 
 def clip_paths(paths, center, radius):

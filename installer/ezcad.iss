@@ -1,7 +1,7 @@
 [Setup]
 AppId={{A581827A-C25F-4B12-A5F7-D643F52E4D82}
 AppName=EZ-CAD
-AppVersion=0.4.0
+AppVersion=0.4.1
 AppPublisher=BEAN
 AppPublisherURL=https://github.com/danieloculus0-bot/EZ-CAD
 DefaultDirName={localappdata}\Programs\EZ-CAD

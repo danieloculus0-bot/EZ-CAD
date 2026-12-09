@@ -23,10 +23,137 @@ class PointDimensionsTests(unittest.TestCase):
         self.assertEqual(native_rows(result)[0][0]['type'],'LINEAR')
         self.assertNotIn('point_targets',result['svg'])
         self.assertEqual(request,before)
+        # Editing notation must not change the exact reference or inspection limits.
+        from xml.etree import ElementTree as ET
+        request['drawing']['point_dimensions'][0]['notation']='stacked'
+        stacked=execute(dict(request,format='DRAWING_PREVIEW'))
+        node=ET.fromstring(stacked['svg']).find(".//*[@data-notation='stacked']")
+        self.assertIsNotNone(node)
+        self.assertEqual([t.text for t in node],['0.500','+0.005','-0.002'])
+        self.assertEqual(stacked['dimensions'][0]['notation'],'stacked')
+        row=native_rows(stacked)[0][0]
+        self.assertEqual((row['nominal'],row['lsl'],row['usl']),(.5,.498,.505))
+        self.assertEqual(row['metadata']['notation'],'stacked')
+        request['drawing']['point_dimensions'][0]['notation']='inline'
         m['features'][0]['w']=30
         with self.assertRaisesRegex(ValueError,'Stale projected edge'):
             execute(dict(request,format='DRAWING_PREVIEW'))
 
+
+    def test_native_prism_edge_points_follow_width_and_depth_revisions(self):
+        part=model()
+        part['features']=part['features'][:2]
+        request={'model':part,'drawing':{'scale':1}}
+        preview=execute(dict(request,format='DRAWING_PREVIEW'))
+        def edge(view,role):
+            return next(r['native_edge'] for r in preview['point_targets']
+                        if r['view']==view and r.get('native_edge',{}).get('role')==role)
+        def spec(ident,view,identity,direction,at):
+            return dict(id=ident,view=view,direction=direction,at=at,plus=.005,minus=.002,
+                        first=dict(native_edge=identity,t=0),second=dict(native_edge=identity,t=1))
+        request['drawing']['point_dimensions']=[
+            spec('width','TOP',edge('TOP',['mid','min']),'horizontal',[3,2.8]),
+            spec('depth','FRONT',edge('FRONT',['min','mid']),'vertical',[1,4.8])]
+        saved=copy.deepcopy(request['drawing'])
+        before=execute(dict(request,format='DRAWING_PREVIEW'))
+        self.assertEqual([d['nominal_text'] for d in before['dimensions']],['1.000','0.250'])
+        part['features'][0]['w']=38.1
+        part['features'][1]['distance']=12.7
+        after=execute(dict(request,format='DRAWING_PREVIEW'))
+        self.assertEqual([d['nominal_text'] for d in after['dimensions']],['1.500','0.500'])
+        self.assertEqual(request['drawing'],saved)
+        rows,_=native_rows(after)
+        self.assertEqual([(r['nominal'],r['lsl'],r['usl']) for r in rows],
+                         [(1.5,1.498,1.505),(.5,.498,.505)])
+        # A different extrusion is not the same drawing reference.
+        part['features'][1]['id']='replacement'
+        with self.assertRaisesRegex(ValueError,'Stale or ambiguous native projected edge'):
+            execute(dict(request,format='DRAWING_PREVIEW'))
+
+    def test_native_hole_point_dimensions_regenerate_after_model_revision(self):
+        part=model()
+        part['features'][-1]['x']=-6.35
+        part['features'].append(dict(part['features'][-1],id='h2',x=6.35))
+        request={'model':part,'drawing':{'scale':1}}
+        preview=execute(dict(request,format='DRAWING_PREVIEW'))
+        def pick(fid,kind):
+            r=next(t for t in preview['point_targets'] if t.get('feature_id')==fid and t['kind']==kind)
+            return {k:r[k] for k in ('feature_id','role','t')}
+        request['drawing']['point_dimensions']=[
+            dict(id='centers',view='TOP',direction='horizontal',first=pick('h','circle_center'),
+                 second=pick('h2','circle_center'),at=[3,2.8],plus=.005,minus=.002),
+            dict(id='rim-span',view='TOP',direction='horizontal',first=pick('h','tangent_left'),
+                 second=pick('h2','tangent_right'),at=[3,2.5],plus=.005,minus=.002)]
+        saved=copy.deepcopy(request['drawing'])
+        before=execute(dict(request,format='DRAWING_PREVIEW'))
+        self.assertEqual([d['nominal_text'] for d in before['dimensions']],['0.500','0.657'])
+        part['features'][-1].update(x=5.08,diameter=5)
+        after=execute(dict(request,format='DRAWING_PREVIEW'))
+        self.assertEqual([d['nominal_text'] for d in after['dimensions']],['0.450','0.627'])
+        self.assertEqual(request['drawing'],saved)
+        rows,_=native_rows(after)
+        self.assertEqual([(r['nominal'],r['lsl'],r['usl']) for r in rows],
+                         [(.45,.448,.455),(.627,.625,.632)])
+        self.assertTrue(all('NATIVE HOLE POINT' in r['reference_location'] for r in rows))
+        part['features'][-1]['suppressed']=True
+        with self.assertRaisesRegex(ValueError,'Stale or ambiguous native hole point'):
+            execute(dict(request,format='DRAWING_PREVIEW'))
+
+    def test_reference_diagnostics_identify_each_broken_field_without_exporting(self):
+        part=model()
+        part['features']=part['features'][:2]
+        request={'model':part,'drawing':{'scale':1}}
+        preview=execute(dict(request,format='DRAWING_PREVIEW'))
+        edge=next(t['edge'] for t in preview['point_targets'] if t['view']=='TOP' and t['kind']=='midpoint')
+        valid=dict(edge=edge,t=.25)
+        stale=dict(edge=[[100,100],[101,100]],t=0)
+        dims=[dict(id='linear',view='TOP',direction='aligned',first=valid,second=stale),
+              dict(id='angle',view='TOP',direction='angular',vertex=stale,first=stale,second=valid),
+              dict(id='valid',view='TOP',direction='horizontal',first=valid,second=dict(edge=edge,t=.75))]
+        result=execute(dict(request,format='DRAWING_PREVIEW',diagnose_points=dims))
+        self.assertEqual([(r['id'],r['field']) for r in result['point_reference_issues']],
+                         [('linear','second'),('angle','vertex'),('angle','first')])
+        self.assertEqual(result['dimensions'],[])
+        self.assertTrue(all('Stale projected edge' in r['message'] for r in result['point_reference_issues']))
+        with self.assertRaisesRegex(ValueError,'Reference diagnostics require a preview'):
+            execute(dict(request,format='INSPECTION_CSV',diagnose_points=dims))
+
+    def test_native_slot_points_follow_length_width_rotation_and_reject_replacement(self):
+        part=model()
+        part['features']=part['features'][:2]
+        part['features'][0].update(w=50.8,h=38.1)
+        part['features']+= [
+            dict(id='slot',type='sketch',kind='slot',plane='XY',offset=6.35,
+                 x=0,y=0,w=25.4,h=6.35,rotation=0),
+            dict(id='slot-cut',type='extrude',sketch='slot',distance=-6.35,operation='cut')]
+        request={'model':part,'drawing':{'scale':1}}
+        preview=execute(dict(request,format='DRAWING_PREVIEW'))
+        def ref(end,kind):
+            t=next(r for r in preview['point_targets'] if r['view']=='TOP'
+                   and r.get('native_slot',{}).get('end')==end and r['kind']==kind)
+            return dict(native_slot=t['native_slot'],t=t['t'])
+        origin=preview['view_frames']['TOP']['origin']
+        dims=[dict(id='overall',view='TOP',direction='aligned',
+                   first=ref('start','arc_apex'),second=ref('end','arc_apex'),
+                   at=[origin[0],origin[1]+.65],plus=.005,minus=.005),
+              dict(id='centers',view='TOP',direction='aligned',
+                   first=ref('start','arc_center'),second=ref('end','arc_center'),
+                   at=[origin[0],origin[1]-.45],plus=.002,minus=.002)]
+        request['drawing']['point_dimensions']=dims
+        before=execute(dict(request,format='DRAWING_PREVIEW'))
+        self.assertEqual([d['nominal_text'] for d in before['dimensions']],['1.000','0.750'])
+        for angle in (30,90,180):
+            with self.subTest(angle=angle):
+                part['features'][-2].update(w=31.75,h=9.525,rotation=angle)
+                after=execute(dict(request,format='DRAWING_PREVIEW'))
+                self.assertEqual([d['nominal_text'] for d in after['dimensions']],['1.250','0.875'])
+                rows,_=native_rows(after)
+                self.assertEqual([(r['nominal'],r['lsl'],r['usl']) for r in rows],
+                                 [(1.25,1.245,1.255),(.875,.873,.877)])
+                self.assertTrue(all('NATIVE SLOT POINT' in r['reference_location'] for r in rows))
+        part['features'][-1]['id']='replacement'
+        with self.assertRaisesRegex(ValueError,'Stale or ambiguous native slot point'):
+            execute(dict(request,format='DRAWING_PREVIEW'))
 
     def test_native_slot_overall_length_and_center_spacing_are_independent(self):
         import math
@@ -141,6 +268,36 @@ class PointDimensionsTests(unittest.TestCase):
                 render_sheet(m,pose,scale=scale,drawing_sketch=[stale])
         self.assertEqual(virtual_intersection(((0,0),(1,0)),((2,1),(2,2))),(2,0))
 
+
+    def test_native_construction_circle_and_centerline_follow_revision(self):
+        part=model();part['features']=part['features'][:2]
+        req={'model':part,'format':'DRAWING_PREVIEW','drawing':{'scale':1}}
+        base=execute(req)
+        def edge(role,t):
+            target=next(r for r in base['point_targets'] if r['view']=='TOP'
+                        and r.get('native_edge',{}).get('role')==role)
+            return dict(native_edge=target['native_edge'],t=t)
+        lower=edge(['mid','min'],.5);upper=edge(['mid','max'],.5)
+        # Both derived construction entities share persistent native edges.
+        sketches=[dict(id='cl',kind='centerline',view='TOP',refs=[lower,upper]),
+                  dict(id='cc',kind='construction_circle',view='TOP',
+                       refs=[dict(point_in=[0,0]),upper])]
+        origin=base['view_frames']['TOP']['origin']
+        dimension=dict(id='circle-size',view='TOP',direction='circle_diameter',
+                       first=dict(sketch='cc',t=1),second=dict(sketch='cc',t=2),
+                       at=[origin[0],origin[1]+.7],plus=.005,minus=.002)
+        req['drawing'].update(drawing_sketch=sketches,point_dimensions=[dimension])
+        saved=copy.deepcopy(req['drawing'])
+        before=execute(req)
+        self.assertEqual(before['dimensions'][0]['nominal_text'],'0.500')
+        part['features'][0]['h']=19.05
+        after=execute(req)
+        self.assertEqual(after['dimensions'][0]['nominal_text'],'0.750')
+        self.assertEqual(after['dimensions'][0]['id'],'circle-size')
+        self.assertEqual(req['drawing'],saved)
+        part['features'][1]['id']='replacement-extrusion'
+        with self.assertRaisesRegex(ValueError,'Stale or ambiguous native projected edge'):
+            execute(req)
 
     def test_centerline_bolt_circle_and_tangent_targets(self):
         import cadquery as cq

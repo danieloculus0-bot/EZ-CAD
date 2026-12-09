@@ -24,7 +24,247 @@ try:
         page.locator('#sample').click();ready()
         assert page.locator('#count').inner_text()=='5'
         assert page.locator('#solids').inner_text()=='1'
+        # Navigation must operate on the real canvas without changing the document.
+        original_model=page.evaluate('JSON.stringify(model)')
+        box=page.locator('#canvas').bounding_box()
+        x=box['x']+box['width']*.42;y=box['y']+box['height']*.43
+        def camera():
+            return page.evaluate('({zoom:view.zoom,px:view.px,py:view.py,b:basis()})')
+        def middle_drag(dx,dy,shift=False):
+            page.mouse.move(x,y)
+            if shift:page.keyboard.down('Shift')
+            page.mouse.down(button='middle')
+            page.mouse.move(x+dx,y+dy)
+            page.mouse.up(button='middle')
+            if shift:page.keyboard.up('Shift')
+        # Off-center wheel zoom preserves the world point under the pointer.
+        local=[x-box['x'],y-box['y']]
+        anchor=page.evaluate("""([x,y])=>{const b=basis(),u=(x-W()/2-view.px)/view.zoom,v=(H()/2+view.py-y)/view.zoom;
+            return view.center.map((c,i)=>c+u*b[0][i]+v*b[1][i])}""",local)
+        before=camera()
+        page.mouse.move(x,y);page.mouse.wheel(0,-120)
+        page.wait_for_function('(z)=>view.zoom>z',arg=before['zoom'])
+        screen=page.evaluate('(p)=>project(p)',anchor)
+        assert math.hypot(screen[0]-local[0],screen[1]-local[1])<.01,screen
+        # Consecutive drags are never misclassified as a double-middle click.
+        before=camera();middle_drag(28,15);middle_drag(25,12)
+        after=camera()
+        assert abs(after['px']-before['px']-53)<.01,after
+        assert abs(after['py']-before['py']-27)<.01,after
+        before=camera();middle_drag(35,20,shift=True)
+        assert camera()['b']!=before['b'],'Shift+middle did not orbit'
+        # Exercise continuous camera travel through both Euler poles using real
+        # mouse input, not injected orientation or a synthetic success receipt.
+        page.locator('[data-view=front]').click()
+        assert camera()['b'][2][1]<-.999999
+        pivot=page.evaluate('project(view.center).slice(0,2)')
+        for _ in range(4):middle_drag(0,98,shift=True)
+        assert camera()['b'][2][1]>.999,'Vertical orbit cannot reach back view'
+        assert page.evaluate('project(view.center).slice(0,2)')==pivot
+        for _ in range(4):middle_drag(0,98,shift=True)
+        assert camera()['b'][2][1]<-.999,'Vertical orbit cannot return to front'
+        for _ in range(8):middle_drag(98,0,shift=True)
+        assert camera()['b'][2][1]<-.999,'Horizontal orbit cannot complete a turn'
+        b=camera()['b']
+        assert all(abs(math.sqrt(sum(x*x for x in v))-1)<1e-9 for v in b)
+        assert all(abs(sum(x*y for x,y in zip(b[i],b[j])))<1e-9 for i,j in ((0,1),(0,2),(1,2)))
+        page.locator('[data-view=front]').click()
+        assert camera()['b'][2][1]<-.999999
+        middle_drag(30,0,shift=True)
+        assert camera()['b'][2][0]<0,'Rightward orbit direction incorrect'
+        page.locator('[data-view=front]').click()
+        middle_drag(0,30,shift=True)
+        assert camera()['b'][2][2]>0,'Downward orbit direction incorrect'
+        page.locator('[data-view=iso]').click()
+        assert page.evaluate('view.orientation===null'),'Preset did not reset free orientation'
+        # Real clicks on all 26 canonical cube directions. Each orthogonal
+        # starting view exposes its face, four edge strips and four corners.
+        page.locator('#ez_viewcube').wait_for()
+        # Drag the actual ViewCube, including outside its bounds. The shared
+        # orbit must preserve pan/zoom/pivot and must not snap on release.
+        page.locator('[data-view=front]').click()
+        cube=page.locator('#ez_viewcube')
+        cb=cube.bounding_box()
+        cx,cy=cb['x']+cb['width']/2,cb['y']+cb['height']/2
+        before=camera()
+        page.mouse.move(cx,cy);page.mouse.down()
+        page.mouse.move(cx+31,cy+19,steps=6)
+        during=camera()
+        assert during['b']!=before['b'],'ViewCube drag did not orbit'
+        assert cube.get_attribute('data-orbiting')=='true'
+        page.mouse.move(cx-85,cy+75,steps=8)
+        outside=camera()
+        assert outside['b']!=during['b'],'ViewCube lost pointer outside SVG'
+        page.mouse.up()
+        assert camera()==outside,'ViewCube drag release snapped orientation'
+        assert cube.get_attribute('data-orbiting') is None
+        assert all(outside[k]==before[k] for k in ('zoom','px','py'))
+        assert page.evaluate('project(view.center).slice(0,2)')==pivot
+        assert page.evaluate('JSON.stringify(model)')==original_model
+        # Sub-threshold motion must still activate a discrete face.
+        page.locator('[data-view=front]').click()
+        page.mouse.move(cx,cy);page.mouse.down();page.mouse.move(cx+2,cy+1);page.mouse.up()
+        assert camera()['b'][2][1]<-.999999
+        checked=set()
+        for preset in ('front','right','back','left','top','bottom'):
+            page.locator('[data-view="'+preset+'"]').click()
+            directions=page.locator('#ez_viewcube polygon').evaluate_all("(els)=>els.map(e=>e.dataset.cubeDir)")
+            assert len(directions)==9,(preset,directions)
+            for direction in directions:
+                if direction in checked:continue
+                page.locator('[data-view="'+preset+'"]').click()
+                target=page.locator('#ez_viewcube [data-cube-dir="'+direction+'"]')
+                assert target.count()==1
+                # Polygon centroid lies inside even an oblique projected patch.
+                point=target.evaluate("""e=>{
+                    const p=e.points,xy=[0,0];for(let i=0;i<p.numberOfItems;i++){
+                      xy[0]+=p.getItem(i).x/p.numberOfItems;xy[1]+=p.getItem(i).y/p.numberOfItems;
+                    }
+                    return new DOMPoint(...xy).matrixTransform(e.getScreenCTM()).toJSON();
+                }""")
+                page.mouse.click(point['x'],point['y'])
+                d=[int(v) for v in direction.split(',')]
+                n=math.sqrt(sum(v*v for v in d))
+                actual=camera()['b'][2]
+                assert all(abs(a-v/n)<1e-9 for a,v in zip(actual,d)),(direction,actual)
+                checked.add(direction)
+        assert len(checked)==26,checked
+        page.locator('[data-view=front]').click()
+        before=camera()
+        page.get_by_role('button',name='Roll view right 90 degrees').click()
+        rolled=camera()
+        assert all(abs(a-b)<1e-9 for a,b in zip(rolled['b'][2],before['b'][2]))
+        assert abs(sum(a*b for a,b in zip(rolled['b'][0],before['b'][0])))<1e-9
+        assert abs(sum(a*b for a,b in zip(rolled['b'][1],before['b'][0]))+1)<1e-9
+        page.get_by_role('button',name='Roll view left 90 degrees').click()
+        assert all(abs(a-b)<1e-9 for u,v in zip(camera()['b'],before['b']) for a,b in zip(u,v))
+        assert page.evaluate('project(view.center).slice(0,2)')==pivot
+        assert page.evaluate('JSON.stringify(model)')==original_model
+        page.locator('[data-view=iso]').click()
+        # A drag followed by a click must not fit; two actual clicks must fit.
+        middle_drag(24,12);before=camera()
+        page.mouse.click(x,y,button='middle')
+        assert camera()==before,'Drag followed by click unexpectedly fit'
+        page.wait_for_timeout(350)
+        page.mouse.dblclick(x,y,button='middle')
+        assert abs(camera()['px'])<.01 and abs(camera()['py'])<.01,'Double middle did not fit'
+        assert page.evaluate('JSON.stringify(model)')==original_model
+        # Zoom Window is a temporary camera gesture, not a feature edit.
+        def zoom_window(a,b):
+            page.locator('#nav_zoom_window').click()
+            assert page.locator('#nav_zoom_window').get_attribute('aria-pressed')=='true'
+            page.mouse.move(box['x']+a[0],box['y']+a[1])
+            page.mouse.down()
+            page.mouse.move(box['x']+b[0],box['y']+b[1],steps=6)
+            page.mouse.up()
+            assert page.locator('#nav_zoom_window').get_attribute('aria-pressed')=='false'
+        def check_zoom_window(a,b,sketch=False):
+            before=camera()
+            w,h=page.evaluate('[W(),H()]')
+            mid=[(a[i]+b[i])/2 for i in range(2)]
+            origin=page.evaluate('view.center.slice()')
+            anchor=page.evaluate("""([x,y,sketch])=>{
+                const u=(x-W()/2-view.px)/view.zoom,v=(H()/2+view.py-y)/view.zoom;
+                if(sketch)return [u,v];
+                const b=basis();return view.center.map((c,i)=>c+u*b[0][i]+v*b[1][i])
+            }""",mid+[sketch])
+            zoom_window(a,b)
+            after=camera()
+            expect=min(500,max(.02,before['zoom']*.9*min(w/abs(a[0]-b[0]),h/abs(a[1]-b[1]))))
+            # Chromium may quantize CSS pointer coordinates by a pixel.
+            assert abs(after['zoom']-expect)<max(.001,expect*.012),(before,after,expect)
+            q=page.evaluate('([p,s])=>s?sketchProject(p):project(p)',[anchor,sketch])
+            assert math.hypot(q[0]-w/2,q[1]-h/2)<4,(q,w,h)
+            assert before['b']==after['b']
+            assert page.evaluate('view.center.slice()')==origin
+        a=[box['width']*.23,box['height']*.24]
+        b=[box['width']*.61,box['height']*.66]
+        middle_drag(20,-15)
+        check_zoom_window(a,b)
+        check_zoom_window(b,a)
+        before=camera()
+        zoom_window(a,[a[0]+2,a[1]+3])
+        assert camera()==before,'Tiny rectangle changed view'
+        page.locator('#nav_zoom_window').click()
+        page.mouse.move(box['x']+a[0],box['y']+a[1])
+        page.mouse.down()
+        page.mouse.move(box['x']+b[0],box['y']+b[1],steps=4)
+        page.keyboard.press('Escape')
+        page.mouse.up()
+        assert camera()==before,'Canceled rectangle changed view'
+        assert page.locator('#nav_zoom_window').get_attribute('aria-pressed')=='false'
+        assert page.evaluate('JSON.stringify(model)')==original_model
+        page.locator('#nav_zoom_window').click()
+        before=camera()
+        middle_drag(18,11)
+        assert abs(camera()['px']-before['px']-18)<.01
+        assert page.locator('#nav_zoom_window').get_attribute('aria-pressed')=='true'
+        page.keyboard.press('Escape')
+        assert page.locator('#nav_zoom_window').get_attribute('aria-pressed')=='false'
+        page.locator('#fit').click()
+        # Explicit navigation picking uses actual native face geometry, including
+        # hidden candidates. No injected camera success or synthetic selection.
+        page.locator('[data-view=top]').click()
+        page.locator('#nav_zoom_selected').click()
+        # Interrupt an armed geometry pick with a zoom window, then resume it.
+        check_zoom_window(a,b)
+        assert page.locator('#nav_zoom_selected').get_attribute('aria-pressed')=='true'
+        page.locator('#fit').click()
+        pt=page.evaluate('project([25,0,12]).slice(0,2)')
+        assert page.evaluate("p=>frontFace(...p,mesh).hit?.plane_frame?.normal?.[2]>.99",pt)
+        page.mouse.click(box['x']+pt[0],box['y']+pt[1])
+        assert page.locator('#status').inner_text()=='Selected geometry fitted'
+        assert abs(camera()['px'])<1e-9 and abs(camera()['py'])<1e-9
+        page.locator('[data-view=iso]').click()
+        page.locator('#nav_view_face').click()
+        hit=page.evaluate("""()=>{
+            for(const f of mesh.face_meshes){
+                if(!f.plane_frame||dot(f.plane_frame.normal,basis()[2])<.2)continue;
+                for(const tri of f.triangles){
+                    const vs=tri.map(i=>f.vertices[i]),p=vs[0].map((_,j)=>vs.reduce((s,v)=>s+v[j]/3,0));
+                    const q=project(p);if(q[0]<20||q[0]>W()-130||q[1]<20||q[1]>H()-20)continue;
+                    if(frontFace(q[0],q[1],mesh).hit===f)return {point:q.slice(0,2),normal:f.plane_frame.normal,vertices:f.vertices};
+                }
+            }return null;
+        }""")
+        assert hit is not None
+        page.mouse.click(box['x']+hit['point'][0],box['y']+hit['point'][1])
+        assert page.locator('#status').inner_text()=='View normal to face'
+        assert all(abs(a-b)<1e-9 for a,b in zip(camera()['b'][2],hit['normal']))
+        # Every selected face vertex fits the viewport after centering.
+        assert page.evaluate("""pts=>pts.every(p=>{const q=project(p);return q[0]>=W()*.13&&q[0]<=W()*.87&&q[1]>=H()*.13&&q[1]<=H()*.87})""",hit['vertices'])
+        page.locator('[data-view=top]').click()
+        page.locator('#fit').click()
+        page.locator('#nav_select_through').click()
+        page.locator('#nav_view_face').click()
+        pt=page.evaluate('project([25,0,12]).slice(0,2)')
+        page.mouse.click(box['x']+pt[0],box['y']+pt[1])
+        choices=page.locator('#nav_candidates [data-nav-candidate]')
+        assert choices.count()>=2,'Overlapping front/back faces missing'
+        back=choices.last.get_attribute('data-nav-candidate')
+        expected=page.evaluate("(key)=>mesh.face_meshes[Number(key.split(':')[1])].plane_frame.normal",back)
+        choices.last.click()
+        assert all(abs(a-b)<1e-9 for a,b in zip(camera()['b'][2],expected))
+        page.locator('#nav_select_through').click()
+        page.locator('#nav_view_face').click()
+        page.keyboard.press('Escape')
+        assert page.locator('#nav_view_face').get_attribute('aria-pressed')=='false'
+        assert page.evaluate('JSON.stringify(model)')==original_model
+        page.locator('[data-view=iso]').click()
         page.get_by_text('Sketch 1 · Plate',exact=True).dblclick()
+        # Navigation remains available during an active 2D sketch edit.
+        assert not page.locator('#ez_viewcube').is_visible(),'2D sketch must remain plane-locked'
+        sketch_before=page.evaluate('JSON.stringify(draft)')
+        before=camera();middle_drag(20,10)
+        assert abs(camera()['px']-before['px']-20)<.01
+        page.mouse.move(x,y);before=camera();page.mouse.wheel(0,-120)
+        page.wait_for_function('(z)=>view.zoom>z',arg=before['zoom'])
+        assert page.evaluate('JSON.stringify(draft)')==sketch_before
+        check_zoom_window(a,b,sketch=True)
+        assert page.evaluate('JSON.stringify(draft)')==sketch_before
+        page.locator('#nav_zoom_window').click()
+        page.keyboard.press('Escape')
+        assert page.evaluate('JSON.stringify(draft)')==sketch_before
         page.locator('#f_w').fill('100');page.locator('#apply').click();ready()
         assert '100' in page.locator('#bounds').inner_text()
         page.locator('#undo').click();ready()
@@ -63,6 +303,7 @@ try:
         page.locator('[data-tool="circle"]').click()
         page.locator('#f_r').fill('2');page.locator('#apply').click();ready()
         page.locator('[data-feature="path"]').click()
+        page.locator('#spatial_legacy_path').click()
         page.locator('#f_path').fill('[[0,0,0],[0,0,20],[15,0,40],[30,0,45]]')
         page.locator('#f_curve').select_option('spline');page.locator('#apply').click();ready()
         page.locator('[data-feature="sweep"]').click()
@@ -93,18 +334,58 @@ try:
                 if(ref.kind!=='LINE'||Math.abs(ref.measure-10)>1e-5||same(ref,draft.edge_refs[0]))continue;
                 const p=data.edges[i].map(v=>project(v));
                 const a=p[0],b=p.at(-1),x=(a[0]+b[0])/2,y=(a[1]+b[1])/2,z=(a[2]+b[2])/2;
-                if(z>=frontFace(x,y).z-Math.max(.2,1/view.zoom))return [x,y];
+                if(z>=frontFace(x,y).z-Math.max(.2,1/view.zoom))return [x,y,i];
             }
             return null;
         }""")
         assert hit is not None
         page.locator('#clear_refs').click()
         page.locator('#canvas').click(position={'x':hit[0],'y':hit[1]})
+        if page.locator('#nav_candidates').is_visible():
+            page.locator(f'[data-nav-candidate="edge:{hit[2]}"]').click()
         assert page.evaluate('draft.edge_refs.length')==1
+        assert page.evaluate('(i)=>same(draft.edge_refs[0],selectionGeometry().edge_refs[i])',hit[2])
         page.locator('#f_size').fill('2')
         page.locator('#apply').click();ready()
         assert abs(page.evaluate('mesh.properties.volume')-7980)<1e-5
         assert page.evaluate('selectionGeometry()===mesh')
+        # Hidden-edge hover and disambiguation in both edge-treatment commands.
+        page.evaluate("""async () => {
+            const s={id:'hidden_s',type:'sketch',name:'Base',kind:'rectangle',plane:'XY',offset:0,x:0,y:0,w:40,h:20};
+            const e={id:'hidden_e',type:'extrude',name:'Base extrusion',sketch:s.id,distance:10};
+            await commit({version:1,units:'mm',features:[s,e]},e.id);
+        }""")
+        page.locator('[data-view=top]').click();page.locator('#fit').click()
+        for command in ('fillet','chamfer'):
+            page.locator(f'[data-feature="{command}"]').click()
+            # Bottom and top straight edges coincide in this projection.
+            hit=page.evaluate("""() => {
+                const d=selectionGeometry(),i=d.edge_refs.findIndex(r=>r.topology?.role?.join(',')==='mid,min,min');
+                const top=d.edge_refs.findIndex(r=>r.topology?.role?.join(',')==='mid,min,max');
+                const p=project([0,-10,0]);return {i,top,x:p[0],y:p[1],basis:basis()};
+            }""")
+            assert hit['i']>=0 and hit['top']>=0
+            box=page.locator('#canvas').bounding_box()
+            page.mouse.move(box['x']+hit['x'],box['y']+hit['y'])
+            page.mouse.click(box['x']+hit['x'],box['y']+hit['y'])
+            page.locator('#nav_candidates').wait_for(state='visible')
+            assert page.locator(f'[data-nav-candidate="edge:{hit["top"]}"]').is_visible()
+            hidden=page.locator(f'[data-nav-candidate="edge:{hit["i"]}"]')
+            hidden.hover();hidden.click()
+            assert page.evaluate('(i)=>draft.edge_refs.length===1&&same(draft.edge_refs[0],selectionGeometry().edge_refs[i])',hit['i'])
+            assert page.evaluate('basis()')==hit['basis']
+            # Selecting the same hidden edge again toggles it off.
+            page.mouse.click(box['x']+hit['x'],box['y']+hit['y'])
+            hidden.click()
+            assert page.evaluate('draft.edge_refs.length')==0
+            page.mouse.click(box['x']+hit['x'],box['y']+hit['y'])
+            hidden.click()
+            page.locator('#f_size').fill('1')
+            page.locator('#apply').click();ready()
+            removed=40*(1-math.pi/4) if command=='fillet' else 20
+            assert abs(volume()-(8000-removed))<1e-5
+            page.locator('#undo').click();ready()
+            assert abs(volume()-8000)<1e-6
         # A real hybrid workflow must expose fresh geometry controls immediately
         # after a commit, not only after reselecting the feature in the tree.
         import base64, json, tempfile

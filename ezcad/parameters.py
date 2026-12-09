@@ -40,6 +40,19 @@ def dimension_target(feature, field):
         allowed=allowed|fields(feature)
     if field in allowed and field in feature:
         return feature,field
+    if feature.get("type")=="path" and feature.get("path_space")=="world":
+        parts=field.split("/")
+        if len(parts)!=3 or parts[0]!="spatial" or parts[2]!="length" or not re.fullmatch(r"[A-Za-z0-9_.-]{1,64}",parts[1]):
+            raise ValueError("Invalid 3D sketch dimension target")
+        rows=feature.get("path_sources",[])
+        matches=[row for row in rows if isinstance(row,dict) and row.get("id")==parts[1]]
+        coupled=feature.get("path_closed",False) or feature.get("path_solver")=="coupled"
+        if len(matches)!=1 or ("position" not in matches[0] and not coupled):
+            raise ValueError("3D sketch dimension endpoint missing or fixed")
+        constraint=matches[0].get("segment_constraint")
+        if not isinstance(constraint,dict) or "length" not in constraint:
+            raise ValueError("3D sketch driving length missing")
+        return constraint,"length"
     if feature.get("type")!="sketch" or feature.get("kind")!="regions":
         raise ValueError("Invalid parameter target")
     parts=field.split("/")
@@ -55,7 +68,7 @@ def dimension_target(feature, field):
     matches=[r for r in rows if isinstance(r,dict) and r.get("parameter_id")==identity]
     if len(matches)!=1:raise ValueError("Named sketch dimension is missing or ambiguous; repair parameter binding")
     row=matches[0]
-    if category=="constraint" and row.get("type") in ("length","radius") and key=="value" and key in row:
+    if category=="constraint" and row.get("type") in ("length","radius","distance","distance_x","distance_y","point_line_distance","parallel_distance","centerline_diameter","construction_length","construction_angle","angle","line_angle") and key=="value" and key in row:
         return row,key
     if category=="pattern":
         options=row.get("options",{})
@@ -94,7 +107,7 @@ def resolve(model):
     result = copy.deepcopy(model)
     result.pop("parameters", None)
     features = {f["id"]: f for f in result.get("features", [])}
-    targets, expressions = {}, {}
+    targets, expressions, storage_scales, angular_names = {}, {}, {}, set()
     used = set()
     for name, row in rows.items():
         if not isinstance(name, str) or not NAME.fullmatch(name) or name in ("inch", "millimetre"):
@@ -116,11 +129,22 @@ def resolve(model):
             raise ValueError("Duplicate parameter target: " + name)
         used.add(target)
         targets[name] = (container, key)
+        angular = field.startswith("constraint/") and isinstance(container,dict) and container.get("type") in ("angle","line_angle","construction_angle")
+        if angular:
+            angular_names.add(name)
+        factor = row.get("display_factor",1)
+        if type(factor) not in (int,float) or factor not in (1,2):
+            raise ValueError("Invalid dimension display factor: "+name)
+        if factor==2 and not (f.get("type")=="sketch" and ((field=="r" and f.get("kind")=="circle") or (field.startswith("constraint/") and isinstance(container,dict) and container.get("type")=="radius" and "circle" in f.get("region_entities",[])[container["a"]]))):
+            raise ValueError("Diameter factor requires a circle radius: "+name)
+        storage_scales[name] = (1.0 if angular else scale)/factor
         raw = row.get("expression", "")
         if not isinstance(raw, str) or len(raw) > 180:
             raise ValueError("Invalid expression: " + name)
         raw = raw.strip().removeprefix("=").strip()
         if raw:
+            if angular and (LITERAL.search(raw) or FRACTION_LITERAL.search(raw)):
+                raise ValueError("Angular expressions use degrees, not length units: "+name)
             # Bind the unit to the whole fraction, not just its denominator.
             def fraction_literal(match):
                 whole, numerator, denominator, unit = match.groups()
@@ -165,7 +189,7 @@ def resolve(model):
         visiting.add(name)
         try:
             f, field = targets[name]
-            value = evaluate(expressions[name]) if name in expressions else finite(float(f[field]) / scale)
+            value = evaluate(expressions[name]) if name in expressions else finite(float(f[field]) / storage_scales[name])
             values[name] = value
             return value
         finally:
@@ -173,7 +197,7 @@ def resolve(model):
 
     for name, (feature, field) in targets.items():
         try:
-            feature[field] = compute(name) * scale
+            feature[field] = compute(name) * storage_scales[name]
         except (ValueError, ArithmeticError) as exc:
             raise ValueError(f"Parameter {name}: {exc}") from exc
-    return _regenerate_turned(result), {name: {"value": value, "mm": value * scale} for name, value in values.items()}
+    return _regenerate_turned(result), {name: {"value": value, "mm": value * storage_scales[name]} for name, value in values.items()}
