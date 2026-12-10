@@ -11,7 +11,7 @@ Design editable solids, assemble mechanisms, create production drawings, inspect
 
 [![DOWNLOAD EZ-CAD FOR WINDOWS](https://img.shields.io/badge/DOWNLOAD-EZ--CAD%20FOR%20WINDOWS%20x64-bcf36b?style=for-the-badge&logo=windows&logoColor=black)](https://github.com/danieloculus0-bot/EZ-CAD/releases)
 
-[Windows downloads](https://github.com/danieloculus0-bot/EZ-CAD/releases) · [Build status](https://github.com/danieloculus0-bot/EZ-CAD/actions) · [Browser preview](https://danieloculus0-bot.github.io/EZ-CAD/)
+[Windows downloads](https://github.com/danieloculus0-bot/EZ-CAD/releases) · [Build status](https://github.com/danieloculus0-bot/EZ-CAD/actions)
 
 ![License](https://img.shields.io/badge/license-MIT-bcf36b?style=flat-square) ![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20Linux-27343c?style=flat-square)
 
@@ -48,7 +48,7 @@ Start a 2D sketch, enter dimensions or draw a profile, finish the sketch, then e
 
 The desktop uses a shared compact ribbon, document tabs, model/workflow browser, properties and status areas across modeling, drawings and integrated workbenches. Exact installed-build UI qualification is still pending.
 
-The static [browser preview](https://danieloculus0-bot.github.io/EZ-CAD/) has a reduced client-side mesh engine. It is not the desktop B-rep kernel and does not perform neural inference.
+The static browser preview has a reduced client-side mesh engine. It is not the desktop B-rep kernel and does not perform neural inference.
 
 ## Local AI reconstruction
 
